@@ -1080,6 +1080,299 @@ pub fn settings_pill_btn_style(palette: AeroPalette, active_sel: bool) -> Button
     }
 }
 
+
+fn vgrad(stops: Vec<(f32, Color)>) -> Background {
+    Background::Gradient(Gradient::Linear(
+        Linear::new(Radians(PI)).add_stops(
+            stops
+                .into_iter()
+                .map(|(offset, color)| ColorStop { offset, color }),
+        ),
+    ))
+}
+
+fn accent(palette: AeroPalette, alpha: f32) -> Color {
+    let a = palette.accent_rgb;
+    Color::from_rgba(a[0], a[1], a[2], alpha)
+}
+
+/// Translucent Aero glass pane behind the inline Start menu Settings view.
+pub fn settings_glass_pane_style(palette: AeroPalette) -> ContainerClass<'static> {
+    ContainerClass::custom(move |_| {
+        let background = if palette.is_dark {
+            vgrad(vec![
+                (0.0, Color::from_rgba(0.13, 0.16, 0.20, 0.62)),
+                (1.0, Color::from_rgba(0.09, 0.11, 0.14, 0.70)),
+            ])
+        } else {
+            vgrad(vec![
+                (0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.50)),
+                (0.5, Color::from_rgba(0.95, 0.97, 1.0, 0.56)),
+                (1.0, Color::from_rgba(0.90, 0.94, 0.98, 0.62)),
+            ])
+        };
+        container::Style {
+            background: Some(background),
+            border: Border {
+                color: palette.card_dark_border,
+                width: 1.0,
+                radius: Radius::from(4.0),
+            },
+            ..Default::default()
+        }
+    })
+}
+
+/// Crisp Aero glass header bar for the Settings view (specular top, soft lower shade).
+pub fn settings_header_bar_style(palette: AeroPalette) -> ContainerClass<'static> {
+    ContainerClass::custom(move |_| {
+        let background = if palette.is_dark {
+            vgrad(vec![
+                (0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.14)),
+                (0.48, Color::from_rgba(1.0, 1.0, 1.0, 0.07)),
+                (0.50, accent(palette, 0.20)),
+                (1.0, accent(palette, 0.10)),
+            ])
+        } else {
+            vgrad(vec![
+                (0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.92)),
+                (0.48, Color::from_rgba(0.93, 0.97, 1.0, 0.80)),
+                (0.50, Color::from_rgba(0.80, 0.89, 0.98, 0.74)),
+                (1.0, Color::from_rgba(0.72, 0.84, 0.96, 0.70)),
+            ])
+        };
+        container::Style {
+            background: Some(background),
+            border: Border {
+                color: if palette.is_dark {
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.22)
+                } else {
+                    Color::from_rgba(0.40, 0.55, 0.72, 0.55)
+                },
+                width: 1.0,
+                radius: Radius::from(4.0),
+            },
+            shadow: Shadow {
+                color: Color::from_rgba(1.0, 1.0, 1.0, if palette.is_dark { 0.10 } else { 0.55 }),
+                offset: Vector::new(0.0, 1.0),
+                blur_radius: 0.0,
+            },
+            ..Default::default()
+        }
+    })
+}
+
+/// Grouped translucent glass section card with a subtle inner bevel.
+pub fn settings_card_style(palette: AeroPalette) -> ContainerClass<'static> {
+    ContainerClass::custom(move |_| {
+        let background = if palette.is_dark {
+            vgrad(vec![
+                (0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.07)),
+                (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.035)),
+            ])
+        } else {
+            vgrad(vec![
+                (0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.78)),
+                (1.0, Color::from_rgba(0.95, 0.97, 1.0, 0.66)),
+            ])
+        };
+        container::Style {
+            background: Some(background),
+            border: Border {
+                color: if palette.is_dark {
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.16)
+                } else {
+                    Color::from_rgba(0.45, 0.58, 0.72, 0.45)
+                },
+                width: 1.0,
+                radius: Radius::from(5.0),
+            },
+            shadow: Shadow {
+                color: Color::from_rgba(1.0, 1.0, 1.0, if palette.is_dark { 0.08 } else { 0.70 }),
+                offset: Vector::new(0.0, 1.0),
+                blur_radius: 0.0,
+            },
+            ..Default::default()
+        }
+    })
+}
+
+/// Recessed glass track that joins segmented selector options.
+pub fn settings_segment_track_style(palette: AeroPalette) -> ContainerClass<'static> {
+    ContainerClass::custom(move |_| container::Style {
+        background: Some(Background::Color(if palette.is_dark {
+            Color::from_rgba(0.0, 0.0, 0.0, 0.30)
+        } else {
+            Color::from_rgba(0.30, 0.42, 0.56, 0.14)
+        })),
+        border: Border {
+            color: if palette.is_dark {
+                Color::from_rgba(1.0, 1.0, 1.0, 0.18)
+            } else {
+                Color::from_rgba(0.40, 0.52, 0.66, 0.50)
+            },
+            width: 1.0,
+            radius: Radius::from(5.0),
+        },
+        ..Default::default()
+    })
+}
+
+/// One segment: luminous Aero blue glass when selected, clear glass otherwise.
+pub fn settings_segment_style(palette: AeroPalette, selected: bool) -> ButtonClass {
+    let make = move |hovered: bool, pressed: bool| -> ButtonStyle {
+        let background = if selected {
+            if palette.is_dark {
+                Some(Background::Color(accent(palette, if pressed { 0.62 } else { 0.50 })))
+            } else {
+                Some(vgrad(vec![
+                    (0.0, Color::from_rgb8(0xF4, 0xFB, 0xFF)),
+                    (0.46, Color::from_rgb8(0xCF, 0xEA, 0xFC)),
+                    (0.50, Color::from_rgb8(0xA9, 0xD8, 0xF6)),
+                    (1.0, Color::from_rgb8(0xC6, 0xE7, 0xFB)),
+                ]))
+            }
+        } else if pressed {
+            Some(Background::Color(if palette.is_dark {
+                Color::from_rgba(1.0, 1.0, 1.0, 0.18)
+            } else {
+                Color::from_rgba(0.66, 0.82, 0.95, 0.70)
+            }))
+        } else if hovered {
+            Some(vgrad(vec![
+                (0.0, Color::from_rgba(1.0, 1.0, 1.0, if palette.is_dark { 0.20 } else { 0.98 })),
+                (1.0, Color::from_rgba(0.86, 0.94, 1.0, if palette.is_dark { 0.10 } else { 0.86 })),
+            ]))
+        } else {
+            None
+        };
+        let border_color = if selected {
+            if palette.is_dark {
+                accent(palette, 0.95)
+            } else {
+                Color::from_rgb8(0x2F, 0x7C, 0xB8)
+            }
+        } else if hovered {
+            if palette.is_dark {
+                Color::from_rgba(1.0, 1.0, 1.0, 0.36)
+            } else {
+                Color::from_rgba(0.30, 0.55, 0.78, 0.60)
+            }
+        } else {
+            Color::TRANSPARENT
+        };
+        ButtonStyle {
+            shadow_offset: Vector::new(0.0, 0.0),
+            background,
+            overlay: None,
+            border_radius: Radius::from(3.0),
+            border_width: 1.0,
+            border_color,
+            outline_width: 0.0,
+            outline_color: Color::TRANSPARENT,
+            icon_color: Some(palette.text_primary),
+            text_color: Some(if selected && !palette.is_dark {
+                Color::from_rgb8(0x06, 0x2A, 0x4A)
+            } else {
+                palette.text_primary
+            }),
+        }
+    };
+    ButtonClass::Custom {
+        active: Box::new(move |_, _| make(false, false)),
+        disabled: Box::new(move |_| make(false, false)),
+        hovered: Box::new(move |_, _| make(true, false)),
+        pressed: Box::new(move |_, _| make(false, true)),
+    }
+}
+
+/// Invisible button chrome so an Aero switch draws only its own track and knob.
+pub fn settings_bare_btn_style() -> ButtonClass {
+    let make = || ButtonStyle {
+        shadow_offset: Vector::new(0.0, 0.0),
+        background: None,
+        overlay: None,
+        border_radius: Radius::from(10.0),
+        border_width: 0.0,
+        border_color: Color::TRANSPARENT,
+        outline_width: 0.0,
+        outline_color: Color::TRANSPARENT,
+        icon_color: None,
+        text_color: None,
+    };
+    ButtonClass::Custom {
+        active: Box::new(move |_, _| make()),
+        disabled: Box::new(move |_| make()),
+        hovered: Box::new(move |_, _| make()),
+        pressed: Box::new(move |_, _| make()),
+    }
+}
+
+/// Aero switch track: accent glass when on, neutral glass when off; brightens on hover.
+pub fn settings_switch_track_style(
+    palette: AeroPalette,
+    enabled: bool,
+) -> ContainerClass<'static> {
+    ContainerClass::custom(move |theme| {
+        // Container styles cannot see hover directly; keep a crisp static bevel instead.
+        let _ = theme;
+        let background = if enabled {
+            vgrad(vec![
+                (0.0, Color::from_rgb8(0x2E, 0x7F, 0xBE)),
+                (0.5, Color::from_rgb8(0x4C, 0xA6, 0xDE)),
+                (1.0, Color::from_rgb8(0x7C, 0xC6, 0xF0)),
+            ])
+        } else if palette.is_dark {
+            vgrad(vec![
+                (0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.40)),
+                (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.12)),
+            ])
+        } else {
+            vgrad(vec![
+                (0.0, Color::from_rgb8(0xC9, 0xD1, 0xD9)),
+                (1.0, Color::from_rgb8(0xEE, 0xF2, 0xF6)),
+            ])
+        };
+        container::Style {
+            background: Some(background),
+            border: Border {
+                color: if enabled {
+                    Color::from_rgb8(0x1F, 0x5F, 0x93)
+                } else if palette.is_dark {
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.34)
+                } else {
+                    Color::from_rgb8(0x7E, 0x8A, 0x96)
+                },
+                width: 1.0,
+                radius: Radius::from(10.0),
+            },
+            ..Default::default()
+        }
+    })
+}
+
+/// Round glossy glass knob for Aero switches.
+pub fn settings_switch_knob_style(_palette: AeroPalette) -> ContainerClass<'static> {
+    ContainerClass::custom(move |_| container::Style {
+        background: Some(vgrad(vec![
+            (0.0, Color::WHITE),
+            (0.5, Color::from_rgb8(0xF2, 0xF6, 0xFA)),
+            (1.0, Color::from_rgb8(0xD5, 0xDE, 0xE7)),
+        ])),
+        border: Border {
+            color: Color::from_rgba(0.20, 0.28, 0.36, 0.70),
+            width: 1.0,
+            radius: Radius::from(7.0),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.30),
+            offset: Vector::new(0.0, 1.0),
+            blur_radius: 2.0,
+        },
+        ..Default::default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
