@@ -1,0 +1,569 @@
+diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+index 9d9be4a..0e66945 100644
+--- a/src/backend/render/mod.rs
++++ b/src/backend/render/mod.rs
+@@ -16,7 +16,7 @@ use crate::{
+         kms::render::gles::GbmGlowBackend,
+         render::{
+             element::DamageElement,
+-            shadow::{SHADOW_SHADER, ShadowShader},
++            shadow::{SHADOW_SHADER, ShadowShader, resolve_layer_popup_shadow},
+             wayland::{
+                 SurfaceRenderElement,
+                 blur_effect::BlurShaders,
+@@ -29,7 +29,7 @@ use crate::{
+     shell::{
+         CosmicMappedRenderElement, OutputId, OverviewMode, SeatExt, Trigger, WorkspaceDelta,
+         WorkspaceRenderElement,
+-        element::CosmicMappedKey,
++        element::{CosmicMappedKey, window::CosmicWindowRenderElement},
+         focus::{FocusTarget, Stage, render_input_order, target::WindowGroup},
+         grabs::{SeatMenuGrabState, SeatMoveGrabState},
+         layout::tiling::ANIMATION_DURATION,
+@@ -38,6 +38,7 @@ use crate::{
+     utils::{prelude::*, quirks::workspace_overview_is_open},
+     wayland::{
+         handlers::{
++            background_effect::ComputedBlurRegionCachedState,
+             compositor::FRAME_TIME_FILTER,
+             corner_radius::{pad_rect, surface_corners, surface_padding},
+             data_device::get_dnd_icon,
+@@ -75,13 +76,16 @@ use smithay::{
+             sync::SyncPoint,
+         },
+     },
+-    desktop::utils::bbox_from_surface_tree,
++    desktop::{PopupKind, utils::bbox_from_surface_tree},
+     input::Seat,
+     output::{Output, OutputModeSource, OutputNoMode},
+     utils::{
+         IsAlive, Logical, Monotonic, Physical, Point, Rectangle, Scale, Size, Time, Transform,
+     },
+-    wayland::{compositor::with_states, dmabuf::get_dmabuf, session_lock::LockSurface},
++    wayland::{
++        compositor::with_states, dmabuf::get_dmabuf, session_lock::LockSurface,
++        shell::wlr_layer::Layer,
++    },
+ };
+ 
+ #[cfg(feature = "debug")]
+@@ -969,18 +973,29 @@ where
+                 })
+             }
+             Stage::LayerPopup {
++                layer,
+                 popup,
+                 location,
+                 workspace_idx,
+-                ..
+             } => {
+                 let mut geometry = popup.geometry().as_global();
+                 geometry.loc += location;
+-
+-                let radii = with_states(popup.wl_surface(), |states| {
+-                    surface_corners(states, geometry.size.as_logical())
+-                })
+-                .unwrap_or([0; 4]);
++                let local_geo = geometry.to_local(output);
++                let surface_loc = location.to_local(output);
++
++                let (radii, inset_blur_rect) = with_states(popup.wl_surface(), |states| {
++                    let radii = surface_corners(states, geometry.size.as_logical());
++                    let mut blur_state =
++                        states.cached_state.get::<ComputedBlurRegionCachedState>();
++                    let inset_blur = blur_state
++                        .current()
++                        .blur_region
++                        .as_ref()
++                        .filter(|rects| rects.len() == 1)
++                        .map(|rects| rects[0]);
++                    (radii, inset_blur)
++                });
++                let radii = radii.unwrap_or([0; 4]);
+ 
+                 let namespace = output
+                     .user_data()
+@@ -988,14 +1003,14 @@ where
+                     .map(|id| id.namespace_for_workspace(workspace_idx))
+                     .unwrap_or(workspace_idx);
+ 
++                let mut pushed_surface = false;
+                 push_render_elements_from_surface_tree(
+                     renderer,
+                     popup.wl_surface(),
+-                    location
+-                        .to_local(output)
++                    surface_loc
+                         .as_logical()
+                         .to_physical_precise_round(scale),
+-                    geometry.to_local(output).as_logical().to_f64(),
++                    local_geo.as_logical().to_f64(),
+                     Scale::from(scale),
+                     1.0,
+                     false,
+@@ -1004,13 +1019,39 @@ where
+                     blur_strength,
+                     FRAME_TIME_FILTER,
+                     &mut |elem| {
++                        pushed_surface = true;
+                         elements.extend(
+                             crop_to_output(NamespacedElement::new(elem, namespace).into())
+                                 .map(Into::into),
+                         )
+                     },
+                     None,
+-                )
++                );
++
++                if pushed_surface
++                    && matches!(popup, PopupKind::Xdg(_))
++                    && matches!(layer.layer(), Layer::Top | Layer::Overlay)
++                    && crate::backend::render::wayland::aero_config::current_aero_config()
++                        .0
++                        .enabled
++                    && let Some((shadow_geo, shadow_radii)) =
++                        resolve_layer_popup_shadow(local_geo, surface_loc, inset_blur_rect, radii)
++                {
++                    let shadow_elem = ShadowShader::popup_element(
++                        renderer,
++                        popup.wl_surface(),
++                        namespace,
++                        shadow_geo,
++                        shadow_radii,
++                        1.0,
++                        scale,
++                        theme.cosmic().is_dark,
++                    );
++                    elements.extend(
++                        crop_to_output(CosmicWindowRenderElement::<R>::Shadow(shadow_elem).into())
++                            .map(Into::into),
++                    );
++                }
+             }
+             Stage::LayerSurface {
+                 layer,
+diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
+index 532d701..77c173c 100644
+--- a/src/backend/render/shadow.rs
++++ b/src/backend/render/shadow.rs
+@@ -8,15 +8,26 @@ use smithay::{
+             GlesPixelProgram, GlesRenderer, Uniform, UniformValue, element::PixelShaderElement,
+         },
+     },
+-    utils::{Coordinate, IsAlive, Point, Rectangle, Size},
++    reexports::wayland_server::{
++        Resource, Weak, backend::ObjectId, protocol::wl_surface::WlSurface,
++    },
++    utils::{Coordinate, IsAlive, Logical, Point, Rectangle, Size},
+ };
+ 
+ use crate::{
+     backend::render::element::AsGlowRenderer,
+     shell::element::CosmicMappedKey,
+-    utils::prelude::{Local, RectLocalExt},
++    utils::prelude::{Local, PointExt, RectLocalExt, SizeExt},
+ };
+ 
++/// Minimum logical popup dimensions that qualify for a compositor-level Aero window drop shadow,
++/// excluding tiny hover tooltips and degenerate surfaces while covering taskbar previews, Jump
++/// Lists, Window Menus, Start Menu, and all panel applet popovers.
++pub const POPUP_SHADOW_MIN_WIDTH: i32 = 120;
++pub const POPUP_SHADOW_MIN_HEIGHT: i32 = 44;
++/// Default outer corner radius (logical px) for Aero glass popups that do not declare a custom
++/// `cosmic_corner_radius_v1` radius (matches the 7 px outer bevel used by Aero popups).
++pub const AERO_POPUP_DEFAULT_RADIUS: [u8; 4] = [7; 4];
+ pub static SHADOW_SHADER: &str = include_str!("./shaders/shadow.frag");
+ pub struct ShadowShader(pub GlesPixelProgram);
+ 
+@@ -30,6 +41,68 @@ pub struct ShadowParameters {
+ }
+ type ShadowCache = RefCell<HashMap<CosmicMappedKey, (ShadowParameters, PixelShaderElement)>>;
+ 
++#[derive(Clone)]
++struct PopupShadowKey {
++    id: ObjectId,
++    weak: Weak<WlSurface>,
++    namespace: usize,
++}
++
++impl PartialEq for PopupShadowKey {
++    fn eq(&self, other: &Self) -> bool {
++        self.id == other.id && self.namespace == other.namespace
++    }
++}
++
++impl Eq for PopupShadowKey {}
++
++impl std::hash::Hash for PopupShadowKey {
++    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
++        self.id.hash(state);
++        self.namespace.hash(state);
++    }
++}
++
++type PopupShadowCache = RefCell<HashMap<PopupShadowKey, (ShadowParameters, PixelShaderElement)>>;
++
++/// Computes the effective logical geometry and corner radii for a layer-shell popup drop shadow,
++/// returning `None` when the popup is too small (e.g. a hover tooltip) or empty.
++///
++/// When a popup declares a single inset blur rectangle (such as `aero-start` excluding its
++/// transparent top avatar overhang), the shadow hugs that clipped inset rectangle instead of
++/// painting a floating drop shadow around transparent overhang air.
++pub fn resolve_layer_popup_shadow(
++    local_geo: Rectangle<i32, Local>,
++    surface_loc: Point<i32, Local>,
++    inset_blur_rect: Option<Rectangle<i32, Logical>>,
++    surface_radii: [u8; 4],
++) -> Option<(Rectangle<i32, Local>, [u8; 4])> {
++    let shadow_geo = if let Some(blur_rect) = inset_blur_rect {
++        if blur_rect.size.w > 0 && blur_rect.size.h > 0 {
++            let candidate = Rectangle::new(
++                surface_loc + blur_rect.loc.as_local(),
++                blur_rect.size.as_local(),
++            );
++            candidate.intersection(local_geo).unwrap_or(local_geo)
++        } else {
++            local_geo
++        }
++    } else {
++        local_geo
++    };
++
++    if shadow_geo.size.w < POPUP_SHADOW_MIN_WIDTH || shadow_geo.size.h < POPUP_SHADOW_MIN_HEIGHT {
++        return None;
++    }
++
++    let radii = if surface_radii.iter().any(|&r| r > 0) {
++        surface_radii
++    } else {
++        AERO_POPUP_DEFAULT_RADIUS
++    };
++
++    Some((shadow_geo, radii))
++}
+ impl ShadowShader {
+     pub fn get<R: AsGlowRenderer>(renderer: &R) -> GlesPixelProgram {
+         Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
+@@ -41,6 +114,119 @@ impl ShadowShader {
+             .clone()
+     }
+ 
++    fn build_element<R: AsGlowRenderer>(
++        renderer: &R,
++        params: &ShadowParameters,
++    ) -> PixelShaderElement {
++        let scale = params.scale;
++        let ceil = |logical: f64| (logical * scale).ceil() / scale;
++
++        let mut geo = params.geo.to_f64();
++        let fractional_pixel = scale.ceil() / scale;
++        geo.loc.x += fractional_pixel;
++        geo.loc.y += fractional_pixel;
++        geo.size.w -= fractional_pixel * 2.;
++        geo.size.h -= fractional_pixel * 2.;
++
++        let shader = Self::get(renderer);
++
++        let softness = 22.;
++        let spread = 3.;
++        let offset = [0., 3.];
++        let color = [0., 0., 0., if params.dark_mode { 0.52 } else { 0.48 }];
++        let radius = params.radius.map(|r| ceil(r as f64));
++
++        let width = softness;
++        let sigma = width / 2.;
++        let width = ceil(sigma * 3.);
++
++        let offset = Point::new(ceil(offset[0]), ceil(offset[1]));
++        let spread = ceil(spread.abs()).copysign(spread);
++        let offset = offset - Point::new(spread, spread);
++
++        let box_size = if spread >= 0. {
++            geo.size + Size::new(spread, spread).upscale(2.)
++        } else {
++            geo.size - Size::new(-spread, -spread).upscale(2.)
++        };
++
++        let win_radius = radius;
++        let radius = radius.map(|r| if r > 0. { r.saturating_add(spread) } else { 0. });
++        let shader_size = box_size + Size::from((width, width)).upscale(2.);
++        let mut shader_geo = Rectangle::new(Point::from((-width, -width)), shader_size);
++
++        let window_geo = Rectangle::new(Point::new(0., 0.) - offset - shader_geo.loc, geo.size);
++        let area_size = Vec2::new(shader_geo.size.w as f32, shader_geo.size.h as f32);
++        let geo_loc = Vec2::new(-shader_geo.loc.x as f32, -shader_geo.loc.y as f32);
++        shader_geo.loc += offset + geo.loc;
++
++        let input_to_geo = Mat3::from(
++            Affine2::from_scale(area_size)
++                * Affine2::from_translation(Vec2::new(
++                    -geo_loc.x / area_size.x,
++                    -geo_loc.y / area_size.y,
++                )),
++        );
++
++        let window_geo_loc = Vec2::new(window_geo.loc.x as f32, window_geo.loc.y as f32);
++        let window_input_to_geo = Mat3::from(
++            Affine2::from_scale(area_size)
++                * Affine2::from_translation(Vec2::new(
++                    -window_geo_loc.x / area_size.x,
++                    -window_geo_loc.y / area_size.y,
++                )),
++        );
++
++        PixelShaderElement::new(
++            shader,
++            shader_geo.to_i32_up().as_logical(),
++            None,
++            params.alpha,
++            vec![
++                Uniform::new("shadow_color", color),
++                Uniform::new("sigma", sigma as f32),
++                Uniform::new(
++                    "input_to_geo",
++                    UniformValue::Matrix3x3 {
++                        matrices: vec![*AsRef::<[f32; 9]>::as_ref(&input_to_geo)],
++                        transpose: false,
++                    },
++                ),
++                Uniform::new("geo_size", [box_size.w as f32, box_size.h as f32]),
++                Uniform::new(
++                    "corner_radius",
++                    [
++                        radius[0] as f32,
++                        radius[1] as f32,
++                        radius[2] as f32,
++                        radius[3] as f32,
++                    ],
++                ),
++                Uniform::new(
++                    "window_input_to_geo",
++                    UniformValue::Matrix3x3 {
++                        matrices: vec![*AsRef::<[f32; 9]>::as_ref(&window_input_to_geo)],
++                        transpose: false,
++                    },
++                ),
++                Uniform::new(
++                    "window_geo_size",
++                    [window_geo.size.w as f32, window_geo.size.h as f32],
++                ),
++                Uniform::new(
++                    "window_corner_radius",
++                    [
++                        win_radius[0] as f32,
++                        win_radius[1] as f32,
++                        win_radius[2] as f32,
++                        win_radius[3] as f32,
++                    ],
++                ),
++            ],
++            Kind::Unspecified,
++        )
++    }
++
+     pub fn element<R: AsGlowRenderer>(
+         renderer: &R,
+         key: CosmicMappedKey,
+@@ -57,14 +243,6 @@ impl ShadowShader {
+             radius,
+             dark_mode,
+         };
+-        let ceil = |logical: f64| (logical * scale).ceil() / scale;
+-
+-        let mut geo = geo.to_f64();
+-        let fractional_pixel = scale.ceil() / scale;
+-        geo.loc.x += fractional_pixel;
+-        geo.loc.y += fractional_pixel;
+-        geo.size.w -= fractional_pixel * 2.;
+-        geo.size.h -= fractional_pixel * 2.;
+ 
+         let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
+             .egl_context()
+@@ -79,107 +257,92 @@ impl ShadowShader {
+             .filter(|(old_params, _)| &params == old_params)
+             .is_none()
+         {
+-            let shader = Self::get(renderer);
+-
+-            let softness = 22.;
+-            let spread = 3.;
+-            let offset = [0., 3.];
+-            let color = [0., 0., 0., if dark_mode { 0.52 } else { 0.48 }];
+-            let radius = radius.map(|r| ceil(r as f64));
+-
+-            let width = softness;
+-            let sigma = width / 2.;
+-            let width = ceil(sigma * 3.);
+-
+-            let offset = Point::new(ceil(offset[0]), ceil(offset[1]));
+-            let spread = ceil(spread.abs()).copysign(spread);
+-            let offset = offset - Point::new(spread, spread);
+-
+-            let box_size = if spread >= 0. {
+-                geo.size + Size::new(spread, spread).upscale(2.)
+-            } else {
+-                geo.size - Size::new(-spread, -spread).upscale(2.)
+-            };
+-
+-            let win_radius = radius;
+-            let radius = radius.map(|r| if r > 0. { r.saturating_add(spread) } else { 0. });
+-            let shader_size = box_size + Size::from((width, width)).upscale(2.);
+-            let mut shader_geo = Rectangle::new(Point::from((-width, -width)), shader_size);
+-
+-            let window_geo = Rectangle::new(Point::new(0., 0.) - offset - shader_geo.loc, geo.size);
+-            let area_size = Vec2::new(shader_geo.size.w as f32, shader_geo.size.h as f32);
+-            let geo_loc = Vec2::new(-shader_geo.loc.x as f32, -shader_geo.loc.y as f32);
+-            shader_geo.loc += offset + geo.loc;
+-
+-            let input_to_geo = Mat3::from(
+-                Affine2::from_scale(area_size)
+-                    * Affine2::from_translation(Vec2::new(
+-                        -geo_loc.x / area_size.x,
+-                        -geo_loc.y / area_size.y,
+-                    )),
+-            );
++            let element = Self::build_element(renderer, &params);
++            cache.insert(key.clone(), (params, element));
++        }
+ 
+-            let window_geo_loc = Vec2::new(window_geo.loc.x as f32, window_geo.loc.y as f32);
+-            let window_input_to_geo = Mat3::from(
+-                Affine2::from_scale(area_size)
+-                    * Affine2::from_translation(Vec2::new(
+-                        -window_geo_loc.x / area_size.x,
+-                        -window_geo_loc.y / area_size.y,
+-                    )),
+-            );
++        cache.get(&key).unwrap().1.clone()
++    }
+ 
+-            let element = PixelShaderElement::new(
+-                shader,
+-                shader_geo.to_i32_up().as_logical(),
+-                None,
+-                alpha,
+-                vec![
+-                    Uniform::new("shadow_color", color),
+-                    Uniform::new("sigma", sigma as f32),
+-                    Uniform::new(
+-                        "input_to_geo",
+-                        UniformValue::Matrix3x3 {
+-                            matrices: vec![*AsRef::<[f32; 9]>::as_ref(&input_to_geo)],
+-                            transpose: false,
+-                        },
+-                    ),
+-                    Uniform::new("geo_size", [box_size.w as f32, box_size.h as f32]),
+-                    Uniform::new(
+-                        "corner_radius",
+-                        [
+-                            radius[0] as f32,
+-                            radius[1] as f32,
+-                            radius[2] as f32,
+-                            radius[3] as f32,
+-                        ],
+-                    ),
+-                    Uniform::new(
+-                        "window_input_to_geo",
+-                        UniformValue::Matrix3x3 {
+-                            matrices: vec![*AsRef::<[f32; 9]>::as_ref(&window_input_to_geo)],
+-                            transpose: false,
+-                        },
+-                    ),
+-                    Uniform::new(
+-                        "window_geo_size",
+-                        [window_geo.size.w as f32, window_geo.size.h as f32],
+-                    ),
+-                    Uniform::new(
+-                        "window_corner_radius",
+-                        [
+-                            win_radius[0] as f32,
+-                            win_radius[1] as f32,
+-                            win_radius[2] as f32,
+-                            win_radius[3] as f32,
+-                        ],
+-                    ),
+-                ],
+-                Kind::Unspecified,
+-            );
++    pub fn popup_element<R: AsGlowRenderer>(
++        renderer: &R,
++        surface: &WlSurface,
++        namespace: usize,
++        geo: Rectangle<i32, Local>,
++        radius: [u8; 4],
++        alpha: f32,
++        scale: f64,
++        dark_mode: bool,
++    ) -> PixelShaderElement {
++        let params = ShadowParameters {
++            geo,
++            scale,
++            alpha,
++            radius,
++            dark_mode,
++        };
++        let key = PopupShadowKey {
++            id: surface.id(),
++            weak: surface.downgrade(),
++            namespace,
++        };
+ 
++        let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
++            .egl_context()
++            .user_data();
++
++        user_data.insert_if_missing(|| PopupShadowCache::new(HashMap::new()));
++        let mut cache = user_data.get::<PopupShadowCache>().unwrap().borrow_mut();
++        cache.retain(|k, _| k.weak.upgrade().is_ok());
++
++        if cache
++            .get(&key)
++            .filter(|(old_params, _)| &params == old_params)
++            .is_none()
++        {
++            let element = Self::build_element(renderer, &params);
+             cache.insert(key.clone(), (params, element));
+         }
+ 
+         cache.get(&key).unwrap().1.clone()
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn layer_popup_shadow_uses_default_aero_radius_and_filters_tooltips() {
++        let tooltip = Rectangle::new(Point::from((100, 1000)), Size::from((84, 28)));
++        assert_eq!(
++            resolve_layer_popup_shadow(tooltip, Point::from((100, 1000)), None, [0; 4]),
++            None
++        );
++
++        let preview = Rectangle::new(Point::from((200, 838)), Size::from((698, 195)));
++        let (geo, radii) =
++            resolve_layer_popup_shadow(preview, Point::from((200, 838)), None, [0; 4]).unwrap();
++        assert_eq!(geo, preview);
++        assert_eq!(radii, AERO_POPUP_DEFAULT_RADIUS);
++    }
++
++    #[test]
++    fn layer_popup_shadow_hugs_inset_blur_rect_and_preserves_explicit_radii() {
++        // Start menu surface with 30 px transparent top overhang for the protruding user avatar.
++        let local_geo = Rectangle::new(Point::from((0, 500)), Size::from((420, 540)));
++        let blur_rect = Rectangle::new(Point::from((0, 30)), Size::from((420, 510)));
++        let (geo, radii) = resolve_layer_popup_shadow(
++            local_geo,
++            Point::from((0, 500)),
++            Some(blur_rect),
++            [8, 8, 0, 0],
++        )
++        .unwrap();
++        assert_eq!(
++            geo,
++            Rectangle::new(Point::from((0, 530)), Size::from((420, 510)))
++        );
++        assert_eq!(radii, [8, 8, 0, 0]);
++    }
++}

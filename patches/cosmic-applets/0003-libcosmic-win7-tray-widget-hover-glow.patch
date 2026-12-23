@@ -1,0 +1,260 @@
+diff --git a/src/widget/button/widget.rs b/src/widget/button/widget.rs
+--- a/src/widget/button/widget.rs
++++ b/src/widget/button/widget.rs
+@@ -505,6 +505,17 @@
+             text_color.a = alpha;
+         }
+ 
++        // Win7 tray widget hover: twin vertical glassy borders + bottom-up conical glow,
++        // drawn beneath the icon so the icon itself stays crisp.
++        if matches!(self.style, crate::theme::Button::AppletIcon) && is_enabled && is_mouse_over {
++            aero_draw_tray_widget_hover(
++                renderer,
++                bounds,
++                state.is_pressed,
++                renderer_style.scale_factor as f32,
++            );
++        }
++
+         draw::<_, crate::Theme>(
+             renderer,
+             bounds,
+@@ -1075,3 +1086,192 @@
+         height: 24.0,
+     }
+ }
++
++/// Straight-RGBA8 rendering of the Windows 7 taskbar tray/notification widget hover.
++/// Mirrors `aero_common::radial_glow::render_tray_widget_hover_rgba` used by `aero-clock`.
++fn aero_tray_widget_hover_rgba(width: u32, height: u32, pressed: bool, scale: f32) -> Vec<u8> {
++    let w = width.max(1) as usize;
++    let h = height.max(1) as usize;
++    let mut out = vec![0u8; w * h * 4];
++    let scale = if scale.is_finite() && scale > 0.0 {
++        scale
++    } else {
++        1.0
++    };
++    let line_px = (1.0 / scale).max(0.25);
++
++    let (glow_peak, tint_peak, line_peak) = if pressed {
++        (0.644_f32, 0.12_f32, 0.25_f32)
++    } else {
++        (0.532_f32, 0.0_f32, 0.20_f32)
++    };
++
++    let wf = w as f32;
++    let hf = h as f32;
++    let cx = wf * 0.5;
++    // Triangular spike anchored flush at the bottom edge. Its base width follows the taskbar
++    // height (capped by the cell width) so wide cells such as the clock keep a spike, not a band.
++    let base_half = (wf * 0.40).min(hf * 0.36).max(1.0);
++    let spike_h = (hf * 0.55 * 0.70).max(1.0);
++    let glow_rgb = [214.0_f32, 232.0_f32, 250.0_f32];
++
++    for y in 0..h {
++        let py = y as f32 + 0.5;
++        let v = py / hf;
++        for x in 0..w {
++            let px = x as f32 + 0.5;
++
++            // t: 0 at the bottom edge, 1 at the tip of the spike.
++            let t = (hf - py) / spike_h;
++            let glow = if t < 1.0 {
++                let half = base_half * (1.0 - t) + 0.6;
++                let dx = (px - cx).abs();
++                if dx < half {
++                    let side = 1.0 - dx / half;
++                    glow_peak * side * (1.0 - t)
++                } else {
++                    0.0
++                }
++            } else {
++                0.0
++            };
++            let tint = tint_peak * (0.35 + 0.65 * v);
++            let mut a = 1.0 - (1.0 - glow) * (1.0 - tint);
++            let mut rgb = glow_rgb;
++
++            let dist_edge = px.min(wf - px);
++            let coverage = (line_px - dist_edge + 0.5).clamp(0.0, 1.0);
++            if coverage > 0.0 {
++                // ~67% span, centered: invisible within ~16.5% of each edge (about 6-7px on a
++                // 40px bar). The top and bottom ~28% of the border's length dissolve smoothly
++                // (smoothstep ramp) into the glass instead of ending sharply.
++                let ramp = |t: f32| {
++                    let t = t.clamp(0.0, 1.0);
++                    t * t * (3.0 - 2.0 * t)
++                };
++                let top = ramp((v - 0.165) / 0.19);
++                let bottom = ramp((0.835 - v) / 0.19);
++                let line_a = line_peak * top * bottom * coverage;
++                if line_a > 0.0 {
++                    let out_a = line_a + a * (1.0 - line_a);
++                    if out_a > 0.0 {
++                        for c in 0..3 {
++                            rgb[c] = (255.0 * line_a + rgb[c] * a * (1.0 - line_a)) / out_a;
++                        }
++                    }
++                    a = out_a;
++                }
++            }
++
++            if a <= 0.002 {
++                continue;
++            }
++            let idx = (y * w + x) * 4;
++            out[idx] = rgb[0].round().clamp(0.0, 255.0) as u8;
++            out[idx + 1] = rgb[1].round().clamp(0.0, 255.0) as u8;
++            out[idx + 2] = rgb[2].round().clamp(0.0, 255.0) as u8;
++            out[idx + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
++        }
++    }
++
++    out
++}
++
++/// Taskbar (panel) height from the panel config, so tray hover art can span the full bar even
++/// when the applet button itself is shorter (e.g. XS-sized tray buttons centered in a 40px bar).
++pub(crate) fn aero_taskbar_height_px() -> Option<f32> {
++    let base = std::env::var_os("XDG_CONFIG_HOME")
++        .map(std::path::PathBuf::from)
++        .or_else(|| {
++            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"))
++        })?;
++    let raw = std::fs::read_to_string(
++        base.join("cosmic")
++            .join("com.system76.CosmicPanel.Panel")
++            .join("v1")
++            .join("size"),
++    )
++    .ok()?;
++    let t = raw.trim();
++    if let Some(inner) = t
++        .strip_prefix("Custom(")
++        .and_then(|s| s.strip_suffix(')'))
++    {
++        return inner.trim().parse::<f32>().ok();
++    }
++    match t {
++        "XS" => Some(30.0),
++        "S" => Some(36.0),
++        "M" => Some(40.0),
++        "L" | "XL" => Some(48.0),
++        _ => None,
++    }
++}
++
++fn aero_draw_tray_widget_hover(
++    renderer: &mut crate::Renderer,
++    mut bounds: Rectangle,
++    pressed: bool,
++    scale: f32,
++) {
++    use std::collections::HashMap;
++    use std::sync::{Mutex, OnceLock};
++
++    static CACHE: OnceLock<Mutex<HashMap<(u32, u32, bool, u32), iced_core::image::Handle>>> =
++        OnceLock::new();
++
++    let scale = if scale.is_finite() && scale > 0.0 {
++        scale
++    } else {
++        1.0
++    };
++    if bounds.width < 2.0 || bounds.height < 2.0 {
++        return;
++    }
++    // Tray applet buttons can be shorter than the taskbar and are centered in it. Extend the
++    // hover art to the full taskbar height so the spike rises from the very bottom edge.
++    if let Some(panel_h) = aero_taskbar_height_px() {
++        if panel_h > bounds.height + 0.5 && panel_h < bounds.height * 2.0 {
++            let extra = panel_h - bounds.height;
++            bounds.y -= extra / 2.0;
++            bounds.height = panel_h;
++        }
++    }
++    let px_w = (bounds.width * scale).round().max(1.0) as u32;
++    let px_h = (bounds.height * scale).round().max(1.0) as u32;
++    let scale_key = (scale * 100.0).round() as u32;
++    let key = (px_w, px_h, pressed, scale_key);
++
++    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
++    let handle = {
++        let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
++        if let Some(handle) = map.get(&key) {
++            handle.clone()
++        } else {
++            if map.len() >= 64 {
++                map.clear();
++            }
++            let handle = iced_core::image::Handle::from_rgba(
++                px_w,
++                px_h,
++                aero_tray_widget_hover_rgba(px_w, px_h, pressed, scale),
++            );
++            map.insert(key, handle.clone());
++            handle
++        }
++    };
++
++    iced_core::image::Renderer::draw_image(
++        renderer,
++        iced_core::image::Image {
++            handle,
++            filter_method: iced_core::image::FilterMethod::Nearest,
++            rotation: iced_core::Radians(0.0),
++            border_radius: iced_core::border::Radius::default(),
++            opacity: 1.0,
++            snap: true,
++        },
++        bounds,
++        bounds,
++    );
++}
+diff --git a/src/applet/mod.rs b/src/applet/mod.rs
+--- a/src/applet/mod.rs
++++ b/src/applet/mod.rs
+@@ -182,6 +182,13 @@
+ 
+         let width = f32::from(width) + horizontal_padding as f32 * 2.;
+         let height = f32::from(height) + vertical_padding as f32 * 2.;
++        // Win7 tray hover: let tray applet surfaces span the full taskbar height so the hover
++        // spike can rise from the very bottom edge (the applet button stays centered inside).
++        let height = if self.is_horizontal() {
++            crate::widget::button::aero_taskbar_height_px().map_or(height, |h| height.max(h))
++        } else {
++            height
++        };
+         let mut settings = crate::app::Settings::default()
+             .size(iced_core::Size::new(width, height))
+             .size_limits(Limits::NONE.min_height(height).min_width(width))
+diff --git a/src/widget/button/mod.rs b/src/widget/button/mod.rs
+--- a/src/widget/button/mod.rs
++++ b/src/widget/button/mod.rs
+@@ -130,3 +130,4 @@
+         self
+     }
+ }
++pub(crate) use widget::aero_taskbar_height_px;
+diff --git a/src/applet/mod.rs b/src/applet/mod.rs
+--- a/src/applet/mod.rs
++++ b/src/applet/mod.rs
+@@ -244,7 +244,16 @@
+ 
+         crate::widget::button::custom(layer_container(content).center(Length::Fill))
+             .width(Length::Fixed((suggested.0 + 2 * horizontal_padding) as f32))
+-            .height(Length::Fixed((suggested.1 + 2 * vertical_padding) as f32))
++            .height(Length::Fixed({
++                // Win7 tray hover: stretch the tray button to the full taskbar height so the
++                // hover art (drawn on the button bounds) reaches the bottom edge of the bar.
++                let h = (suggested.1 + 2 * vertical_padding) as f32;
++                if self.is_horizontal() {
++                    crate::widget::button::aero_taskbar_height_px().map_or(h, |p| h.max(p))
++                } else {
++                    h
++                }
++            }))
+             .class(Button::AppletIcon)
+     }
+ 

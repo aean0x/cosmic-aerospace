@@ -1,0 +1,14 @@
+[Desktop Entry]
+Name=Aero Start
+Comment=Evolved Aero Start Orb and three-column glass Start Menu
+Type=Application
+Exec=aero-start
+Terminal=false
+Categories=COSMIC;
+Keywords=COSMIC;Applet;Start;Menu;Aero;Windows7;
+Icon=com.aerospace.AeroStart
+StartupNotify=false
+NoDisplay=true
+X-CosmicApplet=true
+X-HostWaylandDisplay=true
+X-OverflowPriority=1000

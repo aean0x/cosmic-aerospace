@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=Aero Superbar Tasks
+Comment=Windows 7 Aero Superbar with dominant-color radial hot-track glow and live hover thumbnails
+Type=Application
+Exec=aero-tasks
+Terminal=false
+Categories=COSMIC;
+Keywords=COSMIC;Applet;Taskbar;Superbar;Aero;Windows7;
+Icon=com.aerospace.AeroTasks
+StartupNotify=false
+NoDisplay=true
+X-CosmicApplet=true
+X-HostWaylandDisplay=true
+X-MinimizeApplet=10
+X-OverflowPriority=100
+X-OverflowMinSize=4

@@ -1,0 +1,131 @@
+From 0f0bbc2a491e6fe11391b54a9c7071fb04eeb93c Mon Sep 17 00:00:00 2001
+From: aean0x <3682177+aean0x@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 15:03:51 +0100
+Subject: [PATCH] aero: fix SSD minimize order and layer-shell fractional-scale
+ namespace
+
+---
+ src/shell/mod.rs                    |  2 +-
+ src/shell/workspace.rs              |  2 +-
+ src/state.rs                        | 12 +++++--
+ src/wayland/handlers/layer_shell.rs | 36 ++++++++++++++++----
+ 4 files changed, 40 insertions(+), 12 deletions(-)
+
+diff --git a/src/shell/mod.rs b/src/shell/mod.rs
+index 8b9ea43..3e25ed6 100644
+--- a/src/shell/mod.rs
++++ b/src/shell/mod.rs
+@@ -3232,8 +3232,8 @@ impl Shell {
+         }
+         for workspace in self.workspaces.spaces_mut() {
+             workspace.tiling_layer.recalculate();
++            workspace.floating_layer.recalculate();
+         }
+-
+         wants_focus.then(|| pending.surface.into())
+     }
+ 
+diff --git a/src/shell/workspace.rs b/src/shell/workspace.rs
+index 5c03f3f..02432a9 100644
+--- a/src/shell/workspace.rs
++++ b/src/shell/workspace.rs
+@@ -1102,8 +1102,8 @@ impl Workspace {
+                 }
+                 _ => {}
+             }
+-            mapped.set_geometry(original_geometry.to_global(&self.output));
+             mapped.set_maximized(false);
++            mapped.set_geometry(original_geometry.to_global(&self.output));
+             // Restore the snap marker to lett unminimize re-apply it.
+             if let Some(corners) = original_snapped {
+                 *mapped.floating_tiled.lock().unwrap() = Some(corners);
+diff --git a/src/state.rs b/src/state.rs
+index e88f00c..d08edd8 100644
+--- a/src/state.rs
++++ b/src/state.rs
+@@ -10,7 +10,7 @@ use crate::{
+     config::{CompOutputConfig, Config, ScreenFilter},
+     dbus::DBusState,
+     input::{PointerFocusState, gestures::GestureState},
+-    shell::{CosmicSurface, SeatExt, Shell, grabs::SeatMoveGrabState},
++    shell::{CosmicSurface, OutputId, SeatExt, Shell, grabs::SeatMoveGrabState},
+     utils::prelude::OutputExt,
+     wayland::{
+         handlers::{data_device::get_dnd_icon, image_copy_capture::SessionHolder},
+@@ -1073,9 +1073,15 @@ impl Common {
+             }
+         });
+ 
+-        // layer surfaces
++        // layer surfaces (match render-side OutputId::namespace_for_workspace so fractional
++        // scale propagation and frame callbacks work on secondary outputs and workspaces >= 1)
+         for o in shell.outputs() {
+-            let namespace = shell.workspaces.active_num(o).1;
++            let idx = shell.workspaces.active_num(o).1;
++            let namespace = o
++                .user_data()
++                .get::<OutputId>()
++                .map(|id| id.namespace_for_workspace(idx))
++                .unwrap_or(idx);
+             let map = smithay::desktop::layer_map_for_output(o);
+             for layer_surface in map.layers() {
+                 layer_surface.with_surfaces(processor(Some(namespace)));
+diff --git a/src/wayland/handlers/layer_shell.rs b/src/wayland/handlers/layer_shell.rs
+index 9653557..0cfd92d 100644
+--- a/src/wayland/handlers/layer_shell.rs
++++ b/src/wayland/handlers/layer_shell.rs
+@@ -5,11 +5,15 @@ use smithay::{
+     desktop::{LayerSurface, PopupKind, WindowSurfaceType, layer_map_for_output},
+     output::Output,
+     reexports::wayland_server::protocol::wl_output::WlOutput,
+-    wayland::shell::{
+-        wlr_layer::{
+-            Layer, LayerSurface as WlrLayerSurface, WlrLayerShellHandler, WlrLayerShellState,
++    wayland::{
++        compositor::with_states,
++        fractional_scale::with_fractional_scale,
++        shell::{
++            wlr_layer::{
++                Layer, LayerSurface as WlrLayerSurface, WlrLayerShellHandler, WlrLayerShellState,
++            },
++            xdg::PopupSurface,
+         },
+-        xdg::PopupSurface,
+     },
+ };
+ 
+@@ -38,11 +42,27 @@ impl WlrLayerShellHandler for State {
+         });
+     }
+ 
+-    fn new_popup(&mut self, _parent: WlrLayerSurface, popup: PopupSurface) {
+-        self.common
+-            .shell
+-            .read()
+-            .unconstrain_popup(&PopupKind::from(popup.clone()));
++    fn new_popup(&mut self, parent: WlrLayerSurface, popup: PopupSurface) {
++        let parent_scale = {
++            let shell = self.common.shell.read();
++            shell.unconstrain_popup(&PopupKind::from(popup.clone()));
++            shell
++                .outputs()
++                .find(|o| {
++                    let map = layer_map_for_output(o);
++                    map.layer_for_surface(parent.wl_surface(), WindowSurfaceType::ALL)
++                        .is_some()
++                })
++                .map(|o| o.current_scale().fractional_scale().max(1.0))
++        };
++
++        if let Some(scale) = parent_scale {
++            with_states(popup.wl_surface(), |states| {
++                with_fractional_scale(states, |fractional_scale| {
++                    fractional_scale.set_preferred_scale(scale);
++                });
++            });
++        }
+ 
+         if let Err(err) = popup.send_configure() {
+             tracing::warn!("Unable to configure popup. {err:?}",);
+-- 
+2.54.0

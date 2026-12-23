@@ -1,0 +1,31 @@
+# AGENTS.md — Rust COSMIC Applets (`crates/`)
+
+Read root `AGENTS.md`, `.agents/skills/aero-design-reference/SKILL.md`, `.agents/skills/aero-design-reference/rules/02-color-and-surface-system.md`, and `.agents/skills/aero-design-reference/rules/03-controls-and-component-grammar.md` before editing any crate.
+
+## Crate map
+
+| Crate | Responsibility |
+| --- | --- |
+| `crates/aero-common/` | Shared DWM colorization math (`dwm.rs`, `color.rs`), config & pins (`config.rs`, `tasks_config.rs`, `pins.rs`, `panel.rs`), shared context menu (`context_menu.rs`), radial hover glow (`radial_glow.rs`), Aero Peek IPC (`peek.rs`) |
+| `crates/aero-start/` | Distro Start orb (300ms fade, click-close grace), Cinnamon-inspired 3-column Evolved Aero Start Menu v2, `pop-launcher` IPC search, XDG catalog/places/recent files, `--toggle` socket, power rail |
+| `crates/aero-tasks/` | Superbar task pills, `CombineWhenFull` grouping, 1:1 smooth drag-to-reorder (`reorder.rs`), live thumbnail strip (`thumbnail.rs`), Wayland toplevel management (`wayland.rs`) |
+| `crates/aero-clock/` | Tray clock & calendar popup |
+| `crates/aero-show-desktop/` | Right-edge Show Desktop / Aero Peek sliver |
+
+## Non-negotiables for `crates/`
+
+1. **Reuse `aero-common` first:** Never duplicate DWM colorization math, accent parsing, context-menu styling, radial glow rendering, or Peek signaling in an individual applet.
+2. **Inherit DPI, density, and context-menu colors from COSMIC:** Never hardcode fixed pixel assumptions that break HiDPI scaling, and never override COSMIC's context-menu surface/text tokens with static mismatched colors.
+3. **Never fork `libcosmic`:** Work within upstream `libcosmic` / `CosmicTheme/v2` APIs. Record missing theme tokens (e.g., 2-stop gradients, hover borders) in `.agents/skills/aero-design-reference/rules/UPSTREAM_COSMIC_TOKENS.md`.
+4. **Live accent & dark-mode parity:** Prefer `aero_common::dwm::glass_overlay_stops(accent)` and live COSMIC theme tokens over hardcoded static blue-teal flyout gradients.
+5. **Respect asset sign-off gates:** Prefer vector/shader/CSS icons and borders; never commit an AI-upscaled bitmap asset without explicit owner side-by-side (**Original vs. New**) approval.
+
+## Verify
+
+- **Never run `cargo build` or `cargo test` on `belpointe-lenovo`.**
+- On `nix-pc` only:
+  ```bash
+  cargo test --workspace
+  nix build .#aero-applets
+  ```
+- For visible panel/menu/taskbar changes, capture an isolated nested-session screenshot via `scripts/stage2-visual-loop/` verifying DPI scaling and context-menu color inheritance.

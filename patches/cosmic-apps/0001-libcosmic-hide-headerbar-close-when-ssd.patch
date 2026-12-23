@@ -1,0 +1,10 @@
+--- a/src/widget/header_bar.rs
++++ b/src/widget/header_bar.rs
+@@ -474,6 +474,7 @@
+             .push_maybe(
+                 self.on_close
+                     .take()
++                    .filter(|_| crate::config::show_minimize() || crate::config::show_maximize())
+                     .map(|m| icon!("window-close-symbolic", 16, m)),
+             )
+             .spacing(spacing)

@@ -1,0 +1,406 @@
+From 0f0bbc2a491e6fe11391b54a9c7071fb04eeb93c Mon Sep 17 00:00:00 2001
+From: aean0x <3682177+aean0x@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 15:03:51 +0100
+Subject: [PATCH] aero: publish _NET_WORKAREA and clamp maximized X11 & OR
+ toasts above taskbar
+
+---
+ src/shell/focus/order.rs            |  22 +++-
+ src/wayland/handlers/compositor.rs  |  39 ++++---
+ src/wayland/handlers/layer_shell.rs |  46 +++++---
+ src/xwayland.rs                     | 151 ++++++++++++++++++++++++----
+ 4 files changed, 202 insertions(+), 56 deletions(-)
+
+diff --git a/src/shell/focus/order.rs b/src/shell/focus/order.rs
+index 937fa31..aa17463 100644
+--- a/src/shell/focus/order.rs
++++ b/src/shell/focus/order.rs
+@@ -309,6 +309,12 @@ fn render_input_order_internal<R: 'static>(
+         // overlay redirect windows
+         // they need to be over sticky windows, because they could be popups of sticky windows,
+         // and we can't differenciate that.
++        let output_geo = output.geometry();
++        let workarea = layer_map_for_output(output)
++            .non_exclusive_zone()
++            .as_local()
++            .to_global(output);
++        let workarea_bottom = workarea.loc.y + workarea.size.h;
+         for (surface, location) in shell
+             .override_redirect_windows
+             .iter()
+@@ -317,10 +323,22 @@ fn render_input_order_internal<R: 'static>(
+                 (*or)
+                     .last_configure()
+                     .as_global()
+-                    .intersection(output.geometry())
++                    .intersection(output_geo)
+                     .is_some()
+             })
+-            .map(|or| (or, or.last_configure().loc.as_global()))
++            .map(|or| {
++                let rect = or.last_configure().as_global();
++                let mut loc = rect.loc;
++                // Clamp small bottom-edge X11 override-redirect toasts (e.g. Steam notifications)
++                // cleanly above the bottom taskbar exclusive zone without moving fullscreen windows.
++                let is_non_fullscreen_toast =
++                    rect.size.w < output_geo.size.w && rect.size.h < output_geo.size.h / 2;
++                let bottom = loc.y + rect.size.h;
++                if is_non_fullscreen_toast && loc.y >= workarea.loc.y && bottom > workarea_bottom {
++                    loc.y = (workarea_bottom - rect.size.h).max(workarea.loc.y);
++                }
++                (or, loc)
++            })
+         {
+             callback(Stage::OverrideRedirect { surface, location })?;
+         }
+diff --git a/src/wayland/handlers/compositor.rs b/src/wayland/handlers/compositor.rs
+index 995ca0f..876df70 100644
+--- a/src/wayland/handlers/compositor.rs
++++ b/src/wayland/handlers/compositor.rs
+@@ -278,6 +278,8 @@ impl CompositorHandler for State {
+         }
+ 
+         if mapped {
++            drop(shell);
++            self.common.update_xwayland_workarea();
+             return;
+         }
+ 
+@@ -351,21 +353,30 @@ impl CompositorHandler for State {
+             }
+         }
+ 
+-        // re-arrange layer-surfaces (commits may change size and positioning)
+-        let layer_output = shell
+-            .outputs()
+-            .find(|o| {
+-                let map = layer_map_for_output(o);
+-                map.layer_for_surface(surface, WindowSurfaceType::ALL)
+-                    .is_some()
+-            })
+-            .cloned();
+-
+-        if let Some(output) = layer_output {
+-            let changed = layer_map_for_output(&output).arrange();
+-            if changed {
+-                shell.workspaces.recalculate();
++        // re-arrange layer-surfaces (commits may change size, positioning, or exclusive_zone)
++        let is_layer = {
++            let layer_output = shell
++                .outputs()
++                .find(|o| {
++                    let map = layer_map_for_output(o);
++                    map.layer_for_surface(surface, WindowSurfaceType::ALL)
++                        .is_some()
++                })
++                .cloned();
++
++            if let Some(output) = layer_output {
++                let changed = layer_map_for_output(&output).arrange();
++                if changed {
++                    shell.workspaces.recalculate();
++                }
++                true
++            } else {
++                false
+             }
++        };
++        drop(shell);
++        if is_layer {
++            self.common.update_xwayland_workarea();
+         }
+     }
+ }
+diff --git a/src/wayland/handlers/layer_shell.rs b/src/wayland/handlers/layer_shell.rs
+index 9653557..0cfd92d 100644
+--- a/src/wayland/handlers/layer_shell.rs
++++ b/src/wayland/handlers/layer_shell.rs
+@@ -75,28 +75,34 @@ impl WlrLayerShellHandler for State {
+     }
+ 
+     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
+-        let mut shell = self.common.shell.write();
+-        let maybe_output = shell
+-            .outputs()
+-            .find(|o| {
+-                let map = layer_map_for_output(o);
+-                map.layer_for_surface(surface.wl_surface(), WindowSurfaceType::TOPLEVEL)
+-                    .is_some()
+-            })
+-            .cloned();
++        let maybe_output = {
++            let mut shell = self.common.shell.write();
++            let maybe_output = shell
++                .outputs()
++                .find(|o| {
++                    let map = layer_map_for_output(o);
++                    map.layer_for_surface(surface.wl_surface(), WindowSurfaceType::TOPLEVEL)
++                        .is_some()
++                })
++                .cloned();
+ 
+-        if let Some(output) = maybe_output {
+-            {
+-                let mut map = layer_map_for_output(&output);
+-                let layer = map
+-                    .layer_for_surface(surface.wl_surface(), WindowSurfaceType::TOPLEVEL)
+-                    .unwrap()
+-                    .clone();
+-                map.unmap_layer(&layer);
+-            }
++            if let Some(output) = maybe_output.as_ref() {
++                {
++                    let mut map = layer_map_for_output(output);
++                    let layer = map
++                        .layer_for_surface(surface.wl_surface(), WindowSurfaceType::TOPLEVEL)
++                        .unwrap()
++                        .clone();
++                    map.unmap_layer(&layer);
++                }
+ 
+-            shell.workspaces.recalculate();
++                shell.workspaces.recalculate();
++            }
++            maybe_output
++        };
+ 
++        if let Some(output) = maybe_output {
++            self.common.update_xwayland_workarea();
+             self.backend.schedule_render(&output);
+         }
+     }
+diff --git a/src/xwayland.rs b/src/xwayland.rs
+index b977d99..2911dad 100644
+--- a/src/xwayland.rs
++++ b/src/xwayland.rs
+@@ -33,9 +33,17 @@ use smithay::{
+             utils::draw_render_elements,
+         },
+     },
+-    desktop::space::SpaceElement,
++    desktop::{layer_map_for_output, space::SpaceElement},
+     input::{keyboard::ModifiersState, pointer::CursorIcon, tablet::TabletSeatTrait},
+-    reexports::{wayland_server::Client, x11rb::protocol::xproto::Window as X11Window},
++    reexports::{
++        wayland_server::Client,
++        x11rb::{
++            connection::Connection as _,
++            protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode, Window as X11Window},
++            rust_connection::RustConnection,
++            wrapper::ConnectionExt as _,
++        },
++    },
+     utils::{
+         Buffer as BufferCoords, Logical, Point, Rectangle, SERIAL_COUNTER, Serial, Size, Transform,
+     },
+@@ -73,6 +81,67 @@ pub struct XWaylandState {
+     pub clipboard_selection_dirty: Option<Vec<String>>,
+     pub primary_selection_dirty: Option<Vec<String>>,
+     pub xrdb_thread: Sender<(String, u32)>,
++    pub workarea_thread: Sender<(i32, i32, i32, i32)>,
++    pub last_workarea: Option<(i32, i32, i32, i32)>,
++}
++
++fn workarea_thread(rx: Receiver<(i32, i32, i32, i32)>, display: u32) {
++    let display_str = format!(":{display}");
++    let mut cached_conn: Option<(RustConnection, X11Window, u32, u32)> = None;
++
++    let connect = || -> Option<(RustConnection, X11Window, u32, u32)> {
++        let (conn, screen_num) = RustConnection::connect(Some(&display_str)).ok()?;
++        let root = conn.setup().roots.get(screen_num)?.root;
++        let net_workarea = conn.intern_atom(false, b"_NET_WORKAREA").ok()?.reply().ok()?.atom;
++        let net_supported = conn.intern_atom(false, b"_NET_SUPPORTED").ok()?.reply().ok()?.atom;
++        let _ = conn.change_property32(
++            PropMode::APPEND,
++            root,
++            net_supported,
++            AtomEnum::ATOM,
++            &[net_workarea],
++        );
++        let _ = conn.flush();
++        Some((conn, root, net_workarea, net_supported))
++    };
++
++    while let Ok((x, y, w, h)) = rx.recv() {
++        if cached_conn.is_none() {
++            cached_conn = connect();
++        }
++        let mut ok = false;
++        if let Some((conn, root, net_workarea, _)) = cached_conn.as_ref() {
++            let data = [x.max(0) as u32, y.max(0) as u32, w.max(1) as u32, h.max(1) as u32];
++            if conn
++                .change_property32(
++                    PropMode::REPLACE,
++                    *root,
++                    *net_workarea,
++                    AtomEnum::CARDINAL,
++                    &data,
++                )
++                .and_then(|_| conn.flush())
++                .is_ok()
++            {
++                ok = true;
++            }
++        }
++        if !ok {
++            cached_conn = connect();
++            if let Some((conn, root, net_workarea, _)) = cached_conn.as_ref() {
++                let data = [x.max(0) as u32, y.max(0) as u32, w.max(1) as u32, h.max(1) as u32];
++                let _ = conn
++                    .change_property32(
++                        PropMode::REPLACE,
++                        *root,
++                        *net_workarea,
++                        AtomEnum::CARDINAL,
++                        &data,
++                    )
++                    .and_then(|_| conn.flush());
++            }
++        }
++    }
+ }
+ 
+ fn xrdb_thread(rx: Receiver<(String, u32)>, display: u32) {
+@@ -145,6 +214,8 @@ impl State {
+                 } => {
+                     let (tx, rx) = mpsc::channel();
+                     std::thread::spawn(move || xrdb_thread(rx, display_number));
++                    let (wa_tx, wa_rx) = mpsc::channel();
++                    std::thread::spawn(move || workarea_thread(wa_rx, display_number));
+ 
+                     data.common.xwayland_state = Some(XWaylandState {
+                         client: client.clone(),
+@@ -156,8 +227,9 @@ impl State {
+                         clipboard_selection_dirty: None,
+                         primary_selection_dirty: None,
+                         xrdb_thread: tx,
++                        workarea_thread: wa_tx,
++                        last_workarea: None,
+                     });
+-
+                     let wm = match X11Wm::start_wm(
+                         data.common.event_loop_handle.clone(),
+                         &data.common.display_handle,
+@@ -178,6 +250,7 @@ impl State {
+ 
+                     data.common.update_xwayland_settings();
+                     data.common.update_xwayland_primary_output();
++                    data.common.update_xwayland_workarea();
+                 }
+                 XWaylandEvent::Error => {
+                     if let Some(mut xwayland_state) = data.common.xwayland_state.take() {
+@@ -747,10 +820,37 @@ impl Common {
+                     }
+                 }
+                 self.update_x11_stacking_order();
+-
+                 self.xwayland_scale = Some(new_scale);
+             }
+         }
++        self.update_xwayland_workarea();
++    }
++
++    pub fn update_xwayland_workarea(&mut self) {
++        let scale = self.xwayland_scale.unwrap_or(1.0);
++        let workarea = {
++            let shell = self.shell.read();
++            let output = self
++                .output_configuration_state
++                .outputs()
++                .find(|o| o.config().xwayland_primary)
++                .or_else(|| shell.outputs().next().cloned());
++            output.map(|o| {
++                let zone = layer_map_for_output(&o).non_exclusive_zone();
++                let x = (zone.loc.x as f64 * scale).round() as i32;
++                let y = (zone.loc.y as f64 * scale).round() as i32;
++                let w = (zone.size.w as f64 * scale).round() as i32;
++                let h = (zone.size.h as f64 * scale).round() as i32;
++                (x, y, w.max(1), h.max(1))
++            })
++        };
++        if let Some(wa) = workarea
++            && let Some(xstate) = self.xwayland_state.as_mut()
++            && xstate.last_workarea != Some(wa)
++        {
++            xstate.last_workarea = Some(wa);
++            let _ = xstate.workarea_thread.send(wa);
++        }
+     }
+ 
+     pub fn update_xwayland_primary_output(&mut self) {
+@@ -771,6 +871,7 @@ impl Common {
+         };
+ 
+         self.output_configuration_state.update();
++        self.update_xwayland_workarea();
+     }
+ }
+ 
+@@ -941,38 +1042,50 @@ impl XwmHandler for State {
+             .element_for_surface(&window)
+             .filter(|mapped| !mapped.is_minimized())
+         {
+-            let current_geo = if let Some(workspace) = shell.space_for(mapped) {
++            let current_geo_and_output = if let Some(workspace) = shell.space_for(mapped) {
+                 workspace
+                     .element_geometry(mapped)
+                     .filter(|_| workspace.is_floating(&window))
+-                    .map(|geo| geo.to_global(workspace.output()))
++                    .map(|geo| (geo.to_global(workspace.output()), workspace.output().clone()))
+             } else if let Some((output, set)) = shell
+                 .workspaces
+                 .sets
+                 .iter()
+                 .find(|(_, set)| set.sticky_layer.mapped().any(|m| m == mapped))
+             {
+-                Some(
++                Some((
+                     set.sticky_layer
+                         .element_geometry(mapped)
+                         .unwrap()
+                         .to_global(output),
+-                )
++                    output.clone(),
++                ))
+             } else {
+                 None
+             };
+ 
+-            if let Some(current_geo) = current_geo {
+-                let ssd_height = mapped.ssd_height(false).unwrap_or(0);
+-                mapped.set_geometry(Rectangle::new(
+-                    current_geo.loc,
+-                    (
+-                        w.map(|w| w as i32).unwrap_or(current_geo.size.w),
+-                        h.map(|h| h as i32 + ssd_height)
+-                            .unwrap_or(current_geo.size.h),
+-                    )
+-                        .into(),
+-                ))
++            if let Some((current_geo, output)) = current_geo_and_output {
++                if mapped.is_maximized(true) {
++                    // Clamp maximized X11/XWayland windows to the taskbar-excluded workarea so
++                    // Wine/Bottles/X11 clients cannot resize behind the bottom Superbar.
++                    let zone = layer_map_for_output(&output)
++                        .non_exclusive_zone()
++                        .as_local()
++                        .to_global(&output);
++                    mapped.set_geometry(zone);
++                    mapped.configure();
++                } else {
++                    let ssd_height = mapped.ssd_height(false).unwrap_or(0);
++                    mapped.set_geometry(Rectangle::new(
++                        current_geo.loc,
++                        (
++                            w.map(|w| w as i32).unwrap_or(current_geo.size.w),
++                            h.map(|h| h as i32 + ssd_height)
++                                .unwrap_or(current_geo.size.h),
++                        )
++                            .into(),
++                    ));
++                }
+             } else {
+                 let _ = window.configure(None); // ack and force old state
+             }
+-- 
+2.54.0

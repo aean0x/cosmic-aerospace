@@ -1,0 +1,19 @@
+[package]
+name = "aero-tasks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aero-common.workspace = true
+cctk.workspace = true
+cosmic-launch.workspace = true
+cosmic-protocols.workspace = true
+futures.workspace = true
+libcosmic.workspace = true
+memmap2.workspace = true
+rustix.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zbus.workspace = true

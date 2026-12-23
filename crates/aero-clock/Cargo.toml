@@ -1,0 +1,12 @@
+[package]
+name = "aero-clock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aero-common.workspace = true
+jiff.workspace = true
+libcosmic.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true

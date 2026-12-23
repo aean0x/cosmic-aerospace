@@ -1,0 +1,103 @@
+{
+  "version": 2,
+  "target": "Windows 7 Aero on COSMIC DE (epoch-1.12.0) — DeepSeek-ViT per-crop audit",
+  "vision_constraints": {
+    "max_crop_dim_px": 800,
+    "image_detail": "original",
+    "max_tokens_per_check": 4096,
+    "single_crop_per_request": true
+  },
+  "pass_threshold": {
+    "min_weighted_score": 90,
+    "max_blockers": 0
+  },
+  "response_schema": {
+    "check_id": "string",
+    "pass": "boolean",
+    "score": "integer 0..100",
+    "blocker": "boolean",
+    "failure_reason": "string (empty if pass=true)"
+  },
+  "checks": [
+    {
+      "id": "caption_buttons",
+      "failure_id": "caption_buttons",
+      "weight": 18,
+      "severity": "blocker",
+      "crop": "crops/caption-buttons-2x.png",
+      "metrics_keys": [
+        "titlebar_height_px",
+        "maximized_titlebar_height_px"
+      ],
+      "question": "In this 2x nearest-neighbor crop of the top-right window caption cluster, are the flush-top Minimize, Maximize/Restore, and red Close buttons unclipped with crisp white glyphs, 1px borders, and glossy red Close fill? Use the attached metrics.json values for height confirmation rather than guessing pixel counts."
+    },
+    {
+      "id": "corner_bevel_and_frame",
+      "failure_id": "corner_bevel_and_frame",
+      "weight": 16,
+      "severity": "blocker",
+      "crop": "crops/corner-bevel-2x.png",
+      "metrics_keys": [
+        "side_bottom_border_px",
+        "bevel_luminance_step"
+      ],
+      "question": "In this 2x nearest-neighbor crop of the top-left active window corner, do you see a smoothly rounded outer corner with a visible 1px dark outer stroke, 1px white inner specular highlight, translucent side border, and crisp 90-degree inner client recess border with no missing or flickering edges?"
+    },
+    {
+      "id": "titlebar_halo_and_font",
+      "failure_id": "titlebar_halo_and_font",
+      "weight": 14,
+      "severity": "blocker",
+      "crop": "crops/titlebar-halo-2x.png",
+      "metrics_keys": [
+        "titlebar_height_px",
+        "titlebar_text_halo"
+      ],
+      "question": "In this 2x nearest-neighbor crop of the active titlebar, does a crisp app icon appear on the left followed by legible black title text centered over a soft white translucent glow halo (and no double titlebar)?"
+    },
+    {
+      "id": "superbar_gloss_bevel",
+      "failure_id": "superbar_gloss_bevel",
+      "weight": 16,
+      "severity": "blocker",
+      "crop": "crops/superbar-gloss-2x.png",
+      "metrics_keys": [
+        "superbar_height_px",
+        "bevel_luminance_step"
+      ],
+      "question": "In this 2x nearest-neighbor crop of the bottom Superbar, do you see a 1px dark outer top border, a 1px bright white inner specular line directly below it, and a glossy vertical gradient with a clear 50% horizon split over blurred glass?"
+    },
+    {
+      "id": "start_orb",
+      "failure_id": "start_orb",
+      "weight": 10,
+      "severity": "major",
+      "crop": "crops/start-orb-2x.png",
+      "metrics_keys": [
+        "superbar_height_px"
+      ],
+      "question": "In this 2x nearest-neighbor crop of the bottom-left Start Orb, does the glossy circular Windows 7 Start Orb render unclipped, centered vertically inside the Superbar, and without distorted aspect ratio or missing fallback icons?"
+    },
+    {
+      "id": "start_menu_split",
+      "failure_id": "start_menu_split",
+      "weight": 12,
+      "severity": "major",
+      "crop": "crops/start-menu-split.png",
+      "metrics_keys": [],
+      "question": "In this crop of the Start Menu v2 popup, do you see a clean three-column Evolved Aero layout inside a blurred double-bevel glass frame with subtle focused corner glow: Column 1 translucent glass sidebar with user avatar header, Places, Favorites, and bottom power rail with a crimson Shut Down button; Column 2 cool-frosted categories list; Column 3 crisp application list; and a recessed search bar without a bottom status strip?"
+    },
+    {
+      "id": "glass_color_and_reflection",
+      "failure_id": "glass_color_and_reflection",
+      "weight": 14,
+      "severity": "blocker",
+      "crop": "crops/glass-reflection.png",
+      "metrics_keys": [
+        "active_vs_inactive_desaturation",
+        "blur_variance_ratio"
+      ],
+      "question": "In this crop of the active glass window titlebar and upper frame, do you see translucent Sky Blue Aero Glass tinting over a blurred backdrop plus a visible diagonal specular reflection streak across the glass (consistent with the attached blur_variance_ratio and active_vs_inactive_desaturation metrics)?"
+    }
+  ]
+}

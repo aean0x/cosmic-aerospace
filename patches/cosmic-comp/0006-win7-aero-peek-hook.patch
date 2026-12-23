@@ -1,0 +1,1254 @@
+From de73cfd498c9e65a0579071ae0c20ea9606b63f4 Mon Sep 17 00:00:00 2001
+From: aean0x <3682177+aean0x@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:40:37 +0100
+Subject: [PATCH] aero: add event-driven Win7 Aero Peek Unix socket hook,
+ smooth fade transitions, and transparent glass sheet shimmer renderer
+
+---
+ src/backend/render/mod.rs                     | 110 +++
+ .../render/shaders/aero_peek_sheet.frag       |  88 ++
+ src/backend/render/wayland/aero_peek.rs       | 799 ++++++++++++++++++
+ src/backend/render/wayland/mod.rs             |   1 +
+ src/shell/element/mod.rs                      | 111 ++-
+ src/shell/mod.rs                              |   3 +-
+ src/theme.rs                                  |   2 +
+ src/wayland/protocols/toplevel_info.rs        |  12 +
+ 8 files changed, 1098 insertions(+), 28 deletions(-)
+ create mode 100644 src/backend/render/shaders/aero_peek_sheet.frag
+ create mode 100644 src/backend/render/wayland/aero_peek.rs
+
+diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+index 810acd1..9d9be4a 100644
+--- a/src/backend/render/mod.rs
++++ b/src/backend/render/mod.rs
+@@ -127,6 +127,7 @@ impl AsMut<GlowRenderer> for RendererRef<'_> {
+ 
+ pub static CLEAR_COLOR: Color32F = Color32F::new(0.153, 0.161, 0.165, 1.0);
+ pub static OUTLINE_SHADER: &str = include_str!("./shaders/rounded_outline.frag");
++pub static AERO_PEEK_SHEET_SHADER: &str = include_str!("./shaders/aero_peek_sheet.frag");
+ pub static RECTANGLE_SHADER: &str = include_str!("./shaders/rounded_rectangle.frag");
+ pub static POSTPROCESS_SHADER: &str = include_str!("./shaders/offscreen.frag");
+ pub static GROUP_COLOR: [f32; 3] = [0.788, 0.788, 0.788];
+@@ -151,6 +152,7 @@ pub enum Usage {
+     AeroSnapGlow,
+     AeroSnapTopSheen,
+     AeroSnapFill,
++    AeroPeekSheet,
+ }
+ 
+ #[derive(Clone)]
+@@ -315,6 +317,102 @@ impl IndicatorShader {
+     }
+ }
+ 
++pub struct AeroPeekSheetShader(pub GlesPixelProgram);
++
++#[derive(PartialEq)]
++struct AeroPeekSheetSettings {
++    outer_radius: [u8; 4],
++    alpha: f32,
++    glass_color: [f32; 3],
++    bevel_color: [f32; 3],
++    outer_color: [f32; 3],
++    scale: f64,
++}
++type AeroPeekSheetCache = RefCell<HashMap<Key, (AeroPeekSheetSettings, PixelShaderElement)>>;
++
++impl AeroPeekSheetShader {
++    pub fn get<R: AsGlowRenderer>(renderer: &R) -> GlesPixelProgram {
++        Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
++            .egl_context()
++            .user_data()
++            .get::<AeroPeekSheetShader>()
++            .expect("Custom Shaders not initialized")
++            .0
++            .clone()
++    }
++
++    pub fn element<R: AsGlowRenderer>(
++        renderer: &R,
++        key: impl Into<Key>,
++        geo: Rectangle<i32, Local>,
++        outer_radius: [u8; 4],
++        alpha: f32,
++        scale: f64,
++        glass_color: [f32; 3],
++        bevel_color: [f32; 3],
++        outer_color: [f32; 3],
++    ) -> PixelShaderElement {
++        let settings = AeroPeekSheetSettings {
++            outer_radius,
++            alpha,
++            glass_color,
++            bevel_color,
++            outer_color,
++            scale,
++        };
++
++        let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
++            .egl_context()
++            .user_data();
++
++        user_data.insert_if_missing(|| AeroPeekSheetCache::new(HashMap::new()));
++        let mut cache = user_data.get::<AeroPeekSheetCache>().unwrap().borrow_mut();
++        cache.retain(|k, _| match k {
++            Key::Static(w) => w.upgrade().is_some(),
++            Key::Group(w) => w.upgrade().is_some(),
++            Key::Window(_, w) => w.alive(),
++        });
++
++        let key = key.into();
++        if cache
++            .get(&key)
++            .filter(|(old_settings, _)| &settings == old_settings)
++            .is_none()
++        {
++            let shader = Self::get(renderer);
++            let elem = PixelShaderElement::new(
++                shader,
++                geo.as_logical(),
++                None,
++                alpha,
++                vec![
++                    Uniform::new("glass_color", glass_color),
++                    Uniform::new("bevel_color", bevel_color),
++                    Uniform::new("outer_color", outer_color),
++                    Uniform::new(
++                        "radius",
++                        [
++                            outer_radius[0] as f32,
++                            outer_radius[1] as f32,
++                            outer_radius[2] as f32,
++                            outer_radius[3] as f32,
++                        ],
++                    ),
++                    Uniform::new("scale", scale as f32),
++                ],
++                Kind::Unspecified,
++            );
++            cache.insert(key.clone(), (settings, elem));
++        }
++
++        let elem = &mut cache.get_mut(&key).unwrap().1;
++        if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
++            elem.resize(geo.as_logical(), None);
++        }
++        elem.clone()
++    }
++}
++
+ pub struct BackdropShader(pub GlesPixelProgram);
+ 
+ #[derive(PartialEq)]
+@@ -403,6 +501,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+         if egl_context.user_data().get::<IndicatorShader>().is_some()
+             && egl_context.user_data().get::<BackdropShader>().is_some()
+             && egl_context.user_data().get::<PostprocessShader>().is_some()
++            && egl_context.user_data().get::<AeroPeekSheetShader>().is_some()
+         {
+             return Ok(());
+         }
+@@ -455,6 +554,16 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+     )?;
+     let blur_shaders = BlurShaders::compile(renderer)?;
+     let aero_assets = wayland::blur_effect::AeroAssets::compile(renderer)?;
++    let aero_peek_sheet_shader = renderer.compile_custom_pixel_shader(
++        AERO_PEEK_SHEET_SHADER,
++        &[
++            UniformName::new("glass_color", UniformType::_3f),
++            UniformName::new("bevel_color", UniformType::_3f),
++            UniformName::new("outer_color", UniformType::_3f),
++            UniformName::new("radius", UniformType::_4f),
++            UniformName::new("scale", UniformType::_1f),
++        ],
++    )?;
+ 
+     let egl_context = renderer.egl_context();
+     egl_context
+@@ -474,6 +583,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+         .insert_if_missing(|| ShadowShader(shadow_shader));
+     egl_context.user_data().insert_if_missing(|| blur_shaders);
+     egl_context.user_data().insert_if_missing(|| aero_assets);
++    egl_context.user_data().insert_if_missing(|| AeroPeekSheetShader(aero_peek_sheet_shader));
+     Ok(())
+ }
+ 
+diff --git a/src/backend/render/shaders/aero_peek_sheet.frag b/src/backend/render/shaders/aero_peek_sheet.frag
+new file mode 100644
+index 0000000..6fabeec
+--- /dev/null
++++ b/src/backend/render/shaders/aero_peek_sheet.frag
+@@ -0,0 +1,88 @@
++precision highp float;
++uniform float alpha;
++#if defined(DEBUG_FLAGS)
++uniform float tint;
++#endif
++uniform vec2 size;
++varying vec2 v_coords;
++
++uniform vec3 glass_color;
++uniform vec3 bevel_color;
++uniform vec3 outer_color;
++uniform vec4 radius;
++uniform float scale;
++
++float sd_rounded_box(vec2 p, vec2 b, vec4 r) {
++    // r = (tl, tr, br, bl) in top-left-origin coordinates (y down)
++    float corner_r;
++    if (p.x > 0.0) {
++        corner_r = (p.y > 0.0) ? r.z : r.y;
++    } else {
++        corner_r = (p.y > 0.0) ? r.w : r.x;
++    }
++    vec2 q = abs(p) - b + vec2(corner_r);
++    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - corner_r;
++}
++
++void main() {
++    vec2 px = v_coords * size;
++    vec2 half_size = size * 0.5;
++    float max_r = min(half_size.x, half_size.y);
++    vec4 rad = min(radius, vec4(max_r));
++
++    float d = sd_rounded_box(px - half_size, half_size, rad);
++    float aa = 0.5 / max(scale, 1.0);
++
++    float inside = 1.0 - smoothstep(-aa, aa, d);
++    if (inside <= 0.001) {
++        gl_FragColor = vec4(0.0);
++        return;
++    }
++
++    float inset = -d;
++
++    // 1. Crisp 1px dark outer glass edge hairline
++    float outer_ring = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, inset);
++    // 2. Crisp 1px luminous white / ice-blue inner specular bevel
++    float inner_bevel = smoothstep(1.0 - aa, 1.0 + aa, inset)
++                      * (1.0 - smoothstep(2.1 - aa, 2.1 + aa, inset));
++    // 3. Soft 3px inner rim glint right inside the bevel
++    float rim_glow = smoothstep(2.0 - aa, 2.0 + aa, inset)
++                   * (1.0 - smoothstep(2.0, 5.5, inset));
++
++    float top_left_bias = clamp(1.0 - (v_coords.x * 0.22 + v_coords.y * 0.30), 0.62, 1.0);
++
++    // 4. Win7-style diagonal glass shimmer streaks across the transparent sheet
++    float diag = v_coords.x * 0.78 + v_coords.y * 0.52;
++    float band1 = exp(-pow((diag - 0.34) / 0.11, 2.0)) * 0.20;
++    float band2 = exp(-pow((diag - 0.50) / 0.032, 2.0)) * 0.24;
++    float band3 = exp(-pow((diag - 0.76) / 0.085, 2.0)) * 0.11;
++    float light_falloff = mix(1.0, 0.42, clamp(v_coords.x * 0.45 + v_coords.y * 0.55, 0.0, 1.0));
++    float shimmer = (band1 + band2 + band3) * light_falloff;
++
++    float interior_mask = smoothstep(2.0 - aa, 2.0 + aa, inset);
++    float glass_a = (shimmer + rim_glow * 0.12) * interior_mask;
++    vec3 shimmer_rgb = mix(glass_color, vec3(0.96, 0.99, 1.0), 0.78);
++
++    // Composite layers in premultiplied alpha
++    vec3 rgb = shimmer_rgb * glass_a;
++    float out_a = glass_a;
++
++    float bevel_a = inner_bevel * 0.88 * top_left_bias;
++    rgb = rgb * (1.0 - bevel_a) + bevel_color * bevel_a;
++    out_a = bevel_a + out_a * (1.0 - bevel_a);
++
++    float outer_a = outer_ring * 0.52;
++    rgb = rgb * (1.0 - outer_a) + outer_color * outer_a;
++    out_a = outer_a + out_a * (1.0 - outer_a);
++
++    float final_a = clamp(out_a * alpha * inside, 0.0, 1.0);
++    vec3 final_rgb = rgb * alpha * inside;
++
++    #if defined(DEBUG_FLAGS)
++    if (tint == 1.0)
++        final_rgb = vec3(0.0, 0.3, 0.0) * 0.2 + final_rgb * 0.8;
++    #endif
++
++    gl_FragColor = vec4(final_rgb, final_a);
++}
+diff --git a/src/backend/render/wayland/aero_peek.rs b/src/backend/render/wayland/aero_peek.rs
+new file mode 100644
+index 0000000..21f6f8a
+--- /dev/null
++++ b/src/backend/render/wayland/aero_peek.rs
+@@ -0,0 +1,759 @@
++// SPDX-License-Identifier: GPL-3.0-only
++
++use std::{
++    io::{BufRead, BufReader},
++    os::unix::net::{UnixListener, UnixStream},
++    path::PathBuf,
++    sync::{
++        LazyLock,
++        atomic::{AtomicBool, Ordering},
++    },
++    time::{Duration, Instant},
++};
++
++use parking_lot::RwLock;
++use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
++use tracing::{debug, warn};
++
++use crate::{
++    backend::render::wayland::aero_config::{AeroGlassConfig, hsv_to_rgb},
++    shell::{
++        element::CosmicSurface,
++        layout::floating::{
++            aero_animations_enabled, aero_ease_out_cubic, animation_progress, is_animation_active,
++        },
++    },
++    state::State,
++    wayland::protocols::toplevel_info::toplevel_identifier,
++};
++
++const PEEK_SOCKET_NAME: &str = "aero-peek.sock";
++pub const AERO_PEEK_TRANSITION_DURATION: Duration = Duration::from_millis(180);
++pub const AERO_PEEK_GHOST_MIN_ALPHA: f32 = 0.0;
++
++#[derive(Debug, Clone, PartialEq, Eq, Default)]
++pub enum AeroPeekState {
++    #[default]
++    Off,
++    Desktop,
++    Window {
++        identifier: String,
++        app_id: String,
++        title: String,
++    },
++}
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct AeroPeekWireframePalette {
++    pub outer_hairline: [f32; 3],
++    pub inner_bevel: [f32; 3],
++    pub top_highlight: [f32; 3],
++    pub glass_pane: [f32; 3],
++}
++
++#[inline]
++fn mix_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
++    let k = t.clamp(0.0, 1.0);
++    [
++        a[0] + (b[0] - a[0]) * k,
++        a[1] + (b[1] - a[1]) * k,
++        a[2] + (b[2] - a[2]) * k,
++    ]
++}
++
++/// Harmonizes Evolved Aero Peek translucent glass wireframe colors with `AeroGlassConfig`.
++pub fn aero_peek_wireframe_palette(cfg: &AeroGlassConfig) -> AeroPeekWireframePalette {
++    let base = hsv_to_rgb(cfg.hue, cfg.saturation, cfg.brightness);
++    let glass_pane = mix_rgb(base, [0.82, 0.93, 1.0], 0.65);
++    AeroPeekWireframePalette {
++        outer_hairline: [0.05, 0.12, 0.22],
++        inner_bevel: mix_rgb(glass_pane, [1.0, 1.0, 1.0], 0.72),
++        top_highlight: [0.94, 0.98, 1.0],
++        glass_pane,
++    }
++}
++
++/// Smoothly interpolates window content alpha from `alpha` (`ghost == 0.0`) down to
++/// `alpha * AERO_PEEK_GHOST_MIN_ALPHA` (`ghost == 1.0`).
++#[inline]
++pub fn aero_peek_effective_alpha(alpha: f32, ghost_factor: f32) -> f32 {
++    let g = ghost_factor.clamp(0.0, 1.0);
++    alpha * (1.0 - (1.0 - AERO_PEEK_GHOST_MIN_ALPHA) * g)
++}
++
++/// Smoothly fades the window drop shadow out as `ghost_factor` approaches `1.0`.
++/// Returns `None` once fully ghosted so no muddy shadow lingers over the desktop.
++#[inline]
++pub fn aero_peek_shadow_alpha(alpha: f32, ghost_factor: f32) -> Option<f32> {
++    let g = ghost_factor.clamp(0.0, 1.0);
++    if g >= 0.99 {
++        None
++    } else {
++        Some(alpha * (1.0 - g))
++    }
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++struct PeekWindowMatcher {
++    identifier: String,
++    app_id: String,
++    title: String,
++}
++
++fn window_fields_match(
++    target_identifier: &str,
++    target_app_id: &str,
++    target_title: &str,
++    ident: Option<&str>,
++    surf_app: &str,
++    surf_title: &str,
++) -> bool {
++    if !target_identifier.is_empty() && ident == Some(target_identifier) {
++        return true;
++    }
++    let app_matches = !target_app_id.is_empty() && surf_app.eq_ignore_ascii_case(target_app_id);
++    let title_matches = !target_title.is_empty() && surf_title == target_title;
++    (app_matches && (target_title.is_empty() || title_matches))
++        || (target_app_id.is_empty() && title_matches)
++}
++
++impl PeekWindowMatcher {
++    #[inline]
++    fn matches_fields(&self, ident: Option<&str>, surf_app: &str, surf_title: &str) -> bool {
++        window_fields_match(
++            &self.identifier,
++            &self.app_id,
++            &self.title,
++            ident,
++            surf_app,
++            surf_title,
++        )
++    }
++}
++
++/// Convex snapshot of per-window ghostness:
++/// `ghost(surface) = (base_ghost - sum_i(weight_i * matches(matcher_i, surface))).clamp(0, 1)`.
++/// This closed-form representation handles `Off <-> Desktop`, `Off <-> Window`,
++/// `Window A <-> Window B`, `Desktop <-> Window`, and arbitrary mid-flight interruptions
++/// with zero discontinuity and zero per-frame allocations.
++#[derive(Debug, Clone, Default)]
++struct PeekSnapshot {
++    base_ghost: f32,
++    focus_weights: Vec<(PeekWindowMatcher, f32)>,
++}
++
++impl PeekSnapshot {
++    fn from_state(state: &AeroPeekState) -> Self {
++        match state {
++            AeroPeekState::Off => Self {
++                base_ghost: 0.0,
++                focus_weights: Vec::new(),
++            },
++            AeroPeekState::Desktop => Self {
++                base_ghost: 1.0,
++                focus_weights: Vec::new(),
++            },
++            AeroPeekState::Window {
++                identifier,
++                app_id,
++                title,
++            } => Self {
++                base_ghost: 1.0,
++                focus_weights: vec![(
++                    PeekWindowMatcher {
++                        identifier: identifier.clone(),
++                        app_id: app_id.clone(),
++                        title: title.clone(),
++                    },
++                    1.0,
++                )],
++            },
++        }
++    }
++
++    fn focus_weight_for(&self, ident: Option<&str>, app_id: &str, title: &str) -> f32 {
++        self.focus_weights
++            .iter()
++            .filter(|(m, _)| m.matches_fields(ident, app_id, title))
++            .map(|(_, w)| *w)
++            .sum()
++    }
++}
++
++#[derive(Debug, Clone)]
++pub struct PeekTransitionState {
++    from: PeekSnapshot,
++    to: PeekSnapshot,
++    target: AeroPeekState,
++    started_at: Instant,
++    duration: Duration,
++    animating: bool,
++}
++
++impl Default for PeekTransitionState {
++    fn default() -> Self {
++        Self::new(Instant::now())
++    }
++}
++
++impl PeekTransitionState {
++    pub fn new(now: Instant) -> Self {
++        Self {
++            from: PeekSnapshot::default(),
++            to: PeekSnapshot::default(),
++            target: AeroPeekState::Off,
++            started_at: now,
++            duration: Duration::ZERO,
++            animating: false,
++        }
++    }
++
++    pub fn target(&self) -> &AeroPeekState {
++        &self.target
++    }
++
++    fn eased_progress_at(&self, now: Instant) -> f32 {
++        if !self.animating || self.duration.is_zero() {
++            return 1.0;
++        }
++        let u = animation_progress(now.saturating_duration_since(self.started_at), self.duration);
++        aero_ease_out_cubic(u) as f32
++    }
++
++    pub fn is_animating_at(&self, now: Instant) -> bool {
++        self.animating
++            && is_animation_active(now.saturating_duration_since(self.started_at), self.duration)
++    }
++
++    pub fn is_visible_at(&self, now: Instant) -> bool {
++        self.target != AeroPeekState::Off || self.is_animating_at(now)
++    }
++
++    fn snapshot_at(&self, now: Instant) -> PeekSnapshot {
++        let e = self.eased_progress_at(now);
++        if e >= 1.0 {
++            return self.to.clone();
++        }
++        let base_ghost = self.from.base_ghost + (self.to.base_ghost - self.from.base_ghost) * e;
++        let mut focus_weights: Vec<(PeekWindowMatcher, f32)> = Vec::new();
++        for (matcher, from_w) in &self.from.focus_weights {
++            let to_w = self
++                .to
++                .focus_weights
++                .iter()
++                .find(|(m, _)| m == matcher)
++                .map(|(_, w)| *w)
++                .unwrap_or(0.0);
++            let w = from_w + (to_w - from_w) * e;
++            if w > 1e-5 {
++                focus_weights.push((matcher.clone(), w));
++            }
++        }
++        for (matcher, to_w) in &self.to.focus_weights {
++            if !self.from.focus_weights.iter().any(|(m, _)| m == matcher) {
++                let w = to_w * e;
++                if w > 1e-5 {
++                    focus_weights.push((matcher.clone(), w));
++                }
++            }
++        }
++        PeekSnapshot {
++            base_ghost: base_ghost.clamp(0.0, 1.0),
++            focus_weights,
++        }
++    }
++
++    /// Evaluates the per-window ghost factor in `[0.0, 1.0]` with zero allocations.
++    pub fn ghost_factor_for_fields_at(
++        &self,
++        ident: Option<&str>,
++        app_id: &str,
++        title: &str,
++        now: Instant,
++    ) -> f32 {
++        if !self.animating && self.target == AeroPeekState::Off {
++            return 0.0;
++        }
++        let e = self.eased_progress_at(now);
++        let base = self.from.base_ghost + (self.to.base_ghost - self.from.base_ghost) * e;
++        let from_focus = self.from.focus_weight_for(ident, app_id, title);
++        let to_focus = self.to.focus_weight_for(ident, app_id, title);
++        let focus = from_focus + (to_focus - from_focus) * e;
++        (base - focus).clamp(0.0, 1.0)
++    }
++
++    pub fn transition_to_at(
++        &mut self,
++        next: AeroPeekState,
++        now: Instant,
++        animations_enabled: bool,
++    ) -> bool {
++        if self.target == next {
++            return false;
++        }
++        let current_snapshot = self.snapshot_at(now);
++        let next_snapshot = PeekSnapshot::from_state(&next);
++        self.target = next;
++        if animations_enabled {
++            self.from = current_snapshot;
++            self.to = next_snapshot;
++            self.started_at = now;
++            self.duration = AERO_PEEK_TRANSITION_DURATION;
++            self.animating = true;
++        } else {
++            self.from = next_snapshot.clone();
++            self.to = next_snapshot;
++            self.started_at = now;
++            self.duration = Duration::ZERO;
++            self.animating = false;
++        }
++        true
++    }
++
++    /// Finalizes a completed transition. Returns `true` if the transition just settled.
++    pub fn settle_if_done(&mut self, now: Instant) -> bool {
++        if self.animating && !self.is_animating_at(now) {
++            self.from = self.to.clone();
++            self.animating = false;
++            return true;
++        }
++        false
++    }
++}
++
++static PEEK_VISIBLE: AtomicBool = AtomicBool::new(false);
++static PEEK_ANIMATING: AtomicBool = AtomicBool::new(false);
++static PEEK_DIRTY: AtomicBool = AtomicBool::new(false);
++static PEEK_STATE: LazyLock<RwLock<PeekTransitionState>> =
++    LazyLock::new(|| RwLock::new(PeekTransitionState::default()));
++
++pub fn parse_peek_command(line: &str) -> Option<AeroPeekState> {
++    let trimmed = line.trim();
++    if trimmed.is_empty() {
++        return None;
++    }
++    if trimmed == "clear" {
++        return Some(AeroPeekState::Off);
++    }
++    if trimmed == "peek_desktop" {
++        return Some(AeroPeekState::Desktop);
++    }
++    if let Some(rest) = trimmed.strip_prefix("peek_window ") {
++        let mut parts = rest.splitn(3, '\t');
++        let first = parts.next().unwrap_or("").trim();
++        let second = parts.next().map(str::trim);
++        let third = parts.next().map(str::trim);
++        if let Some(app_id) = second {
++            let title = third.unwrap_or("");
++            if first.is_empty() && app_id.is_empty() && title.is_empty() {
++                return Some(AeroPeekState::Off);
++            }
++            return Some(AeroPeekState::Window {
++                identifier: first.to_string(),
++                app_id: app_id.to_string(),
++                title: title.to_string(),
++            });
++        }
++        if first.is_empty() {
++            return Some(AeroPeekState::Off);
++        }
++        // Single-token fallback: matches identifier, app_id, or title.
++        return Some(AeroPeekState::Window {
++            identifier: first.to_string(),
++            app_id: first.to_string(),
++            title: first.to_string(),
++        });
++    }
++    None
++}
++
++fn set_peek_state(next: AeroPeekState) -> bool {
++    let now = Instant::now();
++    let anim_enabled = aero_animations_enabled();
++    let mut guard = PEEK_STATE.write();
++    if !guard.transition_to_at(next, now, anim_enabled) {
++        return false;
++    }
++    let visible = guard.is_visible_at(now);
++    let animating = guard.is_animating_at(now);
++    PEEK_VISIBLE.store(visible, Ordering::Release);
++    PEEK_ANIMATING.store(animating, Ordering::Release);
++    PEEK_DIRTY.store(true, Ordering::Release);
++    true
++}
++
++/// Fast-path continuous ghost factor in `[0.0, 1.0]` for smooth Aero Peek fade transitions.
++/// Executes a single relaxed atomic load (`0.0`) when Aero Peek is settled at `Off`.
++#[inline]
++pub fn peek_ghost_factor_for_surface(surface: &CosmicSurface) -> f32 {
++    if !PEEK_VISIBLE.load(Ordering::Relaxed) {
++        return 0.0;
++    }
++    let state = PEEK_STATE.read();
++    let ident = toplevel_identifier(surface);
++    state.ghost_factor_for_fields_at(
++        ident.as_deref(),
++        &surface.app_id(),
++        &surface.title(),
++        Instant::now(),
++    )
++}
++
++/// Advances and prunes a completed Aero Peek transition on the main event loop.
++/// Fast path when idle is a single relaxed atomic load (`0.00%` idle CPU).
++pub fn update_peek_animation() {
++    if !PEEK_ANIMATING.load(Ordering::Relaxed) {
++        return;
++    }
++    let now = Instant::now();
++    let mut guard = PEEK_STATE.write();
++    if guard.settle_if_done(now) {
++        PEEK_ANIMATING.store(false, Ordering::Release);
++        PEEK_VISIBLE.store(*guard.target() != AeroPeekState::Off, Ordering::Release);
++        PEEK_DIRTY.store(true, Ordering::Release);
++    }
++}
++
++/// Returns `true` while an Aero Peek transition is actively animating (or needs its final
++/// settled frame), then immediately returns `false` (`0.00%` idle CPU) even on KMS vblank
++/// threads when the main event loop is quiet.
++#[inline]
++pub fn is_peek_animating() -> bool {
++    if !PEEK_ANIMATING.load(Ordering::Acquire) {
++        return PEEK_DIRTY.swap(false, Ordering::AcqRel);
++    }
++    let now = Instant::now();
++    if PEEK_STATE.read().is_animating_at(now) {
++        return true;
++    }
++    let mut guard = PEEK_STATE.write();
++    if guard.settle_if_done(now) {
++        PEEK_ANIMATING.store(false, Ordering::Release);
++        PEEK_VISIBLE.store(*guard.target() != AeroPeekState::Off, Ordering::Release);
++        PEEK_DIRTY.store(false, Ordering::Release);
++        // Request one final settled frame at exact t = 1.0, then go completely idle.
++        return true;
++    }
++    PEEK_DIRTY.swap(false, Ordering::AcqRel)
++}
++
++fn peek_socket_path() -> Option<PathBuf> {
++    let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
++    if dir.is_empty() {
++        return None;
++    }
++    Some(PathBuf::from(dir).join(PEEK_SOCKET_NAME))
++}
++
++fn handle_client(stream: UnixStream) -> bool {
++    let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
++    let mut reader = BufReader::new(stream);
++    let mut line = String::new();
++    let mut changed = false;
++    while reader.read_line(&mut line).unwrap_or(0) > 0 {
++        if let Some(next) = parse_peek_command(&line) {
++            changed |= set_peek_state(next);
++        }
++        line.clear();
++    }
++    changed
++}
++
++/// Registers an event-driven non-blocking Unix socket listener at
++/// `$XDG_RUNTIME_DIR/aero-peek.sock` on `cosmic-comp`'s `calloop` event loop (`0.00%` idle CPU).
++pub fn watch_aero_peek(handle: &LoopHandle<'_, State>) {
++    let Some(sock_path) = peek_socket_path() else {
++        debug!("XDG_RUNTIME_DIR unset; skipping aero-peek.sock");
++        return;
++    };
++    let _ = std::fs::remove_file(&sock_path);
++    let listener = match UnixListener::bind(&sock_path) {
++        Ok(l) => l,
++        Err(err) => {
++            warn!(?err, path = ?sock_path, "Failed to bind aero-peek.sock");
++            return;
++        }
++    };
++    if let Err(err) = listener.set_nonblocking(true) {
++        warn!(?err, "Failed to set aero-peek.sock nonblocking");
++        return;
++    }
++
++    if let Err(err) = handle.insert_source(
++        Generic::new(listener, Interest::READ, Mode::Level),
++        move |_, listener, state| {
++            // SAFETY: listener is never dropped inside the callback.
++            let listener = unsafe { listener.get_mut() };
++            let mut changed = false;
++            loop {
++                match listener.accept() {
++                    Ok((stream, _)) => {
++                        changed |= handle_client(stream);
++                    }
++                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
++                    Err(_) => break,
++                }
++            }
++            if changed {
++                state.common.shell.write().workspaces.force_redraw();
++                let outputs: Vec<_> = state.common.shell.read().outputs().cloned().collect();
++                for output in outputs {
++                    state.backend.schedule_render(&output);
++                }
++            }
++            Ok(PostAction::Continue)
++        },
++    ) {
++        warn!(?err, "Failed to register aero-peek.sock calloop source");
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn parses_all_aero_peek_commands() {
++        assert_eq!(parse_peek_command("clear\n"), Some(AeroPeekState::Off));
++        assert_eq!(
++            parse_peek_command("peek_desktop\n"),
++            Some(AeroPeekState::Desktop)
++        );
++        assert_eq!(
++            parse_peek_command("peek_window id-42\tcom.app.Test\tWindow Title\n"),
++            Some(AeroPeekState::Window {
++                identifier: "id-42".into(),
++                app_id: "com.app.Test".into(),
++                title: "Window Title".into(),
++            })
++        );
++        assert_eq!(
++            parse_peek_command("peek_window foot\n"),
++            Some(AeroPeekState::Window {
++                identifier: "foot".into(),
++                app_id: "foot".into(),
++                title: "foot".into(),
++            })
++        );
++        assert_eq!(parse_peek_command("unknown\n"), None);
++    }
++
++    #[test]
++    fn peek_transition_off_desktop_off_is_monotonic_and_bounded() {
++        let t0 = Instant::now();
++        let mut st = PeekTransitionState::new(t0);
++        assert!(!st.is_animating_at(t0));
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-1"), "foot", "Term", t0),
++            0.0
++        );
++
++        assert!(st.transition_to_at(AeroPeekState::Desktop, t0, true));
++        assert!(st.is_animating_at(t0));
++        let mut prev = 0.0_f32;
++        for step in 0..=18 {
++            let t = t0 + Duration::from_millis(step * 10);
++            let g = st.ghost_factor_for_fields_at(Some("id-1"), "foot", "Term", t);
++            assert!(g >= prev - 1e-6 && g <= 1.0 + 1e-6);
++            prev = g;
++        }
++        let t_done = t0 + AERO_PEEK_TRANSITION_DURATION;
++        assert!((prev - 1.0).abs() < 1e-6);
++        assert!(!st.is_animating_at(t_done));
++        assert!(st.settle_if_done(t_done));
++        assert!(!st.settle_if_done(t_done));
++
++        // Restore Desktop -> Off smoothly back to 0.0 and settle to idle
++        let t_restore = t_done + Duration::from_millis(50);
++        assert!(st.transition_to_at(AeroPeekState::Off, t_restore, true));
++        assert!(st.is_animating_at(t_restore));
++        assert!(
++            (st.ghost_factor_for_fields_at(Some("id-1"), "foot", "Term", t_restore) - 1.0).abs()
++                < 1e-6
++        );
++        let t_mid = t_restore + Duration::from_millis(90);
++        let g_mid = st.ghost_factor_for_fields_at(Some("id-1"), "foot", "Term", t_mid);
++        assert!(g_mid > 0.0 && g_mid < 0.5);
++        let t_restore_done = t_restore + AERO_PEEK_TRANSITION_DURATION;
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-1"), "foot", "Term", t_restore_done),
++            0.0
++        );
++        assert!(!st.is_animating_at(t_restore_done));
++        assert!(!st.is_visible_at(t_restore_done));
++    }
++
++    #[test]
++    fn peek_transition_window_a_to_window_b_crossfades_cleanly() {
++        let t0 = Instant::now();
++        let mut st = PeekTransitionState::new(t0);
++        let win_a = AeroPeekState::Window {
++            identifier: "id-a".into(),
++            app_id: "app.a".into(),
++            title: "Alpha".into(),
++        };
++        let win_b = AeroPeekState::Window {
++            identifier: "id-b".into(),
++            app_id: "app.b".into(),
++            title: "Beta".into(),
++        };
++
++        assert!(st.transition_to_at(win_a, t0, true));
++        let t1 = t0 + AERO_PEEK_TRANSITION_DURATION;
++        st.settle_if_done(t1);
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-a"), "app.a", "Alpha", t1),
++            0.0
++        );
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-b"), "app.b", "Beta", t1),
++            1.0
++        );
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-c"), "app.c", "Gamma", t1),
++            1.0
++        );
++
++        // Switch directly from Window A -> Window B
++        assert!(st.transition_to_at(win_b, t1, true));
++        // Exact continuity at switch instant
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-a"), "app.a", "Alpha", t1),
++            0.0
++        );
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-b"), "app.b", "Beta", t1),
++            1.0
++        );
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-c"), "app.c", "Gamma", t1),
++            1.0
++        );
++
++        let t_mid = t1 + Duration::from_millis(90);
++        let ga = st.ghost_factor_for_fields_at(Some("id-a"), "app.a", "Alpha", t_mid);
++        let gb = st.ghost_factor_for_fields_at(Some("id-b"), "app.b", "Beta", t_mid);
++        let gc = st.ghost_factor_for_fields_at(Some("id-c"), "app.c", "Gamma", t_mid);
++        // A fades into ghost, B fades into focus, C stays continuously ghosted (no flash)
++        assert!(ga > 0.5 && ga < 1.0);
++        assert!(gb > 0.0 && gb < 0.5);
++        assert!((ga + gb - 1.0).abs() < 1e-5);
++        assert!((gc - 1.0).abs() < 1e-5);
++
++        let t2 = t1 + AERO_PEEK_TRANSITION_DURATION;
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-a"), "app.a", "Alpha", t2),
++            1.0
++        );
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-b"), "app.b", "Beta", t2),
++            0.0
++        );
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-c"), "app.c", "Gamma", t2),
++            1.0
++        );
++        assert!(!st.is_animating_at(t2));
++    }
++
++    #[test]
++    fn peek_transition_midflight_reversal_and_three_way_interruption_are_continuous() {
++        let t0 = Instant::now();
++        let mut st = PeekTransitionState::new(t0);
++        let win_a = AeroPeekState::Window {
++            identifier: "id-a".into(),
++            app_id: "app.a".into(),
++            title: "Alpha".into(),
++        };
++        let win_b = AeroPeekState::Window {
++            identifier: "id-b".into(),
++            app_id: "app.b".into(),
++            title: "Beta".into(),
++        };
++
++        // Start Off -> Window A, then interrupt mid-flight to Window B
++        st.transition_to_at(win_a, t0, true);
++        let t_int = t0 + Duration::from_millis(60);
++        let ga_before = st.ghost_factor_for_fields_at(Some("id-a"), "app.a", "Alpha", t_int);
++        let gb_before = st.ghost_factor_for_fields_at(Some("id-b"), "app.b", "Beta", t_int);
++        let gc_before = st.ghost_factor_for_fields_at(Some("id-c"), "app.c", "Gamma", t_int);
++        assert_eq!(ga_before, 0.0);
++        assert!(gb_before > 0.0 && gb_before < 1.0);
++        assert!((gb_before - gc_before).abs() < 1e-6);
++
++        assert!(st.transition_to_at(win_b, t_int, true));
++        // Zero discontinuity at t_int for all three windows
++        assert!(
++            (st.ghost_factor_for_fields_at(Some("id-a"), "app.a", "Alpha", t_int) - ga_before)
++                .abs()
++                < 1e-5
++        );
++        assert!(
++            (st.ghost_factor_for_fields_at(Some("id-b"), "app.b", "Beta", t_int) - gb_before)
++                .abs()
++                < 1e-5
++        );
++        assert!(
++            (st.ghost_factor_for_fields_at(Some("id-c"), "app.c", "Gamma", t_int) - gc_before)
++                .abs()
++                < 1e-5
++        );
++
++        // Interrupt again mid-flight with clear (Off)
++        let t_clear = t_int + Duration::from_millis(50);
++        let ga_c = st.ghost_factor_for_fields_at(Some("id-a"), "app.a", "Alpha", t_clear);
++        let gb_c = st.ghost_factor_for_fields_at(Some("id-b"), "app.b", "Beta", t_clear);
++        let gc_c = st.ghost_factor_for_fields_at(Some("id-c"), "app.c", "Gamma", t_clear);
++        assert!(st.transition_to_at(AeroPeekState::Off, t_clear, true));
++        assert!(
++            (st.ghost_factor_for_fields_at(Some("id-a"), "app.a", "Alpha", t_clear) - ga_c).abs()
++                < 1e-5
++        );
++        assert!(
++            (st.ghost_factor_for_fields_at(Some("id-b"), "app.b", "Beta", t_clear) - gb_c).abs()
++                < 1e-5
++        );
++        assert!(
++            (st.ghost_factor_for_fields_at(Some("id-c"), "app.c", "Gamma", t_clear) - gc_c).abs()
++                < 1e-5
++        );
++
++        let t_end = t_clear + AERO_PEEK_TRANSITION_DURATION;
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-a"), "app.a", "Alpha", t_end),
++            0.0
++        );
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-b"), "app.b", "Beta", t_end),
++            0.0
++        );
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-c"), "app.c", "Gamma", t_end),
++            0.0
++        );
++        assert!(!st.is_animating_at(t_end));
++    }
++
++    #[test]
++    fn peek_disabled_animations_and_alpha_helpers_hit_exact_endpoints() {
++        let t0 = Instant::now();
++        let mut st = PeekTransitionState::new(t0);
++        assert!(st.transition_to_at(AeroPeekState::Desktop, t0, false));
++        assert!(!st.is_animating_at(t0));
++        assert_eq!(
++            st.ghost_factor_for_fields_at(Some("id-1"), "foot", "Term", t0),
++            1.0
++        );
++
++        assert!((aero_peek_effective_alpha(1.0, 0.0) - 1.0).abs() < 1e-6);
++        assert!(
++            (aero_peek_effective_alpha(1.0, 1.0) - AERO_PEEK_GHOST_MIN_ALPHA).abs() < 1e-6
++        );
++        assert_eq!(aero_peek_shadow_alpha(0.8, 0.0), Some(0.8));
++        assert_eq!(aero_peek_shadow_alpha(0.8, 1.0), None);
++        assert!(aero_peek_shadow_alpha(1.0, 0.5).is_some_and(|a| (a - 0.5).abs() < 1e-6));
++
++        let pal = aero_peek_wireframe_palette(&AeroGlassConfig::default());
++        assert!(pal.inner_bevel[2] > pal.outer_hairline[2] + 0.5);
++    }
++}
+diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
+index 6b14698..6bb0e53 100644
+--- a/src/backend/render/wayland/mod.rs
++++ b/src/backend/render/wayland/mod.rs
+@@ -17,6 +17,7 @@ use crate::backend::render::{
+ };
+ 
+ pub mod aero_config;
++pub mod aero_peek;
+ pub mod blur_effect;
+ pub mod clipped_surface;
+ 
+diff --git a/src/shell/element/mod.rs b/src/shell/element/mod.rs
+index 9a10e11..82385b4 100644
+--- a/src/shell/element/mod.rs
++++ b/src/shell/element/mod.rs
+@@ -1,5 +1,15 @@
+ use crate::{
+-    backend::render::element::AsGlowRenderer,
++    backend::render::{
++        AeroPeekSheetShader, Key, Usage,
++        element::AsGlowRenderer,
++        wayland::{
++            aero_config::current_aero_config,
++            aero_peek::{
++                aero_peek_effective_alpha, aero_peek_shadow_alpha, aero_peek_wireframe_palette,
++                peek_ghost_factor_for_surface,
++            },
++        },
++    },
+     state::State,
+     utils::{
+         iced::{IcedElementInternal, IcedRenderElement},
+@@ -660,6 +670,10 @@ impl CosmicMapped {
+         if !self.element.alive() {
+             return None;
+         }
++        let ghost = peek_ghost_factor_for_surface(&self.active_window());
++        let Some(effective_shadow_alpha) = aero_peek_shadow_alpha(alpha, ghost) else {
++            return None;
++        };
+ 
+         match &self.element {
+             CosmicMappedInternal::Stack(s) => s
+@@ -669,7 +683,7 @@ impl CosmicMapped {
+                     max_size,
+                     output_scale,
+                     scale,
+-                    alpha,
++                    effective_shadow_alpha,
+                 )
+                 .map(Into::into),
+             CosmicMappedInternal::Window(w) => w
+@@ -679,7 +693,7 @@ impl CosmicMapped {
+                     max_size,
+                     output_scale,
+                     scale,
+-                    alpha,
++                    effective_shadow_alpha,
+                 )
+                 .map(Into::into),
+             _ => unreachable!(),
+@@ -871,30 +885,73 @@ impl CosmicMapped {
+             }
+         };
+ 
+-        match &self.element {
+-            CosmicMappedInternal::Stack(s) => s.push_render_elements(
+-                renderer,
+-                location,
+-                max_size,
+-                scale,
+-                alpha,
+-                scanout_override,
+-                scanout_node,
+-                &mut |elem| push_above(elem.into()),
+-                &mut |elem| push_below(elem.into()),
+-            ),
+-            CosmicMappedInternal::Window(w) => w.push_render_elements(
+-                renderer,
+-                location,
+-                max_size,
+-                scale,
+-                alpha,
+-                scanout_override,
+-                scanout_node,
+-                &mut |elem| push_above(elem.into()),
+-                &mut |elem| push_below(elem.into()),
+-            ),
+-            _ => unreachable!(),
++        let ghost = peek_ghost_factor_for_surface(&self.active_window());
++        let effective_alpha = aero_peek_effective_alpha(alpha, ghost);
++
++        if ghost > 1e-4 {
++            let win_geo = self.geometry();
++            let geo_loc = location.to_f64().to_logical(scale).to_i32_round() + win_geo.loc;
++            let mut geo_size = win_geo.size;
++            if let Some(max) = max_size {
++                geo_size.w = geo_size.w.min(max.w);
++                geo_size.h = geo_size.h.min(max.h);
++            }
++            if geo_size.w > 4 && geo_size.h > 4 {
++                let outer_geo = Rectangle::<i32, Logical>::new(geo_loc, geo_size).as_local();
++                let radii: [u8; 4] = if self.is_maximized(false) {
++                    [0, 0, 0, 0]
++                } else {
++                    [7, 7, 6, 6]
++                };
++                let (aero_cfg, _) = current_aero_config();
++                let palette = aero_peek_wireframe_palette(&aero_cfg);
++                let p = ghost * alpha;
++                let mapped_key = self.key();
++
++                push_above(CosmicMappedRenderElement::Overlay(
++                    AeroPeekSheetShader::element(
++                        renderer,
++                        Key::Window(Usage::AeroPeekSheet, mapped_key),
++                        outer_geo,
++                        radii,
++                        p,
++                        scale.x,
++                        palette.glass_pane,
++                        palette.inner_bevel,
++                        palette.outer_hairline,
++                    ),
++                ));
++            }
++        }
++
++        // Skip pushing window content altogether once fully transparent in Aero Peek so
++        // zero ghost of window content remains beneath the glass sheet outline.
++        if effective_alpha > 1e-4 {
++            match &self.element {
++                CosmicMappedInternal::Stack(s) => s.push_render_elements(
++                    renderer,
++                    location,
++                    max_size,
++                    scale,
++                    effective_alpha,
++                    scanout_override,
++                    scanout_node,
++                    &mut |elem| push_above(elem.into()),
++                    &mut |elem| push_below(elem.into()),
++                ),
++                CosmicMappedInternal::Window(w) => w.push_render_elements(
++                    renderer,
++                    location,
++                    max_size,
++                    scale,
++                    effective_alpha,
++                    scanout_override,
++                    scanout_node,
++                    &mut |elem| push_above(elem.into()),
++                    &mut |elem| push_below(elem.into()),
++                ),
++                _ => unreachable!(),
++            }
+         }
+     }
+ 
+diff --git a/src/shell/mod.rs b/src/shell/mod.rs
+index 38a1cf3..3cd22b2 100644
+--- a/src/shell/mod.rs
++++ b/src/shell/mod.rs
+@@ -2459,8 +2459,8 @@ impl Shell {
+                                 .is_some_and(|grab| grab.is_animating())
+                         })
+             })
++            || crate::backend::render::wayland::aero_peek::is_peek_animating()
+     }
+-
+     pub fn update_animations(&mut self) -> HashMap<ClientId, Client> {
+         let mut clients = HashMap::new();
+         for set in self.workspaces.sets.values_mut() {
+@@ -2479,6 +2479,7 @@ impl Shell {
+                 }
+             }
+         }
++        crate::backend::render::wayland::aero_peek::update_peek_animation();
+         clients
+     }
+ 
+diff --git a/src/theme.rs b/src/theme.rs
+index 7332300..e15347a 100644
+--- a/src/theme.rs
++++ b/src/theme.rs
+@@ -101,5 +101,7 @@ pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::E
+         }
+     }
+ 
++    crate::backend::render::wayland::aero_peek::watch_aero_peek(&handle);
++
+     Ok(())
+ }
+diff --git a/src/wayland/protocols/toplevel_info.rs b/src/wayland/protocols/toplevel_info.rs
+index 5445e90..8dcf6c3 100644
+--- a/src/wayland/protocols/toplevel_info.rs
++++ b/src/wayland/protocols/toplevel_info.rs
+@@ -94,6 +94,18 @@ impl ToplevelStateInner {
+     }
+ }
+ 
++/// Returns the `ext-foreign-toplevel-list-v1` identifier string for `window` if registered.
++pub fn toplevel_identifier(window: &impl Window) -> Option<String> {
++    window.user_data().get::<ToplevelState>().and_then(|inner| {
++        inner
++            .lock()
++            .unwrap()
++            .foreign_handle
++            .as_ref()
++            .map(|handle| handle.identifier())
++    })
++}
++
+ pub struct ToplevelHandleStateInner<W: Window> {
+     outputs: Vec<Output>,
+     geometry: Option<Rectangle<i32, Global>>,
+-- 
+2.54.0
+

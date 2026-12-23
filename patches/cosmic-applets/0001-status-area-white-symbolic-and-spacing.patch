@@ -1,0 +1,44 @@
+diff -ruN a/cosmic-applet-status-area/src/components/app.rs b/cosmic-applet-status-area/src/components/app.rs
+--- a/cosmic-applet-status-area/src/components/app.rs	2026-12-23 14:10:39.208110107 +0100
++++ b/cosmic-applet-status-area/src/components/app.rs	2026-12-23 14:10:39.974249498 +0100
+@@ -490,13 +490,15 @@
+                             app.core.applet.anchor,
+                             PanelAnchor::Left | PanelAnchor::Right
+                         ) {
+-                            let suggested_size = app.core.applet.suggested_size(false).1
+-                                + 2 * app.core.applet.suggested_padding(false).1;
++                            let suggested_size = app.core.applet.suggested_size(true).1
++                                + 2 * app.core.applet.suggested_padding(true).1
++                                + 2;
+                             popup_settings.positioner.anchor_rect.y =
+                                 i as i32 * suggested_size as i32;
+                         } else {
+-                            let suggested_size = app.core.applet.suggested_size(false).0
+-                                + 2 * app.core.applet.suggested_padding(false).1;
++                            let suggested_size = app.core.applet.suggested_size(true).0
++                                + ((u32::from(app.core.applet.suggested_size(true).0) + 2 * u32::from(app.core.applet.suggested_padding(true).1)) * 4 / 5).saturating_sub(u32::from(app.core.applet.suggested_size(true).0)) as u16 / 2 * 2
++                                + 2;
+                             popup_settings.positioner.anchor_rect.x =
+                                 i as i32 * suggested_size as i32;
+                         }
+@@ -552,9 +554,9 @@
+                     self.core.applet.anchor,
+                     PanelAnchor::Left | PanelAnchor::Right
+                 ) {
+-                    Element::from(iced::widget::column(children))
++                    Element::from(iced::widget::column(children).spacing(2))
+                 } else {
+-                    iced::widget::row(children)
++                    iced::widget::row(children).spacing(2)
+                         .push_maybe(overflow_index.map(|_| {
+                             mouse_area(
+                                 self.core
+@@ -689,7 +691,7 @@
+                 .class(if symbolic {
+                     cosmic::theme::Svg::Custom(std::rc::Rc::new(|theme| {
+                         cosmic::iced::widget::svg::Style {
+-                            color: Some(theme.cosmic().background(theme.transparent).on.into()),
++                            color: Some(cosmic::iced::Color::WHITE),
+                         }
+                     }))
+                 } else {

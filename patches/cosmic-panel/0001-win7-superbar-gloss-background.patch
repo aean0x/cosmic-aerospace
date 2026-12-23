@@ -1,0 +1,309 @@
+From 843a50d6fe1c232a482f72293849de78f62f0bd2 Mon Sep 17 00:00:00 2001
+From: aean0x <3682177+aean0x@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 21:26:46 +0100
+Subject: [PATCH] aero: add Windows 7 Superbar flat translucent Aero glass and
+ 2px top bevel
+
+---
+ .../src/iced/elements/background.rs           | 240 +++++++++++++++++-
+ 1 file changed, 234 insertions(+), 6 deletions(-)
+
+diff --git a/cosmic-panel-bin/src/iced/elements/background.rs b/cosmic-panel-bin/src/iced/elements/background.rs
+index 683a900..6171f2d 100644
+--- a/cosmic-panel-bin/src/iced/elements/background.rs
++++ b/cosmic-panel-bin/src/iced/elements/background.rs
+@@ -3,9 +3,10 @@
+ use calloop::LoopHandle;
+ use cosmic::iced::alignment::{Horizontal, Vertical};
+ use cosmic::iced::core::Shadow;
+-use cosmic::iced::widget::rule;
+-use cosmic::iced::{Color, Length, id};
+-use cosmic::widget::{container, space};
++use cosmic::iced::gradient::{ColorStop, Linear};
++use cosmic::iced::widget::{Stack, rule};
++use cosmic::iced::{Background as IcedBackground, Color, Gradient, Length, Radians, id};
++use cosmic::widget::{column, container, space};
+ use cosmic::{Theme, theme};
+ use cosmic_panel_config::PanelAnchor;
+ 
+@@ -94,7 +95,40 @@ impl Program for Background {
+             _ => (true, (0., 0.)),
+         };
+         let line = self.border_width;
+-        let content = if matches!(border, PanelBorder::Side(_)) {
++        let is_aero_horizontal_edge = matches!(
++            border,
++            PanelBorder::Side(PanelAnchor::Bottom | PanelAnchor::Top)
++        );
++        let content = if is_aero_horizontal_edge {
++            let fill_mode = rule::FillMode::AsymmetricPadding(inset.0 as u16, inset.1 as u16);
++            let outer_dark = rule::horizontal(line.max(1.0)).class(theme::Rule::custom(move |_| {
++                rule::Style {
++                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.62),
++                    radius: 0.into(),
++                    fill_mode,
++                    snap: true,
++                }
++            }));
++            let inner_specular = rule::horizontal(1.0).class(theme::Rule::custom(move |_| {
++                rule::Style {
++                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.55),
++                    radius: 0.0.into(),
++                    fill_mode,
++                    snap: true,
++                }
++            }));
++            if matches!(border, PanelBorder::Side(PanelAnchor::Bottom)) {
++                Element::from(column::with_children(vec![
++                    Element::from(outer_dark),
++                    Element::from(inner_specular),
++                ]))
++            } else {
++                Element::from(column::with_children(vec![
++                    Element::from(inner_specular),
++                    Element::from(outer_dark),
++                ]))
++            }
++        } else if matches!(border, PanelBorder::Side(_)) {
+             let fill_mode = rule::FillMode::AsymmetricPadding(inset.0 as u16, inset.1 as u16);
+             Element::from(
+                 if line_horizontal { rule::horizontal(line) } else { rule::vertical(line) }.class(
+@@ -110,15 +144,92 @@ impl Program for Background {
+             Element::from(space::horizontal().width(Length::Fixed(width)))
+         };
+ 
++        let content: Element<'_, ()> = if is_aero_horizontal_edge {
++            let vig_start = ((width - 230.0) / width.max(1.0)).clamp(0.0, 0.95);
++            let vig_ramp = ((width - 170.0) / width.max(1.0)).clamp(vig_start + 0.01, 0.98);
++            let right_vignette = container(space::horizontal())
++                .width(Length::Fixed(width))
++                .height(Length::Fixed(height))
++                .class(theme::Container::custom(move |theme| {
++                    let vig_rgb = aero_vignette_rgb(theme.cosmic());
++                    container::Style {
++                        background: Some(IcedBackground::Gradient(Gradient::Linear(
++                            Linear::new(Radians(std::f32::consts::FRAC_PI_2)).add_stops([
++                                ColorStop {
++                                    offset: 0.0,
++                                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.0),
++                                },
++                                ColorStop {
++                                    offset: vig_start,
++                                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.0),
++                                },
++                                ColorStop {
++                                    offset: vig_ramp,
++                                    color: Color::from_rgba(vig_rgb[0], vig_rgb[1], vig_rgb[2], 0.18),
++                                },
++                                ColorStop {
++                                    offset: 1.0,
++                                    color: Color::from_rgba(vig_rgb[0], vig_rgb[1], vig_rgb[2], 0.22),
++                                },
++                            ]),
++                        ))),
++                        ..Default::default()
++                    }
++                }));
++            Stack::with_children(vec![Element::from(right_vignette), content])
++                .width(Length::Fixed(width))
++                .height(Length::Fixed(height))
++                .into()
++        } else {
++            content
++        };
++
+         let mut bg = container(content)
+             .width(Length::Fixed(width))
+             .height(Length::Fixed(height))
+             .class(theme::Container::custom(move |theme| {
+                 let cosmic = theme.cosmic();
+-
++                let bg_fill = if is_aero_horizontal_edge {
++                    // Translucent Windows 7 Superbar glass (0.24..0.36 alpha), dynamically
++                    // modulated by COSMIC Appearance accent when follow_cosmic_accent is enabled.
++                    let stops = aero_superbar_stops(cosmic);
++                    IcedBackground::Gradient(Gradient::Linear(
++                        Linear::new(Radians(std::f32::consts::PI)).add_stops([
++                            ColorStop {
++                                offset: stops[0].0,
++                                color: Color::from_rgba(
++                                    stops[0].1[0],
++                                    stops[0].1[1],
++                                    stops[0].1[2],
++                                    stops[0].1[3],
++                                ),
++                            },
++                            ColorStop {
++                                offset: stops[1].0,
++                                color: Color::from_rgba(
++                                    stops[1].1[0],
++                                    stops[1].1[1],
++                                    stops[1].1[2],
++                                    stops[1].1[3],
++                                ),
++                            },
++                            ColorStop {
++                                offset: stops[2].0,
++                                color: Color::from_rgba(
++                                    stops[2].1[0],
++                                    stops[2].1[1],
++                                    stops[2].1[2],
++                                    stops[2].1[3],
++                                ),
++                            },
++                        ]),
++                    ))
++                } else {
++                    IcedBackground::Color(Color::from(color))
++                };
+                 container::Style {
+                     text_color: Some(cosmic.background(theme.transparent).on.into()),
+-                    background: Some(Color::from(color).into()),
++                    background: Some(bg_fill),
+                     border: cosmic::iced::Border {
+                         radius: radius_arr.into(),
+                         width: border_width,
+@@ -139,3 +250,140 @@ impl Program for Background {
+         Element::from(bg)
+     }
+ }
++
++fn follow_cosmic_accent_enabled() -> bool {
++    use std::path::PathBuf;
++    use std::sync::{LazyLock, Mutex};
++    use std::time::{Duration, Instant};
++
++    static COSMIC_KEY_PATH: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
++        std::env::var_os("XDG_CONFIG_HOME")
++            .filter(|v| !v.is_empty())
++            .map(PathBuf::from)
++            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
++            .map(|dir| {
++                dir.join("cosmic")
++                    .join("com.aerospace.AeroGlass")
++                    .join("v1")
++                    .join("follow_cosmic_accent")
++            })
++    });
++    static CACHE: LazyLock<Mutex<Option<(Instant, bool)>>> = LazyLock::new(|| Mutex::new(None));
++
++    let now = Instant::now();
++    if let Ok(guard) = CACHE.lock()
++        && let Some((checked_at, cached)) = *guard
++        && now.saturating_duration_since(checked_at) < Duration::from_secs(2)
++    {
++        return cached;
++    }
++
++    let val = if let Some(p) = COSMIC_KEY_PATH.as_ref()
++        && let Ok(raw) = std::fs::read_to_string(p)
++        && let Ok(v) = ron::from_str::<bool>(raw.trim())
++    {
++        v
++    } else if let Ok(raw) = std::fs::read_to_string("/etc/xdg/aerospace/aero-glass.ron") {
++        raw.lines()
++            .find_map(|line| {
++                let rest = line.trim().strip_prefix("follow_cosmic_accent:")?;
++                match rest.trim().trim_end_matches(',').trim() {
++                    "false" => Some(false),
++                    "true" => Some(true),
++                    _ => None,
++                }
++            })
++            .unwrap_or(true)
++    } else {
++        true
++    };
++
++    if let Ok(mut guard) = CACHE.lock() {
++        *guard = Some((now, val));
++    }
++    val
++}
++
++fn rgb_to_hsv(rgb: [f32; 3]) -> (f32, f32, f32) {
++    let r = rgb[0].clamp(0.0, 1.0);
++    let g = rgb[1].clamp(0.0, 1.0);
++    let b = rgb[2].clamp(0.0, 1.0);
++    let max = r.max(g).max(b);
++    let min = r.min(g).min(b);
++    let delta = max - min;
++    let h = if delta <= 1e-6 {
++        0.0
++    } else if (max - r).abs() <= 1e-6 {
++        60.0 * (((g - b) / delta).rem_euclid(6.0))
++    } else if (max - g).abs() <= 1e-6 {
++        60.0 * (((b - r) / delta) + 2.0)
++    } else {
++        60.0 * (((r - g) / delta) + 4.0)
++    };
++    let s = if max <= 1e-6 { 0.0 } else { (delta / max) * 100.0 };
++    let v = max * 100.0;
++    (h.rem_euclid(360.0), s.clamp(0.0, 100.0), v.clamp(0.0, 100.0))
++}
++
++fn hsv_to_rgb(h_deg: f32, s_pct: f32, v_pct: f32) -> [f32; 3] {
++    let s = (s_pct / 100.0).clamp(0.0, 1.0);
++    let v = (v_pct / 100.0).clamp(0.0, 1.0);
++    let c = v * s;
++    let h_prime = h_deg.rem_euclid(360.0) / 60.0;
++    let x = c * (1.0 - ((h_prime % 2.0) - 1.0).abs());
++    let m = v - c;
++    let (r, g, b) = if h_prime < 1.0 {
++        (c, x, 0.0)
++    } else if h_prime < 2.0 {
++        (x, c, 0.0)
++    } else if h_prime < 3.0 {
++        (0.0, c, x)
++    } else if h_prime < 4.0 {
++        (0.0, x, c)
++    } else if h_prime < 5.0 {
++        (x, 0.0, c)
++    } else {
++        (c, 0.0, x)
++    };
++    [r + m, g + m, b + m]
++}
++
++fn glass_hsv_from_accent(accent_rgb: [f32; 3]) -> (f32, f32, f32) {
++    let (h, s, v) = rgb_to_hsv(accent_rgb);
++    let clamped_s = if s < 8.0 {
++        s.clamp(0.0, 12.0)
++    } else {
++        s.clamp(22.0, 58.0)
++    };
++    let clamped_v = v.clamp(62.0, 90.0);
++    (h, clamped_s, clamped_v)
++}
++
++fn aero_superbar_stops(cosmic: &cosmic_theme::Theme) -> [(f32, [f32; 4]); 3] {
++    if !follow_cosmic_accent_enabled() {
++        return [
++            (0.00, [0.72, 0.87, 0.98, 0.24]),
++            (0.12, [0.16, 0.44, 0.68, 0.30]),
++            (1.00, [0.10, 0.36, 0.60, 0.36]),
++        ];
++    }
++    let c = cosmic.accent_color();
++    let (h, s, v) = glass_hsv_from_accent([c.red, c.green, c.blue]);
++    let top = hsv_to_rgb(h, (s * 0.45).clamp(0.0, 32.0), 96.0);
++    let mid = hsv_to_rgb(h, (s * 1.15).clamp(10.0, 68.0), (v * 0.68).clamp(32.0, 68.0));
++    let bot = hsv_to_rgb(h, (s * 1.25).clamp(10.0, 74.0), (v * 0.56).clamp(24.0, 58.0));
++    [
++        (0.00, [top[0], top[1], top[2], 0.24]),
++        (0.12, [mid[0], mid[1], mid[2], 0.30]),
++        (1.00, [bot[0], bot[1], bot[2], 0.36]),
++    ]
++}
++
++fn aero_vignette_rgb(cosmic: &cosmic_theme::Theme) -> [f32; 3] {
++    if !follow_cosmic_accent_enabled() {
++        return [0.02, 0.10, 0.22];
++    }
++    let c = cosmic.accent_color();
++    let (h, s, _) = glass_hsv_from_accent([c.red, c.green, c.blue]);
++    hsv_to_rgb(h, (s * 1.35).clamp(12.0, 82.0), 22.0)
++}
+-- 
+2.54.0
+

@@ -1,0 +1,248 @@
+diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+index 68d1a2d..1767887 100644
+--- a/src/backend/render/mod.rs
++++ b/src/backend/render/mod.rs
+@@ -802,7 +802,11 @@ where
+         .find(|w| w.handle == current.0)
+         .ok_or(OutputNoMode)?;
+     let is_active_space = workspace.output == focused_output;
+-    let active_hint = if shell.active_hint {
++    let active_hint = if shell.active_hint
++        && !crate::backend::render::wayland::aero_config::current_aero_config()
++            .0
++            .enabled
++    {
+         theme.cosmic().active_hint as u8
+     } else {
+         0
+diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
+index 87fdd2e..532d701 100644
+--- a/src/backend/render/shadow.rs
++++ b/src/backend/render/shadow.rs
+@@ -81,10 +81,10 @@ impl ShadowShader {
+         {
+             let shader = Self::get(renderer);
+ 
+-            let softness = 25.;
+-            let spread = 5.;
+-            let offset = [0., 5.];
+-            let color = [0., 0., 0., if dark_mode { 0.45 } else { 0.35 }];
++            let softness = 22.;
++            let spread = 3.;
++            let offset = [0., 3.];
++            let color = [0., 0., 0., if dark_mode { 0.52 } else { 0.48 }];
+             let radius = radius.map(|r| ceil(r as f64));
+ 
+             let width = softness;
+diff --git a/src/shell/element/surface.rs b/src/shell/element/surface.rs
+index 8dfefcc..f93b5d6 100644
+--- a/src/shell/element/surface.rs
++++ b/src/shell/element/surface.rs
+@@ -368,7 +368,18 @@ impl CosmicSurface {
+                     })
+                 });
+ 
+-                kde_state.or(xdg_state).unwrap_or(true)
++                let aero_force_ssd =
++                    crate::backend::render::wayland::aero_config::current_aero_config()
++                        .0
++                        .enabled;
++                let default_csd = if aero_force_ssd {
++                    crate::shell::element::aero_decorations::is_aero_csd_browser_app_id(
++                        &self.app_id(),
++                    )
++                } else {
++                    true
++                };
++                kde_state.or(xdg_state).unwrap_or(default_csd)
+             }
+             WindowSurface::X11(surface) => surface.is_decorated(),
+         }
+diff --git a/src/shell/mod.rs b/src/shell/mod.rs
+index be53df4..8b9ea43 100644
+--- a/src/shell/mod.rs
++++ b/src/shell/mod.rs
+@@ -4040,7 +4040,11 @@ impl Shell {
+             GrabStartData::Touch(start_data) => Trigger::Touch(start_data.slot),
+             GrabStartData::TabletTool { tool, data } => Trigger::Tool(tool.clone(), data.trigger),
+         };
+-        let active_hint = if config.cosmic_conf.active_hint {
++        let active_hint = if config.cosmic_conf.active_hint
++            && !crate::backend::render::wayland::aero_config::current_aero_config()
++                .0
++                .enabled
++        {
+             self.theme.cosmic().active_hint as u8
+         } else {
+             0
+diff --git a/src/wayland/handlers/decoration.rs b/src/wayland/handlers/decoration.rs
+index a1efbd0..cfb7b75 100644
+--- a/src/wayland/handlers/decoration.rs
++++ b/src/wayland/handlers/decoration.rs
+@@ -1,4 +1,10 @@
+-use std::{cell::RefCell, sync::Mutex};
++use std::{
++    cell::RefCell,
++    sync::{
++        Mutex,
++        atomic::{AtomicBool, Ordering},
++    },
++};
+ 
+ use cosmic_comp_config::DecorationPreference;
+ use smithay::{
+@@ -15,7 +21,7 @@ use smithay::{
+         seat::WaylandFocus,
+         shell::{
+             kde::decoration::{KdeDecorationHandler, KdeDecorationState},
+-            xdg::{ToplevelSurface, decoration::XdgDecorationHandler},
++            xdg::{ToplevelSurface, XdgToplevelSurfaceData, decoration::XdgDecorationHandler},
+         },
+     },
+ };
+@@ -59,6 +65,18 @@ impl State {
+         self.common.config.cosmic_conf.decoration_preference
+     }
+ 
++    fn enforce_ssd(&self) -> bool {
++        self.default_decoration() == DecorationPreference::ServerSide
++            && crate::backend::render::wayland::aero_config::current_aero_config()
++                .0
++                .enabled
++    }
++
++    fn enforce_ssd_for(&self, app_id: &str) -> bool {
++        self.enforce_ssd()
++            && !crate::shell::element::aero_decorations::is_aero_csd_browser_app_id(app_id)
++    }
++
+     pub fn update_decorations(&self) {
+         let shell = self.common.shell.read();
+ 
+@@ -69,7 +87,8 @@ impl State {
+                 XdgMode::from_preference(self.default_decoration())
+             };
+             for (window, _) in mapped.windows() {
+-                if PreferredDecorationMode::is_unset(&window.0)
++                if (self.enforce_ssd_for(&window.app_id())
++                    || PreferredDecorationMode::is_unset(&window.0))
+                     && let Some(toplevel) = window.0.toplevel()
+                     && toplevel.with_committed_state(|state| {
+                         state.is_some_and(|state| state.decoration_mode.is_some())
+@@ -155,6 +174,13 @@ impl XdgDecorationHandler for State {
+     }
+ 
+     fn request_mode(&mut self, toplevel: ToplevelSurface, mode: XdgMode) {
++        let app_id = surface_app_id(toplevel.wl_surface());
++        let mode = if self.enforce_ssd_for(&app_id) {
++            XdgMode::ServerSide
++        } else {
++            mode
++        };
++        let enforced = mode == XdgMode::ServerSide && self.enforce_ssd_for(&app_id);
+         let shell = self.common.shell.read();
+         if let Some(mapped) = shell.element_for_surface(toplevel.wl_surface()) {
+             if let Some((window, _)) = mapped
+@@ -163,10 +189,26 @@ impl XdgDecorationHandler for State {
+                 && let Some(toplevel) = window.0.toplevel()
+             {
+                 PreferredDecorationMode::update(&window.0, Some(mode));
++                let mut previous_mode = None;
+                 toplevel.with_pending_state(|state| {
++                    previous_mode = state.decoration_mode;
+                     state.decoration_mode = Some(mode);
+                 });
++                // `send_configure` always emits an xdg_toplevel configure, even when the
++                // decoration mode is unchanged. A client that keeps asking for ClientSide
++                // (GTK CSD windows) would otherwise be re-configured on every request and
++                // answer with another request, spinning both processes. Once ServerSide has
++                // been delivered, stay silent until it is no longer the pending/sent mode.
++                if enforced
++                    && previous_mode == Some(XdgMode::ServerSide)
++                    && aero_ssd_delivered(toplevel)
++                {
++                    return;
++                }
+                 toplevel.send_configure();
++                if enforced {
++                    aero_mark_ssd_delivered(toplevel);
++                }
+             }
+         } else {
+             toplevel.with_pending_state(|state| state.decoration_mode = Some(mode));
+@@ -253,14 +295,30 @@ impl KdeDecorationHandler for State {
+         mode: WEnum<KdeMode>,
+     ) {
+         if let WEnum::Value(mode) = mode {
+-            with_states(surface, |states| {
+-                states
++            let app_id = surface_app_id(surface);
++            let mode = if self.enforce_ssd_for(&app_id) {
++                KdeMode::Server
++            } else {
++                mode
++            };
++            let enforce = self.enforce_ssd_for(&app_id);
++            let already_server = with_states(surface, |states| {
++                let mut state = states
+                     .data_map
+                     .get_or_insert_threadsafe::<KdeDecorationData, _>(Default::default)
+                     .lock()
+-                    .unwrap()
+-                    .mode = Some(mode);
++                    .unwrap();
++                let already_server = state.mode == Some(KdeMode::Server);
++                state.mode = Some(mode);
++                already_server
+             });
++            // GTK KDE-decoration clients answer `Server` on a CSD window by requesting
++            // `Client` again. Re-sending `mode(Server)` for every such request spins both
++            // the client and the compositor, so only reply while Server is not yet the
++            // current mode of this surface.
++            if enforce && mode == KdeMode::Server && already_server {
++                return;
++            }
+             decoration.mode(mode);
+         }
+     }
+@@ -280,3 +338,40 @@ impl KdeDecorationHandler for State {
+         });
+     }
+ }
++
++fn surface_app_id(surface: &WlSurface) -> String {
++    with_states(surface, |states| {
++        states
++            .data_map
++            .get::<XdgToplevelSurfaceData>()
++            .and_then(|data| data.lock().ok().and_then(|d| d.app_id.clone()))
++            .unwrap_or_default()
++    })
++}
++
++/// Set on an xdg toplevel once Aero SSD enforcement has sent it a `ServerSide`
++/// decoration configure.
++#[derive(Default)]
++struct AeroSsdDelivered(AtomicBool);
++
++/// Whether Aero SSD enforcement has already sent this toplevel a ServerSide
++/// decoration configure.
++fn aero_ssd_delivered(toplevel: &ToplevelSurface) -> bool {
++    toplevel.is_initial_configure_sent()
++        && with_states(toplevel.wl_surface(), |states| {
++            states
++                .data_map
++                .get::<AeroSsdDelivered>()
++                .is_some_and(|flag| flag.0.load(Ordering::Relaxed))
++        })
++}
++
++fn aero_mark_ssd_delivered(toplevel: &ToplevelSurface) {
++    with_states(toplevel.wl_surface(), |states| {
++        states
++            .data_map
++            .get_or_insert::<AeroSsdDelivered, _>(Default::default)
++            .0
++            .store(true, Ordering::Relaxed);
++    });
++}
