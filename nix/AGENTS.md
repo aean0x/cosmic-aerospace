@@ -1,6 +1,6 @@
 # AGENTS.md — NixOS, Home Manager & Theme Modules (`nix/`)
 
-Read root `AGENTS.md`, `.agents/skills/aero-design-reference/SKILL.md`, `.agents/skills/aero-design-reference/rules/02-color-and-surface-system.md`, and `.agents/skills/aero-design-reference/rules/04-cosmic-implementation-guardrails.md` before editing Nix modules or theme configs.
+Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before editing Nix modules or theme configs.
 
 ## Module map
 
@@ -19,7 +19,7 @@ Read root `AGENTS.md`, `.agents/skills/aero-design-reference/SKILL.md`, `.agents
 1. **Host-agnostic modules:** Zero hardcoded hostnames, display connector names, GPU PCI IDs, or private IPs anywhere in `nix/`. Every option must pass `nix/checks/multi-host-eval.nix`.
 2. **Writable COSMIC `/v2/` configs:** Deploy `CosmicTheme/v2` via `home.activation` + `apply_theme_global` so COSMIC Settings can still read/write user preferences cleanly.
 3. **Strict Chromium GTK3 CSD scoping:** Keep Chromium/Brave headerbar CSS rules scoped strictly to Chromium's `.header-bar` selector in `gtk-3.0` and excluded from `gtk-4.0`. Validate that native GTK3/GTK4 CSD apps do not get double captions or broken padding.
-4. **Cross-toolkit token parity:** Keep `CosmicTheme/v2`, `assets/config/`, GTK3/4, Qt (qt6ct), and `nix/lib/glass-presets.nix` aligned with `.agents/skills/aero-design-reference/rules/02-color-and-surface-system.md` and `04-cosmic-implementation-guardrails.md`. Log upstream COSMIC gaps in `.agents/skills/aero-design-reference/rules/UPSTREAM_COSMIC_TOKENS.md`.
+4. **Cross-toolkit token parity:** Keep `CosmicTheme/v2`, `assets/config/`, GTK3/4, Qt (qt6ct), and `nix/lib/glass-presets.nix` aligned with the color, surface, and guardrail sections of `.agents/skills/aero-design-reference/SKILL.md`. Note upstream COSMIC gaps as contribution candidates in the PR body.
 5. **No forks:** Stay inside Nix overlays and native theme/activation hooks; never fork COSMIC, `libcosmic`, `cosmic-files`, or browsers.
 
 ## Verify
