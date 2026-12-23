@@ -1,0 +1,39 @@
+diff --git a/src/applet/mod.rs b/src/applet/mod.rs
+--- a/src/applet/mod.rs
++++ b/src/applet/mod.rs
+@@ -214,6 +214,25 @@
+         } else {
+             (applet_padding_minor_axis, applet_padding_major_axis)
+         };
++        // Win7 tray: draw the Volume and Notifications applet icons larger so they read
++        // boldly on the taskbar, capped to stay inside the applet button.
++        let aero_tray_boost = match &icon.data {
++            widget::icon::Data::Image(widget::image::Handle::Path(_, path)) => path
++                .file_name()
++                .and_then(|name| name.to_str())
++                .is_some_and(|name| {
++                    name.starts_with("audio-volume-")
++                        || name.starts_with("notification-")
++                        || name.starts_with("cosmic-applet-notification")
++                }),
++            _ => false,
++        };
++        let icon_px = if aero_tray_boost {
++            let cap = f32::from(suggested.1 + 2 * applet_padding_minor_axis).max(f32::from(suggested.1)) - 6.0;
++            (f32::from(suggested.0) * 1.4).round().min(cap).max(f32::from(suggested.0))
++        } else {
++            f32::from(suggested.0)
++        };
+         let symbolic = icon.symbolic;
+         let icon = widget::icon(icon)
+             .class(if symbolic {
+@@ -222,7 +241,7 @@
+             } else {
+                 theme::Svg::default()
+             })
+-            .width(Length::Fixed(suggested.0 as f32))
+-            .height(Length::Fixed(suggested.1 as f32));
++            .width(Length::Fixed(icon_px))
++            .height(Length::Fixed(icon_px));
+         self.button_from_element(icon, symbolic)
+     }

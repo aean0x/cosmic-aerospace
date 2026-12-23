@@ -221,6 +221,7 @@ PYEOF
     mkdir -p "$THEME/scalable/actions" \
              "$THEME/status/16" \
              "$THEME/status/22" \
+             "$THEME/status/32" \
              "$THEME/preferences/32" \
              "$THEME/devices/32" \
              "$THEME/mimetypes/32"
@@ -501,7 +502,7 @@ PYEOF
       svg="$tmp_icons/$name.svg"
       {
         echo '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'
-        echo '<path d="M1.5 6 L4.6 6 L8.2 2.8 L8.2 13.2 L4.6 10 L1.5 10 Z" fill="#ffffff" stroke="#3c4248" stroke-width="0.9" stroke-linejoin="round"/>'
+        echo '<path d="M1.5 6 L4.6 6 L8.2 2.8 L8.2 13.2 L4.6 10 L1.5 10 Z" fill="#ffffff" stroke="#2a3138" stroke-width="1.1" stroke-linejoin="round"/>'
         if [ "$muted" = "1" ]; then
           echo '<circle cx="12.5" cy="11.5" r="3.1" fill="#d23b2a" stroke="#4a1510" stroke-width="0.7"/>'
           echo '<path d="M11.1 10.1 L13.9 12.9 M13.9 10.1 L11.1 12.9" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round"/>'
@@ -525,22 +526,28 @@ PYEOF
       rsvg-convert -w "$size" -h "$size" -o "$THEME/status/$size/$name" "$svg"
     }
 
-    # Light Aero-matched notification tray bubble (replaces solid black Cosmic bubble).
+    # Crisp white Aero notification bell (dome, flared rim, clapper) for CosmicAppletNotifications.
     draw_notification() {
       size="$1"
       name="$2"
       mode="$3"
       svg="$tmp_icons/$name.svg"
+      bell='M8 1.1 C8.75 1.1 9.25 1.6 9.25 2.25 L9.25 2.75 C11.55 3.35 12.75 5.15 12.75 7.7 L12.75 10.25 L14.35 12.35 C14.6 12.7 14.4 13.2 13.95 13.2 L2.05 13.2 C1.6 13.2 1.4 12.7 1.65 12.35 L3.25 10.25 L3.25 7.7 C3.25 5.15 4.45 3.35 6.75 2.75 L6.75 2.25 C6.75 1.6 7.25 1.1 8 1.1 Z'
       {
         echo '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'
-        echo '<path d="M2.2 4.3 C2.2 3.5 2.8 3.0 3.6 3.0 L12.4 3.0 C13.2 3.0 13.8 3.5 13.8 4.3 L13.8 10.8 C13.8 11.6 13.2 12.2 12.4 12.2 L7.2 12.2 L4.3 14.8 L4.3 12.2 L3.6 12.2 C2.8 12.2 2.2 11.6 2.2 10.8 Z" fill="#f4f8fc" fill-opacity="0.92" stroke="#3c4248" stroke-width="1.0" stroke-linejoin="round"/>'
-        echo '<line x1="4.6" y1="6.1" x2="11.4" y2="6.1" stroke="#5b6977" stroke-width="1.1" stroke-linecap="round"/>'
-        echo '<line x1="4.6" y1="8.8" x2="9.4" y2="8.8" stroke="#5b6977" stroke-width="1.1" stroke-linecap="round"/>'
-        if [ "$mode" = "new" ]; then
-          echo '<circle cx="12.6" cy="4.6" r="2.6" fill="#2e8ce6" stroke="#ffffff" stroke-width="0.9"/>'
-        elif [ "$mode" = "disabled" ]; then
-          echo '<line x1="2.2" y1="3.0" x2="13.8" y2="14.6" stroke="#3c4248" stroke-width="2.4" stroke-linecap="round"/>'
-          echo '<line x1="2.2" y1="3.0" x2="13.8" y2="14.6" stroke="#f4f8fc" stroke-width="1.2" stroke-linecap="round"/>'
+        if [ "$mode" = "disabled" ]; then
+          echo '<g opacity="0.72">'
+        fi
+        echo "<path d=\"$bell\" fill=\"#2a3138\" stroke=\"#2a3138\" stroke-width=\"1.3\" stroke-linejoin=\"round\"/>"
+        echo '<circle cx="8" cy="14.35" r="1.55" fill="#ffffff" stroke="#2a3138" stroke-width="0.9"/>'
+        echo "<path d=\"$bell\" fill=\"#ffffff\" stroke=\"#ffffff\" stroke-width=\"0.2\" stroke-linejoin=\"round\"/>"
+        echo '<path d="M5.0 7.9 C5.0 6.0 5.7 4.75 6.9 4.25" fill="none" stroke="#d6e6f5" stroke-width="0.9" stroke-linecap="round"/>'
+        if [ "$mode" = "disabled" ]; then
+          echo '</g>'
+          echo '<path d="M2.2 2.0 L13.8 14.4" stroke="#ffffff" stroke-width="3.0" stroke-linecap="round"/>'
+          echo '<path d="M2.2 2.0 L13.8 14.4" stroke="#d23b2a" stroke-width="1.7" stroke-linecap="round"/>'
+        elif [ "$mode" = "new" ]; then
+          echo '<circle cx="12.9" cy="3.6" r="2.7" fill="#2e8ce6" stroke="#ffffff" stroke-width="1.0"/>'
         fi
         echo '</svg>'
       } > "$svg"
@@ -548,7 +555,7 @@ PYEOF
       rsvg-convert -w "$size" -h "$size" -o "$THEME/status/$size/$name" "$svg"
     }
 
-    for sz in 16 22; do
+    for sz in 16 22 32; do
       draw_wireless "$sz" network-wireless-signal-excellent-symbolic.png 5 0
       draw_wireless "$sz" network-wireless-signal-good-symbolic.png 4 0
       draw_wireless "$sz" network-wireless-signal-ok-symbolic.png 3 0
@@ -636,7 +643,7 @@ Name=Windows 7 Aero
 Comment=Windows 7 SVG with extras (blackcrack / blackysgate.de) curated for COSMIC Aerospace
 Inherits=Cosmic,Adwaita,breeze,hicolor
 Example=folder
-Directories=status/16,status/22,preferences/32,devices/32,mimetypes/32,scalable/apps,scalable/places,scalable/categories,scalable/preferences,scalable/devices,scalable/mimetypes,scalable/emblems,scalable/emotes,scalable/status,scalable/actions
+Directories=status/16,status/22,status/32,preferences/32,devices/32,mimetypes/32,scalable/apps,scalable/places,scalable/categories,scalable/preferences,scalable/devices,scalable/mimetypes,scalable/emblems,scalable/emotes,scalable/status,scalable/actions
 
 [status/16]
 Size=16
@@ -650,6 +657,13 @@ Size=22
 Context=Status
 MinSize=17
 MaxSize=24
+Type=Fixed
+
+[status/32]
+Size=32
+Context=Status
+MinSize=25
+MaxSize=48
 Type=Fixed
 
 [preferences/32]

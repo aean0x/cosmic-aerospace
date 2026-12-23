@@ -87,6 +87,9 @@ in
       libcosmicTrayHoverPatch = final.writeText "0003-libcosmic-win7-tray-widget-hover-glow.patch" (
         builtins.readFile ../patches/cosmic-applets/0003-libcosmic-win7-tray-widget-hover-glow.patch
       );
+      libcosmicTrayIconSizePatch = final.writeText "0004-libcosmic-win7-tray-volume-notifications-icon-size.patch" (
+        builtins.readFile ../patches/cosmic-applets/0004-libcosmic-win7-tray-volume-notifications-icon-size.patch
+      );
     in
     {
       doCheck = false;
@@ -101,6 +104,7 @@ in
         chmod -R u+w "$libcosmic_crate"
         patch -d "$libcosmic_crate" -p1 < ${libcosmicPatch}
         patch -d "$libcosmic_crate" -p1 < ${libcosmicTrayHoverPatch}
+        patch -d "$libcosmic_crate" -p1 < ${libcosmicTrayIconSizePatch}
         if [ -f "$libcosmic_crate/.cargo-checksum.json" ]; then
           printf '{"files":{}}' > "$libcosmic_crate/.cargo-checksum.json"
         fi
