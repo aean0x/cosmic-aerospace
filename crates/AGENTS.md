@@ -1,6 +1,6 @@
 # AGENTS.md — Rust COSMIC Applets (`crates/`)
 
-Read root `AGENTS.md`, `.agents/skills/aero-design-reference/SKILL.md`, `.agents/skills/aero-design-reference/rules/02-color-and-surface-system.md`, and `.agents/skills/aero-design-reference/rules/03-controls-and-component-grammar.md` before editing any crate.
+Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before editing any crate.
 
 ## Crate map
 
@@ -16,7 +16,7 @@ Read root `AGENTS.md`, `.agents/skills/aero-design-reference/SKILL.md`, `.agents
 
 1. **Reuse `aero-common` first:** Never duplicate DWM colorization math, accent parsing, context-menu styling, radial glow rendering, or Peek signaling in an individual applet.
 2. **Inherit DPI, density, and context-menu colors from COSMIC:** Never hardcode fixed pixel assumptions that break HiDPI scaling, and never override COSMIC's context-menu surface/text tokens with static mismatched colors.
-3. **Never fork `libcosmic`:** Work within upstream `libcosmic` / `CosmicTheme/v2` APIs. Record missing theme tokens (e.g., 2-stop gradients, hover borders) in `.agents/skills/aero-design-reference/rules/UPSTREAM_COSMIC_TOKENS.md`.
+3. **Never fork `libcosmic`:** Work within upstream `libcosmic` / `CosmicTheme/v2` APIs. Note missing theme tokens (e.g., 2-stop gradients, hover borders) as upstream contribution candidates in the PR body.
 4. **Live accent & dark-mode parity:** Prefer `aero_common::dwm::glass_overlay_stops(accent)` and live COSMIC theme tokens over hardcoded static blue-teal flyout gradients.
 5. **Respect asset sign-off gates:** Prefer vector/shader/CSS icons and borders; never commit an AI-upscaled bitmap asset without explicit owner side-by-side (**Original vs. New**) approval.
 
