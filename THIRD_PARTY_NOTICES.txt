@@ -1,0 +1,71 @@
+COSMIC Aerospace — Third-Party Notices & Asset Provenance
+========================================================
+
+This file documents every external upstream repository, asset, font, and
+ported code helper referenced by COSMIC Aerospace, along with its original
+source, pinned revision, and license.
+
+1. AeroThemePlasma (ATP) & AeroShell KWin Components
+----------------------------------------------------
+- Authors: wackyideas & AeroShell contributors
+- License: GNU Affero General Public License v3.0 (AGPL-3.0)
+- Trademark notice carried from upstream LICENSE / README:
+    Microsoft® Windows™ is a registered trademark of Microsoft® Corporation.
+    This name is used for referential use only, and does not aim to usurp
+    copyrights from Microsoft.
+
+  a) AeroShell KWin Components
+     - Upstream: https://gitgud.io/aeroshell/aeroshell-kwin-components
+     - Pinned commit: 4a28963f1f751e93350e86e2b5bf1afb5380fcd6
+     - License: AGPL-3.0 (https://gitgud.io/aeroshell/aeroshell-kwin-components/-/raw/master/LICENSE)
+     - Used in: nix/pkgs/aero-glass-assets.nix
+     - Assets: reflection.png, framecornereffect.png, framecornereffect-unfocus.png
+
+  b) AeroThemePlasma (main repository)
+     - Upstream: https://gitgud.io/aeroshell/atp/aerothemeplasma
+     - Pinned commit: f51ca15f4668a81d908505b422e5d560f35fe241
+     - License: AGPL-3.0 (https://gitgud.io/aeroshell/atp/aerothemeplasma/-/raw/master/LICENSE)
+     - Used in:
+       * nix/pkgs/aero-glass-assets.nix: showdesktop.svg
+       * nix/pkgs/atp-assets.nix: Seven-Black network.svgz / battery.svgz
+         tray icon sources
+       * patches/cosmic-comp/0001-aero-glass-blur-and-reflection.patch:
+         Rust ports of hsvrgb.h::HSVtoRGB and wackyfunc.h::getMaximizedColorization
+
+  c) Win7OS-cursors (cursor theme)
+     - Upstream: https://github.com/yeyushengfan258/Win7OS-cursors
+     - Pinned commit: 69a53654b8ad2a33b0c7e7f837b86a72684dbe0f
+     - License: GPL-3.0 (https://github.com/yeyushengfan258/Win7OS-cursors/blob/master/LICENSE)
+     - Used in: nix/pkgs/atp-assets.nix (prebuilt dist/ XCursor theme, built
+       upstream from src/svg, installed as share/icons/Win7OS-cursors)
+
+  d) AeroThemePlasma Sounds
+     - Upstream: https://gitgud.io/aeroshell/atp/aerothemeplasma-sounds
+     - Pinned commit: 55d2f5fd15f53cccbbb13388941b930442db1159
+     - License: AGPL-3.0 (https://gitgud.io/aeroshell/atp/aerothemeplasma-sounds/-/raw/master/LICENSE)
+     - Used in: nix/pkgs/atp-assets.nix (Windows 7 freedesktop sound theme)
+
+2. Windows 7 SVG Icon Theme (windows-7-svg-with-extras)
+-------------------------------------------------------
+- Author: blackcrack (https://www.blackysgate.de)
+- Upstream: https://gitlab.com/blackcrack/windows-7-svg-with-extras
+- Pinned commit: ec62dfd5a8d12a5e2f36e5ce0f6cccffcee7cd2f
+- License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+  (CC BY-NC-SA 4.0 — https://creativecommons.org/licenses/by-nc-sa/4.0/)
+- Additional attribution: Includes weather applet icons adapted from jackseller
+  (https://www.deviantart.com/jackseller/art/Weather-Icons-611424540).
+- Used in: nix/pkgs/atp-assets.nix (curated Aero places, apps, categories,
+  devices, mimetypes, preferences, emblems, emotes, status, and navigation icons;
+  generic function/menu buttons fall back to COSMIC/Adwaita via Inherits=).
+
+3. Segoe UI Fonts
+-----------------
+- Original source: Microsoft Corporation — fetched directly from Microsoft's
+  MixedReality-AzureCommunicationServices-Sample repository (not via ATP):
+  https://github.com/microsoft/MixedReality-AzureCommunicationServices-Sample
+- Pinned commit: 0be22d2d10aa8172053206fa3d3a29799817313a
+- Files: SegoeUI.ttf, SegoeUI-Bold.ttf, SegoeUI-SemiBold.ttf, SegoeUI-Italic.ttf
+- Repository license: MIT License (Copyright (c) Microsoft Corporation;
+  https://github.com/microsoft/MixedReality-AzureCommunicationServices-Sample/blob/main/LICENSE)
+- Trademark note: Segoe UI is a trademark and typeface of Microsoft Corporation.
+- Used in: nix/pkgs/atp-assets.nix

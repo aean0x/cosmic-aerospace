@@ -1,0 +1,313 @@
+/* AERO-WIN7-CSD-GLASS */
+/* Windows 7 Aero Glass GTK3 CSD styling:
+ * - Sections 1 & 2 target Chromium-family browsers (Brave / Chrome / Chromium in GTK3 theme + CSD).
+ *   * `WindowFrameProviderGtk::DecorationContext` (GTK3) builds `window.background.csd decoration`
+ *     with no Chromium-specific class, so Section 1 sets the seamless 8px L/R/B Aero border tint
+ *     with `box-shadow: none` (matching cosmic-comp's 4-strip Aero Glass + ShadowShader cutout).
+ *   * `WindowFrameProviderGtk::HeaderContext` and `NavButtonProviderGtk::CreateHeaderContext`
+ *     build `headerbar.header-bar.titlebar` (the `.header-bar` class is Chromium's own synthetic
+ *     class and is NOT used by native GTK3 HeaderBar apps). All Chromium-only quirks (translucent
+ *     transparent headerbar for IsTopFrameTranslucent(), with adaptive tab-strip frost
+ *     supplied by cosmic-comp's aero_glass shader, margin-bottom: 20px/14px vertical flush-top
+ *     override, -3px kAlignTrailing counter-margins, and 14px minimize breathing room for
+ *     Brave's "v" arrow) are scoped STRICTLY to `headerbar.header-bar.titlebar`.
+ * - Section 3 styles native GTK3 CSD apps (`headerbar.titlebar:not(.header-bar)`) with clean
+ *   opaque Win7 light Aero headerbars and hides internal `titlebutton` captions so cosmic-comp's
+ *   native Win7 SSD Aero Glass frame owns the only caption buttons.
+ * - This stylesheet is injected into gtk-3.0 ONLY (never gtk-4.0) so GTK4/libadwaita apps remain
+ *   completely untouched. */
+
+/* ============================================================================
+ * 1. GTK3 CSD window decoration border (required by Chromium WindowFrameProviderGtk)
+ * ============================================================================ */
+window.background.csd decoration,
+window.csd decoration {
+  border-radius: 7px 7px 6px 6px;
+  border-style: solid;
+  border-width: 0 8px 8px 8px;
+  border-color: rgba(116, 184, 252, 0.06);
+  padding: 0;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+window.background.csd:backdrop decoration,
+window.csd:backdrop decoration {
+  border-style: solid;
+  border-width: 0 8px 8px 8px;
+  border-color: rgba(180, 212, 240, 0.05);
+  padding: 0;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+window.maximized.csd decoration,
+window.fullscreen.csd decoration,
+window.tiled.csd decoration,
+window.maximized.csd:backdrop decoration,
+window.fullscreen.csd:backdrop decoration,
+window.tiled.csd:backdrop decoration {
+  border-radius: 0;
+  border-style: none;
+  border-width: 0;
+  padding: 0;
+  box-shadow: none;
+}
+
+/* ============================================================================
+ * 2. Chromium-ONLY Aero Glass tabstrip & caption button hacks (`.header-bar`)
+ * ============================================================================ */
+headerbar.header-bar.titlebar {
+  min-height: 30px;
+  padding: 5px 0 0 6px;
+  border-radius: 6px 6px 0 0;
+  border-bottom: none;
+  /* Transparent so the tab strip shows the same cosmic-comp glass as the 8px side borders
+   * (Chromium never paints decoration border-color there); a 0.06 blue tint here left a
+   * faint vertical seam where the tab strip met the side border. */
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #000000;
+  text-shadow: none;
+}
+
+headerbar.header-bar.titlebar:backdrop {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: #000000;
+  text-shadow: none;
+}
+
+/* Maximized GTK frames strip alpha to opaque RGB in Chromium; match authentic Win7 Aero tint
+ * while keeping padding-top: 0 and padding-right: 2px so caption buttons stay flush to top-right
+ * (unlike the 5px top offset on restored windows). */
+window.maximized headerbar.header-bar.titlebar {
+  border-radius: 0;
+  padding: 0 2px 0 6px;
+  background-color: #9ec8f0;
+  background-image: linear-gradient(
+    to bottom,
+    #cce3f9 0%,
+    #9ec8f0 48%,
+    #8bbde9 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  color: #000000;
+  text-shadow: none;
+}
+
+window.maximized headerbar.header-bar.titlebar:backdrop {
+  background-color: #d4e3f1;
+  background-image: linear-gradient(
+    to bottom,
+    #eaf2fa 0%,
+    #dae7f4 50%,
+    #c8d9eb 100%
+  );
+  color: #000000;
+  text-shadow: none;
+}
+
+/* Chromium-ONLY Windows 7 Aero SSD PNG caption buttons (29x20 / 27x20 / 48x20):
+ * - margin-bottom: 20px (restored 40 DIP) / 14px (maximized 34 DIP) forces top_margin = 0px in
+ *   NavButtonProviderGtk without triggering scale-down.
+ * - OpaqueBrowserFrameViewLayout kAlignTrailing places Close -> Max -> Min right-to-left:
+ *     close.left(0)   aligns Close flush with the inner edge of the 8px right border
+ *     gap(Close, Max) = close.right(-3) + max.left(-3) + 6 = 0px
+ *     gap(Max, Min)   = max.right(-3)   + min.left(-3) + 6 = 0px
+ *     min.right(14)   adds 14px breathing room between Brave's "v" tab-search arrow and Minimize. */
+headerbar.header-bar.titlebar button.titlebutton.minimize,
+headerbar.header-bar.titlebar button.titlebutton.maximize,
+headerbar.header-bar.titlebar button.titlebutton.close {
+  min-height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center top;
+  background-size: 100% 100%;
+  color: transparent;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+  -gtk-icon-effect: none;
+  transition: none;
+}
+
+headerbar.header-bar.titlebar button.titlebutton.minimize image,
+headerbar.header-bar.titlebar button.titlebutton.maximize image,
+headerbar.header-bar.titlebar button.titlebutton.close image {
+  opacity: 0;
+  color: transparent;
+  -gtk-icon-source: none;
+  -gtk-icon-shadow: none;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Minimize (29x20 logical, 2x PNG sprite) */
+headerbar.header-bar.titlebar button.titlebutton.minimize {
+  min-width: 29px;
+  margin: -5px 14px 20px -3px;
+  background-image: url("file://@AERO_CAPTIONS_DIR@/min_normal_2x.png");
+}
+
+window.maximized headerbar.header-bar.titlebar button.titlebutton.minimize {
+  margin: 0 14px 14px -3px;
+}
+
+headerbar.header-bar.titlebar button.titlebutton.minimize:backdrop {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/min_inactive_2x.png");
+}
+
+headerbar.header-bar.titlebar button.titlebutton.minimize:hover,
+headerbar.header-bar.titlebar button.titlebutton.minimize:backdrop:hover {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/min_hover_2x.png");
+}
+
+headerbar.header-bar.titlebar button.titlebutton.minimize:active,
+headerbar.header-bar.titlebar button.titlebutton.minimize:backdrop:active {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/min_pressed_2x.png");
+}
+
+/* Maximize (27x20 logical, 2x PNG sprite) */
+headerbar.header-bar.titlebar button.titlebutton.maximize {
+  min-width: 27px;
+  margin: -5px -3px 20px -3px;
+  background-image: url("file://@AERO_CAPTIONS_DIR@/max_normal_2x.png");
+}
+
+headerbar.header-bar.titlebar button.titlebutton.maximize:backdrop {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/max_inactive_2x.png");
+}
+
+headerbar.header-bar.titlebar button.titlebutton.maximize:hover,
+headerbar.header-bar.titlebar button.titlebutton.maximize:backdrop:hover {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/max_hover_2x.png");
+}
+
+headerbar.header-bar.titlebar button.titlebutton.maximize:active,
+headerbar.header-bar.titlebar button.titlebutton.maximize:backdrop:active {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/max_pressed_2x.png");
+}
+
+/* Restore when window is maximized (27x20 logical, 2x PNG sprite) */
+window.maximized headerbar.header-bar.titlebar button.titlebutton.maximize {
+  margin: 0 -3px 14px -3px;
+  background-image: url("file://@AERO_CAPTIONS_DIR@/restore_normal_2x.png");
+}
+
+window.maximized headerbar.header-bar.titlebar button.titlebutton.maximize:backdrop {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/restore_inactive_2x.png");
+}
+
+window.maximized headerbar.header-bar.titlebar button.titlebutton.maximize:hover,
+window.maximized headerbar.header-bar.titlebar button.titlebutton.maximize:backdrop:hover {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/restore_hover_2x.png");
+}
+
+window.maximized headerbar.header-bar.titlebar button.titlebutton.maximize:active,
+window.maximized headerbar.header-bar.titlebar button.titlebutton.maximize:backdrop:active {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/restore_pressed_2x.png");
+}
+
+/* Close (48x20 logical, 2x PNG sprite) */
+headerbar.header-bar.titlebar button.titlebutton.close {
+  min-width: 48px;
+  margin: -5px -3px 20px 0;
+  background-image: url("file://@AERO_CAPTIONS_DIR@/close_normal_2x.png");
+}
+
+window.maximized headerbar.header-bar.titlebar button.titlebutton.close {
+  margin: 0 -3px 14px 0;
+}
+
+headerbar.header-bar.titlebar button.titlebutton.close:backdrop {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/close_inactive_2x.png");
+}
+
+headerbar.header-bar.titlebar button.titlebutton.close:hover,
+headerbar.header-bar.titlebar button.titlebutton.close:backdrop:hover {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/close_hover_2x.png");
+}
+
+headerbar.header-bar.titlebar button.titlebutton.close:active,
+headerbar.header-bar.titlebar button.titlebutton.close:backdrop:active {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/close_pressed_2x.png");
+}
+
+
+/* ============================================================================
+ * 4. Collapse GTK3's synthesized default CSD titlebar & hide caption buttons
+ *    (PRIORITY_USER=800 so app themes at PRIORITY_APPLICATION=600, e.g. GIMP 3's
+ *    dark theme, can't resurrect them). Geometry/visibility only: no colours are
+ *    touched, and Chromium's `.header-bar` is excluded everywhere.
+ * ============================================================================ */
+headerbar.default-decoration:not(.header-bar),
+headerbar.default-decoration.titlebar:not(.header-bar),
+window.csd > headerbar.default-decoration:not(.header-bar),
+window.csd > .titlebar.default-decoration:not(.header-bar),
+headerbar.default-decoration:not(.header-bar):backdrop,
+window.maximized headerbar.default-decoration:not(.header-bar) {
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-width: 0;
+  box-shadow: none;
+  opacity: 0;
+}
+
+headerbar.default-decoration:not(.header-bar) label.title,
+headerbar.default-decoration:not(.header-bar) label.subtitle,
+headerbar.default-decoration:not(.header-bar) button.titlebutton,
+headerbar.default-decoration:not(.header-bar) separator.titlebutton {
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  font-size: 0;
+  opacity: 0;
+}
+
+headerbar:not(.header-bar) button.titlebutton,
+headerbar:not(.header-bar) button.titlebutton:backdrop,
+headerbar:not(.header-bar) button.titlebutton:hover,
+headerbar:not(.header-bar) button.titlebutton:active,
+headerbar:not(.header-bar) button.titlebutton:backdrop:hover,
+headerbar:not(.header-bar) button.titlebutton:backdrop:active,
+window.maximized headerbar:not(.header-bar) button.titlebutton,
+window.maximized headerbar:not(.header-bar) button.titlebutton:backdrop,
+window.maximized headerbar:not(.header-bar) button.titlebutton:hover,
+window.maximized headerbar:not(.header-bar) button.titlebutton:active {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  box-shadow: none;
+  background-image: none;
+  -gtk-icon-source: none;
+  opacity: 0;
+}
+
+headerbar:not(.header-bar) button.titlebutton image,
+headerbar:not(.header-bar) separator.titlebutton,
+headerbar:not(.header-bar) separator.titlebutton:backdrop {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  -gtk-icon-source: none;
+  opacity: 0;
+}
+
+/* END AERO-WIN7-CSD-GLASS */
+

@@ -1,0 +1,18 @@
+(
+    enabled: true,
+    follow_cosmic_accent: true,
+    hue: 210.0,
+    saturation: 54.0,
+    brightness: 98.8,
+    intensity: 107,
+    reflection_intensity: 50,
+    translate_reflection: true,
+    enable_corner_glow: true,
+    opaque_maximized: false,
+    enable_transparency: true,
+    basic_colorization: false,
+    noise: 0.015,
+    reflection_path: "/run/current-system/sw/share/aerospace/reflection.png",
+    corner_glow_active_path: "/run/current-system/sw/share/aerospace/framecornereffect.png",
+    corner_glow_inactive_path: "/run/current-system/sw/share/aerospace/framecornereffect-unfocus.png",
+)

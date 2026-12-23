@@ -1,0 +1,179 @@
+{
+  "source": "Live AeroThemePlasma (KWin 6 + Aero.smod.rcc + io.gitgud.wackyideas.desktop) on nix-pc at 1600x1000",
+  "resolution": [
+    1600,
+    1000
+  ],
+  "wallpaper": "win7-wallpaper.jpg",
+  "active_detected_top_right": [
+    1228,
+    225
+  ],
+  "full_frames": [
+    "full-clean.png",
+    "full-floating.png",
+    "full-maximized.png"
+  ],
+  "crops": {
+    "superbar-full-1x.png": {
+      "path": "crops/superbar-full-1x.png",
+      "box": [
+        0,
+        956,
+        1600,
+        1000
+      ],
+      "scale": 1,
+      "size": [
+        800,
+        22
+      ]
+    },
+    "start-orb-2x.png": {
+      "path": "crops/start-orb-2x.png",
+      "box": [
+        0,
+        954,
+        80,
+        1000
+      ],
+      "scale": 2,
+      "size": [
+        160,
+        92
+      ]
+    },
+    "task-pills-2x.png": {
+      "path": "crops/task-pills-2x.png",
+      "box": [
+        48,
+        956,
+        340,
+        1000
+      ],
+      "scale": 2,
+      "size": [
+        584,
+        88
+      ]
+    },
+    "tray-clock-showdesktop-2x.png": {
+      "path": "crops/tray-clock-showdesktop-2x.png",
+      "box": [
+        1340,
+        956,
+        1600,
+        1000
+      ],
+      "scale": 2,
+      "size": [
+        520,
+        88
+      ]
+    },
+    "window-active-captions-2x.png": {
+      "path": "crops/window-active-captions-2x.png",
+      "box": [
+        1092,
+        272,
+        1242,
+        320
+      ],
+      "scale": 2,
+      "size": [
+        300,
+        96
+      ]
+    },
+    "window-active-topleft-2x.png": {
+      "path": "crops/window-active-topleft-2x.png",
+      "box": [
+        386,
+        272,
+        674,
+        320
+      ],
+      "scale": 2,
+      "size": [
+        576,
+        96
+      ]
+    },
+    "window-inactive-captions-2x.png": {
+      "path": "crops/window-inactive-captions-2x.png",
+      "box": [
+        1057,
+        236,
+        1212,
+        280
+      ],
+      "scale": 2,
+      "size": [
+        310,
+        88
+      ]
+    },
+    "window-maximized-topleft-2x.png": {
+      "path": "crops/window-maximized-topleft-2x.png",
+      "box": [
+        0,
+        0,
+        320,
+        40
+      ],
+      "scale": 2,
+      "size": [
+        640,
+        80
+      ]
+    },
+    "window-maximized-captions-2x.png": {
+      "path": "crops/window-maximized-captions-2x.png",
+      "box": [
+        1440,
+        0,
+        1600,
+        40
+      ],
+      "scale": 2,
+      "size": [
+        320,
+        80
+      ]
+    },
+    "window-maximized-superbar-2x.png": {
+      "path": "crops/window-maximized-superbar-2x.png",
+      "box": [
+        0,
+        956,
+        380,
+        1000
+      ],
+      "scale": 2,
+      "size": [
+        760,
+        88
+      ]
+    },
+    "terminal-full-1x.png": {
+      "path": "crops/terminal-full-1x.png",
+      "box": [
+        382,
+        268,
+        1244,
+        768
+      ],
+      "scale": 1,
+      "size": [
+        800,
+        464
+      ]
+    }
+  },
+  "active_window_box": [
+    394,
+    278,
+    1232,
+    758
+  ]
+}

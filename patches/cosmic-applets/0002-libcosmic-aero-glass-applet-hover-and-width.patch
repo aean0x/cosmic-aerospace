@@ -1,0 +1,467 @@
+diff --git a/src/applet/mod.rs b/src/applet/mod.rs
+index 743cbb2..f35cc6d 100644
+--- a/src/applet/mod.rs
++++ b/src/applet/mod.rs
+@@ -176,12 +176,9 @@ impl Context {
+     #[allow(clippy::cast_precision_loss)]
+     pub fn window_settings(&self) -> crate::app::Settings {
+         let (width, height) = self.suggested_size(true);
+-        let (applet_padding_major_axis, applet_padding_minor_axis) = self.suggested_padding(true);
+-        let (horizontal_padding, vertical_padding) = if self.is_horizontal() {
+-            (applet_padding_major_axis, applet_padding_minor_axis)
+-        } else {
+-            (applet_padding_minor_axis, applet_padding_major_axis)
+-        };
++        let (_, applet_padding_minor_axis) = self.suggested_padding(true);
++        let (horizontal_padding, vertical_padding) =
++            (((u32::from(width) + 2 * u32::from(applet_padding_minor_axis)) * 4 / 5).saturating_sub(u32::from(width)) as u16 / 2, applet_padding_minor_axis);
+ 
+         let width = f32::from(width) + horizontal_padding as f32 * 2.;
+         let height = f32::from(height) + vertical_padding as f32 * 2.;
+@@ -217,8 +214,8 @@ impl Context {
+         let symbolic = icon.symbolic;
+         let icon = widget::icon(icon)
+             .class(if symbolic {
+-                theme::Svg::Custom(Rc::new(|theme| iced_widget::svg::Style {
+-                    color: Some(theme.cosmic().background(theme.transparent).on.into()),
++                theme::Svg::Custom(Rc::new(|_theme| iced_widget::svg::Style {
++                    color: Some(iced::Color::WHITE),
+                 }))
+             } else {
+                 theme::Svg::default()
+@@ -234,12 +231,9 @@ impl Context {
+         use_symbolic_size: bool,
+     ) -> crate::widget::Button<'a, Message> {
+         let suggested = self.suggested_size(use_symbolic_size);
+-        let (applet_padding_major_axis, applet_padding_minor_axis) = self.suggested_padding(true);
+-        let (horizontal_padding, vertical_padding) = if self.is_horizontal() {
+-            (applet_padding_major_axis, applet_padding_minor_axis)
+-        } else {
+-            (applet_padding_minor_axis, applet_padding_major_axis)
+-        };
++        let (_, applet_padding_minor_axis) = self.suggested_padding(true);
++        let (horizontal_padding, vertical_padding) =
++            (((u32::from(suggested.0) + 2 * u32::from(applet_padding_minor_axis)) * 4 / 5).saturating_sub(u32::from(suggested.0)) as u16 / 2, applet_padding_minor_axis);
+ 
+         crate::widget::button::custom(layer_container(content).center(Length::Fill))
+             .width(Length::Fixed((suggested.0 + 2 * horizontal_padding) as f32))
+@@ -364,36 +358,83 @@ impl Context {
+             PanelAnchor::Bottom => (Vertical::Bottom, Horizontal::Center),
+         };
+ 
++        let content_card = Container::<Message, _, Renderer>::new(content)
++            .width(Length::Fill)
++            .style(|theme| {
++                let cosmic = theme.cosmic();
++                let bg = cosmic.background(theme.transparent);
++                let border_color = if cosmic.is_dark {
++                    Color::from_rgba(0.55, 0.68, 0.80, 0.42)
++                } else {
++                    Color::from_rgb8(75, 100, 120)
++                };
++                iced_widget::container::Style {
++                    text_color: Some(bg.on.into()),
++                    background: Some(Color::from(bg.base).into()),
++                    border: iced::Border {
++                        radius: 4.0.into(),
++                        width: 1.0,
++                        color: border_color,
++                    },
++                    shadow: Shadow::default(),
++                    icon_color: Some(bg.on.into()),
++                    snap: true,
++                }
++            });
++
++        let glass_frame = Container::<Message, _, Renderer>::new(content_card)
++            .width(Length::Fill)
++            .padding(7)
++            .style(|theme| {
++                let cosmic = theme.cosmic();
++                let accent = cosmic.accent_color();
++                let highlight = if cosmic.is_dark {
++                    Color::from_rgba(1.0, 1.0, 1.0, 0.34)
++                } else {
++                    Color::from_rgba(1.0, 1.0, 1.0, 0.58)
++                };
++                iced_widget::container::Style {
++                    background: Some(aero_popup_glass_background(
++                        [accent.red, accent.green, accent.blue],
++                        cosmic.is_dark,
++                    )),
++                    border: iced::Border {
++                        radius: 6.0.into(),
++                        width: 1.0,
++                        color: highlight,
++                    },
++                    shadow: Shadow::default(),
++                    snap: true,
++                    ..Default::default()
++                }
++            });
++
++        let outer_bevel = Container::<Message, _, Renderer>::new(glass_frame)
++            .width(Length::Fill)
++            .padding(1)
++            .style(|_theme| iced_widget::container::Style {
++                border: iced::Border {
++                    radius: 7.0.into(),
++                    width: 1.0,
++                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.62),
++                },
++                shadow: Shadow::default(),
++                snap: true,
++                ..Default::default()
++            });
++
+         autosize(
+-            Container::<Message, _, Renderer>::new(
+-                Container::<Message, _, Renderer>::new(content).style(|theme| {
+-                    let cosmic = theme.cosmic();
+-                    let corners = cosmic.corner_radii;
+-                    let bg = cosmic.background(theme.transparent).base;
+-                    iced_widget::container::Style {
+-                        text_color: Some(cosmic.background(theme.transparent).on.into()),
+-                        background: Some(Color::from(bg).into()),
+-                        border: iced::Border {
+-                            radius: corners.radius_m.into(),
+-                            width: 1.0,
+-                            color: cosmic.background(theme.transparent).divider.into(),
+-                        },
+-                        shadow: Shadow::default(),
+-                        icon_color: Some(cosmic.background(theme.transparent).on.into()),
+-                        snap: true,
+-                    }
+-                }),
+-            )
+-            .height(Length::Shrink)
+-            .align_x(horizontal_align)
+-            .align_y(vertical_align),
++            Container::<Message, _, Renderer>::new(outer_bevel)
++                .height(Length::Shrink)
++                .align_x(horizontal_align)
++                .align_y(vertical_align),
+             AUTOSIZE_ID.clone(),
+         )
+         .limits(
+             Limits::NONE
+                 .min_height(1.)
+-                .min_width(360.0)
+-                .max_width(360.0)
++                .min_width(376.0)
++                .max_width(376.0)
+                 .max_height(1000.0),
+         )
+     }
+@@ -409,13 +450,19 @@ impl Context {
+         height_padding: Option<i32>,
+     ) -> SctkPopupSettings {
+         let (width, height) = self.suggested_size(true);
+-        let (applet_padding_major_axis, applet_padding_minor_axis) = self.suggested_padding(true);
+-        let (horizontal_padding, vertical_padding) = if self.is_horizontal() {
+-            (applet_padding_major_axis, applet_padding_minor_axis)
++        let (_, applet_padding_minor_axis) = self.suggested_padding(true);
++        let (horizontal_padding, vertical_padding) =
++            (((u32::from(width) + 2 * u32::from(applet_padding_minor_axis)) * 4 / 5).saturating_sub(u32::from(width)) as u16 / 2, applet_padding_minor_axis);
++        let anchor_width = width_padding.unwrap_or(horizontal_padding as i32) * 2
++            + i32::from(width);
++        let anchor_height = height_padding.unwrap_or(vertical_padding as i32) * 2
++            + i32::from(height);
++        let applet_cross = if self.is_horizontal() {
++            anchor_height
+         } else {
+-            (applet_padding_minor_axis, applet_padding_major_axis)
++            anchor_width
+         };
+-        let pixel_offset = 4;
++        let pixel_offset = aero_popup_pixel_offset(&self.panel_type, applet_cross);
+         let (offset, anchor, gravity) = match self.anchor {
+             PanelAnchor::Left => ((pixel_offset, 0), Anchor::Right, Gravity::Right),
+             PanelAnchor::Right => ((-pixel_offset, 0), Anchor::Left, Gravity::Left),
+@@ -433,17 +480,15 @@ impl Context {
+                 anchor_rect: Rectangle {
+                     x: 0,
+                     y: 0,
+-                    width: width_padding.unwrap_or(horizontal_padding as i32) * 2
+-                        + i32::from(width),
+-                    height: height_padding.unwrap_or(vertical_padding as i32) * 2
+-                        + i32::from(height),
++                    width: anchor_width,
++                    height: anchor_height,
+                 },
+                 reactive: true,
+                 constraint_adjustment: 15, // slide_y, slide_x, flip_x, flip_y
+                 size_limits: Limits::NONE
+                     .min_height(1.0)
+-                    .min_width(360.0)
+-                    .max_width(360.0)
++                    .min_width(376.0)
++                    .max_width(376.0)
+                     .max_height(1080.0),
+             },
+             parent_size: None,
+@@ -621,3 +666,198 @@ pub fn menu_control_padding() -> Padding {
+     let cosmic = guard.cosmic();
+     [cosmic.space_xxs(), cosmic.space_m()].into()
+ }
++
++fn aero_hsv_to_rgb(h_deg: f32, s_pct: f32, v_pct: f32) -> [f32; 3] {
++    let s = (s_pct / 100.0).clamp(0.0, 1.0);
++    let v = (v_pct / 100.0).clamp(0.0, 1.0);
++    let c = v * s;
++    let h_prime = h_deg.rem_euclid(360.0) / 60.0;
++    let x = c * (1.0 - ((h_prime % 2.0) - 1.0).abs());
++    let m = v - c;
++    let (r, g, b) = if h_prime < 1.0 {
++        (c, x, 0.0)
++    } else if h_prime < 2.0 {
++        (x, c, 0.0)
++    } else if h_prime < 3.0 {
++        (0.0, c, x)
++    } else if h_prime < 4.0 {
++        (0.0, x, c)
++    } else if h_prime < 5.0 {
++        (x, 0.0, c)
++    } else {
++        (c, 0.0, x)
++    };
++    [r + m, g + m, b + m]
++}
++
++fn aero_rgb_to_hsv(rgb: [f32; 3]) -> (f32, f32, f32) {
++    let r = rgb[0].clamp(0.0, 1.0);
++    let g = rgb[1].clamp(0.0, 1.0);
++    let b = rgb[2].clamp(0.0, 1.0);
++    let max = r.max(g).max(b);
++    let min = r.min(g).min(b);
++    let delta = max - min;
++    let h = if delta <= 1e-6 {
++        0.0
++    } else if (max - r).abs() <= 1e-6 {
++        60.0 * (((g - b) / delta).rem_euclid(6.0))
++    } else if (max - g).abs() <= 1e-6 {
++        60.0 * (((b - r) / delta) + 2.0)
++    } else {
++        60.0 * (((r - g) / delta) + 4.0)
++    };
++    let s = if max <= 1e-6 { 0.0 } else { (delta / max) * 100.0 };
++    let v = max * 100.0;
++    (h.rem_euclid(360.0), s.clamp(0.0, 100.0), v.clamp(0.0, 100.0))
++}
++
++fn aero_popup_glass_background(accent_rgb: [f32; 3], is_dark: bool) -> iced::Background {
++    let (h, s_raw, v_raw) = aero_rgb_to_hsv(accent_rgb);
++    let s = if s_raw < 8.0 {
++        s_raw.clamp(0.0, 12.0)
++    } else {
++        s_raw.clamp(22.0, 58.0)
++    };
++    let v = v_raw.clamp(62.0, 90.0);
++    let (top, mid, bot, a0, a1, a2) = if is_dark {
++        (
++            aero_hsv_to_rgb(h, (s * 0.45).clamp(0.0, 32.0), 54.0),
++            aero_hsv_to_rgb(h, (s * 1.05).clamp(10.0, 60.0), (v * 0.38).clamp(18.0, 40.0)),
++            aero_hsv_to_rgb(h, (s * 1.15).clamp(10.0, 64.0), (v * 0.30).clamp(14.0, 32.0)),
++            0.82,
++            0.88,
++            0.90,
++        )
++    } else {
++        (
++            aero_hsv_to_rgb(h, (s * 0.45).clamp(0.0, 32.0), 96.0),
++            aero_hsv_to_rgb(h, (s * 1.15).clamp(10.0, 68.0), (v * 0.68).clamp(32.0, 68.0)),
++            aero_hsv_to_rgb(h, (s * 1.25).clamp(10.0, 74.0), (v * 0.56).clamp(24.0, 58.0)),
++            0.76,
++            0.82,
++            0.84,
++        )
++    };
++    iced::Background::Gradient(iced::Gradient::Linear(
++        iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI)).add_stops([
++            iced::gradient::ColorStop {
++                offset: 0.0,
++                color: Color::from_rgba(top[0], top[1], top[2], a0),
++            },
++            iced::gradient::ColorStop {
++                offset: 0.25,
++                color: Color::from_rgba(mid[0], mid[1], mid[2], a1),
++            },
++            iced::gradient::ColorStop {
++                offset: 1.0,
++                color: Color::from_rgba(bot[0], bot[1], bot[2], a2),
++            },
++        ]),
++    ))
++}
++
++const AERO_TASKBAR_POPUP_GAP_PX: i32 = 7;
++
++fn aero_parse_panel_size_px(raw: &str) -> Option<i32> {
++    let trimmed = raw.trim();
++    if let Some(inner) = trimmed
++        .strip_prefix("Custom(")
++        .and_then(|s| s.strip_suffix(')'))
++    {
++        if let Ok(h) = inner.trim().parse::<i32>() {
++            return Some(h.clamp(16, 128));
++        }
++    }
++    match trimmed {
++        "XS" => Some(32),
++        "S" => Some(40),
++        "M" => Some(56),
++        "L" => Some(64),
++        "XL" => Some(80),
++        _ => None,
++    }
++}
++
++fn aero_parse_panel_padding_override(raw: &str) -> Option<i32> {
++    let trimmed = raw.trim();
++    if trimmed == "None" {
++        return None;
++    }
++    trimmed
++        .strip_prefix("Some(")
++        .and_then(|s| s.strip_suffix(')'))
++        .and_then(|inner| inner.trim().parse::<i32>().ok())
++        .map(|p| p.max(0))
++}
++
++fn aero_panel_config_dir(panel_type: &PanelType) -> Option<std::path::PathBuf> {
++    let base = std::env::var_os("XDG_CONFIG_HOME")
++        .filter(|v| !v.is_empty())
++        .map(std::path::PathBuf::from)
++        .or_else(|| {
++            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"))
++        })?;
++    let name = match panel_type {
++        PanelType::Panel => "Panel",
++        PanelType::Dock => "Dock",
++        PanelType::Other(s) if !s.trim().is_empty() => s.trim(),
++        PanelType::Other(_) => "Panel",
++    };
++    Some(
++        base.join("cosmic")
++            .join(format!("com.system76.CosmicPanel.{name}"))
++            .join("v1"),
++    )
++}
++
++fn aero_popup_pixel_offset_for(panel_thickness: i32, panel_padding: i32, applet_cross: i32) -> i32 {
++    let effective_panel = panel_thickness.max(applet_cross) + panel_padding.max(0) * 2;
++    let centering_inset = (effective_panel - applet_cross).max(0) / 2;
++    AERO_TASKBAR_POPUP_GAP_PX + centering_inset
++}
++
++fn aero_popup_pixel_offset(panel_type: &PanelType, applet_cross: i32) -> i32 {
++    let Some(dir) = aero_panel_config_dir(panel_type) else {
++        return AERO_TASKBAR_POPUP_GAP_PX;
++    };
++    let panel_thickness = std::fs::read_to_string(dir.join("size"))
++        .ok()
++        .and_then(|raw| aero_parse_panel_size_px(&raw))
++        .unwrap_or(applet_cross);
++    let panel_padding = std::fs::read_to_string(dir.join("padding_override"))
++        .ok()
++        .and_then(|raw| aero_parse_panel_padding_override(&raw))
++        .unwrap_or(0);
++    aero_popup_pixel_offset_for(panel_thickness, panel_padding, applet_cross)
++}
++
++#[cfg(test)]
++mod aero_popup_clearance_tests {
++    use super::*;
++
++    #[test]
++    fn popup_clearance_matches_7px_above_taskbar_across_panel_sizes() {
++        // Standard 40 px Superbar with XS (32 px) right-wing applets: panel centers at y = 4,
++        // so offset = -11 yields popup bottom at 4 - 11 = -7 px above taskbar top.
++        assert_eq!(aero_popup_pixel_offset_for(40, 0, 32), 11);
++        // Full-height 40 px applet: centered at y = 0, offset = -7 yields -7 px.
++        assert_eq!(aero_popup_pixel_offset_for(40, 0, 40), 7);
++        // Small Icons 30 px Superbar with Custom(30) (28 px) stock applets: y = 1, offset = -8 -> -7 px.
++        assert_eq!(aero_popup_pixel_offset_for(30, 0, 28), 8);
++        // Custom 44 px Superbar with XS (32 px) applets: y = 6, offset = -13 -> -7 px.
++        assert_eq!(aero_popup_pixel_offset_for(44, 0, 32), 13);
++        // Non-zero panel padding: effective panel = 40 + 8 = 48, y = 8, offset = -15 -> -7 px.
++        assert_eq!(aero_popup_pixel_offset_for(40, 4, 32), 15);
++    }
++
++    #[test]
++    fn panel_size_and_padding_parsers_handle_ron_values() {
++        assert_eq!(aero_parse_panel_size_px("Custom(40)\n"), Some(40));
++        assert_eq!(aero_parse_panel_size_px("Custom(30)"), Some(30));
++        assert_eq!(aero_parse_panel_size_px("XS"), Some(32));
++        assert_eq!(aero_parse_panel_size_px("S"), Some(40));
++        assert_eq!(aero_parse_panel_padding_override("Some(0)\n"), Some(0));
++        assert_eq!(aero_parse_panel_padding_override("Some(4)"), Some(4));
++        assert_eq!(aero_parse_panel_padding_override("None"), None);
++    }
++}
+diff --git a/src/theme/style/button.rs b/src/theme/style/button.rs
+index 9653e92..f18b31d 100644
+--- a/src/theme/style/button.rs
++++ b/src/theme/style/button.rs
+@@ -202,10 +202,31 @@ pub fn appearance(
+     appearance
+ }
+ 
++// Win7 tray widget hover/pressed: no rounded pill fill or box outline. The twin vertical
++// glassy borders and bottom-up conical glow are drawn by the applet button widget itself
++// (see src/widget/button/widget.rs), which knows the real cell bounds and pointer state.
++fn aero_applet_icon_style() -> Style {
++    Style {
++        shadow_offset: iced_core::Vector::new(0.0, 0.0),
++        background: None,
++        overlay: None,
++        border_radius: iced_core::border::Radius::from(0.0),
++        border_width: 0.0,
++        border_color: Color::TRANSPARENT,
++        outline_width: 0.0,
++        outline_color: Color::TRANSPARENT,
++        icon_color: Some(Color::WHITE),
++        text_color: Some(Color::WHITE),
++    }
++}
++
+ impl Catalog for crate::Theme {
+     type Class = Button;
+ 
+     fn active(&self, focused: bool, selected: bool, style: &Self::Class) -> Style {
++        if matches!(style, Button::AppletIcon) {
++            return aero_applet_icon_style();
++        }
+         if let Button::Custom { active, .. } = style {
+             return active(focused, self);
+         }
+@@ -226,6 +246,9 @@ impl Catalog for crate::Theme {
+     }
+ 
+     fn disabled(&self, style: &Self::Class) -> Style {
++        if matches!(style, Button::AppletIcon) {
++            return aero_applet_icon_style();
++        }
+         if let Button::Custom { disabled, .. } = style {
+             return disabled(self);
+         }
+@@ -251,6 +274,9 @@ impl Catalog for crate::Theme {
+     }
+ 
+     fn hovered(&self, focused: bool, selected: bool, style: &Self::Class) -> Style {
++        if matches!(style, Button::AppletIcon) {
++            return aero_applet_icon_style();
++        }
+         if let Button::Custom { hovered, .. } = style {
+             return hovered(focused, self);
+         }
+@@ -278,6 +304,9 @@ impl Catalog for crate::Theme {
+     }
+ 
+     fn pressed(&self, focused: bool, selected: bool, style: &Self::Class) -> Style {
++        if matches!(style, Button::AppletIcon) {
++            return aero_applet_icon_style();
++        }
+         if let Button::Custom { pressed, .. } = style {
+             return pressed(focused, self);
+         }

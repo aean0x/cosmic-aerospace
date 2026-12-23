@@ -1,0 +1,27 @@
+# Upstream COSMIC Token & Widget-Styling Wishlist
+
+*Prepared by Achaean Engineering LLC (`achaean.dev`) — architectural policy: never fork `libcosmic` or COSMIC.*
+
+`aerospace` applies Windows 7 Aero+ styling strictly through supported `CosmicTheme/v2` RON files, `apply_theme_global`, `home.activation`, and scoped GTK/Qt stylesheets. This document records the Aero+ styling primitives that current `CosmicTheme/v2` (`cosmic-theme`) and `libcosmic` stylesheets cannot express natively, queued as clean upstream contributions to `pop-os/libcosmic`.
+
+## Inheritance Boundary (No Overrides)
+- Native `aero-*` applets (`aero-common` / `aero-*`) inherit **DPI, display scale, interface density (`spacing`), and context-menu surface/text colors** directly from COSMIC (`north-star/04-cosmic-implementation-guardrails.md` §2).
+- Gaps below are recorded for future upstream COSMIC schema/renderer work rather than patching or forking `libcosmic`.
+
+## Missing Primitives in `CosmicTheme/v2` & `libcosmic`
+
+| Primitive | Current `CosmicTheme/v2` / `libcosmic` Limit | Aero+ Requirement |
+| --- | --- | --- |
+| **Split-gloss multi-stop gradients** | `Component` fields (`base`, `hover`, `pressed`, `selected`, `disabled`) are single `Srgba` colors; `style/button.rs` and `style/iced.rs` emit `Background::Color(...)`. | 2-stop `45%` horizontal-horizon vertical gradients for buttons (`#F2F2F2 45%, #EBEBEB 45%, #CFCFCF`), hover (`#EAF6FD 45%, #BEE6FD 45%, #A7D9F5`), pressed, list headers, menubar strips, and Jump List items. |
+| **State-specific border colors** | `Component` has only `border` and `disabled_border`; `Button::Standard` only paints `border_color` when `is_high_contrast` is `true` (`style/button.rs`). | Distinct `hover_border` (`#3C7FB1`), `pressed_border` (`#6D91AB`), `focus_border` (`#5586A3`), and rest border (`#8E8F8F`) active in standard light/dark themes. |
+| **Double-bevel inner halo stroke** | `iced_core::Border` supports a single outer stroke with no secondary inner inset stroke token. | `1 px` inner specular bevel (`#FFFFFFCC` on controls, `#FFFFFF` on GroupBox cards, recessed `#00000033` on press). |
+| **Per-edge recessed input borders** | `TextInput` (`style/text_input.rs`, `style/iced.rs`) uses one uniform `Border.color` driven by `component.divider` / `on` / `accent.base`. | 4-sided recessed edges (`#ABADB3` / `#DBDFE6` / `#E3E9EF` / `#E2E3EA`) plus hover (`#5794BF`) and focus (`#3D7BAD`) border tokens. |
+| **Typography semantic roles** | `Theme` exposes `accent_text`, `text_tint`, and container `on` colors only. | Dedicated tokens for main/group section headings (`#003399` Aero Navy), control labels (`#222222`), and hot/hovered links (`#3399FF` underlined). |
+| **Menu & list hover-pill chrome** | `Button::MenuItem`, `Button::ListItem`, and `menu::Catalog` render flat `Background::Color` with `border_width: 0` and no drop shadow. | `1 px solid #AADDFA` pill border, `1 px solid #00000066` menu frame with shadow, and `28 px` etched vertical icon gutter (`#00000026` / `#FFFFFF`). |
+| **GroupBox & Tooltip styling** | `Container::Card` sets `Border::default()` (`width: 0`); `Container::Tooltip` hardcodes flat `palette.neutral_2` with zero border. | Framed GroupBox (`#CDD7DB` outer + `#FFFFFF` inner) and Balloon tooltip vertical gradient (`#FFFFFF -> #EBEBEB`, `1 px solid #00000066`, `3 px` radius). |
+| **Scrollbar & ProgressBar variants** | `scrollable::Catalog` hardcodes `neutral_5`/`neutral_6` at `0.7` alpha with identical active/hover states and no steppers; `progress_bar::Catalog` lacks a `Warning`/`Paused` state and glass trough. | State-differentiated scrollbar thumb tokens, optional stepper buttons, `#E6DF1B` paused progress state, and `6 px` top gloss overlay. |
+| **CSD caption cluster geometry** | `libcosmic` hardcodes `show_close = true` and routes captions through generic `Button::HeaderBar` (`icon_button`). | Joined flush-top caption cluster (`29 / 27 / 49 x 20 px`), `5 px` bottom-corner radii, bottom radial bloom, and outer halo glow. |
+| **State transition timing** | No theme token governs widget hover/press transition durations. | Declarative timing tokens (`120–150 ms` hover-in/press, `200–300 ms` hover-out, `0%` idle CPU policy without infinite pulse loops). |
+| **Frosted surface hairline bevels** | `frosted_system_interface` / `frosted_applets` render blurred `transparent_*` containers with flat borders and no specular inner hairline token. | Optional `1 px` dark outer + `1 px` luminous inner hairline stroke token on frosted popups, launcher, OSD, and notifications ([`04-cosmic-implementation-guardrails.md`](./04-cosmic-implementation-guardrails.md) §6). |
+| **Decoupled GTK `button-layout` sync** | `cosmic-settings-daemon` (`src/theme.rs`) forces `org.gnome.desktop.wm.preferences button-layout = ":close"` whenever `CosmicTk.{show_minimize,show_maximize}` are `false`, fighting CSD browser caption layouts (`:minimize,maximize,close`). | Independent `CosmicTk` flag or skip overwriting GNOME `button-layout` when `decoration_preference == ServerSide`. |
+| **Separate UI accent vs. glass tint role** | `CosmicTheme/v2` exposes a single `accent.base` Srgba consumed by both opaque UI widgets (requiring high contrast, e.g. `#3C7FB1`) and compositor/panel glass tint watchers (requiring luminous high-value hues, e.g. `#74B8FC`). | Dedicated optional `glass_tint` / luminous accent token in `CosmicTheme/v2` so UI contrast and airy translucent glass do not fight over one HSV value. |

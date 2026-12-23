@@ -1,0 +1,8 @@
+/target
+/result
+/result-*
+/.stage1-tmp
+/stage2-captures
+/VISUAL_BUGS.md
+__pycache__/
+*.pyc

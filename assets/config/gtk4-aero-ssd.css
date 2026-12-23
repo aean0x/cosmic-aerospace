@@ -1,0 +1,74 @@
+/* AERO-WIN7-GTK4-SSD */
+/* Suppress duplicate GTK4 / libadwaita CSD windowcontrols (min/max/close) and
+ * collapse GTK4's synthesized empty default-decoration titlebar when cosmic-comp
+ * provides Windows 7 Aero SSD frames.
+ *
+ * Lives at PRIORITY_USER=800 so it wins over libadwaita's PRIORITY_THEME=200
+ * and app-level PRIORITY_APPLICATION=600 styles, and survives xdg-desktop-portal
+ * exposing dconf button-layout=':minimize,maximize,close' (needed for GTK3
+ * Chromium/Firefox CSD browsers).
+ *
+ * Geometry/visibility only: never touches colours, dark themes, or real
+ * AdwHeaderBar / GtkHeaderBar toolbar widgets (tabs, view switchers, search).
+ */
+headerbar windowcontrols,
+headerbar windowcontrols.start,
+headerbar windowcontrols.end,
+window.csd headerbar windowcontrols {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-spacing: 0;
+  opacity: 0;
+}
+
+headerbar windowcontrols > button,
+headerbar windowcontrols > button:hover,
+headerbar windowcontrols > button:active,
+headerbar windowcontrols > button:backdrop,
+window.maximized headerbar windowcontrols > button {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  opacity: 0;
+}
+
+headerbar windowcontrols > button > image {
+  -gtk-icon-size: 0;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+}
+
+headerbar.default-decoration,
+headerbar.default-decoration.titlebar,
+window.csd > headerbar.default-decoration,
+headerbar.default-decoration:backdrop,
+window.maximized headerbar.default-decoration {
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  box-shadow: none;
+  opacity: 0;
+}
+
+headerbar.default-decoration .title,
+headerbar.default-decoration .subtitle,
+headerbar.default-decoration label {
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  font-size: 0;
+  opacity: 0;
+}
+/* END AERO-WIN7-GTK4-SSD */

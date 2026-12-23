@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Aero Clock
+Comment=Windows 7 two-line Superbar clock
+Type=Application
+Exec=aero-clock
+Terminal=false
+Categories=COSMIC;
+Keywords=COSMIC;Applet;Clock;Time;Date;Aero;Windows7;
+Icon=com.aerospace.AeroClock
+StartupNotify=false
+NoDisplay=true
+X-CosmicApplet=true
+X-OverflowPriority=1000

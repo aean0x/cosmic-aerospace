@@ -1,0 +1,1442 @@
+From ca7e5f9bd1e9fab1241d2a66b62750946bf0f1e9 Mon Sep 17 00:00:00 2001
+From: aean0x <3682177+aean0x@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 00:35:05 +0100
+Subject: [PATCH] aero: add smooth bounded Win7 Aero open, snap preview/morph,
+ and minimize/unminimize animations
+
+---
+ src/backend/render/mod.rs        |   5 +
+ src/shell/element/mod.rs         |   5 +
+ src/shell/grabs/moving.rs        | 636 ++++++++++++++++++++++++++++---
+ src/shell/layout/floating/mod.rs | 483 ++++++++++++++++++++---
+ src/shell/mod.rs                 |  20 +
+ 5 files changed, 1054 insertions(+), 95 deletions(-)
+
+diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+index 1767887..810acd1 100644
+--- a/src/backend/render/mod.rs
++++ b/src/backend/render/mod.rs
+@@ -146,6 +146,11 @@ pub enum Usage {
+     AeroInnerHighlight,
+     AeroClientBorder,
+     AeroClientLip,
++    AeroSnapOuter,
++    AeroSnapInner,
++    AeroSnapGlow,
++    AeroSnapTopSheen,
++    AeroSnapFill,
+ }
+ 
+ #[derive(Clone)]
+diff --git a/src/shell/element/mod.rs b/src/shell/element/mod.rs
+index ee7ae43..9a10e11 100644
+--- a/src/shell/element/mod.rs
++++ b/src/shell/element/mod.rs
+@@ -106,6 +106,9 @@ pub struct CosmicMapped {
+     pub(super) resize_state: Arc<Mutex<Option<ResizeState>>>,
+     pub last_geometry: Arc<Mutex<Option<Rectangle<i32, Local>>>>,
+     pub moved_since_mapped: Arc<AtomicBool>,
++    /// One-shot guard so the Aero Open pop-in animation runs only on first map,
++    /// never when an existing window returns to FloatingLayout after a grab.
++    pub aero_opened_once: Arc<AtomicBool>,
+     pub floating_tiled: Arc<Mutex<Option<TiledCorners>>>,
+     //sticky
+     pub previous_layer: Arc<Mutex<Option<ManagedLayer>>>,
+@@ -1078,6 +1081,7 @@ impl From<CosmicWindow> for CosmicMapped {
+             resize_state: Arc::new(Mutex::new(None)),
+             last_geometry: Arc::new(Mutex::new(None)),
+             moved_since_mapped: Arc::new(AtomicBool::new(false)),
++            aero_opened_once: Arc::new(AtomicBool::new(false)),
+             floating_tiled: Arc::new(Mutex::new(None)),
+             previous_layer: Arc::new(Mutex::new(None)),
+             #[cfg(feature = "debug")]
+@@ -1095,6 +1099,7 @@ impl From<CosmicStack> for CosmicMapped {
+             resize_state: Arc::new(Mutex::new(None)),
+             last_geometry: Arc::new(Mutex::new(None)),
+             moved_since_mapped: Arc::new(AtomicBool::new(false)),
++            aero_opened_once: Arc::new(AtomicBool::new(false)),
+             floating_tiled: Arc::new(Mutex::new(None)),
+             previous_layer: Arc::new(Mutex::new(None)),
+             #[cfg(feature = "debug")]
+diff --git a/src/shell/grabs/moving.rs b/src/shell/grabs/moving.rs
+index d8b2dde..9c4406c 100644
+--- a/src/shell/grabs/moving.rs
++++ b/src/shell/grabs/moving.rs
+@@ -3,13 +3,17 @@
+ use crate::{
+     backend::render::{
+         BackdropShader, IndicatorShader, Key, Usage, cursor::CursorState, element::AsGlowRenderer,
++        wayland::aero_config::{AeroGlassConfig, current_aero_config, hsv_to_rgb},
+     },
+     shell::{
+         CosmicMapped, CosmicSurface, Direction, ManagedLayer, ModalBehavior,
+         element::{CosmicMappedRenderElement, stack_hover::StackHover},
+         focus::target::{KeyboardFocusTarget, PointerFocusTarget},
+         grabs::GrabType,
+-        layout::floating::TiledCorners,
++        layout::floating::{
++            TiledCorners, aero_animations_enabled, aero_ease_out_cubic, aero_snap_morph_rect,
++            animation_progress, is_animation_active,
++        },
+     },
+     utils::prelude::*,
+     wayland::protocols::toplevel_info::{toplevel_enter_output, toplevel_enter_workspace},
+@@ -54,19 +58,237 @@ use smithay::{
+         },
+     },
+     output::Output,
+-    utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Scale},
++    utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Scale, Size},
+ };
+ use std::{
+     collections::HashSet,
+-    sync::{Mutex, atomic::Ordering},
+-    time::Instant,
++    sync::{
++        Mutex,
++        atomic::{AtomicBool, Ordering},
++    },
++    time::{Duration, Instant},
+ };
+-
+ use super::{GrabStartData, ReleaseMode};
+ 
+ pub type SeatMoveGrabState = Mutex<Option<MoveGrabState>>;
+ 
+ const RESCALE_ANIMATION_DURATION: f64 = 150.0;
++pub const AERO_SNAP_PREVIEW_IN_DURATION: Duration = Duration::from_millis(160);
++pub const AERO_SNAP_PREVIEW_OUT_DURATION: Duration = Duration::from_millis(125);
++const AERO_SNAP_PREVIEW_START_SCALE: f64 = 0.94;
++const AERO_SNAP_PREVIEW_RADIUS: [u8; 4] = [7, 7, 7, 7];
++const AERO_SNAP_PREVIEW_EDGE_INSET: i32 = 4;
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct AeroSnapPreviewPalette {
++    pub fill: [f32; 3],
++    pub glow: [f32; 3],
++    pub inner_bevel: [f32; 3],
++    pub top_sheen: [f32; 3],
++    pub outer_hairline: [f32; 3],
++}
++
++#[inline]
++fn mix_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
++    let k = t.clamp(0.0, 1.0);
++    [
++        a[0] + (b[0] - a[0]) * k,
++        a[1] + (b[1] - a[1]) * k,
++        a[2] + (b[2] - a[2]) * k,
++    ]
++}
++
++/// Harmonizes the Evolved Aero Snap preview colors with the live `AeroGlassConfig` tint
++/// while preserving luminous sky/ice-blue glass legibility across dark or neutral accents.
++pub fn aero_snap_preview_palette(cfg: &AeroGlassConfig) -> AeroSnapPreviewPalette {
++    let base = hsv_to_rgb(cfg.hue, cfg.saturation, cfg.brightness);
++    AeroSnapPreviewPalette {
++        fill: mix_rgb(base, [0.76, 0.90, 1.0], 0.48),
++        glow: mix_rgb(base, [0.92, 0.97, 1.0], 0.72),
++        inner_bevel: mix_rgb(base, [0.95, 0.985, 1.0], 0.82),
++        top_sheen: [0.96, 0.99, 1.0],
++        outer_hairline: [0.04, 0.10, 0.18],
++    }
++}
++
++/// Computes the ripple/expand-in rectangle for an Aero Snap preview at visibility `v in [0, 1]`.
++/// Scales gently from `0.94 -> 1.0` biased toward `anchor` (the drag cursor / screen edge)
++/// and settles at the exact `target` rectangle at `v = 1.0`.
++pub fn aero_snap_preview_rect(
++    target: Rectangle<i32, Local>,
++    anchor: Point<i32, Local>,
++    visibility: f64,
++) -> Rectangle<i32, Local> {
++    let v = visibility.clamp(0.0, 1.0);
++    if v >= 1.0 {
++        return target;
++    }
++    let scale = AERO_SNAP_PREVIEW_START_SCALE + (1.0 - AERO_SNAP_PREVIEW_START_SCALE) * v;
++    let w = ((target.size.w as f64) * scale).round().max(1.0) as i32;
++    let h = ((target.size.h as f64) * scale).round().max(1.0) as i32;
++    let ax = ((anchor.x - target.loc.x) as f64 / target.size.w.max(1) as f64).clamp(0.0, 1.0);
++    let ay = ((anchor.y - target.loc.y) as f64 / target.size.h.max(1) as f64).clamp(0.0, 1.0);
++    // Blend 50% toward center so the expansion ripples out from the drag edge with poise.
++    let px = 0.25 + 0.5 * ax;
++    let py = 0.25 + 0.5 * ay;
++    let dx = ((target.size.w - w) as f64 * px).round() as i32;
++    let dy = ((target.size.h - h) as f64 * py).round() as i32;
++    Rectangle::new(
++        Point::from((target.loc.x + dx, target.loc.y + dy)),
++        Size::from((w, h)),
++    )
++}
++
++#[derive(Debug, Clone, PartialEq)]
++pub struct SnapPreviewTransition {
++    pub zone: SnappingZone,
++    pub entering: bool,
++    pub start_progress: f64,
++    pub started_at: Instant,
++    pub from_zone: Option<SnappingZone>,
++}
++
++impl SnapPreviewTransition {
++    #[inline]
++    pub fn duration(&self) -> Duration {
++        if self.entering {
++            AERO_SNAP_PREVIEW_IN_DURATION
++        } else {
++            AERO_SNAP_PREVIEW_OUT_DURATION
++        }
++    }
++
++    pub fn visibility_at(&self, now: Instant, animations_enabled: bool) -> f64 {
++        if !animations_enabled {
++            return if self.entering { 1.0 } else { 0.0 };
++        }
++        let u = animation_progress(now.saturating_duration_since(self.started_at), self.duration());
++        let e = aero_ease_out_cubic(u);
++        if self.entering {
++            (self.start_progress + (1.0 - self.start_progress) * e).clamp(0.0, 1.0)
++        } else {
++            (self.start_progress * (1.0 - e)).clamp(0.0, 1.0)
++        }
++    }
++
++    pub fn is_animating_at(&self, now: Instant, animations_enabled: bool) -> bool {
++        if !animations_enabled {
++            return false;
++        }
++        let still_changing = if self.entering {
++            self.start_progress < 1.0 || self.from_zone.is_some()
++        } else {
++            self.start_progress > 0.0
++        };
++        still_changing
++            && is_animation_active(now.saturating_duration_since(self.started_at), self.duration())
++    }
++
++    pub fn rect_at(
++        &self,
++        non_exclusive_geometry: Rectangle<i32, Logical>,
++        gaps: (i32, i32),
++        anchor: Point<i32, Local>,
++        now: Instant,
++        animations_enabled: bool,
++    ) -> Rectangle<i32, Local> {
++        let target = self.zone.overlay_geometry(non_exclusive_geometry, gaps);
++        if !animations_enabled {
++            return target;
++        }
++        if let Some(prev_zone) = &self.from_zone {
++            let prev_rect = aero_snap_preview_rect(
++                prev_zone.overlay_geometry(non_exclusive_geometry, gaps),
++                anchor,
++                self.start_progress,
++            );
++            let u = animation_progress(
++                now.saturating_duration_since(self.started_at),
++                self.duration(),
++            );
++            return aero_snap_morph_rect(prev_rect, target, u);
++        }
++        let vis = self.visibility_at(now, animations_enabled);
++        aero_snap_preview_rect(target, anchor, vis)
++    }
++
++    /// Advances the preview transition state when `next_zone` is sampled at `now`.
++    /// Returns `(updated_transition, state_changed)`.
++    pub fn update_at(
++        current: Option<Self>,
++        next_zone: Option<SnappingZone>,
++        now: Instant,
++        animations_enabled: bool,
++    ) -> (Option<Self>, bool) {
++        match (current, next_zone) {
++            (None, None) => (None, false),
++            (None, Some(zone)) => (
++                Some(Self {
++                    zone,
++                    entering: true,
++                    start_progress: if animations_enabled { 0.0 } else { 1.0 },
++                    started_at: now,
++                    from_zone: None,
++                }),
++                true,
++            ),
++            (Some(prev), None) => {
++                let vis = prev.visibility_at(now, animations_enabled);
++                if !animations_enabled || vis <= 1e-4 {
++                    return (None, prev.entering || vis > 1e-4);
++                }
++                if !prev.entering {
++                    // Already fading out; keep running until settled.
++                    return (Some(prev), false);
++                }
++                (
++                    Some(Self {
++                        zone: prev.zone,
++                        entering: false,
++                        start_progress: vis,
++                        started_at: now,
++                        from_zone: None,
++                    }),
++                    true,
++                )
++            }
++            (Some(prev), Some(zone)) => {
++                if prev.zone == zone {
++                    if prev.entering {
++                        return (Some(prev), false);
++                    }
++                    let vis = prev.visibility_at(now, animations_enabled);
++                    return (
++                        Some(Self {
++                            zone,
++                            entering: true,
++                            start_progress: if animations_enabled { vis } else { 1.0 },
++                            started_at: now,
++                            from_zone: None,
++                        }),
++                        true,
++                    );
++                }
++                let vis = prev.visibility_at(now, animations_enabled);
++                let from_zone = if animations_enabled && vis > 1e-4 {
++                    Some(prev.zone)
++                } else {
++                    None
++                };
++                (
++                    Some(Self {
++                        zone,
++                        entering: true,
++                        start_progress: if animations_enabled { vis } else { 1.0 },
++                        started_at: now,
++                        from_zone,
++                    }),
++                    true,
++                )
++            }
++        }
++    }
++}
+ 
+ pub struct MoveGrabState {
+     window: CosmicMapped,
+@@ -75,11 +297,13 @@ pub struct MoveGrabState {
+     start: Instant,
+     previous: ManagedLayer,
+     snapping_zone: Option<SnappingZone>,
++    snap_preview: Option<SnapPreviewTransition>,
++    snap_preview_dirty: AtomicBool,
++    snap_preview_settled_notified: AtomicBool,
+     stacking_indicator: Option<(StackHover, Point<i32, Logical>)>,
+     location: Point<f64, Logical>,
+     cursor_output: Output,
+ }
+-
+ impl MoveGrabState {
+     #[profiling::function]
+     pub fn render<R>(
+@@ -235,45 +459,200 @@ impl MoveGrabState {
+         let gaps = (theme.gaps.0 as i32, theme.gaps.1 as i32);
+         let thickness = self.indicator_thickness.max(1);
+ 
+-        if let Some(t) = &self.snapping_zone
++        if let Some(preview) = &self.snap_preview
+             && &self.cursor_output == output
+         {
+-            let base_color = theme.palette.neutral_9;
+-            let overlay_geometry = t.overlay_geometry(non_exclusive_geometry, gaps);
++            let now = Instant::now();
++            let anim_enabled = aero_animations_enabled();
++            let vis = preview.visibility_at(now, anim_enabled) as f32;
++            if vis > 1e-4 {
++                let cursor_local = self
++                    .location
++                    .as_global()
++                    .to_local(output)
++                    .to_i32_round();
++                let mut overlay_geometry = preview.rect_at(
++                    non_exclusive_geometry,
++                    gaps,
++                    cursor_local,
++                    now,
++                    anim_enabled,
++                );
++                let (aero_cfg, _) = current_aero_config();
++                if aero_cfg.enabled {
++                    // Slight edge inset when workspace gaps are 0 so all four glass bevel hairlines
++                    // remain visible right up to the monitor bezel and taskbar edge.
++                    if gaps.0 == 0
++                        && overlay_geometry.size.w > AERO_SNAP_PREVIEW_EDGE_INSET * 4
++                        && overlay_geometry.size.h > AERO_SNAP_PREVIEW_EDGE_INSET * 4
++                    {
++                        overlay_geometry.loc +=
++                            Point::from((AERO_SNAP_PREVIEW_EDGE_INSET, AERO_SNAP_PREVIEW_EDGE_INSET));
++                        overlay_geometry.size -= Size::from((
++                            AERO_SNAP_PREVIEW_EDGE_INSET * 2,
++                            AERO_SNAP_PREVIEW_EDGE_INSET * 2,
++                        ));
++                    }
+ 
+-            push(
+-                IndicatorShader::element(
+-                    renderer,
+-                    Key::Window(Usage::SnappingIndicator, self.window.key()),
+-                    overlay_geometry,
+-                    thickness,
+-                    [
+-                        theme.radius_s()[0] as u8,
+-                        theme.radius_s()[1] as u8,
+-                        theme.radius_s()[2] as u8,
+-                        theme.radius_s()[3] as u8,
+-                    ],
+-                    1.0,
+-                    output_scale.x,
+-                    [
+-                        active_window_hint.red,
+-                        active_window_hint.green,
+-                        active_window_hint.blue,
+-                    ],
+-                )
+-                .into(),
+-            );
+-            push(
+-                BackdropShader::element(
+-                    renderer,
+-                    Key::Window(Usage::SnappingIndicator, self.window.key()),
+-                    t.overlay_geometry(non_exclusive_geometry, gaps),
+-                    theme.radius_s()[0], // TODO: Fix once shaders support 4 corner radii customization
+-                    0.4,
+-                    [base_color.red, base_color.green, base_color.blue],
+-                )
+-                .into(),
+-            )
++                    let palette = aero_snap_preview_palette(&aero_cfg);
++                    let mapped_key = self.window.key();
++                    let radii = AERO_SNAP_PREVIEW_RADIUS;
++                    let inner_radii = radii.map(|r| r.saturating_sub(1));
++                    let glow_radii = inner_radii.map(|r| r.saturating_sub(1));
++
++                    // 1. Crisp 1px dark outer glass hairline (topmost of preview stack)
++                    push(
++                        IndicatorShader::element(
++                            renderer,
++                            Key::Window(Usage::AeroSnapOuter, mapped_key.clone()),
++                            overlay_geometry,
++                            1,
++                            radii,
++                            0.56 * vis,
++                            output_scale.x,
++                            palette.outer_hairline,
++                        )
++                        .into(),
++                    );
++
++                    if overlay_geometry.size.w > 2 && overlay_geometry.size.h > 2 {
++                        let inner_geo = Rectangle::new(
++                            overlay_geometry.loc + Point::from((1, 1)),
++                            overlay_geometry.size - Size::from((2, 2)),
++                        );
++                        // 2. Crisp 1px bright white / ice-blue inner specular bevel
++                        push(
++                            IndicatorShader::element(
++                                renderer,
++                                Key::Window(Usage::AeroSnapInner, mapped_key.clone()),
++                                inner_geo,
++                                1,
++                                inner_radii,
++                                0.86 * vis,
++                                output_scale.x,
++                                palette.inner_bevel,
++                            )
++                            .into(),
++                        );
++
++                        if inner_geo.size.w > 4 && inner_geo.size.h > 4 {
++                            let glow_geo = Rectangle::new(
++                                inner_geo.loc + Point::from((1, 1)),
++                                inner_geo.size - Size::from((2, 2)),
++                            );
++                            // 3. Subtle top-edge specular sheen band
++                            let sheen_h = (glow_geo.size.h / 6).clamp(1, 26);
++                            let sheen_geo = Rectangle::new(
++                                glow_geo.loc,
++                                Size::from((glow_geo.size.w, sheen_h)),
++                            );
++                            push(
++                                IndicatorShader::element(
++                                    renderer,
++                                    Key::Window(Usage::AeroSnapTopSheen, mapped_key.clone()),
++                                    sheen_geo,
++                                    0,
++                                    [glow_radii[0], glow_radii[1], 0, 0],
++                                    0.14 * vis,
++                                    output_scale.x,
++                                    palette.top_sheen,
++                                )
++                                .into(),
++                            );
++                            // 4. Soft luminous inner glass rim glow
++                            push(
++                                IndicatorShader::element(
++                                    renderer,
++                                    Key::Window(Usage::AeroSnapGlow, mapped_key.clone()),
++                                    glow_geo,
++                                    4,
++                                    glow_radii,
++                                    0.18 * vis,
++                                    output_scale.x,
++                                    palette.glow,
++                                )
++                                .into(),
++                            );
++                        }
++
++                        // 5. Translucent tinted frosted glass fill wash
++                        push(
++                            IndicatorShader::element(
++                                renderer,
++                                Key::Window(Usage::AeroSnapFill, mapped_key),
++                                inner_geo,
++                                0,
++                                inner_radii,
++                                0.24 * vis,
++                                output_scale.x,
++                                palette.fill,
++                            )
++                            .into(),
++                        );
++                    }
++                } else {
++                    let base_color = theme.palette.neutral_9;
++                    push(
++                        IndicatorShader::element(
++                            renderer,
++                            Key::Window(Usage::SnappingIndicator, self.window.key()),
++                            overlay_geometry,
++                            thickness,
++                            [
++                                theme.radius_s()[0] as u8,
++                                theme.radius_s()[1] as u8,
++                                theme.radius_s()[2] as u8,
++                                theme.radius_s()[3] as u8,
++                            ],
++                            vis,
++                            output_scale.x,
++                            [
++                                active_window_hint.red,
++                                active_window_hint.green,
++                                active_window_hint.blue,
++                            ],
++                        )
++                        .into(),
++                    );
++                    push(
++                        BackdropShader::element(
++                            renderer,
++                            Key::Window(Usage::SnappingIndicator, self.window.key()),
++                            overlay_geometry,
++                            theme.radius_s()[0],
++                            0.4 * vis,
++                            [base_color.red, base_color.green, base_color.blue],
++                        )
++                        .into(),
++                    );
++                }
++            }
++        }
++    }
++
++    pub fn is_animating(&self) -> bool {
++        let now = Instant::now();
++        let anim_enabled = aero_animations_enabled();
++        if let Some(preview) = &self.snap_preview {
++            if preview.is_animating_at(now, anim_enabled) {
++                return true;
++            }
++            if !self.snap_preview_settled_notified.swap(true, Ordering::AcqRel) {
++                return true;
++            }
++        }
++        self.snap_preview_dirty.swap(false, Ordering::AcqRel)
++    }
++
++    pub fn update_animation_state(&mut self) {
++        let now = Instant::now();
++        let anim_enabled = aero_animations_enabled();
++        if let Some(preview) = &self.snap_preview
++            && !preview.entering
++            && !preview.is_animating_at(now, anim_enabled)
++        {
++            self.snap_preview = None;
++            self.snap_preview_dirty.store(true, Ordering::Release);
+         }
+     }
+ 
+@@ -415,8 +794,10 @@ impl MoveGrab {
+             .map(|s| s.lock().unwrap());
+         if let Some(grab_state) = borrow.as_mut().and_then(|s| s.as_mut()) {
+             grab_state.location = location;
+-            grab_state.cursor_output = self.cursor_output.clone();
+-
++            if grab_state.cursor_output != self.cursor_output {
++                grab_state.snap_preview = None;
++                grab_state.cursor_output = self.cursor_output.clone();
++            }
+             let mut window_geo = self.window.geometry();
+             window_geo.loc += location.to_i32_round() + grab_state.window_offset;
+ 
+@@ -484,7 +865,7 @@ impl MoveGrab {
+             // Check for overlapping with zones
+             if grab_state.previous == ManagedLayer::Floating {
+                 let output_geometry = current_output.geometry().to_local(&current_output);
+-                grab_state.snapping_zone = [
++                let next_zone = [
+                     SnappingZone::Maximize,
+                     SnappingZone::Top,
+                     SnappingZone::TopLeft,
+@@ -506,6 +887,20 @@ impl MoveGrab {
+                     )
+                 })
+                 .cloned();
++                grab_state.snapping_zone = next_zone.clone();
++                let (updated, changed) = SnapPreviewTransition::update_at(
++                    grab_state.snap_preview.take(),
++                    next_zone,
++                    Instant::now(),
++                    aero_animations_enabled(),
++                );
++                grab_state.snap_preview = updated;
++                if changed {
++                    grab_state.snap_preview_dirty.store(true, Ordering::Release);
++                    grab_state
++                        .snap_preview_settled_notified
++                        .store(false, Ordering::Release);
++                }
+             }
+         }
+         drop(borrow);
+@@ -841,7 +1236,7 @@ impl MoveGrab {
+         outputs.insert(cursor_output.clone());
+         window.output_enter(&cursor_output, window.geometry()); // not accurate but...
+         window.moved_since_mapped.store(true, Ordering::SeqCst);
+-
++        window.aero_opened_once.store(true, Ordering::SeqCst);
+         let grab_state = MoveGrabState {
+             window: window.clone(),
+             window_offset: (initial_window_location
+@@ -851,6 +1246,9 @@ impl MoveGrab {
+             start: Instant::now(),
+             stacking_indicator: None,
+             snapping_zone: None,
++            snap_preview: None,
++            snap_preview_dirty: AtomicBool::new(false),
++            snap_preview_settled_notified: AtomicBool::new(true),
+             previous: previous_layer,
+             location: start_data.location(),
+             cursor_output: cursor_output.clone(),
+@@ -1085,3 +1483,149 @@ impl Drop for MoveGrab {
+         });
+     }
+ }
++
++#[cfg(test)]
++mod aero_snap_preview_tests {
++    use super::*;
++
++    #[test]
++    fn snap_preview_rect_expands_monotonically_from_anchor_to_exact_target() {
++        let target = Rectangle::new(Point::from((0, 0)), Size::from((960, 1040)));
++        let left_edge_anchor = Point::from((4, 520));
++
++        let start = aero_snap_preview_rect(target, left_edge_anchor, 0.0);
++        assert!(start.size.w < target.size.w && start.size.h < target.size.h);
++        assert!(start.loc.x >= target.loc.x && start.loc.x + start.size.w <= target.loc.x + target.size.w);
++        assert!(start.loc.y >= target.loc.y && start.loc.y + start.size.h <= target.loc.y + target.size.h);
++        // Left-edge anchor biases expansion closer to the left edge than the right edge
++        let left_margin = start.loc.x - target.loc.x;
++        let right_margin = (target.loc.x + target.size.w) - (start.loc.x + start.size.w);
++        assert!(left_margin < right_margin);
++
++        let mut prev_w = start.size.w;
++        let mut prev_h = start.size.h;
++        for i in 1..=20 {
++            let v = i as f64 / 20.0;
++            let r = aero_snap_preview_rect(target, left_edge_anchor, v);
++            assert!(r.size.w >= prev_w && r.size.w <= target.size.w);
++            assert!(r.size.h >= prev_h && r.size.h <= target.size.h);
++            prev_w = r.size.w;
++            prev_h = r.size.h;
++        }
++
++        assert_eq!(aero_snap_preview_rect(target, left_edge_anchor, 1.0), target);
++        assert_eq!(aero_snap_preview_rect(target, left_edge_anchor, 1.5), target);
++    }
++
++    #[test]
++    fn snap_preview_transition_enter_settle_leave_and_midflight_reversal() {
++        let t0 = Instant::now();
++        let (state, changed) =
++            SnapPreviewTransition::update_at(None, Some(SnappingZone::Left), t0, true);
++        assert!(changed);
++        let state = state.expect("entering Left zone starts preview");
++        assert!(state.is_animating_at(t0, true));
++        assert!((state.visibility_at(t0, true) - 0.0).abs() < 1e-6);
++
++        let t_mid = t0 + Duration::from_millis(80);
++        let mid_vis = state.visibility_at(t_mid, true);
++        assert!(mid_vis > 0.5 && mid_vis < 1.0);
++        assert!(state.is_animating_at(t_mid, true));
++
++        // Bounded completion -> 0% idle CPU once settled
++        let t_done = t0 + AERO_SNAP_PREVIEW_IN_DURATION;
++        assert!((state.visibility_at(t_done, true) - 1.0).abs() < 1e-6);
++        assert!(!state.is_animating_at(t_done, true));
++
++        // Leave mid-flight from a fresh entry -> no discontinuity at reversal timestamp
++        let (leaving, leave_changed) =
++            SnapPreviewTransition::update_at(Some(state), None, t_mid, true);
++        assert!(leave_changed);
++        let leaving = leaving.expect("leaving from mid-visibility fades out");
++        assert!(!leaving.entering);
++        assert!((leaving.visibility_at(t_mid, true) - mid_vis).abs() < 1e-6);
++        assert!(leaving.is_animating_at(t_mid, true));
++
++        // Re-enter the same zone mid-fade-out -> seamless reversal without jumping to 0
++        let t_reenter = t_mid + Duration::from_millis(50);
++        let vis_before_reenter = leaving.visibility_at(t_reenter, true);
++        assert!(vis_before_reenter > 0.0 && vis_before_reenter < mid_vis);
++        let (reentered, re_changed) = SnapPreviewTransition::update_at(
++            Some(leaving.clone()),
++            Some(SnappingZone::Left),
++            t_reenter,
++            true,
++        );
++        assert!(re_changed);
++        let reentered = reentered.unwrap();
++        assert!(reentered.entering);
++        assert!((reentered.visibility_at(t_reenter, true) - vis_before_reenter).abs() < 1e-6);
++
++        // Complete fade-out hits exact 0.0 and stops animating
++        let t_out_done = t_mid + AERO_SNAP_PREVIEW_OUT_DURATION;
++        assert!((leaving.visibility_at(t_out_done, true) - 0.0).abs() < 1e-6);
++        assert!(!leaving.is_animating_at(t_out_done, true));
++    }
++
++    #[test]
++    fn snap_preview_zone_switch_morphs_cleanly_and_disabled_mode_is_instant() {
++        let t0 = Instant::now();
++        let non_excl = Rectangle::new(Point::from((0, 0)), Size::from((1920, 1040)));
++        let anchor = Point::from((960, 10));
++
++        let (s1, _) = SnapPreviewTransition::update_at(None, Some(SnappingZone::Top), t0, true);
++        let t_settled = t0 + AERO_SNAP_PREVIEW_IN_DURATION;
++        let (s2, changed) =
++            SnapPreviewTransition::update_at(s1, Some(SnappingZone::Maximize), t_settled, true);
++        assert!(changed);
++        let s2 = s2.unwrap();
++        assert_eq!(s2.from_zone, Some(SnappingZone::Top));
++        // Visibility stays at 1.0 (no blink) while rect morphs Top -> Maximize
++        assert!((s2.visibility_at(t_settled, true) - 1.0).abs() < 1e-6);
++        let r_start = s2.rect_at(non_excl, (0, 0), anchor, t_settled, true);
++        let r_end = s2.rect_at(
++            non_excl,
++            (0, 0),
++            anchor,
++            t_settled + AERO_SNAP_PREVIEW_IN_DURATION,
++            true,
++        );
++        assert_eq!(r_start, SnappingZone::Top.overlay_geometry(non_excl, (0, 0)));
++        assert_eq!(r_end, SnappingZone::Maximize.overlay_geometry(non_excl, (0, 0)));
++
++        // Mid-flight zone switch while partially expanded has zero rect pop at switch instant
++        let (m1, _) = SnapPreviewTransition::update_at(None, Some(SnappingZone::Top), t0, true);
++        let t_mid = t0 + Duration::from_millis(60);
++        let m1_rect_before = m1.as_ref().unwrap().rect_at(non_excl, (0, 0), anchor, t_mid, true);
++        let (m2, _) =
++            SnapPreviewTransition::update_at(m1, Some(SnappingZone::Maximize), t_mid, true);
++        let m2_rect_after = m2.as_ref().unwrap().rect_at(non_excl, (0, 0), anchor, t_mid, true);
++        assert_eq!(m1_rect_before, m2_rect_after);
++        let (inst, _) =
++            SnapPreviewTransition::update_at(None, Some(SnappingZone::Right), t0, false);
++        let inst = inst.unwrap();
++        assert!((inst.visibility_at(t0, false) - 1.0).abs() < 1e-6);
++        assert!(!inst.is_animating_at(t0, false));
++        let (cleared, _) = SnapPreviewTransition::update_at(Some(inst), None, t0, false);
++        assert!(cleared.is_none());
++    }
++
++    #[test]
++    fn snap_preview_palette_harmonizes_with_aero_glass_config() {
++        let cfg = AeroGlassConfig::default();
++        let pal = aero_snap_preview_palette(&cfg);
++        for rgb in [
++            pal.fill,
++            pal.glow,
++            pal.inner_bevel,
++            pal.top_sheen,
++            pal.outer_hairline,
++        ] {
++            for ch in rgb {
++                assert!((0.0..=1.0).contains(&ch));
++            }
++        }
++        // Inner specular bevel is brighter than the outer dark hairline
++        assert!(pal.inner_bevel[2] > pal.outer_hairline[2] + 0.5);
++    }
++}
+diff --git a/src/shell/layout/floating/mod.rs b/src/shell/layout/floating/mod.rs
+index da54445..b3a4838 100644
+--- a/src/shell/layout/floating/mod.rs
++++ b/src/shell/layout/floating/mod.rs
+@@ -2,7 +2,10 @@
+ 
+ use std::{
+     collections::{HashMap, VecDeque},
+-    sync::atomic::{AtomicBool, Ordering},
++    sync::{
++        LazyLock,
++        atomic::{AtomicBool, Ordering},
++    },
+     time::{Duration, Instant},
+ };
+ 
+@@ -53,10 +56,155 @@ mod grabs;
+ pub use self::grabs::*;
+ 
+ pub const ANIMATION_DURATION: Duration = Duration::from_millis(200);
++pub const AERO_SNAP_MORPH_DURATION: Duration = Duration::from_millis(200);
++pub const OPEN_ANIMATION_DURATION: Duration = Duration::from_millis(190);
++pub const AERO_MINIMIZE_ANIMATION_DURATION: Duration = Duration::from_millis(200);
+ pub const MINIMIZE_ANIMATION_DURATION: Duration = Duration::from_millis(320);
+ const SHAKE_ANIMATION_DURATION: Duration = Duration::from_millis(320);
+ const SHAKE_AMPLITUDE: f32 = 10.0;
++const AERO_OPEN_START_SCALE: f64 = 0.95;
++const AERO_OPEN_GLIDE_Y_PX: f64 = 7.0;
++
++static AERO_ANIMATIONS_ENV: LazyLock<bool> = LazyLock::new(|| {
++    parse_aero_animations_env(std::env::var("AERO_ANIMATIONS").ok().as_deref())
++});
++
++/// Parses `AERO_ANIMATIONS` (`0`, `false`, `off`, `no` disable animations cleanly).
++#[inline]
++pub fn parse_aero_animations_env(val: Option<&str>) -> bool {
++    match val.map(str::trim) {
++        Some(s)
++            if s.eq_ignore_ascii_case("0")
++                || s.eq_ignore_ascii_case("false")
++                || s.eq_ignore_ascii_case("off")
++                || s.eq_ignore_ascii_case("no") =>
++        {
++            false
++        }
++        _ => true,
++    }
++}
++
++#[inline]
++pub fn aero_animations_env_enabled() -> bool {
++    *AERO_ANIMATIONS_ENV
++}
++
++#[inline]
++pub fn aero_animations_enabled() -> bool {
++    aero_animations_env_enabled()
++        && crate::backend::render::wayland::aero_config::current_aero_config()
++            .0
++            .enabled
++}
++
++/// One-shot decision for playing `Animation::Open`: consumes `aero_opened_once` on first map
++/// and returns `true` only for a brand-new floating window with no previous geometry while
++/// Aero animations are enabled.
++#[inline]
++pub fn should_play_aero_open_animation(
++    aero_opened_once: &AtomicBool,
++    has_previous_geometry: bool,
++    animations_enabled: bool,
++) -> bool {
++    let first_map = !aero_opened_once.swap(true, Ordering::SeqCst);
++    first_map && !has_previous_geometry && animations_enabled
++}
++
++#[inline]
++pub fn aero_ease_out_quart(t: f64) -> f64 {
++    let u = t.clamp(0.0, 1.0);
++    1.0 - (1.0 - u).powi(4)
++}
++#[inline]
++pub fn aero_ease_out_cubic(t: f64) -> f64 {
++    let u = t.clamp(0.0, 1.0);
++    1.0 - (1.0 - u).powi(3)
++}
++
++#[inline]
++pub fn aero_ease_in_out_cubic(t: f64) -> f64 {
++    let u = t.clamp(0.0, 1.0);
++    if u < 0.5 {
++        4.0 * u * u * u
++    } else {
++        1.0 - (-2.0 * u + 2.0).powi(3) / 2.0
++    }
++}
++
++#[inline]
++pub fn animation_progress(elapsed: Duration, duration: Duration) -> f64 {
++    if duration.is_zero() {
++        return 1.0;
++    }
++    (elapsed.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0)
++}
++
++#[inline]
++pub fn is_animation_active(elapsed: Duration, duration: Duration) -> bool {
++    !duration.is_zero() && elapsed < duration
++}
++
++/// Compute the Windows 7 AeroGlide open transform at normalized progress `t in [0, 1]`:
++/// ease-out cubic scale 0.95 -> 1.0 (centered) + 7px vertical glide up into place.
++pub fn aero_open_rect(
++    target: Rectangle<i32, Local>,
++    progress: f64,
++) -> Rectangle<i32, Local> {
++    let eased = aero_ease_out_cubic(progress);
++    let scale = AERO_OPEN_START_SCALE + (1.0 - AERO_OPEN_START_SCALE) * eased;
++    let sw = ((target.size.w as f64) * scale).round().max(1.0) as i32;
++    let sh = ((target.size.h as f64) * scale).round().max(1.0) as i32;
++    let dx = (target.size.w - sw) / 2;
++    let dy = (target.size.h - sh) / 2 + ((1.0 - eased) * AERO_OPEN_GLIDE_Y_PX).round() as i32;
++    Rectangle::new(
++        Point::from((target.loc.x + dx, target.loc.y + dy)),
++        Size::from((sw, sh)),
++    )
++}
++
++/// Compute the Evolved Aero Snap / Maximize / Unsnap geometry morph at normalized progress `t in [0, 1]`.
++/// Uses a crisp, bounded ease-out quartic curve with zero overshoot and exact start/end rects.
++pub fn aero_snap_morph_rect(
++    previous: Rectangle<i32, Local>,
++    target: Rectangle<i32, Local>,
++    progress: f64,
++) -> Rectangle<i32, Local> {
++    let u = progress.clamp(0.0, 1.0);
++    if u <= 0.0 {
++        return previous;
++    }
++    if u >= 1.0 {
++        return target;
++    }
++    let eased = aero_ease_out_quart(u);
++    let lerp_i32 = |a: i32, b: i32| -> i32 { (a as f64 + (b - a) as f64 * eased).round() as i32 };
++    Rectangle::new(
++        Point::from((
++            lerp_i32(previous.loc.x, target.loc.x),
++            lerp_i32(previous.loc.y, target.loc.y),
++        )),
++        Size::from((
++            lerp_i32(previous.size.w, target.size.w).max(1),
++            lerp_i32(previous.size.h, target.size.h).max(1),
++        )),
++    )
++}
+ 
++#[inline]
++pub fn aero_open_alpha(progress: f64) -> f32 {
++    aero_ease_out_cubic(progress) as f32
++}
++
++#[inline]
++pub fn aero_minimize_alpha(progress: f64) -> f32 {
++    (1.0 - aero_ease_in_out_cubic(progress)) as f32
++}
++
++#[inline]
++pub fn aero_unminimize_alpha(progress: f64) -> f32 {
++    aero_ease_in_out_cubic(progress) as f32
++}
+ #[derive(Debug, Default)]
+ pub struct FloatingLayout {
+     pub(crate) space: Space<CosmicMapped>,
+@@ -71,6 +219,10 @@ pub struct FloatingLayout {
+ 
+ #[derive(Debug)]
+ enum Animation {
++    Open {
++        start: Instant,
++        target_geometry: Rectangle<i32, Local>,
++    },
+     Tiled {
+         start: Instant,
+         previous_geometry: Rectangle<i32, Local>,
+@@ -94,6 +246,7 @@ enum Animation {
+ impl Animation {
+     fn start(&self) -> &Instant {
+         match self {
++            Animation::Open { start, .. } => start,
+             Animation::Tiled { start, .. } => start,
+             Animation::Minimize { start, .. } => start,
+             Animation::Unminimize { start, .. } => start,
+@@ -101,30 +254,59 @@ impl Animation {
+         }
+     }
+ 
++    fn duration(&self) -> Duration {
++        match self {
++            Animation::Open { .. } => OPEN_ANIMATION_DURATION,
++            Animation::Tiled { .. } => {
++                if aero_animations_enabled() {
++                    AERO_SNAP_MORPH_DURATION
++                } else {
++                    ANIMATION_DURATION
++                }
++            }
++            Animation::Shake { .. } => SHAKE_ANIMATION_DURATION,
++            Animation::Minimize { .. } | Animation::Unminimize { .. } => {
++                if aero_animations_enabled() {
++                    AERO_MINIMIZE_ANIMATION_DURATION
++                } else {
++                    MINIMIZE_ANIMATION_DURATION
++                }
++            }
++        }
++    }
++
+     fn alpha(&self) -> f32 {
++        let duration = self.duration();
+         match self {
+             Animation::Tiled { .. } | Animation::Shake { .. } => 1.0,
++            Animation::Open { start, .. } => {
++                let progress = animation_progress(Instant::now().duration_since(*start), duration);
++                aero_open_alpha(progress)
++            }
+             Animation::Minimize { start, .. } => {
+-                let percentage = Instant::now()
+-                    .duration_since(*start)
+-                    .min(MINIMIZE_ANIMATION_DURATION)
+-                    .as_secs_f32()
+-                    / MINIMIZE_ANIMATION_DURATION.as_secs_f32();
+-                1.0 - ((percentage - 0.5).max(0.0) * 2.0)
++                let progress = animation_progress(Instant::now().duration_since(*start), duration);
++                if aero_animations_enabled() {
++                    aero_minimize_alpha(progress)
++                } else {
++                    1.0 - (((progress as f32) - 0.5).max(0.0) * 2.0)
++                }
+             }
+             Animation::Unminimize { start, .. } => {
+-                let percentage = Instant::now()
+-                    .duration_since(*start)
+-                    .min(MINIMIZE_ANIMATION_DURATION)
+-                    .as_secs_f32()
+-                    / MINIMIZE_ANIMATION_DURATION.as_secs_f32();
+-                (percentage * 2.0).min(1.0)
++                let progress = animation_progress(Instant::now().duration_since(*start), duration);
++                if aero_animations_enabled() {
++                    aero_unminimize_alpha(progress)
++                } else {
++                    ((progress as f32) * 2.0).min(1.0)
++                }
+             }
+         }
+     }
+ 
+     fn previous_geometry(&self) -> &Rectangle<i32, Local> {
+         match self {
++            Animation::Open {
++                target_geometry, ..
++            } => target_geometry,
+             Animation::Tiled {
+                 previous_geometry, ..
+             } => previous_geometry,
+@@ -145,13 +327,18 @@ impl Animation {
+         tiled_state: Option<&TiledCorners>,
+         gaps: (i32, i32),
+     ) -> Rectangle<i32, Local> {
+-        let (duration, target_rect) = match self {
++        let duration = self.duration();
++        let target_rect = match self {
++            Animation::Open {
++                start,
++                target_geometry,
++            } => {
++                let progress = animation_progress(Instant::now().duration_since(*start), duration);
++                return aero_open_rect(*target_geometry, progress);
++            }
+             Animation::Shake { start, geometry } => {
+-                let progress = Instant::now()
+-                    .duration_since(*start)
+-                    .min(SHAKE_ANIMATION_DURATION)
+-                    .as_secs_f32()
+-                    / SHAKE_ANIMATION_DURATION.as_secs_f32();
++                let progress =
++                    animation_progress(Instant::now().duration_since(*start), duration) as f32;
+                 let envelope: f32 = ease(EaseOutCubic, 1.0, 0.0, progress);
+                 let offset =
+                     (SHAKE_AMPLITUDE * envelope * (progress * 3.0 * std::f32::consts::TAU).sin())
+@@ -166,23 +353,29 @@ impl Animation {
+             }
+             | Animation::Unminimize {
+                 target_geometry, ..
+-            } => (MINIMIZE_ANIMATION_DURATION, *target_geometry),
+-            Animation::Tiled { .. } => {
+-                let target_geometry = if let Some(target_rect) =
++            } => *target_geometry,
++            Animation::Tiled {
++                start,
++                previous_geometry,
++            } => {
++                let target = if let Some(target_rect) =
+                     tiled_state.map(|state| state.relative_geometry(output_geometry, gaps))
+                 {
+                     target_rect
+                 } else {
+                     current_geometry
+                 };
+-                (ANIMATION_DURATION, target_geometry)
++                if aero_animations_enabled() {
++                    let progress =
++                        animation_progress(Instant::now().duration_since(*start), duration);
++                    return aero_snap_morph_rect(*previous_geometry, target, progress);
++                }
++                target
+             }
+         };
+         let previous_rect = *self.previous_geometry();
+         let start = *self.start();
+-        let now = Instant::now();
+-        let progress =
+-            now.duration_since(start).min(duration).as_secs_f64() / duration.as_secs_f64();
++        let progress = animation_progress(Instant::now().duration_since(start), duration);
+ 
+         ease(
+             EaseInOutCubic,
+@@ -401,10 +594,13 @@ impl FloatingLayout {
+ 
+         mapped.moved_since_mapped.store(true, Ordering::SeqCst);
+ 
+-        if animate {
++        if animate && aero_animations_env_enabled() {
+             if let Some(existing_anim) = self.animations.get_mut(&mapped) {
+                 match existing_anim {
+-                    Animation::Unminimize {
++                    Animation::Open {
++                        target_geometry, ..
++                    }
++                    | Animation::Unminimize {
+                         target_geometry, ..
+                     } => {
+                         *target_geometry = geometry;
+@@ -413,7 +609,7 @@ impl FloatingLayout {
+                     | Animation::Tiled { .. }
+                     | Animation::Shake { .. } => {}
+                 }
+-            } else {
++            } else if previous_geometry != geometry {
+                 self.animations.insert(
+                     mapped.clone(),
+                     Animation::Tiled {
+@@ -421,6 +617,7 @@ impl FloatingLayout {
+                         previous_geometry,
+                     },
+                 );
++                self.dirty.store(true, Ordering::SeqCst);
+             }
+         } else {
+             self.animations.remove(&mapped);
+@@ -654,17 +851,54 @@ impl FloatingLayout {
+         mapped.set_geometry(Rectangle::new(position, win_geo.size).to_global(&output));
+         mapped.configure();
+ 
+-        if let Some(previous_geometry) = prev.or(already_mapped) {
+-            self.animations.insert(
+-                mapped.clone(),
+-                Animation::Tiled {
+-                    start: Instant::now(),
+-                    previous_geometry,
+-                },
+-            );
++        // Only a genuinely newly-mapped window pops in. Windows already opened on a
++        // floating layer (including ones re-inserted after a move/resize grab) skip
++        // this even when map_internal sees previous_geometry = None.
++        let previous_geometry = prev.or(already_mapped);
++        let play_open = should_play_aero_open_animation(
++            &mapped.aero_opened_once,
++            previous_geometry.is_some(),
++            aero_animations_enabled(),
++        );
++
++        if let Some(previous_geometry) = previous_geometry {
++            let target_geometry = Rectangle::new(position, win_geo.size);
++            if aero_animations_env_enabled() && previous_geometry != target_geometry {
++                self.animations.insert(
++                    mapped.clone(),
++                    Animation::Tiled {
++                        start: Instant::now(),
++                        previous_geometry,
++                    },
++                );
++                self.dirty.store(true, Ordering::SeqCst);
++            } else {
++                self.animations.remove(&mapped);
++            }
++            self.space.map_element(mapped, position.as_logical(), false);
++            self.space.refresh();
++        } else {
++            self.space
++                .map_element(mapped.clone(), position.as_logical(), false);
++            self.space.refresh();
++            if play_open
++                && let Some(target_geometry) = self
++                    .space
++                    .element_geometry(&mapped)
++                    .map(RectExt::as_local)
++                && target_geometry.size.w > 0
++                && target_geometry.size.h > 0
++            {
++                self.animations.insert(
++                    mapped,
++                    Animation::Open {
++                        start: Instant::now(),
++                        target_geometry,
++                    },
++                );
++                self.dirty.store(true, Ordering::SeqCst);
++            }
+         }
+-        self.space.map_element(mapped, position.as_logical(), false);
+-        self.space.refresh();
+     }
+ 
+     pub fn remap_minimized(
+@@ -1460,14 +1694,9 @@ impl FloatingLayout {
+ 
+     pub fn update_animation_state(&mut self) {
+         let was_empty = self.animations.is_empty();
+-        self.animations.retain(|_, anim| {
+-            let duration = match anim {
+-                Animation::Tiled { .. } => ANIMATION_DURATION,
+-                Animation::Shake { .. } => SHAKE_ANIMATION_DURATION,
+-                _ => MINIMIZE_ANIMATION_DURATION,
+-            };
+-            Instant::now().duration_since(*anim.start()) < duration
+-        });
++        let now = Instant::now();
++        self.animations
++            .retain(|_, anim| is_animation_active(now.duration_since(*anim.start()), anim.duration()));
+         if self.animations.is_empty() != was_empty {
+             self.dirty.store(true, Ordering::SeqCst);
+         }
+@@ -1602,8 +1831,8 @@ impl FloatingLayout {
+ 
+                 let buffer_size = elem.geometry().size;
+                 let scale = Scale {
+-                    x: geometry.size.w as f64 / buffer_size.w as f64,
+-                    y: geometry.size.h as f64 / buffer_size.h as f64,
++                    x: geometry.size.w as f64 / buffer_size.w.max(1) as f64,
++                    y: geometry.size.h as f64 / buffer_size.h.max(1) as f64,
+                 };
+ 
+                 Some(move |element| match element {
+@@ -1757,3 +1986,159 @@ impl FloatingLayout {
+         (g.0 as i32, g.1 as i32)
+     }
+ }
++
++#[cfg(test)]
++mod aero_animation_tests {
++    use super::*;
++
++    #[test]
++    fn easing_curves_are_bounded_and_monotonic() {
++        assert!((aero_ease_out_cubic(-0.5) - 0.0).abs() < 1e-6);
++        assert!((aero_ease_out_cubic(0.0) - 0.0).abs() < 1e-6);
++        assert!((aero_ease_out_cubic(0.5) - 0.875).abs() < 1e-6);
++        assert!((aero_ease_out_cubic(1.0) - 1.0).abs() < 1e-6);
++        assert!((aero_ease_out_cubic(1.5) - 1.0).abs() < 1e-6);
++
++        assert!((aero_ease_in_out_cubic(-0.5) - 0.0).abs() < 1e-6);
++        assert!((aero_ease_in_out_cubic(0.0) - 0.0).abs() < 1e-6);
++        assert!((aero_ease_in_out_cubic(0.5) - 0.5).abs() < 1e-6);
++        assert!((aero_ease_in_out_cubic(1.0) - 1.0).abs() < 1e-6);
++        assert!((aero_ease_in_out_cubic(1.5) - 1.0).abs() < 1e-6);
++
++        let mut prev_out = 0.0;
++        let mut prev_inout = 0.0;
++        for i in 0..=20 {
++            let t = i as f64 / 20.0;
++            let out_v = aero_ease_out_cubic(t);
++            let io_v = aero_ease_in_out_cubic(t);
++            assert!(out_v >= prev_out);
++            assert!(io_v >= prev_inout);
++            prev_out = out_v;
++            prev_inout = io_v;
++        }
++    }
++
++    #[test]
++    fn open_animation_scales_glides_and_fades_to_exact_target() {
++        let target = Rectangle::new(Point::from((100, 120)), Size::from((800, 600)));
++        let start = aero_open_rect(target, 0.0);
++        // Scale 0.95 centered on (100,120,800,600) -> 760x570 at (120, 135 + 7 = 142)
++        assert_eq!(start.size, Size::from((760, 570)));
++        assert_eq!(start.loc, Point::from((120, 142)));
++        assert!((aero_open_alpha(0.0) - 0.0).abs() < 1e-6);
++
++        let mid = aero_open_rect(target, 0.5);
++        assert!(mid.size.w > start.size.w && mid.size.w < target.size.w);
++        assert!(mid.loc.y < start.loc.y && mid.loc.y >= target.loc.y);
++        assert!(aero_open_alpha(0.5) > 0.8 && aero_open_alpha(0.5) < 1.0);
++
++        let end = aero_open_rect(target, 1.0);
++        assert_eq!(end, target);
++        assert!((aero_open_alpha(1.0) - 1.0).abs() < 1e-6);
++        assert_eq!(aero_open_rect(target, 2.0), target);
++        assert!((aero_open_alpha(2.0) - 1.0).abs() < 1e-6);
++    }
++
++    #[test]
++    fn minimize_and_unminimize_alpha_and_bounded_idle_completion() {
++        assert!((aero_minimize_alpha(0.0) - 1.0).abs() < 1e-6);
++        assert!((aero_minimize_alpha(0.5) - 0.5).abs() < 1e-6);
++        assert!((aero_minimize_alpha(1.0) - 0.0).abs() < 1e-6);
++        assert!((aero_unminimize_alpha(0.0) - 0.0).abs() < 1e-6);
++        assert!((aero_unminimize_alpha(0.5) - 0.5).abs() < 1e-6);
++        assert!((aero_unminimize_alpha(1.0) - 1.0).abs() < 1e-6);
++
++        // Bounded completion: stops strictly at t >= 1.0 -> 0.0% idle CPU at rest
++        assert!(is_animation_active(Duration::from_millis(0), OPEN_ANIMATION_DURATION));
++        assert!(is_animation_active(Duration::from_millis(189), OPEN_ANIMATION_DURATION));
++        assert!(!is_animation_active(OPEN_ANIMATION_DURATION, OPEN_ANIMATION_DURATION));
++        assert!(!is_animation_active(Duration::from_millis(500), OPEN_ANIMATION_DURATION));
++        assert!(is_animation_active(Duration::from_millis(199), AERO_MINIMIZE_ANIMATION_DURATION));
++        assert!(!is_animation_active(
++            AERO_MINIMIZE_ANIMATION_DURATION,
++            AERO_MINIMIZE_ANIMATION_DURATION
++        ));
++    }
++
++    #[test]
++    fn aero_animations_env_parsing_respects_disable_values() {
++        assert!(parse_aero_animations_env(None));
++        assert!(parse_aero_animations_env(Some("")));
++        assert!(parse_aero_animations_env(Some("1")));
++        assert!(parse_aero_animations_env(Some("true")));
++        assert!(!parse_aero_animations_env(Some("0")));
++        assert!(!parse_aero_animations_env(Some(" 0 ")));
++        assert!(!parse_aero_animations_env(Some("false")));
++        assert!(!parse_aero_animations_env(Some("OFF")));
++        assert!(!parse_aero_animations_env(Some("No")));
++    }
++
++    #[test]
++    fn snap_morph_rect_is_bounded_monotonic_and_hits_exact_endpoints() {
++        let floating = Rectangle::new(Point::from((240, 140)), Size::from((920, 620)));
++        let left_half = Rectangle::new(Point::from((0, 0)), Size::from((960, 1040)));
++        let maximized = Rectangle::new(Point::from((0, 0)), Size::from((1920, 1040)));
++
++        // Exact endpoints and clamping
++        assert_eq!(aero_snap_morph_rect(floating, left_half, -0.25), floating);
++        assert_eq!(aero_snap_morph_rect(floating, left_half, 0.0), floating);
++        assert_eq!(aero_snap_morph_rect(floating, left_half, 1.0), left_half);
++        assert_eq!(aero_snap_morph_rect(floating, left_half, 1.75), left_half);
++
++        // Monotonic snap-in (floating -> left_half) with zero overshoot
++        let mut prev = floating;
++        for i in 1..=20 {
++            let t = i as f64 / 20.0;
++            let r = aero_snap_morph_rect(floating, left_half, t);
++            assert!(r.loc.x <= prev.loc.x && r.loc.x >= left_half.loc.x);
++            assert!(r.loc.y <= prev.loc.y && r.loc.y >= left_half.loc.y);
++            assert!(r.size.w >= prev.size.w && r.size.w <= left_half.size.w);
++            assert!(r.size.h >= prev.size.h && r.size.h <= left_half.size.h);
++            prev = r;
++        }
++        assert_eq!(prev, left_half);
++
++        // Monotonic unsnap (maximized -> floating) with zero overshoot
++        let mut prev_u = maximized;
++        for i in 1..=20 {
++            let t = i as f64 / 20.0;
++            let r = aero_snap_morph_rect(maximized, floating, t);
++            assert!(r.loc.x >= prev_u.loc.x && r.loc.x <= floating.loc.x);
++            assert!(r.loc.y >= prev_u.loc.y && r.loc.y <= floating.loc.y);
++            assert!(r.size.w <= prev_u.size.w && r.size.w >= floating.size.w);
++            assert!(r.size.h <= prev_u.size.h && r.size.h >= floating.size.h);
++            prev_u = r;
++        }
++        assert_eq!(prev_u, floating);
++
++        // Bounded completion for snap morph duration
++        assert!(is_animation_active(
++            Duration::from_millis(199),
++            AERO_SNAP_MORPH_DURATION
++        ));
++        assert!(!is_animation_active(
++            AERO_SNAP_MORPH_DURATION,
++            AERO_SNAP_MORPH_DURATION
++        ));
++    }
++
++    #[test]
++    fn aero_opened_once_guard_stays_one_shot_across_drops_and_snaps() {
++        let opened_once = AtomicBool::new(false);
++        // Initial floating map: plays Animation::Open once
++        assert!(should_play_aero_open_animation(&opened_once, false, true));
++        // Subsequent floating drop (non-snap), snap, and unsnap must never replay Open
++        assert!(!should_play_aero_open_animation(&opened_once, false, true));
++        assert!(!should_play_aero_open_animation(&opened_once, true, true));
++        assert!(!should_play_aero_open_animation(&opened_once, false, true));
++
++        // Snap/unsnap on a window never plays Open and still consumes the one-shot flag
++        let snapped_first = AtomicBool::new(false);
++        assert!(!should_play_aero_open_animation(&snapped_first, true, true));
++        assert!(!should_play_aero_open_animation(&snapped_first, false, true));
++
++        // Disabled animations never play Open
++        let disabled = AtomicBool::new(false);
++        assert!(!should_play_aero_open_animation(&disabled, false, false));
++    }
++}
+diff --git a/src/shell/mod.rs b/src/shell/mod.rs
+index 8b9ea43..07c4f8a 100644
+--- a/src/shell/mod.rs
++++ b/src/shell/mod.rs
+@@ -2448,6 +2448,16 @@ impl Shell {
+                 seat.user_data()
+                     .get::<crate::backend::render::cursor::CursorState>()
+                     .is_some_and(|state| state.lock().unwrap().is_magnifying())
++                    || seat
++                        .user_data()
++                        .get::<crate::shell::grabs::SeatMoveGrabState>()
++                        .is_some_and(|state| {
++                            state
++                                .lock()
++                                .unwrap()
++                                .as_ref()
++                                .is_some_and(|grab| grab.is_animating())
++                        })
+             })
+     }
+ 
+@@ -2459,6 +2469,16 @@ impl Shell {
+         for workspace in self.workspaces.spaces_mut() {
+             clients.extend(workspace.update_animations());
+         }
++        for seat in self.seats.iter() {
++            if let Some(grab_state) = seat
++                .user_data()
++                .get::<crate::shell::grabs::SeatMoveGrabState>()
++            {
++                if let Some(grab) = grab_state.lock().unwrap().as_mut() {
++                    grab.update_animation_state();
++                }
++            }
++        }
+         clients
+     }
+ 
+-- 
+2.54.0
+
