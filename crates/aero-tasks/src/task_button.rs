@@ -35,9 +35,21 @@ pub fn tile_edge_decorations(pos: TilePosition, active: bool, left_act: bool, ri
     }
 }
 
+pub fn pin_label_padding(cur_w: f32, compact_w: f32, target_w: f32, icon_size: f32) -> (f32, f32) {
+    let span = (target_w - compact_w).max(1.0);
+    let t = ((cur_w - compact_w) / span).clamp(0.0, 1.0);
+    let centered_left = ((compact_w - icon_size) * 0.5).max(0.0);
+    let left_pad = centered_left + (7.0 - centered_left) * t;
+    let extra_gap = (compact_w - (centered_left + icon_size + 6.0)).max(0.0);
+    let icon_gap = 6.0 + extra_gap * (1.0 - t);
+    (left_pad, icon_gap)
+}
+
 pub struct ButtonSpec {
     pub slot_idx: usize, pub group_idx: usize, pub win_idx: Option<usize>, pub tile_pos: TilePosition,
-    pub anchor_x: i32, pub btn_width: f32, pub btn_height: f32, pub icon_size: u16, pub label_font_size: f32,
+    pub anchor_x: i32, pub btn_width: f32, pub btn_height: f32,
+    pub content_width: Option<f32>, pub pin_compact_w: Option<f32>, pub interactive: bool,
+    pub icon_size: u16, pub label_font_size: f32,
     pub label: Option<String>, pub running: bool, pub active: bool, pub left_neighbor_active: bool,
     pub right_neighbor_active: bool, pub grouped_sliver: bool, pub hovered_cursor_x: Option<f32>,
     pub launching: bool, pub flash_intensity: f32, pub urgent_intensity: f32, pub is_dragging: bool,
@@ -74,22 +86,46 @@ fn bar<'a>(w: f32, h: f32, bg: Background) -> Element<'a, Message> {
 }
 
 pub fn view_task_button<'a>(group: &'a TaskGroup, spec: ButtonSpec) -> Element<'a, Message> {
+    view_task_button_parts(group.icon_name.as_str(), group.dominant_rgb, spec)
+}
+
+pub fn view_task_button_parts<'a>(icon_name: &'a str, dominant_rgb: [u8; 3], spec: ButtonSpec) -> Element<'a, Message> {
     let (running, active, hov, flash, launch, drag) = (spec.running, spec.active, spec.hovered_cursor_x.is_some(), spec.flash_intensity > 0.01, spec.launching, spec.is_dragging);
     let urgent = spec.urgent_intensity > 0.01 && !active;
     let show_glass = running || hov || flash || launch || urgent || drag;
-    let (tp, bw, bh, sw) = (spec.tile_pos, spec.btn_width, spec.btn_height, 5.0_f32);
-    let (mw, bg) = (if spec.grouped_sliver { (bw - sw).max(20.0) } else { bw }, pill_bg(&spec));
+    let (tp, bw, bh, sw) = (spec.tile_pos, spec.btn_width.max(0.0), spec.btn_height, 5.0_f32);
+    if bw < 0.5 {
+        return widget::space::horizontal().width(Length::Fixed(bw)).height(Length::Fixed(bh)).into();
+    }
+    let use_sliver = spec.grouped_sliver && bw >= sw + 16.0;
+    let (mw, bg) = (if use_sliver { (bw - sw).max(16.0) } else { bw }, pill_bg(&spec));
+    let content_w = spec.content_width.map_or(mw, |cw| if use_sliver { (cw - sw).max(16.0) } else { cw }).max(mw);
+    let is_clipped = spec.content_width.is_some() && mw + 0.25 < content_w;
 
-    let icon: Element<'a, Message> = widget::icon::from_name(group.icon_name.as_str()).size(spec.icon_size)
+    let icon: Element<'a, Message> = widget::icon::from_name(icon_name).size(spec.icon_size)
         .fallback(Some(widget::icon::IconFallback::Names(vec!["utilities-terminal".into(), "application-x-executable".into()]))).icon().into();
-    let content: Element<'a, Message> = if let Some(title) = spec.label {
+    let inner_content: Element<'a, Message> = if let Some(title) = spec.label {
         let sz = spec.label_font_size;
         let halo = container(ui::txt1(title.clone(), sz, Color::from_rgba(0.0, 0.0, 0.0, 0.14), false, true)).padding(Padding::new(0.0).top(0.5).left(0.5)).width(Length::Fill);
         let shad = container(ui::txt1(title.clone(), sz, Color::from_rgba(0.0, 0.0, 0.0, 0.36), false, true)).padding(Padding::new(0.0).top(1.0)).width(Length::Fill);
         let fg = ui::txt1(title, sz, Color::from_rgba(1.0, 1.0, 1.0, if active { 0.96 } else { 0.92 }), false, true);
-        container(row::with_children(vec![icon, stack(vec![halo.into(), shad.into(), fg]).width(Length::Fill).into()]).spacing(6).align_y(Vertical::Center))
-            .width(Length::Fixed(mw)).height(Length::Fixed(bh)).padding([0, 8, 0, 7]).align_y(Vertical::Center).into()
-    } else { place(icon, mw, bh, Horizontal::Center, Vertical::Center) };
+        let (left_pad, icon_gap) = if let Some(cw) = spec.pin_compact_w {
+            pin_label_padding(mw, cw, content_w, spec.icon_size as f32)
+        } else {
+            (7.0, 6.0)
+        };
+        container(row::with_children(vec![icon, stack(vec![halo.into(), shad.into(), fg]).width(Length::Fill).into()]).spacing(icon_gap).align_y(Vertical::Center))
+            .width(Length::Fixed(content_w)).height(Length::Fixed(bh))
+            .padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: left_pad })
+            .align_y(Vertical::Center).into()
+    } else {
+        place(icon, content_w, bh, Horizontal::Center, Vertical::Center)
+    };
+    let content: Element<'a, Message> = if is_clipped {
+        container(inner_content).width(Length::Fixed(mw)).height(Length::Fixed(bh)).align_x(Horizontal::Left).align_y(Vertical::Center).clip(true).into()
+    } else {
+        inner_content
+    };
 
     let outer_c = if drag { drag_outer() } else if urgent { urgent_outer() } else { Color::from_rgba(0.0, 0.0, 0.0, 0.58) };
     let base = container(widget::space::horizontal()).width(Length::Fixed(mw)).height(Length::Fixed(bh))
@@ -98,7 +134,7 @@ pub fn view_task_button<'a>(group: &'a TaskGroup, spec: ButtonSpec) -> Element<'
             shadow: if drag && tp == TilePosition::Single { drag_shadow() } else { Shadow::default() }, ..Default::default()
         }));
     let mut layers: Vec<Element<'a, Message>> = vec![base.into()];
-    let (wu, hu) = ((mw.round() as u32).max(1), (bh.round() as u32).max(1));
+    let (wu, hu) = ((content_w.round() as u32).max(1), (bh.round() as u32).max(1));
 
     if drag {
         let r = match tp { TilePosition::Single => Radius::from([1.0, 1.0, 0.0, 0.0]), TilePosition::First => Radius::from([1.0, 0.0, 0.0, 0.0]), TilePosition::Middle => Radius::from(0.0), TilePosition::Last => Radius::from([0.0, 1.0, 0.0, 0.0]) };
@@ -106,8 +142,8 @@ pub fn view_task_button<'a>(group: &'a TaskGroup, spec: ButtonSpec) -> Element<'
             .class(box_class(Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.44)), (0.55, Color::from_rgba(1.0, 1.0, 1.0, 0.16)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.0))])), Color::TRANSPARENT, 0.0, r));
         layers.push(container(g).width(Length::Fixed(mw)).height(Length::Fixed(bh)).padding(Padding::new(0.0).top(1.0)).align_x(Horizontal::Center).align_y(Vertical::Top).into());
     } else if let Some(h) = if urgent { Some(hot_glow(wu, hu, 0.5, aero_palette::ATTENTION_PUMPKIN_RGB, (0.40 + 0.55 * spec.urgent_intensity).clamp(0.0, 1.0))) }
-        else if let Some(cx) = spec.hovered_cursor_x { Some(hot_glow(wu, hu, cx, group.dominant_rgb, 0.92)) }
-        else if launch { Some(hot_glow(wu, hu, 0.5, group.dominant_rgb, 0.85)) }
+        else if let Some(cx) = spec.hovered_cursor_x { Some(hot_glow(wu, hu, cx, dominant_rgb, 0.92)) }
+        else if launch { Some(hot_glow(wu, hu, 0.5, dominant_rgb, 0.85)) }
         else if running { Some(tile_glow(wu, hu, active)) } else { None }
     {
         layers.push(image(h).width(Length::Fixed(mw)).height(Length::Fixed(bh)).into());
@@ -115,9 +151,11 @@ pub fn view_task_button<'a>(group: &'a TaskGroup, spec: ButtonSpec) -> Element<'
     if flash { layers.push(image(hot_glow(wu, hu, 0.5, SKY_GLASS_PRESET.rgb, (spec.flash_intensity * 0.96).clamp(0.0, 1.0))).width(Length::Fixed(mw)).height(Length::Fixed(bh)).into()); }
 
     if show_glass && tp == TilePosition::Single {
-        let bc = if drag { Color::from_rgba(1.0, 1.0, 1.0, 0.94) } else if urgent { urgent_bevel(0.65 + 0.25 * spec.urgent_intensity) }
-            else { Color::from_rgba(1.0, 1.0, 1.0, if flash { (0.55 + 0.40 * spec.flash_intensity).min(0.95) } else if active { 0.80 } else if launch { 0.72 } else { 0.46 }) };
-        layers.push(place(container(widget::space::horizontal()).width(Length::Fixed((mw - 2.0).max(1.0))).height(Length::Fixed((bh - 2.0).max(1.0))).class(box_class(None, bc, 1.0, tp.radius(1.0))), mw, bh, Horizontal::Center, Vertical::Center));
+        if mw >= 4.0 {
+            let bc = if drag { Color::from_rgba(1.0, 1.0, 1.0, 0.94) } else if urgent { urgent_bevel(0.65 + 0.25 * spec.urgent_intensity) }
+                else { Color::from_rgba(1.0, 1.0, 1.0, if flash { (0.55 + 0.40 * spec.flash_intensity).min(0.95) } else if active { 0.80 } else if launch { 0.72 } else { 0.46 }) };
+            layers.push(place(container(widget::space::horizontal()).width(Length::Fixed((mw - 2.0).max(1.0))).height(Length::Fixed((bh - 2.0).max(1.0))).class(box_class(None, bc, 1.0, tp.radius(1.0))), mw, bh, Horizontal::Center, Vertical::Center));
+        }
     } else if show_glass {
         let e = tile_edge_decorations(tp, active, spec.left_neighbor_active, spec.right_neighbor_active);
         for (k, ax) in [(e.left_seam, Horizontal::Left), (e.right_seam, Horizontal::Right)] {
@@ -135,7 +173,7 @@ pub fn view_task_button<'a>(group: &'a TaskGroup, spec: ButtonSpec) -> Element<'
     layers.push(content);
     let pill = stack(layers).width(Length::Fixed(mw)).height(Length::Fixed(bh));
 
-    let button: Element<'a, Message> = if spec.grouped_sliver {
+    let button: Element<'a, Message> = if use_sliver {
         let (ih, sb) = ((bh - 2.0).max(1.0), if drag { drag_outer() } else { Color::from_rgba(0.0, 0.0, 0.0, 0.58) });
         let sbc = if drag { Color::from_rgba(1.0, 1.0, 1.0, 0.94) } else if urgent { urgent_bevel(0.65 + 0.25 * spec.urgent_intensity) } else { Color::from_rgba(1.0, 1.0, 1.0, if active { 0.80 } else { 0.46 }) };
         let bev = container(widget::space::horizontal()).width(Length::Fixed((sw - 3.0).max(1.0))).height(Length::Fixed((bh - 4.0).max(1.0))).class(box_class(None, sbc, 1.0, [0.0, 1.0, 1.0, 0.0]));
@@ -147,7 +185,7 @@ pub fn view_task_button<'a>(group: &'a TaskGroup, spec: ButtonSpec) -> Element<'
         row::with_children(vec![pill.into(), column::with_children(vec![hb(), mid.into(), hb()]).spacing(0).width(Length::Fixed(sw)).height(Length::Fixed(bh)).into()]).spacing(0).align_y(Vertical::Center).into()
     } else { pill.into() };
 
-    if drag { return button; }
+    if drag || !spec.interactive { return button; }
     let (si, gi, wi, ax, bw_i) = (spec.slot_idx, spec.group_idx, spec.win_idx, spec.anchor_x, bw.round() as i32);
     mouse_area(button)
         .on_enter(Message::HoverEnter { slot_idx: si, group_idx: gi, anchor_x: ax, btn_w: bw_i })
@@ -183,5 +221,15 @@ mod tests {
         assert!(f.right_seam == EdgeSeamKind::Subtle && m.left_seam == EdgeSeamKind::None && m.right_seam == EdgeSeamKind::FocusBoundary && l.focus_highlight_left && l.left_seam == EdgeSeamKind::None);
         let (f, m, l) = (tile_edge_decorations(TilePosition::First, false, false, false), tile_edge_decorations(TilePosition::Middle, false, false, false), tile_edge_decorations(TilePosition::Last, false, false, false));
         assert_eq!((f.right_seam, m.left_seam, m.right_seam, l.left_seam), (EdgeSeamKind::Subtle, EdgeSeamKind::None, EdgeSeamKind::Subtle, EdgeSeamKind::None));
+    }
+    #[test] fn pin_label_padding_matches_compact_center_and_steady_labeled_endpoints() {
+        // Standard 40px bar: compact_w = 60, target_w = 160, icon = 24.
+        let (l0, g0) = pin_label_padding(60.0, 60.0, 160.0, 24.0);
+        assert!((l0 - 18.0).abs() < 1e-4 && (l0 + 24.0 + g0 - 60.0).abs() < 1e-4);
+        let (l1, g1) = pin_label_padding(160.0, 60.0, 160.0, 24.0);
+        assert!((l1 - 7.0).abs() < 1e-4 && (g1 - 6.0).abs() < 1e-4);
+        // Small 30px bar: compact_w = 38, target_w = 144, icon = 16.
+        let (sl0, sg0) = pin_label_padding(38.0, 38.0, 144.0, 16.0);
+        assert!((sl0 - 11.0).abs() < 1e-4 && (sl0 + 16.0 + sg0 - 38.0).abs() < 1e-4);
     }
 }

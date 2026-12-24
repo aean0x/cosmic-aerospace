@@ -22,8 +22,9 @@ use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1;
 
 use crate::config::*;
 use crate::reorder::*;
-use crate::task_button::{ButtonSpec, TilePosition, view_task_button, wrap_shared_group_frame};
+use crate::task_button::{ButtonSpec, TilePosition, view_task_button, view_task_button_parts, wrap_shared_group_frame};
 use crate::thumbnail::*;
+use crate::urgency::{UrgencyTracker, WindowObservation, WindowStateFlags};
 use crate::wayland::{WaylandRequest, WaylandUpdate};
 
 const JL_PIN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M9.7 2.3l4 4-1.2 1.2-.8-.5-2.5 2.5.4 1.6-1 1-2.5-2.5-3.4 3.4-.7-.7 3.4-3.4L3 6.4l1-1 1.6.4 2.5-2.5-.5-.8 1.2-1.2z" fill="#46729c" stroke="#244463" stroke-width="0.9" stroke-linejoin="round"/></svg>"##;
@@ -108,14 +109,46 @@ pub enum Message {
 
 pub struct AeroTasks {
     core: app::Core, locales: Arc<[String]>, tx: Option<calloop::channel::Sender<WaylandRequest>>, config: TasksConfig,
-    groups: Vec<TaskGroup>, active_ws: HashSet<ExtWorkspaceHandleV1>, urgent_ws: HashSet<ExtWorkspaceHandleV1>,
+    groups: Vec<TaskGroup>, active_ws: HashSet<ExtWorkspaceHandleV1>, initial_sync_done: bool,
+    urgency: UrgencyTracker<ExtWorkspaceHandleV1, ExtForeignToplevelHandleV1>,
     hovered: Option<(usize, f32)>, hover_gen: u64, pending_preview_gen: Option<u64>, preview_popup: Option<PreviewPopup>,
     hovered_preview_win: Option<ExtForeignToplevelHandleV1>, popup_hovered: bool, peek_active: bool, jump_list: Option<JumpListPopup>,
-    launch_flashes: HashMap<String, Instant>, pending_launches: PendingLaunches, urgent_flashes: HashMap<String, Instant>,
+    launch_flashes: HashMap<String, Instant>, pending_launches: PendingLaunches,
     thumbnails: HashMap<ExtForeignToplevelHandleV1, image::Handle>, panel_height: u32, output_width: Option<u32>,
     modifiers: keyboard::Modifiers, last_pointer_x: Option<f32>, drag_state: Option<DragState>,
-    reorder_anims: HashMap<String, ReorderSnapAnim>, settling_key: Option<String>, last_scroll_at: Option<Instant>,
+    reorder_anims: HashMap<String, ReorderSnapAnim>, settling_key: Option<String>,
+    task_anims: TaskAnimState<ExtForeignToplevelHandleV1>, last_scroll_at: Option<Instant>,
     system_accent_rgb: [f32; 3], follow_cosmic_accent: bool,
+}
+
+fn window_observation(w: &ToplevelInfo) -> WindowObservation<ExtWorkspaceHandleV1> {
+    WindowObservation {
+        title: w.title.clone(),
+        flags: WindowStateFlags {
+            active: TaskGroup::window_is_active(w),
+            minimized: TaskGroup::window_is_minimized(w),
+            maximized: TaskGroup::window_is_maximized(w),
+            fullscreen: w.state.contains(&zcosmic_toplevel_handle_v1::State::Fullscreen),
+            sticky: w.state.contains(&zcosmic_toplevel_handle_v1::State::Sticky),
+        },
+        workspaces: w.workspace.clone(),
+    }
+}
+
+fn render_closing_group<'a>(gh: &'a ClosingGroupGhost, pm: &PanelMetrics, sx: f32, now: Instant) -> Option<(f32, f32, Element<'a, Message>)> {
+    if !gh.anim.is_active(now) { return None; }
+    let w = gh.anim.current_width(now);
+    let gap_px = GROUP_GAP * gh.anim.gap_factor(now);
+    let sp = ButtonSpec {
+        slot_idx: 0, group_idx: 0, win_idx: None, tile_pos: TilePosition::Single,
+        anchor_x: sx.round() as i32, btn_width: w, btn_height: pm.bar_h,
+        content_width: Some(gh.from_w), pin_compact_w: None, interactive: false,
+        icon_size: pm.task_icon_size, label_font_size: pm.task_label_font_size,
+        label: gh.label.clone(), running: true, active: gh.was_active,
+        left_neighbor_active: false, right_neighbor_active: false, grouped_sliver: gh.grouped_sliver,
+        hovered_cursor_x: None, launching: false, flash_intensity: 0.0, urgent_intensity: 0.0, is_dragging: false,
+    };
+    Some((w, gap_px, view_task_button_parts(gh.icon_name.as_str(), gh.dominant_rgb, sp)))
 }
 
 fn jl_item_style(disabled: bool) -> ButtonClass {
@@ -180,43 +213,165 @@ impl AeroTasks {
     fn close_preview(&mut self) -> app::Task<Message> { self.clear_preview_state(); ui::destroy_popup(self.preview_popup.take().map(|p| p.id)) }
     fn close_jl(&mut self) -> app::Task<Message> { ui::destroy_popup(self.jump_list.take().map(|j| j.id)) }
 
+    fn is_visible_on_active_ws(&self, w: &ToplevelInfo) -> bool {
+        self.active_ws.is_empty()
+            || w.workspace.is_empty()
+            || w.state.contains(&zcosmic_toplevel_handle_v1::State::Sticky)
+            || w.workspace.iter().any(|x| self.active_ws.contains(x))
+    }
+
+    fn current_group_width(&self, gi: usize, pm: &PanelMetrics, l: &TaskbarLayoutPlan, now: Instant) -> f32 {
+        let Some(g) = self.groups.get(gi) else { return pm.task_compact_w };
+        let key = g.app_id.to_lowercase();
+        let vis = g.visible_windows(&self.active_ws);
+        let col = l.collapsed_groups.get(gi).copied().unwrap_or(true);
+        let group_anim = self.task_anims.group_anim(&key).filter(|a| a.anim.is_active(now));
+        if vis.is_empty() {
+            if let Some(a) = group_anim && matches!(a.kind, GroupAnimKind::PinCollapse { .. }) {
+                return a.anim.current_width_to(pm.task_compact_w, now);
+            }
+            return pm.task_compact_w;
+        }
+        if col || !l.labeled {
+            let steady = if l.labeled { l.button_width } else { pm.task_compact_w };
+            return group_anim.map_or(steady, |a| a.anim.current_width_to(steady, now));
+        }
+        let tile_ghosts = self.task_anims.closing_tiles_for(&key, now);
+        if vis.len() == 1 && tile_ghosts.is_empty() {
+            return group_anim.map_or(l.button_width, |a| a.anim.current_width_to(l.button_width, now));
+        }
+        let live_w: f32 = vis.iter().map(|(_, w)| self.task_anims.tile_current_width(&w.foreign_toplevel, l.button_width, now)).sum();
+        let ghost_w: f32 = tile_ghosts.iter().map(|gh| gh.anim.current_width(now)).filter(|&w| w >= 0.5).sum();
+        live_w + ghost_w
+    }
+
     fn upsert_window(&mut self, info: ToplevelInfo) {
+        let now = Instant::now();
         let id = if info.app_id.is_empty() { "unknown".into() } else { info.app_id.clone() };
-        let (low, act) = (id.to_lowercase(), TaskGroup::window_is_active(&info));
-        if act { self.urgent_flashes.remove(&low); } else if info.workspace.iter().any(|w| self.urgent_ws.contains(w)) { self.urgent_flashes.entry(low).or_insert_with(Instant::now); }
-        if let Some(g) = self.groups.iter_mut().find(|g| g.app_id.eq_ignore_ascii_case(&id)) {
-            if let Some(i) = g.windows.iter().position(|w| w.foreign_toplevel == info.foreign_toplevel) {
-                g.windows[i] = info; if act { g.last_active_idx = i; }
-            } else {
-                if act { g.last_active_idx = g.windows.len(); }
-                g.windows.push(info); self.pending_launches.clear_on_window_open(&id);
+        let act = TaskGroup::window_is_active(&info);
+        let handle = info.foreign_toplevel.clone();
+        let visible = self.is_visible_on_active_ws(&info);
+        self.urgency.on_window_upsert(handle.clone(), window_observation(&info), self.initial_sync_done, now);
+
+        let already_tracked = self.groups.iter().any(|g| g.windows.iter().any(|w| w.foreign_toplevel == handle));
+        if let Some(gi) = self.groups.iter().position(|g| g.app_id.eq_ignore_ascii_case(&id)) {
+            if let Some(i) = self.groups[gi].windows.iter().position(|w| w.foreign_toplevel == handle) {
+                self.groups[gi].windows[i] = info;
+                if act { self.groups[gi].last_active_idx = i; }
+                return;
+            }
+            let pm = PanelMetrics::for_height(self.panel_height);
+            let prev_vis = self.groups[gi].visible_windows(&self.active_ws).len();
+            let prev_layout = self.compute_layout(&pm);
+            let prev_w = self.current_group_width(gi, &pm, &prev_layout, now);
+            let key = self.groups[gi].app_id.to_lowercase();
+            if act { self.groups[gi].last_active_idx = self.groups[gi].windows.len(); }
+            self.groups[gi].windows.push(info);
+            self.pending_launches.clear_on_window_open(&id);
+
+            if self.initial_sync_done && !already_tracked && visible {
+                let new_layout = self.compute_layout(&pm);
+                let new_col = new_layout.collapsed_groups.get(gi).copied().unwrap_or(true);
+                if prev_vis == 0 {
+                    if new_layout.labeled && (new_layout.button_width - prev_w).abs() >= 1.0 {
+                        self.task_anims.start_pin_expand(key, prev_w, pm.task_compact_w, new_layout.button_width, now);
+                    }
+                } else if new_layout.labeled && !new_col {
+                    self.task_anims.start_tile_expand(handle, new_layout.button_width, now);
+                }
             }
             return;
         }
+
         self.pending_launches.clear_on_window_open(&id);
         let fb = info.title.clone();
         let g = TaskGroup::from_app(&self.locales, id, fb, false, vec![info]);
+        let key = g.app_id.to_lowercase();
         if let Some(e) = &g.desktop_entry { self.pending_launches.clear_on_window_open(&e.id); }
         self.groups.push(g);
+        if self.initial_sync_done && !already_tracked && visible {
+            let pm = PanelMetrics::for_height(self.panel_height);
+            let new_layout = self.compute_layout(&pm);
+            let target_w = if new_layout.labeled { new_layout.button_width } else { pm.task_compact_w };
+            self.task_anims.start_new_group_expand(key, target_w, now);
+        }
     }
 
     fn remove_window(&mut self, h: &ExtForeignToplevelHandleV1) {
+        let now = Instant::now();
+        self.urgency.on_window_removed(h);
         self.thumbnails.remove(h);
         if self.hovered_preview_win.as_ref() == Some(h) { self.hovered_preview_win = None; self.clear_peek(); }
-        for g in &mut self.groups {
-            if let Some(i) = g.windows.iter().position(|w| &w.foreign_toplevel == h) {
-                g.windows.remove(i);
-                if g.windows.is_empty() { g.last_active_idx = 0; self.urgent_flashes.remove(&g.app_id.to_lowercase()); }
-                else { g.last_active_idx = g.last_active_idx.min(g.windows.len() - 1); }
+
+        let found = self.groups.iter().enumerate().find_map(|(gi, g)| {
+            g.windows.iter().position(|w| &w.foreign_toplevel == h).map(|wi| (gi, wi))
+        });
+        if let Some((gi, wi)) = found {
+            let pm = PanelMetrics::for_height(self.panel_height);
+            let prev_layout = self.compute_layout(&pm);
+            let prev_col = prev_layout.collapsed_groups.get(gi).copied().unwrap_or(true);
+            let (vis_pos, prev_vis_len, win_title, win_active, key) = {
+                let g = &self.groups[gi];
+                let vis = g.visible_windows(&self.active_ws);
+                let vp = vis.iter().position(|(idx, _)| *idx == wi);
+                let w = &g.windows[wi];
+                let title = if w.title.is_empty() { g.display_name.clone() } else { w.title.clone() };
+                (vp, vis.len(), title, TaskGroup::window_is_active(w), g.app_id.to_lowercase())
+            };
+            let tile_from_w = self.task_anims.tile_current_width(h, prev_layout.button_width, now);
+            let group_from_w = self.current_group_width(gi, &pm, &prev_layout, now);
+            self.task_anims.remove_tile_expand(h);
+
+            let g = &mut self.groups[gi];
+            g.windows.remove(wi);
+            if g.windows.is_empty() { g.last_active_idx = 0; }
+            else { g.last_active_idx = g.last_active_idx.min(g.windows.len() - 1); }
+
+            let remove_group = !g.pinned && g.windows.is_empty();
+            let removed_group = remove_group.then(|| self.groups.remove(gi));
+            if remove_group {
+                self.reorder_anims.remove(&key);
+                if self.settling_key.as_deref() == Some(key.as_str()) { self.settling_key = None; }
+            }
+
+            if self.initial_sync_done && let Some(vpos) = vis_pos {
+                if let Some(rg) = removed_group {
+                    self.task_anims.remove_group_anim(&key);
+                    self.task_anims.clear_closing_tiles_for(&key);
+                    if group_from_w >= 1.0 {
+                        self.task_anims.insert_closing_group(gi, ClosingGroupGhost {
+                            app_key: key, group_pos: gi, icon_name: rg.icon_name, dominant_rgb: rg.dominant_rgb,
+                            label: prev_layout.labeled.then_some(win_title), was_active: win_active,
+                            grouped_sliver: false, from_w: group_from_w,
+                            anim: TaskWidthAnim::new(group_from_w, 0.0, now),
+                        });
+                    }
+                } else if prev_vis_len == 1 {
+                    self.task_anims.clear_closing_tiles_for(&key);
+                    if prev_layout.labeled && group_from_w > pm.task_compact_w + 0.5 {
+                        self.task_anims.start_pin_collapse(key, group_from_w, pm.task_compact_w, win_title, win_active, now);
+                    } else {
+                        self.task_anims.remove_group_anim(&key);
+                    }
+                } else if prev_layout.labeled && !prev_col && tile_from_w >= 1.0 {
+                    self.task_anims.insert_closing_tile(key, vpos, ClosingTileGhost {
+                        slot_pos: vpos, label: win_title, was_active: win_active,
+                        from_w: tile_from_w, anim: TaskWidthAnim::new(tile_from_w, 0.0, now),
+                    });
+                }
+            } else if remove_group {
+                self.task_anims.remove_group_anim(&key);
+                self.task_anims.clear_closing_tiles_for(&key);
             }
         }
-        self.groups.retain(|g| g.pinned || !g.windows.is_empty());
+
         if let Some(d) = self.drag_state.as_mut() {
             match self.groups.iter().position(|g| g.app_id.eq_ignore_ascii_case(&d.app_key)) { Some(i) => d.group_idx = i, None => self.drag_state = None }
         }
     }
 
     fn sync_pins(&mut self, pins: Vec<String>) {
+        self.task_anims.clear_closing_ghosts();
         let before = (!self.reorder_anims.is_empty()).then(|| { let pm = PanelMetrics::for_height(self.panel_height); let s = self.group_spans(&pm, &self.compute_layout(&pm)); (pm, self.group_keys(), s) });
         for g in &mut self.groups { g.pinned = pins.iter().any(|p| p.eq_ignore_ascii_case(&g.app_id)); }
         self.groups.retain(|g| g.pinned || !g.windows.is_empty());
@@ -346,6 +501,7 @@ impl AeroTasks {
         let (right, Some(&dw)) = (spans_total_width(&sb), wb.get(di)) else { return Task::none() };
         if started {
             self.hovered = None; self.pending_preview_gen = None; self.settling_key = None;
+            self.task_anims.clear_closing_ghosts();
             let lo = self.reorder_anims.remove(&key).map_or(0.0, |a| a.current_offset(Instant::now()));
             if (caught || lo.abs() >= 0.01) && let Some(&(sx, _)) = sb.get(di) {
                 grab = (x - (sx + lo).clamp(0.0, (right - dw).max(0.0))).clamp(0.0, dw);
@@ -448,11 +604,13 @@ impl cosmic::Application for AeroTasks {
         let (loc, sys) = (fde::get_languages_from_env(), cosmic::theme::system_preference());
         let groups = load_pinned_tasks().into_iter().map(|p| TaskGroup::from_app(&loc, p.clone(), p, true, Vec::new())).collect();
         (Self {
-            core, locales: Arc::from(loc), tx: None, config: load_tasks_config(), groups, active_ws: HashSet::new(), urgent_ws: HashSet::new(),
+            core, locales: Arc::from(loc), tx: None, config: load_tasks_config(), groups, active_ws: HashSet::new(),
+            initial_sync_done: false, urgency: UrgencyTracker::default(),
             hovered: None, hover_gen: 0, pending_preview_gen: None, preview_popup: None, hovered_preview_win: None, popup_hovered: false,
-            peek_active: false, jump_list: None, launch_flashes: HashMap::new(), pending_launches: PendingLaunches::default(), urgent_flashes: HashMap::new(),
+            peek_active: false, jump_list: None, launch_flashes: HashMap::new(), pending_launches: PendingLaunches::default(),
             thumbnails: HashMap::new(), panel_height: panel_height_px(), output_width: None, modifiers: keyboard::Modifiers::empty(),
-            last_pointer_x: None, drag_state: None, reorder_anims: HashMap::new(), settling_key: None, last_scroll_at: None,
+            last_pointer_x: None, drag_state: None, reorder_anims: HashMap::new(), settling_key: None,
+            task_anims: TaskAnimState::default(), last_scroll_at: None,
             system_accent_rgb: system_accent_rgb(sys.cosmic()), follow_cosmic_accent: load_follow_cosmic_accent(),
         }, cosmic::command::set_theme(win7_light_menu_theme()))
     }
@@ -482,8 +640,8 @@ impl cosmic::Application for AeroTasks {
             }),
         ];
         if self.preview_popup.is_some() && (self.hovered.is_some() || self.popup_hovered) { subs.push(cosmic::iced::time::every(Duration::from_millis(500)).map(|_| Message::CaptureTick)); }
-        if !self.launch_flashes.is_empty() || self.urgent_flashes.values().any(|s| urgent_flash_is_animating(s.elapsed().as_millis() as u64)) { subs.push(cosmic::iced::time::every(Duration::from_millis(33)).map(|_| Message::FlashTick)); }
-        if self.is_dragging() || !self.reorder_anims.is_empty() { subs.push(cosmic::iced::time::every(Duration::from_millis(16)).map(|_| Message::ReorderAnimTick)); }
+        if !self.launch_flashes.is_empty() || self.urgency.any_animating(Instant::now()) { subs.push(cosmic::iced::time::every(Duration::from_millis(33)).map(|_| Message::FlashTick)); }
+        if needs_anim_tick(self.is_dragging(), self.reorder_anims.is_empty(), &self.task_anims) { subs.push(cosmic::iced::time::every(Duration::from_millis(16)).map(|_| Message::ReorderAnimTick)); }
         Subscription::batch(subs)
     }
 
@@ -492,14 +650,12 @@ impl cosmic::Application for AeroTasks {
             Message::Wayland(u) => match *u {
                 WaylandUpdate::Ready(tx) => self.tx = Some(tx),
                 WaylandUpdate::OutputWidth(w) => self.output_width = Some(w),
+                WaylandUpdate::InitialSyncDone => self.initial_sync_done = true,
                 WaylandUpdate::Workspaces { active, urgent } => {
+                    let ws_changed = self.active_ws != active;
                     self.active_ws = active;
-                    let newly: HashSet<_> = urgent.difference(&self.urgent_ws).cloned().collect();
-                    self.urgent_ws = urgent;
-                    if !newly.is_empty() {
-                        let now = Instant::now();
-                        for g in &self.groups { if g.windows.iter().any(|w| !TaskGroup::window_is_active(w) && w.workspace.iter().any(|ws| newly.contains(ws))) { self.urgent_flashes.entry(g.app_id.to_lowercase()).or_insert(now); } }
-                    }
+                    if ws_changed { self.task_anims.clear(); }
+                    self.urgency.on_workspaces_updated(&urgent, self.initial_sync_done, Instant::now());
                 }
                 WaylandUpdate::Add(i) | WaylandUpdate::Update(i) => { self.upsert_window(i); return self.sync_preview(); }
                 WaylandUpdate::Remove(h) => { self.remove_window(&h); return self.sync_preview(); }
@@ -606,8 +762,8 @@ impl cosmic::Application for AeroTasks {
             }
             Message::OpenJumpList { .. } => {}
             Message::TogglePinApp(id) => { let c = self.close_jl(); if let Ok((u, _)) = toggle_pinned_task(&id) { self.sync_pins(u); } return c; }
-            Message::TasksConfigUpdated => self.config = load_tasks_config(),
-            Message::PanelHeightChanged(h) => self.panel_height = h,
+            Message::TasksConfigUpdated => { self.config = load_tasks_config(); self.task_anims.clear(); }
+            Message::PanelHeightChanged(h) => { self.panel_height = h; self.task_anims.clear(); }
             Message::CaptureTick => if let Some(p) = &self.preview_popup && let Some(g) = self.preview_group(p) {
                 let vis = g.visible_windows(&self.active_ws);
                 let hs: Vec<_> = vis.iter().take(compute_preview_layout(vis.len(), self.output_width).visible_count).map(|(_, w)| w.foreign_toplevel.clone()).collect();
@@ -618,6 +774,7 @@ impl cosmic::Application for AeroTasks {
             Message::ReorderAnimTick => {
                 let now = Instant::now(); self.reorder_anims.retain(|_, a| a.is_active(now));
                 if self.settling_key.as_ref().is_some_and(|k| !self.reorder_anims.contains_key(k)) { self.settling_key = None; }
+                self.task_anims.prune_finished(now);
             }
             Message::PopupClosed(id) => {
                 if self.preview_popup.as_ref().is_some_and(|p| p.id == id) { self.preview_popup = None; self.clear_preview_state(); }
@@ -634,66 +791,208 @@ impl cosmic::Application for AeroTasks {
     fn view(&self) -> Element<'_, Message> {
         let pm = PanelMetrics::for_height(self.panel_height);
         let l = self.compute_layout(&pm);
-        let (spans, now) = (self.group_spans(&pm, &l), Instant::now());
-        let (gtw, active_drag) = (spans_total_width(&spans), self.drag_state.as_ref().filter(|d| d.dragging));
+        let now = Instant::now();
+        let active_drag = self.drag_state.as_ref().filter(|d| d.dragging);
         let (layered, suppress) = (active_drag.is_some() || self.reorder_anims.values().any(|a| a.is_active(now)), active_drag.is_some());
 
-        let (mut si, mut rendered) = (0usize, Vec::with_capacity(self.groups.len()));
+        let closing_groups = self.task_anims.closing_groups();
+        let (mut cg_idx, mut si, mut cur_x, mut last_gap_px) = (0usize, 0usize, 0.0_f32, 0.0_f32);
+        let mut rendered: Vec<(Option<usize>, String, f32, f32, f32, Element<'_, Message>)> =
+            Vec::with_capacity(self.groups.len() + closing_groups.len());
+
         for (gi, g) in self.groups.iter().enumerate() {
-            let &(sx, sx1) = spans.get(gi).unwrap_or(&(0.0, pm.task_compact_w));
+            while cg_idx < closing_groups.len() && closing_groups[cg_idx].group_pos <= gi {
+                let gh = &closing_groups[cg_idx];
+                if let Some((w, gap_px, el)) = render_closing_group(gh, &pm, cur_x, now) {
+                    rendered.push((None, gh.app_key.clone(), cur_x, w, gap_px, el));
+                    cur_x += w + gap_px;
+                    last_gap_px = gap_px;
+                }
+                cg_idx += 1;
+            }
+            let sx = cur_x;
             let (key, vis, col) = (g.app_id.to_lowercase(), g.visible_windows(&self.active_ws), l.collapsed_groups.get(gi).copied().unwrap_or(true));
-            let (fl, urg, lnch, drag) = (
+            let (fl, lnch, drag) = (
                 self.launch_flashes.get(&key).map_or(0.0, |s| launch_flash_intensity(s.elapsed().as_millis() as u64)),
-                self.urgent_flashes.get(&key).map_or(0.0, |s| urgent_flash_intensity(s.elapsed().as_millis() as u64)),
-                self.pending_launches.is_launching(&g.app_id, now), active_drag.is_some_and(|d| d.group_idx == gi),
+                self.pending_launches.is_launching(&g.app_id, now),
+                active_drag.is_some_and(|d| d.group_idx == gi),
             );
-            let mk = |si: usize, wi: Option<usize>, tp: TilePosition, ax: f32, w: f32, lbl: Option<String>, run: bool, act: bool| ButtonSpec {
+            let group_anim = self.task_anims.group_anim(&key).filter(|a| a.anim.is_active(now));
+            let tile_ghosts = self.task_anims.closing_tiles_for(&key, now);
+
+            let mk = |si: usize, wi: Option<usize>, tp: TilePosition, ax: f32, w: f32, cw: Option<f32>, pin_cw: Option<f32>, lbl: Option<String>, run: bool, act: bool, urg: f32| ButtonSpec {
                 slot_idx: si, group_idx: gi, win_idx: wi, tile_pos: tp, anchor_x: ax.round() as i32, btn_width: w, btn_height: pm.bar_h,
+                content_width: cw, pin_compact_w: pin_cw, interactive: true,
                 icon_size: pm.task_icon_size, label_font_size: pm.task_label_font_size, label: lbl, running: run, active: act,
                 left_neighbor_active: false, right_neighbor_active: false, grouped_sliver: false,
                 hovered_cursor_x: (!suppress).then(|| self.hovered.and_then(|(s, n)| (s == si).then_some(n))).flatten(),
                 launching: lnch, flash_intensity: fl, urgent_intensity: urg, is_dragging: drag,
             };
-            let el = if vis.is_empty() { si += 1; view_task_button(g, mk(si - 1, None, TilePosition::Single, sx, pm.task_compact_w, None, false, false)) }
-            else if col || !l.labeled {
+
+            let (item_w, gap_factor, el): (f32, f32, Element<'_, Message>) = if vis.is_empty() {
+                si += 1;
+                let urg = self.urgency.group_urgent_intensity(g.windows.iter().map(|w| &w.foreign_toplevel), now);
+                if let Some(GroupWidthAnim { kind: GroupAnimKind::PinCollapse { compact_w, label, was_active }, anim }) = group_anim {
+                    let w = anim.current_width_to(pm.task_compact_w, now);
+                    let cw = anim.from_w.max(pm.task_compact_w);
+                    (w, 1.0, view_task_button(g, mk(si - 1, None, TilePosition::Single, sx, w, Some(cw), Some(*compact_w), Some(label.clone()), true, *was_active, urg)))
+                } else {
+                    (pm.task_compact_w, 1.0, view_task_button(g, mk(si - 1, None, TilePosition::Single, sx, pm.task_compact_w, None, None, None, false, false, urg)))
+                }
+            } else if col || !l.labeled {
+                let steady = if l.labeled { l.button_width } else { pm.task_compact_w };
+                let (w, cw, pin_cw, gf) = match group_anim {
+                    Some(GroupWidthAnim { kind: GroupAnimKind::NewGroup, anim }) => (anim.current_width_to(steady, now), Some(steady), None, anim.gap_factor(now)),
+                    Some(GroupWidthAnim { kind: GroupAnimKind::PinExpand { compact_w }, anim }) => (anim.current_width_to(steady, now), Some(steady), Some(*compact_w), 1.0),
+                    _ => (steady, None, None, 1.0),
+                };
+                let urg = self.urgency.group_urgent_intensity(g.windows.iter().map(|w| &w.foreign_toplevel), now);
                 let lbl = l.labeled.then(|| g.foremost(&self.active_ws).map(|(_, w)| w.title.as_str()).filter(|t| !t.is_empty()).unwrap_or(&g.display_name).to_string());
-                let mut sp = mk(si, None, TilePosition::Single, sx, if l.labeled { l.button_width } else { pm.task_compact_w }, lbl, true, g.is_active_on(&self.active_ws));
-                sp.grouped_sliver = vis.len() >= 2; si += 1; view_task_button(g, sp)
-            } else if vis.len() == 1 {
-                let (wi, w) = vis[0]; si += 1;
-                view_task_button(g, mk(si - 1, Some(wi), TilePosition::Single, sx, l.button_width, Some(if w.title.is_empty() { g.display_name.clone() } else { w.title.clone() }), true, TaskGroup::window_is_active(w)))
+                let mut sp = mk(si, None, TilePosition::Single, sx, w, cw, pin_cw, lbl, true, g.is_active_on(&self.active_ws), urg);
+                sp.grouped_sliver = vis.len() >= 2;
+                si += 1;
+                (w, gf, view_task_button(g, sp))
+            } else if vis.len() == 1 && tile_ghosts.is_empty() {
+                let steady = l.button_width;
+                let (w, cw, pin_cw, gf) = match group_anim {
+                    Some(GroupWidthAnim { kind: GroupAnimKind::NewGroup, anim }) => (anim.current_width_to(steady, now), Some(steady), None, anim.gap_factor(now)),
+                    Some(GroupWidthAnim { kind: GroupAnimKind::PinExpand { compact_w }, anim }) => (anim.current_width_to(steady, now), Some(steady), Some(*compact_w), 1.0),
+                    _ => (steady, None, None, 1.0),
+                };
+                let (wi, win) = vis[0];
+                let urg = self.urgency.window_urgent_intensity(&win.foreign_toplevel, now);
+                let lbl = Some(if win.title.is_empty() { g.display_name.clone() } else { win.title.clone() });
+                si += 1;
+                (w, gf, view_task_button(g, mk(si - 1, Some(wi), TilePosition::Single, sx, w, cw, pin_cw, lbl, true, TaskGroup::window_is_active(win), urg)))
             } else {
-                let (n, bw, flags): (usize, f32, Vec<bool>) = (vis.len(), l.button_width, vis.iter().map(|(_, w)| TaskGroup::window_is_active(w)).collect());
-                let tiles: Vec<_> = vis.into_iter().enumerate().map(|(pos, (wi, w))| {
-                    let tp = if pos == 0 { TilePosition::First } else if pos + 1 == n { TilePosition::Last } else { TilePosition::Middle };
-                    let mut sp = mk(si, Some(wi), tp, sx + pos as f32 * bw, bw, Some(if w.title.is_empty() { g.display_name.clone() } else { w.title.clone() }), true, flags[pos]);
-                    sp.left_neighbor_active = pos > 0 && flags[pos - 1]; sp.right_neighbor_active = pos + 1 < n && flags[pos + 1];
-                    si += 1; view_task_button(g, sp)
-                }).collect();
-                wrap_shared_group_frame(tiles, bw * n as f32, pm.bar_h, flags.iter().any(|&a| a), urg > 0.01, drag)
+                enum VTile<'a> {
+                    Live { wi: usize, win: &'a ToplevelInfo, w: f32, cw: Option<f32>, active: bool, urg: f32 },
+                    Ghost { gh: &'a ClosingTileGhost, w: f32 },
+                }
+                let mut vtiles: Vec<VTile<'_>> = Vec::with_capacity(vis.len() + tile_ghosts.len());
+                let mut tg_idx = 0usize;
+                for (live_pos, (wi, win)) in vis.iter().copied().enumerate() {
+                    while tg_idx < tile_ghosts.len() && tile_ghosts[tg_idx].slot_pos <= live_pos {
+                        let gh = tile_ghosts[tg_idx];
+                        let gw = gh.anim.current_width(now);
+                        if gw >= 0.5 { vtiles.push(VTile::Ghost { gh, w: gw }); }
+                        tg_idx += 1;
+                    }
+                    let tw = self.task_anims.tile_current_width(&win.foreign_toplevel, l.button_width, now);
+                    let cw = self.task_anims.is_tile_animating(&win.foreign_toplevel, now).then_some(l.button_width);
+                    let act = TaskGroup::window_is_active(win);
+                    let urg = self.urgency.window_urgent_intensity(&win.foreign_toplevel, now);
+                    vtiles.push(VTile::Live { wi, win, w: tw, cw, active: act, urg });
+                }
+                while tg_idx < tile_ghosts.len() {
+                    let gh = tile_ghosts[tg_idx];
+                    let gw = gh.anim.current_width(now);
+                    if gw >= 0.5 { vtiles.push(VTile::Ghost { gh, w: gw }); }
+                    tg_idx += 1;
+                }
+                if vtiles.len() == 1 {
+                    match vtiles.pop().unwrap() {
+                        VTile::Live { wi, win, w, cw, active, urg } => {
+                            let lbl = Some(if win.title.is_empty() { g.display_name.clone() } else { win.title.clone() });
+                            si += 1;
+                            (w, 1.0, view_task_button(g, mk(si - 1, Some(wi), TilePosition::Single, sx, w, cw, None, lbl, true, active, urg)))
+                        }
+                        VTile::Ghost { gh, w } => {
+                            let sp = ButtonSpec {
+                                slot_idx: 0, group_idx: gi, win_idx: None, tile_pos: TilePosition::Single,
+                                anchor_x: sx.round() as i32, btn_width: w, btn_height: pm.bar_h,
+                                content_width: Some(gh.from_w), pin_compact_w: None, interactive: false,
+                                icon_size: pm.task_icon_size, label_font_size: pm.task_label_font_size,
+                                label: Some(gh.label.clone()), running: true, active: gh.was_active,
+                                left_neighbor_active: false, right_neighbor_active: false, grouped_sliver: false,
+                                hovered_cursor_x: None, launching: false, flash_intensity: 0.0, urgent_intensity: 0.0, is_dragging: false,
+                            };
+                            (w, 1.0, view_task_button(g, sp))
+                        }
+                    }
+                } else {
+                    let n = vtiles.len();
+                    let flags: Vec<bool> = vtiles.iter().map(|t| match t { VTile::Live { active, .. } => *active, VTile::Ghost { gh, .. } => gh.was_active }).collect();
+                    let any_active = flags.iter().any(|&a| a);
+                    let any_urgent = vtiles.iter().any(|t| matches!(t, VTile::Live { urg, .. } if *urg > 0.01));
+                    let (mut tile_x, mut total_w) = (sx, 0.0_f32);
+                    let tiles: Vec<Element<'_, Message>> = vtiles.into_iter().enumerate().map(|(pos, vt)| {
+                        let tp = if pos == 0 { TilePosition::First } else if pos + 1 == n { TilePosition::Last } else { TilePosition::Middle };
+                        let (l_act, r_act) = (pos > 0 && flags[pos - 1], pos + 1 < n && flags[pos + 1]);
+                        match vt {
+                            VTile::Live { wi, win, w, cw, active, urg } => {
+                                let lbl = Some(if win.title.is_empty() { g.display_name.clone() } else { win.title.clone() });
+                                let mut sp = mk(si, Some(wi), tp, tile_x, w, cw, None, lbl, true, active, urg);
+                                sp.left_neighbor_active = l_act; sp.right_neighbor_active = r_act;
+                                si += 1; tile_x += w; total_w += w;
+                                view_task_button(g, sp)
+                            }
+                            VTile::Ghost { gh, w } => {
+                                let sp = ButtonSpec {
+                                    slot_idx: 0, group_idx: gi, win_idx: None, tile_pos: tp,
+                                    anchor_x: tile_x.round() as i32, btn_width: w, btn_height: pm.bar_h,
+                                    content_width: Some(gh.from_w), pin_compact_w: None, interactive: false,
+                                    icon_size: pm.task_icon_size, label_font_size: pm.task_label_font_size,
+                                    label: Some(gh.label.clone()), running: true, active: gh.was_active,
+                                    left_neighbor_active: l_act, right_neighbor_active: r_act, grouped_sliver: false,
+                                    hovered_cursor_x: None, launching: false, flash_intensity: 0.0, urgent_intensity: 0.0, is_dragging: false,
+                                };
+                                tile_x += w; total_w += w;
+                                view_task_button(g, sp)
+                            }
+                        }
+                    }).collect();
+                    (total_w, 1.0, wrap_shared_group_frame(tiles, total_w, pm.bar_h, any_active, any_urgent, drag))
+                }
             };
-            rendered.push((gi, key, sx, sx1 - sx, el));
+            let gap_px = GROUP_GAP * gap_factor;
+            rendered.push((Some(gi), key, sx, item_w, gap_px, el));
+            cur_x += item_w + gap_px;
+            last_gap_px = gap_px;
+        }
+        while cg_idx < closing_groups.len() {
+            let gh = &closing_groups[cg_idx];
+            if let Some((w, gap_px, el)) = render_closing_group(gh, &pm, cur_x, now) {
+                rendered.push((None, gh.app_key.clone(), cur_x, w, gap_px, el));
+                cur_x += w + gap_px;
+                last_gap_px = gap_px;
+            }
+            cg_idx += 1;
         }
 
-        let tx = if self.groups.is_empty() { 0.0 } else { gtw + GROUP_GAP };
+        let tx = cur_x;
+        let gtw = (cur_x - last_gap_px).max(0.0);
         let ew = if panel_has_custom_center_or_trailing_left_applets() { 16.0 } else { (available_taskbar_width_px(self.output_width, &pm) - tx - 48.0).max(32.0) };
         let ectx = win7_context_menu(container(widget::space::horizontal().width(Length::Fixed(ew))).width(Length::Fixed(ew)).height(Length::Fixed(pm.bar_h)),
             vec![context_menu_item("Panel settings", Message::OpenSettings("panel")), context_menu_item("Taskbar & Start Menu settings", Message::OpenAeroSettings), context_menu_item("Appearance settings", Message::OpenSettings("appearance"))],
             self.core.main_window_id(), 230, Message::Surface);
         let content: Element<'_, Message> = if !layered {
-            let mut items: Vec<_> = rendered.into_iter().map(|(_, _, _, _, e)| e).collect(); items.push(ectx);
-            row::with_children(items).spacing(GROUP_GAP).align_y(Vertical::Center).into()
+            let mut items: Vec<Element<'_, Message>> = Vec::with_capacity(rendered.len() * 2 + 1);
+            for (_, _, _, _, gap_px, e) in rendered {
+                items.push(e);
+                if gap_px >= 0.1 {
+                    items.push(widget::space::horizontal().width(Length::Fixed(gap_px)).height(Length::Fixed(pm.bar_h)).into());
+                }
+            }
+            items.push(ectx);
+            row::with_children(items).spacing(0).align_y(Vertical::Center).into()
         } else {
             let sw = tx + ew;
-            let base: Element<'_, Message> = if self.groups.is_empty() { ectx } else { row::with_children(vec![widget::space::horizontal().width(Length::Fixed(gtw)).height(Length::Fixed(pm.bar_h)).into(), ectx]).spacing(GROUP_GAP).align_y(Vertical::Center).into() };
+            let base: Element<'_, Message> = if tx < 0.1 { ectx } else {
+                row::with_children(vec![widget::space::horizontal().width(Length::Fixed(tx)).height(Length::Fixed(pm.bar_h)).into(), ectx]).spacing(0).align_y(Vertical::Center).into()
+            };
             let put = |el, x: f32| Element::from(container(el).width(Length::Fixed(sw)).height(Length::Fixed(pm.bar_h)).padding(Padding::new(0.0).left(x)).align_x(Horizontal::Left).align_y(Vertical::Center));
             let (mut layers, mut fg) = (vec![base], None);
-            for (gi, key, sx, gw, el) in rendered {
-                if let Some(d) = active_drag && d.group_idx == gi { fg = Some(put(el, clamped_drag_left(d.current_x, d.grab_offset_x, gw, gtw))); }
-                else {
-                    let off = self.reorder_anims.get(&key).map_or(0.0, |a| a.current_offset(now));
-                    let ly = put(el, (sx + off).clamp(0.0, (gtw - gw).max(0.0)));
-                    if active_drag.is_none() && self.settling_key.as_deref() == Some(key.as_str()) && off.abs() >= 0.01 { fg = Some(ly); } else { layers.push(ly); }
+            for (opt_gi, key, sx, gw, _, el) in rendered {
+                if let Some(gi) = opt_gi {
+                    if let Some(d) = active_drag && d.group_idx == gi { fg = Some(put(el, clamped_drag_left(d.current_x, d.grab_offset_x, gw, gtw))); }
+                    else {
+                        let off = self.reorder_anims.get(&key).map_or(0.0, |a| a.current_offset(now));
+                        let ly = put(el, (sx + off).clamp(0.0, (gtw - gw).max(0.0)));
+                        if active_drag.is_none() && self.settling_key.as_deref() == Some(key.as_str()) && off.abs() >= 0.01 { fg = Some(ly); } else { layers.push(ly); }
+                    }
+                } else {
+                    layers.push(put(el, sx));
                 }
             }
             if let Some(f) = fg { layers.push(f); }
