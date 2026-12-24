@@ -197,7 +197,7 @@ impl AeroStart {
         self.config.record_recent(&entry.id); let _ = save_config(&self.config);
         self.catalog.mark_launched(&entry.id, &mut self.known_app_ids);
         let req = LaunchRequest { entry: Arc::new(entry), action_name: action, gpu_preference: gpu };
-        let tok = request_token(Some(Self::APP_ID.into()), self.popup).map(move |token| cosmic::Action::App(Message::LaunchWithToken { req: req.clone(), token }));
+        let tok = request_token(Some(String::from(Self::APP_ID)), self.popup).map(move |token| cosmic::Action::App(Message::LaunchWithToken { req: req.clone(), token }));
         Task::batch([tok, self.close_popup()])
     }
     fn add_pin_items(&self, items: &mut Vec<ActionMenuItem>, id: &str) {
@@ -207,7 +207,7 @@ impl AeroStart {
     fn app_menu(&self, it: &AppItem, fav: Option<usize>) -> ActionMenu {
         let mut items = vec![ActionMenuItem::new("Open", ActionMenuAction::LaunchCatalog { id: it.id.clone(), gpu: GpuPreference::Default, action: None })];
         for (gi, lbl) in gpu_context_labels(self.launch_env.gpus.as_deref().unwrap_or_default(), it.entry.prefers_dgpu) { items.push(ActionMenuItem::new(lbl, ActionMenuAction::LaunchCatalog { id: it.id.clone(), gpu: GpuPreference::SpecificIdx(gi as u32), action: None })); }
-        for a in &it.entry.desktop_actions { items.push(ActionMenuItem::new(&a.name, ActionMenuAction::LaunchCatalog { id: it.id.clone(), gpu: GpuPreference::Default, action: Some(a.name.clone()) })); }
+        for a in &it.entry.desktop_actions { items.push(ActionMenuItem::new(a.name.as_str(), ActionMenuAction::LaunchCatalog { id: it.id.clone(), gpu: GpuPreference::Default, action: Some(a.name.clone()) })); }
         if let Some(i) = fav {
             if i > 0 { items.push(ActionMenuItem::new("Move Up", ActionMenuAction::MoveFavorite(i, -1))); }
             if i + 1 < self.config.favorite_apps.len() { items.push(ActionMenuItem::new("Move Down", ActionMenuAction::MoveFavorite(i, 1))); }
@@ -446,7 +446,7 @@ impl Application for AeroStart {
                     Key::Named(Named::Enter) if s && !c && !a && !l => Some(Message::KeyActivate(ActivateMod::NonDefaultGpu)),
                     Key::Named(Named::Enter) if !any => Some(Message::KeyActivate(ActivateMod::Normal)),
                     Key::Named(Named::ContextMenu) if !any => Some(Message::KeyActivate(ActivateMod::ContextMenu)),
-                    _ if ign && !c && !a && !l => { let p: String = text.map(|t| t.to_string()).unwrap_or_default().chars().filter(|ch| !ch.is_control()).collect(); (!p.is_empty()).then_some(Message::KeyCharFallback(p)) }
+                    _ if ign && !c && !a && !l => { let p: String = text.as_deref().unwrap_or("").chars().filter(|ch| !ch.is_control()).collect(); (!p.is_empty()).then_some(Message::KeyCharFallback(p)) }
                     _ => None,
                 }
             }));
@@ -590,15 +590,15 @@ impl Application for AeroStart {
                     KeyNavDir::Left | KeyNavDir::TabPrev => { self.nav.move_horizontal(-1, c, sa); }
                 }
                 let mut tasks = Vec::new();
-                if !sa && self.nav.column == FocusColumn::Categories && let Some(e) = self.categories.get(self.nav.category_idx) && e.id != self.active_category {
-                    self.active_category = e.id; self.nav.result_idx = 0; tasks.push(self.scroll_results_top());
+                if !sa && self.nav.column == FocusColumn::Categories && let Some(id) = self.categories.get(self.nav.category_idx).map(|e| e.id) && id != self.active_category {
+                    self.active_category = id; self.nav.result_idx = 0; tasks.push(self.scroll_results_top());
                 }
                 tasks.push(self.scroll_active()); return Task::batch(tasks);
             }
             Message::QuickLaunch(i) if self.search_active() => return self.update(Message::ActivateSearchResult(i)),
             Message::QuickLaunch(_) => {}
             Message::KeyActivate(mode) => {
-                if let Some(m) = &self.action_menu { return self.exec_menu(m.selected); }
+                if let Some(sel) = self.action_menu.as_ref().map(|m| m.selected) { return self.exec_menu(sel); }
                 if self.power_overflow_open { let ov = self.config.power_rail_layout().overflow; return if let Some(&a) = ov.get(self.power_overflow_selected) { self.trigger_rail(a) } else { self.power_overflow_open = false; Task::none() }; }
                 let gpu = if mode == ActivateMod::NonDefaultGpu { GpuPreference::NonDefault } else { GpuPreference::Default };
                 if self.search_active() {
@@ -622,7 +622,7 @@ impl Application for AeroStart {
                             return if mode == ActivateMod::ContextMenu { self.open_ctx(self.app_menu(&a, Some(fi)), self.last_cursor_pos) } else { self.launch_entry(a.entry, gpu, None) };
                         }
                     }
-                    FocusColumn::Categories => if let Some(e) = self.categories.get(self.nav.category_idx) { let sc = self.select_cat(e.id); if self.nav_counts().results > 0 { self.nav.column = FocusColumn::Results; } return sc; }
+                    FocusColumn::Categories => if let Some(id) = self.categories.get(self.nav.category_idx).map(|e| e.id) { let sc = self.select_cat(id); if self.nav_counts().results > 0 { self.nav.column = FocusColumn::Results; } return sc; }
                     FocusColumn::Results => if self.active_category == CategoryId::RecentFiles {
                         if self.nav.result_idx == self.recent_files.len() && !self.recent_files.is_empty() { return self.update(Message::ClearRecentFiles); }
                         if let Some(f) = self.recent_files.get(self.nav.result_idx).cloned() {

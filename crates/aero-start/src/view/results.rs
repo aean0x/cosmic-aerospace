@@ -64,7 +64,7 @@ pub fn view_results(app: &AeroStart, p: AeroPalette) -> Element<'_, Message> {
                 let tip = if sec.trim().is_empty() { pri.into() } else { format!("{pri}\n{sec}") };
                 rows.push(build_row(RowSpec {
                     icon, title: pri.lines().next().unwrap_or(pri), bold: false, sec: desc_on.then(|| sec.lines().next().unwrap_or(sec)),
-                    cat_icon: app.search_category_icons.get(i).and_then(|c| c.clone()), shortcut: Some(i), sel: is_sel(i), h: rh, sp: 8, compact,
+                    cat_icon: app.search_category_icons.get(i).cloned().flatten(), shortcut: Some(i), sel: is_sel(i), h: rh, sp: 8, compact,
                     press: Message::ActivateSearchResult(i), right: Message::RequestSearchContext(i), tip,
                 }, p));
             }

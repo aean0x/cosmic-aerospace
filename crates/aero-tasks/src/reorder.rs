@@ -145,14 +145,14 @@ mod tests {
         let m = gs.remove(2); gs.insert(1, m);
         let pins = p_pins(&gs);
         reconcile_pinned_slots(&mut gs, &pins, |g| &g.id, |g| g.pinned);
-        assert_eq!((pins, ids(&gs)), (vec!["pin-a".into(), "pin-b".into()], vec!["pin-a", "unpin-x", "pin-b"]));
+        assert_eq!((pins, ids(&gs)), (keys(&["pin-a", "pin-b"]), vec!["pin-a", "unpin-x", "pin-b"]));
     }
     #[test] fn dragging_pinned_around_inserted_unpinned_updates_pins_cleanly() {
         let mut gs = vec![mg("pin-a", true, 1), mg("unpin-x", false, 1), mg("pin-b", true, 1), mg("pin-c", true, 0)];
         let m = gs.remove(3); gs.insert(0, m);
         let pins = p_pins(&gs);
         reconcile_pinned_slots(&mut gs, &pins, |g| &g.id, |g| g.pinned);
-        assert_eq!((pins, ids(&gs)), (vec!["pin-c".into(), "pin-a".into(), "pin-b".into()], vec!["pin-c", "pin-a", "unpin-x", "pin-b"]));
+        assert_eq!((pins, ids(&gs)), (keys(&["pin-c", "pin-a", "pin-b"]), vec!["pin-c", "pin-a", "unpin-x", "pin-b"]));
         reconcile_pinned_slots(&mut gs, &keys(&["pin-b", "pin-c", "pin-a"]), |g| &g.id, |g| g.pinned);
         assert_eq!(ids(&gs), vec!["pin-b", "pin-c", "unpin-x", "pin-a"]);
     }

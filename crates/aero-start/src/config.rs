@@ -176,7 +176,7 @@ mod tests {
     use super::*;
     #[test] fn v1_ron_migrates_pinned_ids_and_recent_ids_ignoring_obsolete_fields() {
         let m: StartConfig = ron::from_str(r#"(pinned_ids: ["org.mozilla.firefox", "com.system76.CosmicTerm"], recent_ids: ["com.system76.CosmicEdit"], visible_rows: 11, quick_links: [(id: "home", label: "$USER", target: "home", enabled: true, separator_before: false)], show_status_bar: true, size_preset: Large)"#).unwrap();
-        assert_eq!((&m.favorite_apps, &m.recent_ids, m.popup_width, m.popup_height, m.sidebar_width, m.search_position), (&vec!["org.mozilla.firefox".into(), "com.system76.CosmicTerm".into()], &vec!["com.system76.CosmicEdit".into()], DEFAULT_POPUP_WIDTH_PX, DEFAULT_POPUP_HEIGHT_PX, SIDEBAR_DEFAULT_W, SearchPosition::Bottom));
+        assert_eq!((m.favorite_apps.as_slice(), m.recent_ids.as_slice(), m.popup_width, m.popup_height, m.sidebar_width, m.search_position), (&["org.mozilla.firefox".to_string(), "com.system76.CosmicTerm".to_string()][..], &["com.system76.CosmicEdit".to_string()][..], DEFAULT_POPUP_WIDTH_PX, DEFAULT_POPUP_HEIGHT_PX, SIDEBAR_DEFAULT_W, SearchPosition::Bottom));
         assert!(m.category_hover && m.show_descriptions && m.show_recent_files && m.avatar_overhang && !m.compact_right_list);
     }
     #[test] fn compact_right_list_defaults_off_and_roundtrips_through_ron() {
@@ -225,7 +225,7 @@ mod tests {
             let l = power_rail_layout(w); assert_eq!((l.inline_secondary.len(), l.overflow, l.focus_slot_count()), (inl, ov, s));
         }
         assert_eq!(power_rail_layout(84).inline_secondary, vec![Settings]);
-        for w in [76, 60, 48] { let l = power_rail_layout(w); assert!(l.inline_secondary.is_empty() && l.overflow == SECONDARY_COLLAPSE_ORDER && l.focus_slot_count() == 2); }
+        for w in [76, 60, 48] { let l = power_rail_layout(w); assert!(l.inline_secondary.is_empty() && l.overflow == PowerRailAction::SECONDARY_COLLAPSE_ORDER && l.focus_slot_count() == 2); }
         let mut prev = 5usize;
         for w in SIDEBAR_MIN_W..=SIDEBAR_MAX_W { let l = power_rail_layout(w); assert!(l.inline_secondary.len() + l.overflow.len() == 5 && l.overflow.len() <= prev); prev = l.overflow.len(); }
         assert_eq!(prev, 0);

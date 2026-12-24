@@ -26,7 +26,6 @@ impl PeekHoverState {
     pub fn on_showing_desktop_changed(&mut self, active: bool) { self.showing_desktop = active; if active { self.hover_dwell_pending = false; } }
 }
 
-#[derive(Default)]
 pub struct AeroShowDesktop { core: app::Core, tx: Option<calloop::channel::Sender<ShowDesktopRequest>>, peek: PeekHoverState, panel_height: u32 }
 
 impl cosmic::Application for AeroShowDesktop {
@@ -36,7 +35,7 @@ impl cosmic::Application for AeroShowDesktop {
     const APP_ID: &'static str = "com.aerospace.AeroShowDesktop";
     fn core(&self) -> &app::Core { &self.core }
     fn core_mut(&mut self) -> &mut app::Core { &mut self.core }
-    fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) { (Self { core, panel_height: panel_height_px(), ..Default::default() }, Task::none()) }
+    fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) { (Self { core, tx: None, peek: PeekHoverState::default(), panel_height: panel_height_px() }, Task::none()) }
     fn style(&self) -> Option<cosmic::iced::theme::Style> { Some(cosmic::applet::style()) }
 
     fn subscription(&self) -> Subscription<Message> {

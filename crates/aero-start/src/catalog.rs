@@ -71,7 +71,8 @@ impl Catalog {
             let Some(name) = de.name(locales).map(|c| c.into_owned()) else { continue };
             let (id, gn, cm) = (de.appid.clone(), de.generic_name(locales).map(|c| c.into_owned()).unwrap_or_default(), de.comment(locales).map(|c| c.into_owned()).unwrap_or_default());
             let kw = de.keywords(locales).map(|k| k.into_iter().map(|s| s.into_owned()).collect::<Vec<_>>().join(" ")).unwrap_or_default();
-            let cats = classify_xdg_categories(&de.categories().map(|c| c.into_iter().map(str::to_string).collect()).unwrap_or_default());
+            let raw_cats: Vec<String> = de.categories().map(|c| c.into_iter().map(str::to_string).collect()).unwrap_or_default();
+            let cats = classify_xdg_categories(&raw_cats);
             let entry = DesktopEntryData::from_desktop_entry(locales, de);
             let ih = entry.icon.as_cosmic_icon();
             let is_new = if mark_new { !known.contains(&id) } else { known.insert(id.clone()); false };
