@@ -8,5 +8,5 @@ mkdir -p "$XDG_CONFIG_HOME/cosmic/com.aerospace.AeroTasks/v1"
 printf "AlwaysCombine\n" > "$XDG_CONFIG_HOME/cosmic/com.aerospace.AeroTasks/v1/combine_mode"
 boot_demo_desktop 3.5
 SCRIPT="${FILM_SCRIPT:-$DIR/film_demo.py}"; [ -f /tmp/film_demo.py ] && SCRIPT=/tmp/film_demo.py
-"$PY_BIN" "$SCRIPT" "$OUT_DIR"
+PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}" "$PY_BIN" "$SCRIPT" "$OUT_DIR"
 ls -lh "$OUT_DIR"
