@@ -2,20 +2,12 @@
 
 use zbus::proxy;
 
-#[proxy(
-    interface = "com.system76.CosmicSession",
-    default_service = "com.system76.CosmicSession",
-    default_path = "/com/system76/CosmicSession"
-)]
+#[proxy(interface = "com.system76.CosmicSession", default_service = "com.system76.CosmicSession", default_path = "/com/system76/CosmicSession")]
 trait CosmicSession {
     fn exit(&self) -> zbus::Result<()>;
 }
 
-#[proxy(
-    interface = "org.freedesktop.login1.Manager",
-    default_service = "org.freedesktop.login1",
-    default_path = "/org/freedesktop/login1"
-)]
+#[proxy(interface = "org.freedesktop.login1.Manager", default_service = "org.freedesktop.login1", default_path = "/org/freedesktop/login1")]
 trait Login1Manager {
     fn power_off(&self, interactive: bool) -> zbus::Result<()>;
     fn reboot(&self, interactive: bool) -> zbus::Result<()>;
@@ -24,49 +16,25 @@ trait Login1Manager {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PowerAction {
-    PowerOff,
-    Reboot,
-    Suspend,
-    Lock,
-    LogOff,
-}
+pub enum PowerAction { PowerOff, Reboot, Suspend, Lock, LogOff }
 
 pub fn trigger_power_action(action: PowerAction) {
     tokio::spawn(async move {
         let res: anyhow::Result<()> = async {
-            match action {
-                PowerAction::LogOff => {
-                    let conn = zbus::Connection::session().await?;
-                    let proxy = CosmicSessionProxy::new(&conn).await?;
-                    proxy.exit().await?;
-                }
-                PowerAction::PowerOff => {
-                    let conn = zbus::Connection::system().await?;
-                    let proxy = Login1ManagerProxy::new(&conn).await?;
-                    proxy.power_off(true).await?;
-                }
-                PowerAction::Reboot => {
-                    let conn = zbus::Connection::system().await?;
-                    let proxy = Login1ManagerProxy::new(&conn).await?;
-                    proxy.reboot(true).await?;
-                }
-                PowerAction::Suspend => {
-                    let conn = zbus::Connection::system().await?;
-                    let proxy = Login1ManagerProxy::new(&conn).await?;
-                    proxy.suspend(true).await?;
-                }
-                PowerAction::Lock => {
-                    let conn = zbus::Connection::system().await?;
-                    let proxy = Login1ManagerProxy::new(&conn).await?;
-                    proxy.lock_sessions().await?;
+            if action == PowerAction::LogOff {
+                CosmicSessionProxy::new(&zbus::Connection::session().await?).await?.exit().await?;
+            } else {
+                let p = Login1ManagerProxy::new(&zbus::Connection::system().await?).await?;
+                match action {
+                    PowerAction::PowerOff => p.power_off(true).await?,
+                    PowerAction::Reboot => p.reboot(true).await?,
+                    PowerAction::Suspend => p.suspend(true).await?,
+                    PowerAction::Lock => p.lock_sessions().await?,
+                    PowerAction::LogOff => unreachable!(),
                 }
             }
             Ok(())
-        }
-        .await;
-        if let Err(err) = res {
-            tracing::error!(?action, ?err, "Power action failed");
-        }
+        }.await;
+        if let Err(err) = res { tracing::error!(?action, ?err, "Power action failed"); }
     });
 }
