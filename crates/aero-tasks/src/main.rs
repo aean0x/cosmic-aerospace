@@ -5,6 +5,7 @@ mod config;
 mod reorder;
 mod task_button;
 mod thumbnail;
+mod urgency;
 mod wayland;
 
 fn main() -> cosmic::iced::Result {
