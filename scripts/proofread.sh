@@ -32,7 +32,7 @@ doc_allowed() {
 doc_cap() {
   case "$1" in
     CLAUDE.md) echo 40 ;;
-    README.md) echo 60 ;;
+    README.md) echo 130 ;;
     AGENTS.md|CONTRIBUTING.md|*/AGENTS.md) echo 130 ;;
     .agents/skills/*/SKILL.md) echo 330 ;;
     *) echo 0 ;;

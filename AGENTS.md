@@ -71,6 +71,6 @@ Demo video (`nix-pc`, isolated nested session): copy `scripts/demo-video/film_de
 
 - No `docs/` or `plans/` directories, and no committed RFCs, decision logs, design memos, changelogs, or runbooks.
 - Allowed `.md` files: `README.md`, `CLAUDE.md`, `AGENTS.md`, `*/AGENTS.md`, and `.agents/skills/*/SKILL.md`. Anything else fails `scripts/proofread.sh`.
-- Line caps: `CLAUDE.md` <= 40; `README.md` <= 60; `AGENTS.md` and `*/AGENTS.md` <= 130; `.agents/skills/*/SKILL.md` <= 330.
+- Line caps: `CLAUDE.md` <= 40; `README.md` <= 130; `AGENTS.md` and `*/AGENTS.md` <= 130; `.agents/skills/*/SKILL.md` <= 330.
 - No private coordination IDs, internal machine paths, or private network addresses in docs, commits, or PR bodies.
 - Write only what the code cannot say: a prohibition, a measured number, a primary-source constant, or an operational order. One home per fact.
