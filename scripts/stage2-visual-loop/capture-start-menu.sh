@@ -1,165 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT_DIR/scripts/stage2-visual-loop/_nested.sh"
 OUT_DIR="${1:-$ROOT_DIR/stage2-captures/start-menu-latest}"
-if [ -z "${COMP_BIN:-}" ]; then
-  if [ -x "$ROOT_DIR/result-comp/bin/cosmic-comp" ]; then
-    COMP_BIN="$ROOT_DIR/result-comp/bin/cosmic-comp"
-  else
-    COMP_BIN="$(which cosmic-comp)"
-  fi
-fi
-if [ -z "${PANEL_BIN:-}" ]; then
-  if [ -x "$ROOT_DIR/result-panel/bin/cosmic-panel" ]; then
-    PANEL_BIN="$ROOT_DIR/result-panel/bin/cosmic-panel"
-  else
-    PANEL_BIN="$(which cosmic-panel)"
-  fi
-fi
-if [ -z "${APPLETS_BIN_DIR:-}" ] && [ -d "$ROOT_DIR/result-applets/bin" ]; then
-  APPLETS_BIN_DIR="$ROOT_DIR/result-applets/bin"
-fi
-APPLETS_BIN_DIR="${APPLETS_BIN_DIR:-}"
-XVFB=/nix/store/0fanv1m1bqi4vcqgnn73sbm1ffsrkagx-xvfb-21.1.25/bin/Xvfb
-GRIM=/nix/store/ycj3xn77fqn0c9y0dm6by729asvxav1k-grim-1.5.0/bin/grim
-PY=/nix/store/kxqvnmkkwyjwi6v7w7bs1kkd4bxc9iiq-python3-3.14.10-env/bin/python3
-XDOTOOL=/nix/store/1bqs4wgpcxr0xm632w3j2bv9xflsf7gq-xdotool-3.20211022.1/bin/xdotool
-WALLPAPER=/nix/store/lx9dkl0ymr8h25zsyhv7zg5z7z5qbs1f-aerospace-glass-assets-1.0.0/share/aerospace/win7-wallpaper.jpg
+COMP_BIN="${COMP_BIN:-$([ -x "$ROOT_DIR/result-comp/bin/cosmic-comp" ] && echo "$ROOT_DIR/result-comp/bin/cosmic-comp" || command -v cosmic-comp)}"
+PANEL_BIN="${PANEL_BIN:-$([ -x "$ROOT_DIR/result-panel/bin/cosmic-panel" ] && echo "$ROOT_DIR/result-panel/bin/cosmic-panel" || command -v cosmic-panel)}"
+APPLETS_BIN="${APPLETS_BIN:-$([ -d "$ROOT_DIR/result-applets/bin" ] && echo "$ROOT_DIR/result-applets/bin" || dirname "$(command -v aero-start)")}"
+GRIM="$(need_tool grim /nix/store/yc3jxn77fqnc9yddmbqy729asxavik-grim-1.5.0/bin/grim)"
+PY="$(need_tool python3 /nix/store/kxqvnmkwqujws7w7bs1kd4bxc911q-python3-3.14.10-env/bin/python3)"
+XDO="$(need_tool xdotool /nix/store/1bqs4wgpcxr0xm632w3j2bv9xflsf7gq-xdotool-3.20211022.1/bin/xdotool)"
+WALLPAPER="${WALLPAPER:-/nix/store/1x9dk10ymr8h25zsyhv7zg5z7z5qbs1f-aerospace-glass-assets-1.0.0/share/aerospace/win7-wallpaper.jpg}"
+ASSETS_DIR="${AERO_GLASS_ASSETS_DIR:-$(dirname "$WALLPAPER")}"
 
-WORK="$(mktemp -d /tmp/cosmic-sm.XXXXXX)"
-mkdir -p "$WORK/runtime" "$WORK/config/cosmic" "$OUT_DIR/cmp"
-chmod 700 "$WORK/runtime"
-cleanup() { kill ${PANEL_PID:-} ${BG_PID:-} ${CC_PID:-} ${XVFB_PID:-} 2>/dev/null || true; rm -rf "$WORK" 2>/dev/null || true; }
-trap cleanup EXIT
+WORK="$(mktemp -d /tmp/cosmic-sm.XXXXXX)"; NESTED_PIDS=()
+trap 'nested_cleanup; rm -rf "$WORK"' EXIT
+mkdir -p "$OUT_DIR" "$WORK/runtime" "$WORK/config"; chmod 700 "$WORK/runtime"
+export XDG_RUNTIME_DIR="$WORK/runtime" XDG_CONFIG_HOME="$WORK/config" AERO_GLASS_ASSETS_DIR="$ASSETS_DIR"
+export XDG_DATA_DIRS="$(dirname "$APPLETS_BIN")/share:/run/current-system/sw/share:${XDG_DATA_DIRS:-/usr/share}"
+export PATH="$APPLETS_BIN:/run/current-system/sw/bin:$PATH" XCURSOR_THEME=Win7OS-cursors
 
-cp -rL "$HOME/.config/cosmic/"* "$WORK/config/cosmic/" 2>/dev/null || true
-chmod -R u+w "$WORK/config/cosmic" 2>/dev/null || true
-SYS_DARK_BG=/run/current-system/sw/share/cosmic/com.system76.CosmicTheme.Dark/v1/background
-if [ -f "$SYS_DARK_BG" ]; then
-  mkdir -p "$WORK/config/cosmic/com.system76.CosmicTheme.Dark/v1"
-  cp "$SYS_DARK_BG" "$WORK/config/cosmic/com.system76.CosmicTheme.Dark/v1/background"
-fi
-mkdir -p "$WORK/config/cosmic/com.system76.CosmicTerm/v1"
-printf "false\n" > "$WORK/config/cosmic/com.system76.CosmicTerm/v1/show_headerbar"
-printf "Dark\n" > "$WORK/config/cosmic/com.system76.CosmicTerm/v1/app_theme"
-printf "100\n" > "$WORK/config/cosmic/com.system76.CosmicTerm/v1/opacity"
+seed_standard_cosmic "$ROOT_DIR" "$WALLPAPER" 40
+seed_aero_glass "$ASSETS_DIR"
+nested_start "$WORK" "$COMP_BIN" "$PANEL_BIN" 1280 800 "$OUT_DIR"
 
-if [ -n "$APPLETS_BIN_DIR" ]; then
-  export PATH="$APPLETS_BIN_DIR:$PATH"
-  APPLETS_SHARE="$(cd "$APPLETS_BIN_DIR/.." && pwd)/share"
-  if [ -d "$APPLETS_SHARE" ]; then
-    export XDG_DATA_DIRS="$APPLETS_SHARE${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
-  fi
-fi
-
-ATP_SHARE="${ATP_ASSETS_DIR:-$ROOT_DIR/result-atp-assets/share}"
-if [ -d "$ATP_SHARE" ]; then
-  export XDG_DATA_DIRS="$ATP_SHARE${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
-fi
-
-AERO_ASSETS="${AERO_GLASS_ASSETS_DIR:-$ROOT_DIR/result-aero-glass-assets/share/aerospace}"
-if [ -d "$AERO_ASSETS" ]; then
-  export AERO_GLASS_ASSETS_DIR="$AERO_ASSETS"
-fi
-
-PANEL_CFG="$WORK/config/cosmic/com.system76.CosmicPanel.Panel/v1"
-mkdir -p "$PANEL_CFG"
-printf 'Dark\n' > "$PANEL_CFG/background"
-mkdir -p "$WORK/config/cosmic/com.system76.CosmicTheme.Dark/v1"
-printf '"Windows 7 Aero"\n' > "$WORK/config/cosmic/com.system76.CosmicTheme.Dark/v1/icon_theme"
-printf 'Some((["com.aerospace.AeroStart", "com.aerospace.AeroTasks"], ["com.system76.CosmicAppletStatusArea", "com.system76.CosmicAppletNetwork", "com.system76.CosmicAppletAudio", "com.aerospace.AeroClock", "com.aerospace.AeroShowDesktop"]))\n' \
-  > "$PANEL_CFG/plugins_wings"
-printf 'Some(0)\n' > "$PANEL_CFG/padding_override"
-printf '0\n' > "$PANEL_CFG/padding"
-printf '0\n' > "$PANEL_CFG/spacing"
-printf '1.0\n' > "$PANEL_CFG/padding_overlap"
-printf 'Some(0)\n' > "$PANEL_CFG/border_radius_override"
-printf '1.0\n' > "$PANEL_CFG/border_width"
-printf '0\n' > "$PANEL_CFG/margin"
-printf 'true\n' > "$PANEL_CFG/expand_to_edges"
-printf 'Custom(40)\n' > "$PANEL_CFG/size"
-printf 'Never\n' > "$PANEL_CFG/autohide"
-printf '0.85\n' > "$PANEL_CFG/opacity"
-printf 'Some((None, Some(XS)))\n' > "$PANEL_CFG/size_wings"
-printf 'false\n' > "$WORK/config/cosmic/com.system76.CosmicComp/v1/active_hint"
-mkdir -p "$WORK/config/cosmic/com.system76.CosmicTheme.Light/v2" "$WORK/config/cosmic/com.system76.CosmicTheme.Dark/v2"
-printf '0\n' > "$WORK/config/cosmic/com.system76.CosmicTheme.Light/v1/active_hint"
-printf '0\n' > "$WORK/config/cosmic/com.system76.CosmicTheme.Light/v2/active_hint"
-printf 'true\n' > "$WORK/config/cosmic/com.system76.CosmicTheme.Light/v2/frosted_windows"
-printf 'false\n' > "$WORK/config/cosmic/com.system76.CosmicTheme.Dark/v1/frosted_windows"
-printf 'false\n' > "$WORK/config/cosmic/com.system76.CosmicTheme.Dark/v2/frosted_windows"
-printf 'ServerSide\n' > "$WORK/config/cosmic/com.system76.CosmicComp/v1/decoration_preference"
-
-GLASS_CFG="$WORK/config/cosmic/com.aerospace.AeroGlass/v1"
-mkdir -p "$GLASS_CFG"
-printf 'true\n' > "$GLASS_CFG/enabled"
-printf '204.0\n' > "$GLASS_CFG/hue"
-printf '32.0\n' > "$GLASS_CFG/saturation"
-printf '88.0\n' > "$GLASS_CFG/brightness"
-printf '48\n' > "$GLASS_CFG/intensity"
-printf '80\n' > "$GLASS_CFG/reflection_intensity"
-if [ -n "${AERO_GLASS_ASSETS_DIR:-}" ] && [ -d "$AERO_GLASS_ASSETS_DIR" ]; then
-  printf '"%s"\n' "$AERO_GLASS_ASSETS_DIR/reflection.png" > "$GLASS_CFG/reflection_path"
-  printf '"%s"\n' "$AERO_GLASS_ASSETS_DIR/framecornereffect.png" > "$GLASS_CFG/corner_glow_active_path"
-  printf '"%s"\n' "$AERO_GLASS_ASSETS_DIR/framecornereffect-unfocus.png" > "$GLASS_CFG/corner_glow_inactive_path"
-fi
-
-if [ -n "${AERO_GLASS_ASSETS_DIR:-}" ] && [ -f "$AERO_GLASS_ASSETS_DIR/win7-wallpaper.jpg" ]; then
-  for bg_ns in com.system76.CosmicBackground.Light com.system76.CosmicBackground.Dark; do
-    BG_CFG="$WORK/config/cosmic/$bg_ns/v1"
-    mkdir -p "$BG_CFG"
-    cat > "$BG_CFG/all" <<EOF
-(
-    output: "all",
-    source: Path("$AERO_GLASS_ASSETS_DIR/win7-wallpaper.jpg"),
-    filter_by_theme: false,
-    rotation_frequency: 300,
-    filter_method: Lanczos,
-    scaling_mode: Zoom,
-    sampling_method: Alphanumeric,
-)
-EOF
-    printf 'true\n' > "$BG_CFG/same-on-all"
-  done
-fi
-
-"$XVFB" :97 -screen 0 1600x1000x24 -ac +extension GLX +render -noreset >/dev/null 2>&1 &
-XVFB_PID=$!; sleep 1
-
-export XDG_RUNTIME_DIR="$WORK/runtime"
-export XDG_CONFIG_HOME="$WORK/config"
-export DISPLAY=:97
-unset WAYLAND_DISPLAY || true
-unset DBUS_SESSION_BUS_ADDRESS || true
-export WINIT_UNIX_BACKEND=x11
-export COSMIC_COMP_WINIT_WIDTH=1600
-export COSMIC_COMP_WINIT_HEIGHT=1000
-
-"$COMP_BIN" > "$OUT_DIR/cc.log" 2>&1 &
-CC_PID=$!
-for i in $(seq 1 40); do
-  WL=$(ls "$XDG_RUNTIME_DIR" 2>/dev/null | grep "^wayland-" | grep -v lock | head -n1 || true)
-  [ -n "$WL" ] && break; sleep 0.25
-done
-export WAYLAND_DISPLAY="$WL"
-sleep 1
-
-cosmic-bg > "$OUT_DIR/bg.log" 2>&1 & BG_PID=$!
-"$PANEL_BIN" > "$OUT_DIR/panel.log" 2>&1 & PANEL_PID=$!
-sleep 4
-
-# Open the Start Menu by clicking the Start Orb in the bottom-left Superbar.
-# The nested winit compositor currently renders a 1280x800 window, so the
-# 40px Superbar sits at y=760..800 and the Orb center is (28, 780).
-"$XDOTOOL" mousemove 28 780 click 1 >/dev/null 2>&1 || true
-sleep 2
-# Move the pointer to a neutral position so no menu item is hovered.
-"$XDOTOOL" mousemove 900 500 >/dev/null 2>&1 || true
-sleep 0.5
+"$XDO" mousemove 28 780 click 1 2>/dev/null || true; sleep 2.0
+"$XDO" mousemove 900 500 2>/dev/null || true; sleep 0.5
 "$GRIM" "$OUT_DIR/cosmic-start-menu.png"
-
-"$PY" "$ROOT_DIR/scripts/stage2-visual-loop/compare-start-menu.py" \
-  "$ROOT_DIR/reference/win7-first-party/win7-start-menu-superbar.png" \
-  "$OUT_DIR/cosmic-start-menu.png" \
-  "$OUT_DIR/cmp"
+"$PY" "$ROOT_DIR/scripts/stage2-visual-loop/compare-start-menu.py" "$ROOT_DIR/reference/win7-first-party/win7-start-menu-superbar.png" "$OUT_DIR/cosmic-start-menu.png" "$OUT_DIR/cmp"
 echo "[start-menu] Done -> $OUT_DIR/cmp"
