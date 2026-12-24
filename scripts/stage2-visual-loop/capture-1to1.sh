@@ -24,11 +24,11 @@ seed_standard_cosmic "$ROOT_DIR" "$WALLPAPER" 40
 seed_aero_glass "$ASSETS_DIR"
 nested_start "$WORK" "$COMP_BIN" "$PANEL_BIN" 1280 800 "$OUT_DIR"
 
-"$FOOT" --title="Aero Reference Window" -o main.window-size-pixels=760x500 >/dev/null 2>&1 & NESTED_PIDS+=("$!"); sleep 2.0
+"$FOOT" --title="Aero Reference Window" -o main.window-size-pixels=760x500 >/dev/null 2>&1 & FOOT1_PID="$!"; NESTED_PIDS+=("$FOOT1_PID"); sleep 2.0
 "$GRIM" "$OUT_DIR/foot-active.png"
-"$FOOT" --title="Background Window" -o main.window-size-pixels=500x360 >/dev/null 2>&1 & NESTED_PIDS+=("$!"); sleep 1.5
+"$FOOT" --title="Background Window" -o main.window-size-pixels=500x360 >/dev/null 2>&1 & FOOT2_PID="$!"; NESTED_PIDS+=("$FOOT2_PID"); sleep 1.5
 "$GRIM" "$OUT_DIR/two-windows.png"
-for p in "${NESTED_PIDS[@]:3}"; do kill "$p" 2>/dev/null || true; done; sleep 0.6
+kill "$FOOT1_PID" "$FOOT2_PID" 2>/dev/null || true; sleep 0.6
 
 if command -v cosmic-term >/dev/null 2>&1; then
   cosmic-term >/dev/null 2>&1 & CT_PID="$!"; NESTED_PIDS+=("$CT_PID"); sleep 2.5
