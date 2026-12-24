@@ -20,7 +20,7 @@ pub const SIDEBAR_DEFAULT_W: u32 = 182;
 pub const SIDEBAR_ICON_ONLY_THRESHOLD: u32 = 76;
 const MIN_CATEGORIES_W: u32 = 132;
 const MIN_RESULTS_W: u32 = 184;
-const NON_SIDEBAR_MIN_W: u32 = MIN_CATEGORIES_W + MIN_RESULTS_W + 22;
+const NON_SIDEBAR_MIN_W: u32 = MIN_CATEGORIES_W + MIN_RESULTS_W + 31;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuSizePreset { Compact, Standard, Large }
@@ -35,8 +35,10 @@ impl MenuSizePreset {
 pub enum SearchPosition { #[default] Bottom, Top }
 impl SearchPosition { pub const fn label(self) -> &'static str { match self { Self::Bottom => "Bottom", Self::Top => "Top" } } }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaceToggle { Home, Desktop, Downloads, Documents, Music, Pictures, Videos, Bookmarks }
+#[cfg(test)]
 impl PlaceToggle {
     pub const ALL: [Self; 8] = [Self::Home, Self::Desktop, Self::Downloads, Self::Documents, Self::Music, Self::Pictures, Self::Videos, Self::Bookmarks];
     pub const fn label(self) -> &'static str {
@@ -48,6 +50,7 @@ impl PlaceToggle {
 #[serde(default)]
 pub struct PlacesConfig { pub home: bool, pub desktop: bool, pub downloads: bool, pub documents: bool, pub music: bool, pub pictures: bool, pub videos: bool, pub bookmarks: bool }
 impl Default for PlacesConfig { fn default() -> Self { Self { home: false, desktop: true, downloads: true, documents: true, music: false, pictures: false, videos: false, bookmarks: true } } }
+#[cfg(test)]
 impl PlacesConfig {
     pub const fn is_enabled(&self, t: PlaceToggle) -> bool {
         match t { PlaceToggle::Home => self.home, PlaceToggle::Desktop => self.desktop, PlaceToggle::Downloads => self.downloads, PlaceToggle::Documents => self.documents, PlaceToggle::Music => self.music, PlaceToggle::Pictures => self.pictures, PlaceToggle::Videos => self.videos, PlaceToggle::Bookmarks => self.bookmarks }
@@ -56,6 +59,83 @@ impl PlacesConfig {
         let s = match t { PlaceToggle::Home => &mut self.home, PlaceToggle::Desktop => &mut self.desktop, PlaceToggle::Downloads => &mut self.downloads, PlaceToggle::Documents => &mut self.documents, PlaceToggle::Music => &mut self.music, PlaceToggle::Pictures => &mut self.pictures, PlaceToggle::Videos => &mut self.videos, PlaceToggle::Bookmarks => &mut self.bookmarks };
         *s = !*s;
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BuiltinPlace { Home, Desktop, Downloads, Documents, Music, Pictures, Videos }
+impl BuiltinPlace {
+    pub const ALL: [Self; 7] = [Self::Home, Self::Desktop, Self::Downloads, Self::Documents, Self::Music, Self::Pictures, Self::Videos];
+    pub const fn id(self) -> &'static str {
+        match self { Self::Home => "home", Self::Desktop => "desktop", Self::Downloads => "downloads", Self::Documents => "documents", Self::Music => "music", Self::Pictures => "pictures", Self::Videos => "videos" }
+    }
+    pub const fn label(self) -> &'static str {
+        match self { Self::Home => "Home", Self::Desktop => "Desktop", Self::Downloads => "Downloads", Self::Documents => "Documents", Self::Music => "Music", Self::Pictures => "Pictures", Self::Videos => "Videos" }
+    }
+    pub const fn icon_name(self) -> &'static str {
+        match self {
+            Self::Home => "user-home-symbolic", Self::Desktop => "user-desktop-symbolic",
+            Self::Downloads => "folder-download-symbolic", Self::Documents => "folder-documents-symbolic",
+            Self::Music => "folder-music-symbolic", Self::Pictures => "folder-pictures-symbolic", Self::Videos => "folder-videos-symbolic",
+        }
+    }
+    pub const fn xdg_key_and_fallback(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Home => None,
+            Self::Desktop => Some(("XDG_DESKTOP_DIR", "Desktop")), Self::Downloads => Some(("XDG_DOWNLOAD_DIR", "Downloads")),
+            Self::Documents => Some(("XDG_DOCUMENTS_DIR", "Documents")), Self::Music => Some(("XDG_MUSIC_DIR", "Music")),
+            Self::Pictures => Some(("XDG_PICTURES_DIR", "Pictures")), Self::Videos => Some(("XDG_VIDEOS_DIR", "Videos")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShortcutKind {
+    Place(BuiltinPlace),
+    Path(String),
+    Command(String),
+    DesktopEntry(String),
+}
+impl ShortcutKind {
+    pub const fn badge_label(&self) -> &'static str {
+        match self { Self::Place(_) => "Place", Self::Path(_) => "Path", Self::Command(_) => "Command", Self::DesktopEntry(_) => "App" }
+    }
+    pub fn target_summary(&self) -> String {
+        match self {
+            Self::Place(p) => format!("XDG {}", p.label()),
+            Self::Path(p) | Self::Command(p) | Self::DesktopEntry(p) => p.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SidebarShortcut {
+    pub id: String,
+    pub label: String,
+    pub kind: ShortcutKind,
+    pub icon: Option<String>,
+    pub enabled: bool,
+}
+impl Default for SidebarShortcut {
+    fn default() -> Self {
+        Self { id: "shortcut".into(), label: "Home".into(), kind: ShortcutKind::Place(BuiltinPlace::Home), icon: None, enabled: true }
+    }
+}
+impl SidebarShortcut {
+    pub fn builtin(place: BuiltinPlace) -> Self {
+        Self { id: format!("place-{}", place.id()), label: place.label().into(), kind: ShortcutKind::Place(place), icon: None, enabled: true }
+    }
+}
+pub fn default_sidebar_shortcuts() -> Vec<SidebarShortcut> {
+    [BuiltinPlace::Desktop, BuiltinPlace::Downloads, BuiltinPlace::Documents].into_iter().map(SidebarShortcut::builtin).collect()
+}
+pub fn shortcuts_from_places(places: &PlacesConfig) -> Vec<SidebarShortcut> {
+    let mut out = Vec::new();
+    for (en, bp) in [
+        (places.home, BuiltinPlace::Home), (places.desktop, BuiltinPlace::Desktop), (places.downloads, BuiltinPlace::Downloads),
+        (places.documents, BuiltinPlace::Documents), (places.music, BuiltinPlace::Music), (places.pictures, BuiltinPlace::Pictures), (places.videos, BuiltinPlace::Videos),
+    ] { if en { out.push(SidebarShortcut::builtin(bp)); } }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,12 +179,25 @@ impl SidebarMetrics {
 
 pub fn min_popup_width_for_sidebar(sw: u32) -> u32 { MIN_POPUP_WIDTH_PX.max(sw.clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W) + NON_SIDEBAR_MIN_W) }
 pub fn compute_top_right_resize(c: Point, th: u32, ri: f32, ti: f32, ov: u32, sw: u32) -> (u32, u32) {
-    ((c.x + ri).round().clamp(min_popup_width_for_sidebar(sw) as f32, MAX_POPUP_WIDTH_PX as f32) as u32,
-     ((th as f32 - c.y + ti).round() - ov as f32).clamp(MIN_POPUP_HEIGHT_PX as f32, MAX_POPUP_HEIGHT_PX as f32) as u32)
+    let (min_w, safe_th) = (min_popup_width_for_sidebar(sw), th.clamp(MIN_POPUP_HEIGHT_PX, MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX));
+    let raw_w = if c.x.is_finite() && ri.is_finite() { (c.x + ri).round() } else { min_w as f32 };
+    let raw_h = if c.y.is_finite() && ti.is_finite() { (safe_th as f32 - c.y + ti).round() - ov as f32 } else { MIN_POPUP_HEIGHT_PX as f32 };
+    (raw_w.clamp(min_w as f32, MAX_POPUP_WIDTH_PX as f32) as u32, raw_h.clamp(MIN_POPUP_HEIGHT_PX as f32, MAX_POPUP_HEIGHT_PX as f32) as u32)
 }
 pub fn compute_sidebar_resize(sw: u32, sx: f32, cx: f32, pw: u32) -> u32 {
     let max_sw = pw.saturating_sub(NON_SIDEBAR_MIN_W).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
-    (sw as f32 + (cx - sx)).round().clamp(SIDEBAR_MIN_W as f32, max_sw as f32) as u32
+    let raw = if sx.is_finite() && cx.is_finite() { (sw as f32 + (cx - sx)).round() } else { sw as f32 };
+    raw.clamp(SIDEBAR_MIN_W as f32, max_sw as f32) as u32
+}
+pub fn compute_virtual_window(total: usize, scroll_y: f32, viewport_h: f32, stride: f32, overscan: usize) -> (usize, usize) {
+    if total == 0 || !stride.is_finite() || stride <= 0.0 { return (0, 0); }
+    let sy = if scroll_y.is_finite() { scroll_y.max(0.0) } else { 0.0 };
+    let vh = if viewport_h.is_finite() && viewport_h > 0.0 { viewport_h } else { 420.0 };
+    let first = (sy / stride).floor() as usize;
+    let vis = (vh / stride).ceil() as usize + 1;
+    let start = first.saturating_sub(overscan).min(total);
+    let end = first.saturating_add(vis).saturating_add(overscan).min(total);
+    (start, end.max(start))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -112,17 +205,27 @@ pub struct PopupGeometry { pub width: u32, pub main_glass_h: u32, pub total_h: u
 
 pub fn default_favorite_apps() -> Vec<String> { ["firefox", "com.system76.CosmicFiles", "com.system76.CosmicTerm", "com.system76.CosmicEdit", "com.system76.CosmicSettings"].into_iter().map(String::from).collect() }
 
+fn serde_none<T>() -> Option<T> { None }
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StartConfig {
     #[serde(alias = "pinned_ids")] pub favorite_apps: Vec<String>,
     pub recent_ids: Vec<String>, pub popup_width: u32, pub popup_height: u32, pub sidebar_width: u32,
     pub search_position: SearchPosition, pub category_hover: bool, pub show_descriptions: bool,
-    pub show_recent_files: bool, pub avatar_overhang: bool, pub compact_right_list: bool, pub places: PlacesConfig,
+    pub show_recent_files: bool, pub avatar_overhang: bool, pub compact_right_list: bool,
+    pub hide_sidebar_icons: bool, pub places: PlacesConfig,
+    #[serde(default = "serde_none")] pub sidebar_shortcuts: Option<Vec<SidebarShortcut>>,
+    #[serde(default = "serde_none")] pub show_gtk_bookmarks: Option<bool>,
 }
 impl Default for StartConfig {
     fn default() -> Self {
-        Self { favorite_apps: default_favorite_apps(), recent_ids: Vec::new(), popup_width: DEFAULT_POPUP_WIDTH_PX, popup_height: DEFAULT_POPUP_HEIGHT_PX, sidebar_width: SIDEBAR_DEFAULT_W, search_position: SearchPosition::Bottom, category_hover: true, show_descriptions: true, show_recent_files: true, avatar_overhang: true, compact_right_list: false, places: PlacesConfig::default() }
+        Self {
+            favorite_apps: default_favorite_apps(), recent_ids: Vec::new(), popup_width: DEFAULT_POPUP_WIDTH_PX, popup_height: DEFAULT_POPUP_HEIGHT_PX,
+            sidebar_width: SIDEBAR_DEFAULT_W, search_position: SearchPosition::Bottom, category_hover: true, show_descriptions: true,
+            show_recent_files: true, avatar_overhang: true, compact_right_list: false, hide_sidebar_icons: false, places: PlacesConfig::default(),
+            sidebar_shortcuts: Some(default_sidebar_shortcuts()), show_gtk_bookmarks: Some(true),
+        }
     }
 }
 impl StartConfig {
@@ -131,6 +234,7 @@ impl StartConfig {
         self.sidebar_width.clamp(SIDEBAR_MIN_W, max_sw)
     }
     pub fn sidebar_metrics(&self) -> SidebarMetrics { SidebarMetrics::for_width(self.clamped_sidebar_width()) }
+    pub fn sidebar_row_height(&self) -> f32 { let sm = self.sidebar_metrics(); if self.hide_sidebar_icons && !sm.icon_only { 28.0 } else { sm.row_height_px } }
     pub fn power_rail_layout(&self) -> PowerRailLayout { power_rail_layout(self.clamped_sidebar_width()) }
     pub fn geometry(&self) -> PopupGeometry {
         let sw = self.clamped_sidebar_width();
@@ -156,11 +260,40 @@ impl StartConfig {
         let t = id.trim();
         if !t.is_empty() { self.recent_ids.retain(|e| !e.eq_ignore_ascii_case(t)); self.recent_ids.insert(0, t.to_string()); self.recent_ids.truncate(MAX_RECENT_IDS); }
     }
+    pub fn shortcuts(&self) -> &[SidebarShortcut] { self.sidebar_shortcuts.as_deref().unwrap_or(&[]) }
+    fn shortcuts_mut(&mut self) -> &mut Vec<SidebarShortcut> {
+        let places = self.places;
+        self.sidebar_shortcuts.get_or_insert_with(|| shortcuts_from_places(&places))
+    }
+    pub fn gtk_bookmarks_enabled(&self) -> bool { self.show_gtk_bookmarks.unwrap_or(self.places.bookmarks) }
+    pub fn set_gtk_bookmarks_enabled(&mut self, v: bool) { self.show_gtk_bookmarks = Some(v); self.places.bookmarks = v; }
+    pub fn has_builtin_place(&self, place: BuiltinPlace) -> bool { self.shortcuts().iter().any(|s| s.kind == ShortcutKind::Place(place)) }
+    pub fn add_shortcut(&mut self, shortcut: SidebarShortcut) { self.shortcuts_mut().push(shortcut); }
+    pub fn update_shortcut(&mut self, idx: usize, shortcut: SidebarShortcut) -> bool {
+        let list = self.shortcuts_mut();
+        if let Some(slot) = list.get_mut(idx) { *slot = shortcut; true } else { false }
+    }
+    pub fn remove_shortcut(&mut self, idx: usize) -> bool {
+        let list = self.shortcuts_mut();
+        if idx < list.len() { list.remove(idx); true } else { false }
+    }
+    pub fn toggle_shortcut(&mut self, idx: usize) -> bool {
+        let list = self.shortcuts_mut();
+        if let Some(slot) = list.get_mut(idx) { slot.enabled = !slot.enabled; true } else { false }
+    }
+    pub fn move_shortcut(&mut self, idx: usize, d: isize) -> bool {
+        let list = self.shortcuts_mut();
+        let t = idx as isize + d;
+        if idx >= list.len() || t < 0 || t >= list.len() as isize { return false; }
+        list.swap(idx, t as usize); true
+    }
 }
 
 pub fn config_path() -> PathBuf { aero_common::pins::xdg_config_dir().join("aerospace/aero-start.ron") }
 pub fn load_config_from(path: &Path) -> StartConfig {
     let mut c: StartConfig = aero_common::load_ron_or_default(path);
+    if c.sidebar_shortcuts.is_none() { c.sidebar_shortcuts = Some(shortcuts_from_places(&c.places)); }
+    if c.show_gtk_bookmarks.is_none() { c.show_gtk_bookmarks = Some(c.places.bookmarks); }
     c.sidebar_width = c.clamped_sidebar_width();
     c.popup_width = c.popup_width.clamp(min_popup_width_for_sidebar(c.sidebar_width), MAX_POPUP_WIDTH_PX);
     c.popup_height = c.popup_height.clamp(MIN_POPUP_HEIGHT_PX, MAX_POPUP_HEIGHT_PX);
@@ -205,19 +338,21 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
     #[test] fn popup_resize_clamps_to_safe_bounds_and_respects_sidebar_width() {
-        assert_eq!((min_popup_width_for_sidebar(SIDEBAR_MIN_W), min_popup_width_for_sidebar(SIDEBAR_ICON_ONLY_THRESHOLD), min_popup_width_for_sidebar(SIDEBAR_MAX_W)), (480, 480, 520));
+        assert_eq!((min_popup_width_for_sidebar(SIDEBAR_MIN_W), min_popup_width_for_sidebar(SIDEBAR_ICON_ONLY_THRESHOLD), min_popup_width_for_sidebar(SIDEBAR_MAX_W)), (480, 480, 529));
         for (w, h, sw) in [(400, 300, 48), (480, 420, 48), (500, 420, 182), (700, 490, 182), (1400, 1200, 182)] {
             let g = StartConfig { popup_width: w, popup_height: h, sidebar_width: sw, ..Default::default() }.geometry();
             assert!((MIN_POPUP_WIDTH_PX..=MAX_POPUP_WIDTH_PX).contains(&g.width) && (MIN_POPUP_HEIGHT_PX..=MAX_POPUP_HEIGHT_PX).contains(&g.main_glass_h) && g.results_w >= MIN_RESULTS_W as f32 && g.categories_w >= MIN_CATEGORIES_W as f32 && g.categories_rect.x > g.sidebar_w);
         }
     }
     #[test] fn top_right_resize_keeps_cursor_locked_without_feedback_drift() {
-        for (pt, th, exp) in [(Point::new(692.0, 6.0), 490, (700, 490)), (Point::new(732.0, -24.0), 490, (740, 520)), (Point::new(732.0, 6.0), 520, (740, 520)), (Point::new(2000.0, -900.0), 520, (MAX_POPUP_WIDTH_PX, MAX_POPUP_HEIGHT_PX)), (Point::new(100.0, 400.0), 520, (520, MIN_POPUP_HEIGHT_PX))] {
+        for (pt, th, exp) in [(Point::new(692.0, 6.0), 490, (700, 490)), (Point::new(732.0, -24.0), 490, (740, 520)), (Point::new(732.0, 6.0), 520, (740, 520)), (Point::new(2000.0, -900.0), 520, (MAX_POPUP_WIDTH_PX, MAX_POPUP_HEIGHT_PX)), (Point::new(100.0, 400.0), 520, (529, MIN_POPUP_HEIGHT_PX))] {
             assert_eq!(compute_top_right_resize(pt, th, 8.0, 6.0, 0, 182), exp);
         }
+        assert_eq!(compute_top_right_resize(Point::new(f32::NAN, f32::INFINITY), 0, f32::NAN, 0.0, 22, 182), (529, MIN_POPUP_HEIGHT_PX));
     }
     #[test] fn sidebar_resize_clamps_between_single_icon_rail_and_max() {
-        assert_eq!((compute_sidebar_resize(182, 190.0, 10.0, 700), compute_sidebar_resize(48, 56.0, 400.0, 700), compute_sidebar_resize(182, 190.0, 130.0, 700), compute_sidebar_resize(60, 68.0, 300.0, 480)), (SIDEBAR_MIN_W, SIDEBAR_MAX_W, 122, 142));
+        assert_eq!((compute_sidebar_resize(182, 190.0, 10.0, 700), compute_sidebar_resize(48, 56.0, 400.0, 700), compute_sidebar_resize(182, 190.0, 130.0, 700), compute_sidebar_resize(60, 68.0, 300.0, 480)), (SIDEBAR_MIN_W, SIDEBAR_MAX_W, 122, 133));
+        assert_eq!(compute_sidebar_resize(120, f32::NAN, 10.0, 700), 120);
     }
     #[test] fn power_rail_collapses_progressively_from_182px_down_to_48px() {
         use PowerRailAction::*;
@@ -234,5 +369,30 @@ mod tests {
         let (f, a, r) = (SidebarMetrics::for_width(182), SidebarMetrics::for_width(SIDEBAR_ICON_ONLY_THRESHOLD), SidebarMetrics::for_width(SIDEBAR_MIN_W));
         assert!(!f.icon_only && f.avatar_frame_px == 48.0 && f.fav_icon_px == 24 && !SidebarMetrics::for_width(SIDEBAR_ICON_ONLY_THRESHOLD + 1).icon_only);
         assert!(a.icon_only && a.avatar_frame_px == 56.0 && a.fav_icon_px == 28 && r.icon_only && r.width == SIDEBAR_MIN_W && r.avatar_frame_px == 40.0 && r.fav_icon_px == 24 && r.place_icon_px == 20);
+    }
+    #[test] fn hide_sidebar_icons_and_custom_shortcuts_persist_and_migrate_legacy_places() {
+        let dir = std::env::temp_dir().join(format!("aero-start-shortcuts-cfg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("aero-start.ron");
+        fs::write(&path, "(places: (home: true, desktop: false, downloads: true, documents: false, music: true, pictures: false, videos: false, bookmarks: false))").unwrap();
+        let mut migrated = load_config_from(&path);
+        assert!(!migrated.hide_sidebar_icons && !migrated.gtk_bookmarks_enabled());
+        assert_eq!(migrated.shortcuts().iter().map(|s| s.label.as_str()).collect::<Vec<_>>(), vec!["Home", "Downloads", "Music"]);
+        migrated.hide_sidebar_icons = true;
+        assert_eq!(migrated.sidebar_row_height(), 28.0);
+        migrated.add_shortcut(SidebarShortcut { id: "c1".into(), label: "Monitor".into(), kind: ShortcutKind::Command("foot -e htop".into()), icon: None, enabled: true });
+        assert!(migrated.move_shortcut(3, -1) && migrated.shortcuts()[2].label == "Monitor");
+        assert!(migrated.toggle_shortcut(0) && !migrated.shortcuts()[0].enabled);
+        assert!(migrated.remove_shortcut(1));
+        save_config_to(&migrated, &path).unwrap();
+        assert_eq!(load_config_from(&path), migrated);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    #[test] fn virtual_window_clamps_bounds_and_handles_edge_cases() {
+        assert_eq!(compute_virtual_window(0, 100.0, 400.0, 40.0, 4), (0, 0));
+        assert_eq!(compute_virtual_window(200, 0.0, 400.0, 40.0, 4), (0, 15));
+        assert_eq!(compute_virtual_window(200, 800.0, 400.0, 40.0, 4), (16, 35));
+        assert_eq!(compute_virtual_window(10, 5000.0, 400.0, 40.0, 4), (10, 10));
     }
 }

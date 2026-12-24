@@ -49,7 +49,7 @@ pub fn subscription() -> Subscription<LauncherEvent> {
                         LauncherRequest::ServiceIsClosed => teardown(&mut client),
                         LauncherRequest::Interrupt => {
                             latest.fetch_add(1, Ordering::SeqCst);
-                            if let Some((ipc, _)) = client.as_mut() && ipc.send(Request::Interrupt).await.is_err() { teardown(&mut client); }
+                            if let Some((ipc, _)) = client.as_mut() && let Err(why) = ipc.send(Request::Interrupt).await { tracing::warn!(?why, "pop-launcher interrupt failed; tearing down client"); teardown(&mut client); }
                         }
                         o => {
                             let ir = match o {
@@ -58,7 +58,7 @@ pub fn subscription() -> Subscription<LauncherEvent> {
                                 LauncherRequest::ActivateContext(id, context) => Request::ActivateContext { id, context },
                                 LauncherRequest::Complete(id) => Request::Complete(id), _ => unreachable!(),
                             };
-                            if ensure_spawned(&etx, &mut client, &latest).await && let Some((ipc, _)) = client.as_mut() && ipc.send(ir).await.is_err() { teardown(&mut client); }
+                            if ensure_spawned(&etx, &mut client, &latest).await && let Some((ipc, _)) = client.as_mut() && let Err(why) = ipc.send(ir).await { tracing::warn!(?why, "pop-launcher send failed; tearing down client"); teardown(&mut client); }
                         }
                     }
                 }

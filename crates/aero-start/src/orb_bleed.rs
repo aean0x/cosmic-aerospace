@@ -86,8 +86,17 @@ pub fn compose_bleed_argb8888(sp: &OrbBleedSprites, open: bool, hp: f32, dw: u32
     if dst.len() < (dw * dh * 4) as usize { return; }
     let samp = |f: &OrbFrameRgba, x: u32, y: u32| -> [u8; 4] {
         if f.width == 0 || f.height == 0 { return [0; 4]; }
-        let i = ((((y * f.height) / dh.max(1)).min(f.height - 1) * f.width + ((x * f.width) / dw.max(1)).min(f.width - 1)) * 4) as usize;
-        [f.rgba[i], f.rgba[i + 1], f.rgba[i + 2], f.rgba[i + 3]]
+        let fx = ((x as f32 + 0.5) * f.width as f32 / dw.max(1) as f32 - 0.5).clamp(0.0, (f.width - 1) as f32);
+        let fy = ((y as f32 + 0.5) * f.height as f32 / dh.max(1) as f32 - 0.5).clamp(0.0, (f.height - 1) as f32);
+        let (x0, y0) = (fx.floor() as u32, fy.floor() as u32);
+        let (x1, y1) = ((x0 + 1).min(f.width - 1), (y0 + 1).min(f.height - 1));
+        let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+        let at = |px: u32, py: u32| { let i = ((py * f.width + px) * 4) as usize; [f.rgba[i], f.rgba[i + 1], f.rgba[i + 2], f.rgba[i + 3]] };
+        let (c00, c10, c01, c11) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+        let (w00, w10, w01, w11) = ((1.0 - tx) * (1.0 - ty), tx * (1.0 - ty), (1.0 - tx) * ty, tx * ty);
+        let mut out = [0u8; 4];
+        for ch in 0..4 { out[ch] = (c00[ch] as f32 * w00 + c10[ch] as f32 * w10 + c01[ch] as f32 * w01 + c11[ch] as f32 * w11).round().clamp(0.0, 255.0) as u8; }
+        out
     };
     let hp = hp.clamp(0.0, 1.0);
     let single = if open { Some(&sp.pressed) } else if hp >= 0.999 { Some(&sp.hover) } else if hp <= 0.001 { Some(&sp.normal) } else { None };
@@ -132,7 +141,7 @@ fn run_event_loop(tx: mpsc::Sender<OrbBleedEvent>, rx: calloop::channel::Channel
             OrbBleedCommand::Render { .. } => {}
         }
     });
-    let mut data = AppData { reg: RegistryState::new(&globals), comp, out: OutputState::new(&globals, &qh), seat: SeatState::new(&globals, &qh), shm, layer_shell, pool, ptrs: Vec::new(), surfs: Vec::new(), geom: BleedGeometry { bar_h: 40, slot_w: 58, bleed_h: 0, anchor: BleedAnchor::None }, sprites: None, popup_open: false, hover_progress: 0.0, tx };
+    let mut data = AppData { reg: RegistryState::new(&globals), comp, out: OutputState::new(&globals, &qh), seat: SeatState::new(&globals, &qh), shm, layer_shell, pool, ptrs: Vec::new(), surfs: Vec::new(), geom: BleedGeometry { bar_h: 40, slot_w: 55, bleed_h: 0, anchor: BleedAnchor::None }, sprites: None, popup_open: false, hover_progress: 0.0, tx };
     while el.dispatch(None, &mut data).is_ok() {}
 }
 
