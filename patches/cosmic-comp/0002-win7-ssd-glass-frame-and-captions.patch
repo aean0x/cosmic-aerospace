@@ -1,17 +1,3 @@
-From c2634619fc8441d1b1e5d9999d0dbda78027d8ec Mon Sep 17 00:00:00 2001
-From: aean0x <3682177+aean0x@users.noreply.github.com>
-Date: Wed, 23 Dec 2026 09:10:32 +0100
-Subject: [PATCH] aero: add Windows 7 30px/8px SSD glass frame, 4 bevel rings,
- and 29/27/49px caption buttons
-
----
- src/backend/render/mod.rs             |    3 +
- src/shell/element/aero_decorations.rs |  888 +++++++++++++++++
- src/shell/element/mod.rs              |    4 +-
- src/shell/element/window.rs           | 1262 +++++++++++++++++++++----
- 4 files changed, 1969 insertions(+), 188 deletions(-)
- create mode 100644 src/shell/element/aero_decorations.rs
-
 diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
 index eae8ac2..68d1a2d 100644
 --- a/src/backend/render/mod.rs
@@ -26,12 +12,28 @@ index eae8ac2..68d1a2d 100644
  }
  
  #[derive(Clone)]
+diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
+index 6b14698..38447f0 100644
+--- a/src/backend/render/wayland/mod.rs
++++ b/src/backend/render/wayland/mod.rs
+@@ -99,8 +99,9 @@ pub fn push_render_elements_from_surface_tree<R>(
+                                 radii,
+                                 blur_strength,
+                             );
+-                            let elem: SurfaceRenderElement<R> = if radii.iter().any(|r| *r != 0)
+-                                && should_clip
++                            let elem: SurfaceRenderElement<R> = if should_clip
++                                && geometry.size.w > 0.0
++                                && geometry.size.h > 0.0
+                                 && ClippedSurfaceRenderElement::will_clip(
+                                     &surface, scale, geometry, radii,
+                                 ) {
 diff --git a/src/shell/element/aero_decorations.rs b/src/shell/element/aero_decorations.rs
 new file mode 100644
-index 0000000..da115af
+index 0000000..0764eb5
 --- /dev/null
 +++ b/src/shell/element/aero_decorations.rs
-@@ -0,0 +1,581 @@
+@@ -0,0 +1,601 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +use std::collections::HashMap;
@@ -46,13 +48,13 @@ index 0000000..da115af
 +use super::window::{CosmicWindowInternal, Message, SSD_HEIGHT, SSD_HEIGHT_MAXIMIZED};
 +
 +
-+/// Chromium-family browsers allowed to keep Wayland CSD (opaque tabs in translucent GTK
-+/// glass titlebar + 8px glass borders) while `cosmic-comp` renders live 4-strip Aero blur
-+/// strictly behind their visible frame rect.
++/// Chromium-family browsers and installed web apps (OWAs/PWAs) allowed to keep Wayland CSD
++/// (opaque tabs/chrome in translucent GTK glass titlebar + 8px glass borders) while
++/// `cosmic-comp` renders live 4-strip Aero blur strictly behind their visible frame rect.
 +pub fn is_aero_csd_browser_app_id(app_id: &str) -> bool {
 +    let norm = app_id.trim().to_ascii_lowercase();
 +    let base = norm.strip_suffix(".desktop").unwrap_or(&norm);
-+    matches!(
++    if matches!(
 +        base,
 +        "brave-browser"
 +            | "brave-browser-beta"
@@ -78,7 +80,27 @@ index 0000000..da115af
 +            | "floorp"
 +            | "zen"
 +            | "zen-browser"
-+    )
++    ) {
++        return true;
++    }
++    for prefix in [
++        "brave-",
++        "chrome-",
++        "google-chrome-",
++        "chromium-",
++        "msedge-",
++        "microsoft-edge-",
++        "vivaldi-",
++        "crx_",
++        "ffpwa-",
++    ] {
++        if let Some(rest) = base.strip_prefix(prefix)
++            && !rest.is_empty()
++        {
++            return true;
++        }
++    }
++    false
 +}
 +#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 +pub enum CaptionKind {
@@ -614,7 +636,7 @@ index 0000000..da115af
 +    area.into()
 +}
 diff --git a/src/shell/element/mod.rs b/src/shell/element/mod.rs
-index c7e799b..ee7ae43 100644
+index c7e799b..61e6f54 100644
 --- a/src/shell/element/mod.rs
 +++ b/src/shell/element/mod.rs
 @@ -54,6 +54,7 @@ pub use self::surface::CosmicSurface;
@@ -625,7 +647,24 @@ index c7e799b..ee7ae43 100644
  pub use self::window::CosmicWindow;
  pub mod resize_indicator;
  pub mod stack_hover;
-@@ -932,8 +933,7 @@ impl CosmicMapped {
+@@ -484,8 +485,15 @@ impl CosmicMapped {
+ 
+     pub fn set_bounds(&self, size: impl Into<Option<Size<i32, Logical>>>) {
+         let size = size.into();
++        let m = self.ssd_margins(true);
++        let client_bounds = size.map(|s| {
++            Size::from((
++                if s.w > 0 { (s.w - m.horizontal()).max(1) } else { 0 },
++                if s.h > 0 { (s.h - m.vertical()).max(1) } else { 0 },
++            ))
++        });
+         for (surface, _) in self.windows() {
+-            surface.set_bounds(size)
++            surface.set_bounds(client_bounds)
+         }
+     }
+ 
+@@ -932,13 +940,25 @@ impl CosmicMapped {
  
      pub fn ssd_height(&self, pending: bool) -> Option<i32> {
          match &self.element {
@@ -635,8 +674,68 @@ index c7e799b..ee7ae43 100644
              CosmicMappedInternal::Stack(_) => Some(crate::shell::element::stack::TAB_HEIGHT),
              _ => unreachable!(),
          }
+     }
+ 
++    pub fn ssd_margins(&self, pending: bool) -> window::SsdMargins {
++        match &self.element {
++            CosmicMappedInternal::Window(w) => w.ssd_margins(pending),
++            CosmicMappedInternal::Stack(_) => window::SsdMargins {
++                left: 0,
++                top: stack::TAB_HEIGHT,
++                right: 0,
++                bottom: 0,
++            },
++            _ => unreachable!(),
++        }
++    }
++
+     pub fn corner_radius(&self, geometry_size: Size<i32, Logical>, default_radius: u8) -> [u8; 4] {
+         match &self.element {
+             CosmicMappedInternal::Window(w) => w.corner_radius(geometry_size, default_radius),
+diff --git a/src/shell/element/surface.rs b/src/shell/element/surface.rs
+index 8dfefcc..fb86712 100644
+--- a/src/shell/element/surface.rs
++++ b/src/shell/element/surface.rs
+@@ -293,19 +293,24 @@ impl CosmicSurface {
+     }
+ 
+     pub fn set_geometry(&self, geo: Rectangle<i32, Global>, ssd_height: u32) {
+-        {
+-            let mut geo = geo;
+-            geo.size.h += ssd_height as i32;
+-            geo.loc.y -= ssd_height as i32;
+-
+-            *self
+-                .0
+-                .user_data()
+-                .get_or_insert_threadsafe(GlobalGeometry::default)
+-                .0
+-                .lock()
+-                .unwrap() = Some(geo);
+-        }
++        let mut outer_geo = geo;
++        outer_geo.size.h += ssd_height as i32;
++        outer_geo.loc.y -= ssd_height as i32;
++        self.set_geometry_with_outer(geo, outer_geo);
++    }
++
++    pub fn set_geometry_with_outer(
++        &self,
++        geo: Rectangle<i32, Global>,
++        outer_geo: Rectangle<i32, Global>,
++    ) {
++        *self
++            .0
++            .user_data()
++            .get_or_insert_threadsafe(GlobalGeometry::default)
++            .0
++            .lock()
++            .unwrap() = Some(outer_geo);
+         match self.0.underlying_surface() {
+             WindowSurface::Wayland(toplevel) => {
+                 toplevel.with_pending_state(|state| state.size = Some(geo.size.as_logical()))
 diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
-index 7550210..96e1eb0 100644
+index 7550210..ca5d1d6 100644
 --- a/src/shell/element/window.rs
 +++ b/src/shell/element/window.rs
 @@ -1,7 +1,12 @@
@@ -838,7 +937,7 @@ index 7550210..96e1eb0 100644
      pub fn is_tiled(&self) -> bool {
          self.tiled
      }
-@@ -193,28 +327,52 @@ impl CosmicWindow {
+@@ -193,28 +327,61 @@ impl CosmicWindow {
              window.set_tiled(true);
          }
  
@@ -846,8 +945,9 @@ index 7550210..96e1eb0 100644
 +        // FrameBlur handles the unified hollow Aero glass frame; keep IcedElement blur off.
 +        iced_theme.transparent = false;
 +
++        let initially_maximized = window.is_maximized(false);
 +        let margins = if !window.is_decorated(false) {
-+            if window.is_maximized(false) {
++            if initially_maximized {
 +                SsdMargins::MAXIMIZED
 +            } else {
 +                SsdMargins::NORMAL
@@ -855,13 +955,18 @@ index 7550210..96e1eb0 100644
 +        } else {
 +            SsdMargins::ZERO
 +        };
++        let initial_header_h = if margins.top > 0 {
++            margins.top
++        } else {
++            SSD_HEIGHT
++        };
 +
          CosmicWindow(IcedElement::new(
              CosmicWindowInternal {
                  window,
                  activated: false,
 +                committed_activated: false,
-+                committed_maximized: false,
++                committed_maximized: initially_maximized,
                  pointer_entered: None,
 +                hovered_caption: None,
 +                pressed_caption: None,
@@ -873,18 +978,21 @@ index 7550210..96e1eb0 100644
 +                frame_blur: Mutex::new(std::array::from_fn(|_| BlurState::default())),
              },
 -            (width, SSD_HEIGHT),
-+            (width + margins.horizontal(), margins.top.max(SSD_HEIGHT)),
++            (width + margins.horizontal(), initial_header_h),
              handle,
 -            theme,
 +            iced_theme,
          ))
      }
  
++    pub fn ssd_margins(&self, pending: bool) -> SsdMargins {
++        self.0.with_program(|p| p.ssd_margins(pending))
++    }
++
 +    pub fn ssd_top_height(&self, pending: bool) -> Option<i32> {
 +        self.0
 +            .with_program(|p| p.has_ssd(pending).then(|| p.ssd_margins(pending).top))
 +    }
-+
      pub fn pending_size(&self) -> Option<Size<i32, Logical>> {
          self.0.with_program(|p| {
              let mut size = p.window.pending_size()?;
@@ -897,7 +1005,7 @@ index 7550210..96e1eb0 100644
              Some(size)
          })
      }
-@@ -222,33 +380,52 @@ impl CosmicWindow {
+@@ -222,33 +389,52 @@ impl CosmicWindow {
      pub fn last_server_size(&self) -> Option<Size<i32, Logical>> {
          self.0.with_program(|p| {
              let mut size = p.window.last_server_size()?;
@@ -924,7 +1032,7 @@ index 7550210..96e1eb0 100644
 +            );
              p.window
 -                .set_geometry(Rectangle::new(loc.into(), size.into()), ssd_height as u32);
-+                .set_geometry(Rectangle::new(loc.into(), size.into()), m.top as u32);
++                .set_geometry_with_outer(Rectangle::new(loc.into(), size.into()), geo);
          });
      }
  
@@ -961,7 +1069,7 @@ index 7550210..96e1eb0 100644
          }
      }
  
-@@ -277,29 +454,24 @@ impl CosmicWindow {
+@@ -277,29 +463,24 @@ impl CosmicWindow {
              let mut offset = Point::from((0., 0.));
              let mut window_ui = None;
              let has_ssd = p.has_ssd(false);
@@ -1004,7 +1112,7 @@ index 7550210..96e1eb0 100644
                      window_ui = Some((
                          PointerFocusTarget::WindowUI(self.clone()),
                          Point::from((0., 0.)),
-@@ -308,8 +480,10 @@ impl CosmicWindow {
+@@ -308,8 +489,10 @@ impl CosmicWindow {
              }
  
              if has_ssd {
@@ -1017,7 +1125,7 @@ index 7550210..96e1eb0 100644
              }
  
              window_ui.or_else(|| {
-@@ -325,12 +499,10 @@ impl CosmicWindow {
+@@ -325,12 +508,10 @@ impl CosmicWindow {
      }
  
      pub fn offset(&self) -> Point<i32, Logical> {
@@ -1034,7 +1142,7 @@ index 7550210..96e1eb0 100644
      }
  
      pub(super) fn loop_handle(&self) -> LoopHandle<'static, crate::state::State> {
-@@ -349,13 +521,13 @@ impl CosmicWindow {
+@@ -349,13 +530,13 @@ impl CosmicWindow {
          R: Renderer + AsGlowRenderer + ImportAll + ImportMem,
          R::TextureId: Send + Clone + 'static,
      {
@@ -1054,7 +1162,7 @@ index 7550210..96e1eb0 100644
  
          self.0.with_program(|p| {
              let frosted = if p.theme.cosmic().frosted_windows {
-@@ -393,43 +565,55 @@ impl CosmicWindow {
+@@ -393,43 +574,55 @@ impl CosmicWindow {
          self.0.with_program(|p| {
              let has_ssd = p.has_ssd(false);
              let is_tiled = p.is_tiled();
@@ -1129,7 +1237,7 @@ index 7550210..96e1eb0 100644
              }
              geo = geo.upscale(scale);
              geo.loc += location.to_f64().to_logical(output_scale);
-@@ -446,7 +630,7 @@ impl CosmicWindow {
+@@ -446,7 +639,7 @@ impl CosmicWindow {
                      window_key,
                      geo.to_i32_round().as_local(),
                      radii,
@@ -1138,7 +1246,7 @@ index 7550210..96e1eb0 100644
                      output_scale.x,
                      p.theme.cosmic().is_dark,
                  ))
-@@ -470,81 +654,360 @@ impl CosmicWindow {
+@@ -470,81 +663,360 @@ impl CosmicWindow {
          R: AsGlowRenderer,
          R::TextureId: Send + Clone + 'static,
      {
@@ -1391,15 +1499,17 @@ index 7550210..96e1eb0 100644
 +        }
 +        // 2. Win7 1px bevel rings (4 distinct IndicatorShader Usage keys -> zero cache collisions)
 +        if has_ssd && !is_maximized {
-+            let window_key =
-+                CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
+             let window_key =
+                 CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
 +            let outer_geo = geo.to_i32_round().as_local();
 +            let dark_a = if activated { 0.58 } else { 0.38 } * alpha;
 +            let white_a = if activated { 0.55 } else { 0.35 } * alpha;
-+
+ 
+-            let (r, g, b, a) = bg_divider.into_components();
+-            let elem = CosmicWindowRenderElement::Border(IndicatorShader::element(
 +            push_above(CosmicWindowRenderElement::Border(IndicatorShader::element(
-+                renderer,
-+                Key::Window(Usage::Border, window_key.clone()),
+                 renderer,
+                 Key::Window(Usage::Border, window_key.clone()),
 +                outer_geo,
 +                1,
 +                radii,
@@ -1465,18 +1575,16 @@ index 7550210..96e1eb0 100644
 +            // Win7 1px dark outer hairline + 1px white inner bevel around the 8px CSD browser
 +            // glass rim (skipping the inner client top border so the active browser tab flows
 +            // seamlessly into the toolbar).
-             let window_key =
-                 CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
++            let window_key =
++                CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
 +            let outer_geo = frame_geo.to_i32_round().as_local();
 +            let csd_radii = [7u8, 7u8, 6u8, 6u8];
 +            let dark_a = if activated { 0.58 } else { 0.38 } * alpha;
 +            let white_a = if activated { 0.55 } else { 0.35 } * alpha;
- 
--            let (r, g, b, a) = bg_divider.into_components();
--            let elem = CosmicWindowRenderElement::Border(IndicatorShader::element(
++
 +            push_above(CosmicWindowRenderElement::Border(IndicatorShader::element(
-                 renderer,
-                 Key::Window(Usage::Border, window_key.clone()),
++                renderer,
++                Key::Window(Usage::Border, window_key.clone()),
 +                outer_geo,
 +                1,
 +                csd_radii,
@@ -1538,14 +1646,14 @@ index 7550210..96e1eb0 100644
              };
              p.window.push_render_elements(
                  renderer,
-@@ -553,17 +1016,17 @@ impl CosmicWindow {
+@@ -553,17 +1025,17 @@ impl CosmicWindow {
                  alpha,
                  scanout_override,
                  scanout_node,
 -                clip,
 -                radii,
 -                frosted,
-+                clip && !has_ssd,
++                has_ssd || (clip && !is_aero_csd_browser),
 +                client_radii,
 +                client_frosted,
                  &mut |elem| push_above(elem.into()),
@@ -1561,7 +1669,7 @@ index 7550210..96e1eb0 100644
              let ssd_loc = location
                  + self
                      .0
-@@ -573,21 +1036,64 @@ impl CosmicWindow {
+@@ -573,21 +1045,64 @@ impl CosmicWindow {
                  ssd_loc,
                  scale,
                  alpha,
@@ -1630,7 +1738,7 @@ index 7550210..96e1eb0 100644
      pub fn update_appearance_conf(&self, appearance: &AppearanceConfig) {
          self.0.with_program(|p| {
              if p.appearance_conf != *appearance {
-@@ -610,22 +1116,16 @@ impl CosmicWindow {
+@@ -610,22 +1125,16 @@ impl CosmicWindow {
          self.0
              .with_program(|p| p.window.min_size_without_ssd())
              .map(|size| {
@@ -1657,7 +1765,7 @@ index 7550210..96e1eb0 100644
              })
      }
  
-@@ -701,7 +1201,6 @@ pub enum Message {
+@@ -701,7 +1210,6 @@ pub enum Message {
      Close,
      Menu,
  }
@@ -1665,7 +1773,7 @@ index 7550210..96e1eb0 100644
  impl Program for CosmicWindowInternal {
      type Message = Message;
  
-@@ -824,16 +1323,8 @@ impl Program for CosmicWindowInternal {
+@@ -824,16 +1332,8 @@ impl Program for CosmicWindowInternal {
          Task::none()
      }
  
@@ -1684,7 +1792,7 @@ index 7550210..96e1eb0 100644
      }
  
      fn view(&self) -> cosmic::Element<'_, Self::Message> {
-@@ -846,27 +1337,7 @@ pub struct DefaultDecorations;
+@@ -846,27 +1346,7 @@ pub struct DefaultDecorations;
  
  impl Decorations<CosmicWindowInternal, Message> for DefaultDecorations {
      fn view(&self, win: &CosmicWindowInternal) -> cosmic::Element<'_, Message> {
@@ -1713,7 +1821,7 @@ index 7550210..96e1eb0 100644
      }
  }
  
-@@ -881,14 +1352,14 @@ impl SpaceElement for CosmicWindow {
+@@ -881,14 +1361,14 @@ impl SpaceElement for CosmicWindow {
          self.0.with_program(|p| {
              let mut bbox = SpaceElement::bbox(&p.window);
              let has_ssd = p.has_ssd(false);
@@ -1731,7 +1839,7 @@ index 7550210..96e1eb0 100644
  
              bbox
          })
-@@ -899,12 +1370,13 @@ impl SpaceElement for CosmicWindow {
+@@ -899,12 +1379,13 @@ impl SpaceElement for CosmicWindow {
      }
      fn set_activate(&self, activated: bool) {
          if self.0.with_program(|p| p.activated != activated) {
@@ -1747,7 +1855,7 @@ index 7550210..96e1eb0 100644
          }
      }
      #[profiling::function]
-@@ -922,9 +1394,9 @@ impl SpaceElement for CosmicWindow {
+@@ -922,9 +1403,9 @@ impl SpaceElement for CosmicWindow {
      fn geometry(&self) -> Rectangle<i32, Logical> {
          self.0.with_program(|p| {
              let mut geo = SpaceElement::geometry(&p.window);
@@ -1760,23 +1868,34 @@ index 7550210..96e1eb0 100644
              geo
          })
      }
-@@ -996,24 +1468,57 @@ impl KeyboardTarget<State> for CosmicWindow {
+@@ -993,27 +1474,60 @@ impl KeyboardTarget<State> for CosmicWindow {
+     }
+ }
+ 
+-impl PointerTarget<State> for CosmicWindow {
+-    fn enter(&self, seat: &Seat<State>, data: &mut State, event: &PointerMotionEvent) {
+-        let mut event = event.clone();
 +impl CosmicWindow {
 +    fn update_pointer_focus(&self, seat: &Seat<State>, location: Point<f64, Logical>) {
 +        let mut caption_changed = false;
-+        self.0.with_program(|p| {
-+            let has_ssd = p.has_ssd(false);
-+            if has_ssd || p.has_tiled_state() {
+         self.0.with_program(|p| {
+             let has_ssd = p.has_ssd(false);
+             if has_ssd || p.has_tiled_state() {
+-                let Some(next) = Focus::under(
+-                    &p.window,
+-                    if has_ssd { SSD_HEIGHT } else { 0 },
+-                    event.location,
+-                ) else {
 +                let margins = p.ssd_margins(false);
 +                let Some(next) = Focus::under_with_margins(&p.window, margins, location) else {
 +                    if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
 +                        caption_changed = true;
 +                    }
-+                    return;
-+                };
-+
-+                let _ = p.swap_focus(Some(next));
-+
+                     return;
+                 };
+ 
+                 let _ = p.swap_focus(Some(next));
+ 
 +                let next_caption = if has_ssd && next == Focus::Header {
 +                    let win_geo = p.window.geometry();
 +                    let local = location - win_geo.loc.to_f64();
@@ -1799,11 +1918,11 @@ index 7550210..96e1eb0 100644
 +                    caption_changed = true;
 +                }
 +
-+                let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-+                cursor_state.lock().unwrap().set_shape(next.cursor_shape());
-+                seat.set_cursor_image_status(CursorImageStatus::default_named());
-+            }
-+        });
+                 let cursor_state = seat.user_data().get::<CursorState>().unwrap();
+                 cursor_state.lock().unwrap().set_shape(next.cursor_shape());
+                 seat.set_cursor_image_status(CursorImageStatus::default_named());
+             }
+         });
 +        if caption_changed {
 +            self.0.force_update();
 +            self.0.force_redraw();
@@ -1811,32 +1930,14 @@ index 7550210..96e1eb0 100644
 +    }
 +}
 +
- impl PointerTarget<State> for CosmicWindow {
-     fn enter(&self, seat: &Seat<State>, data: &mut State, event: &PointerMotionEvent) {
-         let mut event = event.clone();
--        self.0.with_program(|p| {
--            let has_ssd = p.has_ssd(false);
--            if has_ssd || p.has_tiled_state() {
--                let Some(next) = Focus::under(
--                    &p.window,
--                    if has_ssd { SSD_HEIGHT } else { 0 },
--                    event.location,
--                ) else {
--                    return;
--                };
--
--                let _ = p.swap_focus(Some(next));
--
--                let cursor_state = seat.user_data().get::<CursorState>().unwrap();
--                cursor_state.lock().unwrap().set_shape(next.cursor_shape());
--                seat.set_cursor_image_status(CursorImageStatus::default_named());
--            }
--        });
++impl PointerTarget<State> for CosmicWindow {
++    fn enter(&self, seat: &Seat<State>, data: &mut State, event: &PointerMotionEvent) {
++        let mut event = event.clone();
 +        self.update_pointer_focus(seat, event.location);
  
          event.location -= self.0.with_program(|p| p.window.geometry().loc.to_f64());
          PointerTarget::enter(&self.0, seat, data, &event)
-@@ -1021,28 +1526,11 @@ impl PointerTarget<State> for CosmicWindow {
+@@ -1021,28 +1535,11 @@ impl PointerTarget<State> for CosmicWindow {
  
      fn motion(&self, seat: &Seat<State>, data: &mut State, event: &PointerMotionEvent) {
          let mut event = event.clone();
@@ -1866,7 +1967,7 @@ index 7550210..96e1eb0 100644
      fn relative_motion(
          &self,
          _seat: &Seat<State>,
-@@ -1052,6 +1540,27 @@ impl PointerTarget<State> for CosmicWindow {
+@@ -1052,6 +1549,27 @@ impl PointerTarget<State> for CosmicWindow {
      }
  
      fn button(&self, seat: &Seat<State>, data: &mut State, event: &PointerButtonEvent) {
@@ -1894,7 +1995,7 @@ index 7550210..96e1eb0 100644
          match self.0.with_program(|p| p.current_focus()) {
              Some(Focus::Header) => PointerTarget::button(&self.0, seat, data, event),
              Some(x) => {
-@@ -1114,14 +1623,21 @@ impl PointerTarget<State> for CosmicWindow {
+@@ -1114,14 +1632,21 @@ impl PointerTarget<State> for CosmicWindow {
      }
  
      fn leave(&self, seat: &Seat<State>, data: &mut State, serial: Serial, time: InputTime) {
@@ -1917,7 +2018,7 @@ index 7550210..96e1eb0 100644
      fn gesture_swipe_begin(
          &self,
          _seat: &Seat<State>,
-@@ -1327,9 +1843,9 @@ impl TabletToolTarget<State> for CosmicWindow {
+@@ -1327,9 +1852,9 @@ impl TabletToolTarget<State> for CosmicWindow {
          self.0.with_program(|p| {
              let has_ssd = p.has_ssd(false);
              if has_ssd || p.has_tiled_state() {
@@ -1929,7 +2030,7 @@ index 7550210..96e1eb0 100644
                      event.location,
                  ) else {
                      return;
-@@ -1393,6 +1909,7 @@ impl WaylandFocus for CosmicWindow {
+@@ -1393,6 +1918,7 @@ impl WaylandFocus for CosmicWindow {
  
  pub enum CosmicWindowRenderElement<R: AsGlowRenderer + ImportAll + ImportMem> {
      Header(IcedRenderElement<R>),
@@ -1937,7 +2038,7 @@ index 7550210..96e1eb0 100644
      Shadow(PixelShaderElement),
      Border(PixelShaderElement),
      Window(SurfaceRenderElement<R>),
-@@ -1422,6 +1939,7 @@ where
+@@ -1422,6 +1948,7 @@ where
      fn id(&self) -> &RendererId {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.id(),
@@ -1945,7 +2046,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) => elem.id(),
              CosmicWindowRenderElement::Border(elem) => elem.id(),
              CosmicWindowRenderElement::Window(elem) => elem.id(),
-@@ -1431,6 +1949,7 @@ where
+@@ -1431,6 +1958,7 @@ where
      fn current_commit(&self) -> CommitCounter {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.current_commit(),
@@ -1953,7 +2054,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) => elem.current_commit(),
              CosmicWindowRenderElement::Border(elem) => elem.current_commit(),
              CosmicWindowRenderElement::Window(elem) => elem.current_commit(),
-@@ -1440,6 +1959,7 @@ where
+@@ -1440,6 +1968,7 @@ where
      fn src(&self) -> Rectangle<f64, Buffer> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.src(),
@@ -1961,7 +2062,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) => elem.src(),
              CosmicWindowRenderElement::Border(elem) => elem.src(),
              CosmicWindowRenderElement::Window(elem) => elem.src(),
-@@ -1449,6 +1969,7 @@ where
+@@ -1449,6 +1978,7 @@ where
      fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.geometry(scale),
@@ -1969,7 +2070,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) => elem.geometry(scale),
              CosmicWindowRenderElement::Border(elem) => elem.geometry(scale),
              CosmicWindowRenderElement::Window(elem) => elem.geometry(scale),
-@@ -1458,6 +1979,7 @@ where
+@@ -1458,6 +1988,7 @@ where
      fn location(&self, scale: Scale<f64>) -> Point<i32, Physical> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.location(scale),
@@ -1977,7 +2078,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) => elem.location(scale),
              CosmicWindowRenderElement::Border(elem) => elem.location(scale),
              CosmicWindowRenderElement::Window(elem) => elem.location(scale),
-@@ -1467,6 +1989,7 @@ where
+@@ -1467,6 +1998,7 @@ where
      fn transform(&self) -> Transform {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.transform(),
@@ -1985,7 +2086,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) => elem.transform(),
              CosmicWindowRenderElement::Border(elem) => elem.transform(),
              CosmicWindowRenderElement::Window(elem) => elem.transform(),
-@@ -1480,6 +2003,7 @@ where
+@@ -1480,6 +2012,7 @@ where
      ) -> DamageSet<i32, Physical> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.damage_since(scale, commit),
@@ -1993,7 +2094,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) => elem.damage_since(scale, commit),
              CosmicWindowRenderElement::Border(elem) => elem.damage_since(scale, commit),
              CosmicWindowRenderElement::Window(elem) => elem.damage_since(scale, commit),
-@@ -1489,6 +2013,7 @@ where
+@@ -1489,6 +2022,7 @@ where
      fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.opaque_regions(scale),
@@ -2001,7 +2102,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) => elem.opaque_regions(scale),
              CosmicWindowRenderElement::Border(elem) => elem.opaque_regions(scale),
              CosmicWindowRenderElement::Window(elem) => elem.opaque_regions(scale),
-@@ -1498,6 +2023,7 @@ where
+@@ -1498,6 +2032,7 @@ where
      fn alpha(&self) -> f32 {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.alpha(),
@@ -2009,7 +2110,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) => elem.alpha(),
              CosmicWindowRenderElement::Border(elem) => elem.alpha(),
              CosmicWindowRenderElement::Window(elem) => elem.alpha(),
-@@ -1507,6 +2033,7 @@ where
+@@ -1507,6 +2042,7 @@ where
      fn kind(&self) -> Kind {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.kind(),
@@ -2017,7 +2118,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) => elem.kind(),
              CosmicWindowRenderElement::Border(elem) => elem.kind(),
              CosmicWindowRenderElement::Window(elem) => elem.kind(),
-@@ -1516,6 +2043,7 @@ where
+@@ -1516,6 +2052,7 @@ where
      fn is_framebuffer_effect(&self) -> bool {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.is_framebuffer_effect(),
@@ -2025,7 +2126,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) => elem.is_framebuffer_effect(),
              CosmicWindowRenderElement::Border(elem) => elem.is_framebuffer_effect(),
              CosmicWindowRenderElement::Window(elem) => elem.is_framebuffer_effect(),
-@@ -1541,6 +2069,17 @@ where
+@@ -1541,6 +2078,17 @@ where
              CosmicWindowRenderElement::Header(elem) => {
                  elem.draw(frame, src, dst, damage, opaque_regions, cache)
              }
@@ -2043,7 +2144,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) | CosmicWindowRenderElement::Border(elem) => {
                  RenderElement::<GlowRenderer>::draw(
                      elem,
-@@ -1562,6 +2101,7 @@ where
+@@ -1562,6 +2110,7 @@ where
      fn underlying_storage(&self, renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.underlying_storage(renderer),
@@ -2051,7 +2152,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) | CosmicWindowRenderElement::Border(elem) => {
                  elem.underlying_storage(renderer.glow_renderer_mut())
              }
-@@ -1580,6 +2120,9 @@ where
+@@ -1580,6 +2129,9 @@ where
              CosmicWindowRenderElement::Header(elem) => {
                  elem.capture_framebuffer(frame, src, dst, cache)
              }
@@ -2061,7 +2162,7 @@ index 7550210..96e1eb0 100644
              CosmicWindowRenderElement::Shadow(elem) | CosmicWindowRenderElement::Border(elem) => {
                  RenderElement::<GlowRenderer>::capture_framebuffer(
                      elem,
-@@ -1596,3 +2139,302 @@ where
+@@ -1596,3 +2148,336 @@ where
          }
      }
  }
@@ -2161,6 +2262,40 @@ index 7550210..96e1eb0 100644
 +        assert_eq!(SsdMargins::MAXIMIZED.top, 22);
 +        assert_eq!(SsdMargins::MAXIMIZED.right, 0);
 +        assert_eq!(SsdMargins::MAXIMIZED.bottom, 0);
++    }
++
++    #[test]
++    fn aero_csd_browser_app_id_matches_browsers_and_owas_only() {
++        use super::super::aero_decorations::is_aero_csd_browser_app_id;
++        for id in [
++            "brave-browser",
++            "Brave-Browser.desktop",
++            "brave-hnpfjngllnobngcgfapefoaidbinmjnm-Default",
++            "brave-grok.com__-Default",
++            "chrome-abcdef0123456789-Profile_1",
++            "chromium-grok.com__-Default.desktop",
++            "msedge-abcd1234-Default",
++            "vivaldi-abcd1234-Default",
++            "crx_hnpfjngllnobngcgfapefoaidbinmjnm",
++            "firefox",
++            "FFPWA-01HABCDEF",
++        ] {
++            assert!(is_aero_csd_browser_app_id(id), "expected CSD browser/OWA match for {id}");
++        }
++        for id in [
++            "",
++            "brave-",
++            "chrome-",
++            "kicad",
++            "org.kicad.kicad",
++            "libreoffice-writer",
++            "soffice.bin",
++            "foot",
++            "com.system76.CosmicFiles",
++            "org.gnome.Nautilus",
++        ] {
++            assert!(!is_aero_csd_browser_app_id(id), "expected SSD app (not browser) for {id}");
++        }
 +    }
 +
 +    #[test]
