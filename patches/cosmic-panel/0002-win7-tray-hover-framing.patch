@@ -136,7 +136,7 @@ index 38a5bd5..2c7509b 100644
  
  use crate::iced::elements::background::BackgroundElement;
 -use crate::iced::elements::{PanelSpaceElement, PopupMappedInternal};
-+use crate::iced::elements::{CosmicMappedInternal, PanelSpaceElement, PopupMappedInternal};
++use crate::iced::elements::{PanelSpaceElement, PopupMappedInternal};
  use crate::workspaces_dbus::CosmicWorkspaces;
  use crate::xdg_shell_wrapper::client::handlers::overlap::OverlapNotifyV1;
  use crate::xdg_shell_wrapper::client_state::{ClientFocus, FocusStatus};
