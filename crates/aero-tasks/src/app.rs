@@ -831,12 +831,13 @@ impl cosmic::Application for AeroTasks {
 
             let (item_w, gap_factor, el): (f32, f32, Element<'_, Message>) = if vis.is_empty() {
                 si += 1;
+                let urg = self.urgency.group_urgent_intensity(g.windows.iter().map(|w| &w.foreign_toplevel), now);
                 if let Some(GroupWidthAnim { kind: GroupAnimKind::PinCollapse { compact_w, label, was_active }, anim }) = group_anim {
                     let w = anim.current_width_to(pm.task_compact_w, now);
                     let cw = anim.from_w.max(pm.task_compact_w);
-                    (w, 1.0, view_task_button(g, mk(si - 1, None, TilePosition::Single, sx, w, Some(cw), Some(*compact_w), Some(label.clone()), true, *was_active, 0.0)))
+                    (w, 1.0, view_task_button(g, mk(si - 1, None, TilePosition::Single, sx, w, Some(cw), Some(*compact_w), Some(label.clone()), true, *was_active, urg)))
                 } else {
-                    (pm.task_compact_w, 1.0, view_task_button(g, mk(si - 1, None, TilePosition::Single, sx, pm.task_compact_w, None, None, None, false, false, 0.0)))
+                    (pm.task_compact_w, 1.0, view_task_button(g, mk(si - 1, None, TilePosition::Single, sx, pm.task_compact_w, None, None, None, false, false, urg)))
                 }
             } else if col || !l.labeled {
                 let steady = if l.labeled { l.button_width } else { pm.task_compact_w };
@@ -845,7 +846,7 @@ impl cosmic::Application for AeroTasks {
                     Some(GroupWidthAnim { kind: GroupAnimKind::PinExpand { compact_w }, anim }) => (anim.current_width_to(steady, now), Some(steady), Some(*compact_w), 1.0),
                     _ => (steady, None, None, 1.0),
                 };
-                let urg = self.urgency.group_urgent_intensity(vis.iter().map(|(_, w)| &w.foreign_toplevel), now);
+                let urg = self.urgency.group_urgent_intensity(g.windows.iter().map(|w| &w.foreign_toplevel), now);
                 let lbl = l.labeled.then(|| g.foremost(&self.active_ws).map(|(_, w)| w.title.as_str()).filter(|t| !t.is_empty()).unwrap_or(&g.display_name).to_string());
                 let mut sp = mk(si, None, TilePosition::Single, sx, w, cw, pin_cw, lbl, true, g.is_active_on(&self.active_ws), urg);
                 sp.grouped_sliver = vis.len() >= 2;
