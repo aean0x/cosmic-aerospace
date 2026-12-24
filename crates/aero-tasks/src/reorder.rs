@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::time::Instant;
-use crate::config::{REORDER_SNAP_DURATION_MS, reorder_snap_remaining};
+use crate::config::{
+    REORDER_SNAP_DURATION_MS, TASK_WIDTH_ANIM_DURATION_MS,
+    reorder_snap_remaining, task_width_anim_progress,
+};
 
 pub const SWAP_HYSTERESIS_PX: f32 = 4.0;
 pub const MIN_ANIM_OFFSET_PX: f32 = 0.5;
@@ -13,6 +17,182 @@ impl ReorderSnapAnim {
     pub fn elapsed_ms(&self, now: Instant) -> u64 { now.saturating_duration_since(self.started).as_millis() as u64 }
     pub fn is_active(&self, now: Instant) -> bool { self.elapsed_ms(now) < REORDER_SNAP_DURATION_MS }
     pub fn current_offset(&self, now: Instant) -> f32 { self.offset_px * reorder_snap_remaining(self.elapsed_ms(now)) }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TaskWidthAnim {
+    pub from_w: f32,
+    pub to_w: f32,
+    pub started: Instant,
+}
+impl TaskWidthAnim {
+    pub fn new(from_w: f32, to_w: f32, started: Instant) -> Self { Self { from_w, to_w, started } }
+    pub fn elapsed_ms(&self, now: Instant) -> u64 { now.saturating_duration_since(self.started).as_millis() as u64 }
+    pub fn is_active(&self, now: Instant) -> bool { self.elapsed_ms(now) < TASK_WIDTH_ANIM_DURATION_MS }
+    pub fn progress(&self, now: Instant) -> f32 { task_width_anim_progress(self.elapsed_ms(now)) }
+    pub fn current_width(&self, now: Instant) -> f32 { (self.from_w + (self.to_w - self.from_w) * self.progress(now)).max(0.0) }
+    pub fn current_width_to(&self, target_w: f32, now: Instant) -> f32 { (self.from_w + (target_w - self.from_w) * self.progress(now)).max(0.0) }
+    pub fn gap_factor(&self, now: Instant) -> f32 {
+        let t = self.progress(now);
+        if self.from_w <= 0.01 && self.to_w > 0.01 { t }
+        else if self.to_w <= 0.01 && self.from_w > 0.01 { 1.0 - t }
+        else { 1.0 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GroupAnimKind {
+    NewGroup,
+    PinExpand { compact_w: f32 },
+    PinCollapse { compact_w: f32, label: String, was_active: bool },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupWidthAnim {
+    pub kind: GroupAnimKind,
+    pub anim: TaskWidthAnim,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClosingTileGhost {
+    pub slot_pos: usize,
+    pub label: String,
+    pub was_active: bool,
+    pub from_w: f32,
+    pub anim: TaskWidthAnim,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClosingGroupGhost {
+    pub app_key: String,
+    pub group_pos: usize,
+    pub icon_name: String,
+    pub dominant_rgb: [u8; 3],
+    pub label: Option<String>,
+    pub was_active: bool,
+    pub grouped_sliver: bool,
+    pub from_w: f32,
+    pub anim: TaskWidthAnim,
+}
+
+#[derive(Debug, Clone)]
+pub struct TaskAnimState<H> {
+    group_anims: HashMap<String, GroupWidthAnim>,
+    tile_expand_anims: HashMap<H, TaskWidthAnim>,
+    closing_tiles: HashMap<String, Vec<ClosingTileGhost>>,
+    closing_groups: Vec<ClosingGroupGhost>,
+}
+
+impl<H> Default for TaskAnimState<H> {
+    fn default() -> Self {
+        Self {
+            group_anims: HashMap::new(),
+            tile_expand_anims: HashMap::new(),
+            closing_tiles: HashMap::new(),
+            closing_groups: Vec::new(),
+        }
+    }
+}
+
+impl<H: Eq + Hash + Clone> TaskAnimState<H> {
+    pub fn is_empty(&self) -> bool {
+        self.group_anims.is_empty()
+            && self.tile_expand_anims.is_empty()
+            && self.closing_tiles.is_empty()
+            && self.closing_groups.is_empty()
+    }
+    pub fn prune_finished(&mut self, now: Instant) {
+        self.group_anims.retain(|_, a| a.anim.is_active(now));
+        self.tile_expand_anims.retain(|_, a| a.is_active(now));
+        self.closing_tiles.retain(|_, v| {
+            v.retain(|g| g.anim.is_active(now));
+            !v.is_empty()
+        });
+        self.closing_groups.retain(|g| g.anim.is_active(now));
+    }
+    pub fn clear(&mut self) {
+        self.group_anims.clear();
+        self.tile_expand_anims.clear();
+        self.closing_tiles.clear();
+        self.closing_groups.clear();
+    }
+    pub fn clear_closing_ghosts(&mut self) {
+        self.closing_tiles.clear();
+        self.closing_groups.clear();
+    }
+    pub fn group_anim(&self, key: &str) -> Option<&GroupWidthAnim> { self.group_anims.get(key) }
+    pub fn remove_group_anim(&mut self, key: &str) { self.group_anims.remove(key); }
+    pub fn start_new_group_expand(&mut self, key: String, target_w: f32, now: Instant) {
+        self.closing_tiles.remove(&key);
+        self.group_anims.insert(key, GroupWidthAnim { kind: GroupAnimKind::NewGroup, anim: TaskWidthAnim::new(0.0, target_w, now) });
+    }
+    pub fn start_pin_expand(&mut self, key: String, from_w: f32, compact_w: f32, target_w: f32, now: Instant) {
+        self.closing_tiles.remove(&key);
+        self.group_anims.insert(key, GroupWidthAnim { kind: GroupAnimKind::PinExpand { compact_w }, anim: TaskWidthAnim::new(from_w, target_w, now) });
+    }
+    pub fn start_pin_collapse(&mut self, key: String, from_w: f32, compact_w: f32, label: String, was_active: bool, now: Instant) {
+        self.closing_tiles.remove(&key);
+        self.group_anims.insert(
+            key,
+            GroupWidthAnim {
+                kind: GroupAnimKind::PinCollapse { compact_w, label, was_active },
+                anim: TaskWidthAnim::new(from_w, compact_w, now),
+            },
+        );
+    }
+    pub fn start_tile_expand(&mut self, handle: H, target_w: f32, now: Instant) {
+        self.tile_expand_anims.insert(handle, TaskWidthAnim::new(0.0, target_w, now));
+    }
+    pub fn remove_tile_expand(&mut self, handle: &H) { self.tile_expand_anims.remove(handle); }
+    pub fn is_tile_animating(&self, handle: &H, now: Instant) -> bool {
+        self.tile_expand_anims.get(handle).is_some_and(|a| a.is_active(now))
+    }
+    pub fn tile_current_width(&self, handle: &H, target_w: f32, now: Instant) -> f32 {
+        self.tile_expand_anims
+            .get(handle)
+            .filter(|a| a.is_active(now))
+            .map_or(target_w, |a| a.current_width_to(target_w, now))
+    }
+    pub fn insert_closing_tile(&mut self, app_key: String, removed_live_idx: usize, ghost: ClosingTileGhost) {
+        let list = self.closing_tiles.entry(app_key).or_default();
+        let insert_at = list.iter().take_while(|g| g.slot_pos <= removed_live_idx).count();
+        for g in &mut list[insert_at..] {
+            g.slot_pos = g.slot_pos.saturating_sub(1);
+        }
+        list.insert(insert_at, ghost);
+    }
+    pub fn clear_closing_tiles_for(&mut self, app_key: &str) { self.closing_tiles.remove(app_key); }
+    pub fn closing_tiles_for(&self, app_key: &str, now: Instant) -> Vec<&ClosingTileGhost> {
+        self.closing_tiles
+            .get(app_key)
+            .map_or_else(Vec::new, |v| v.iter().filter(|g| g.anim.is_active(now)).collect())
+    }
+    pub fn insert_closing_group(&mut self, removed_group_idx: usize, ghost: ClosingGroupGhost) {
+        let insert_at = self.closing_groups.iter().take_while(|g| g.group_pos <= removed_group_idx).count();
+        for g in &mut self.closing_groups[insert_at..] {
+            g.group_pos = g.group_pos.saturating_sub(1);
+        }
+        self.closing_groups.insert(insert_at, ghost);
+    }
+    pub fn closing_groups(&self) -> &[ClosingGroupGhost] { &self.closing_groups }
+}
+
+pub fn needs_anim_tick<H: Eq + Hash + Clone>(is_dragging: bool, reorder_anims_empty: bool, task_anims: &TaskAnimState<H>) -> bool {
+    is_dragging || !reorder_anims_empty || !task_anims.is_empty()
+}
+
+#[cfg(test)]
+pub fn compute_visual_spans(items: &[(f32, f32)], gap: f32) -> (Vec<(f32, f32)>, f32) {
+    let mut x = 0.0_f32;
+    let spans = items
+        .iter()
+        .map(|&(w, gf)| {
+            let s = (x, x + w);
+            x += w + gap * gf.clamp(0.0, 1.0);
+            s
+        })
+        .collect();
+    (spans, x)
 }
 
 pub fn compute_group_spans(widths: &[f32], gap: f32) -> Vec<(f32, f32)> {
@@ -163,5 +343,128 @@ mod tests {
         assert_eq!((ids(&gs), p_pins(&gs)), (vec!["pin-a", "pin-b"], before));
         gs.push(mg("unpin-x", false, 1));
         assert_eq!(ids(&gs), vec!["pin-a", "pin-b", "unpin-x"]);
+    }
+
+    #[test] fn launch_expand_interpolates_from_zero_and_slides_neighbors_without_jumps() {
+        let t0 = Instant::now();
+        let mut st: TaskAnimState<u32> = TaskAnimState::default();
+        st.start_new_group_expand("kitty".into(), 160.0, t0);
+        let anim = st.group_anim("kitty").unwrap().anim;
+
+        // At t = 0: new item occupies 0 width and 0 gap, so neighbor at index 2 does not jump.
+        let (s0, _) = compute_visual_spans(&[(60.0, 1.0), (anim.current_width_to(160.0, t0), anim.gap_factor(t0)), (160.0, 1.0)], GAP);
+        assert_eq!(s0[1], (62.0, 62.0));
+        assert_eq!(s0[2].0, 62.0);
+
+        // Mid-flight: expanding smoothly left-to-right; neighbor follows exact animated width + gap.
+        let tm = t0 + Duration::from_millis(TASK_WIDTH_ANIM_DURATION_MS / 2);
+        let wm = anim.current_width_to(160.0, tm);
+        let gm = anim.gap_factor(tm);
+        assert!(wm > 120.0 && wm < 160.0 && gm > 0.75 && gm < 1.0);
+        let (sm, _) = compute_visual_spans(&[(60.0, 1.0), (wm, gm), (160.0, 1.0)], GAP);
+        assert!((sm[2].0 - (62.0 + wm + GAP * gm)).abs() < 1e-4);
+
+        // At completion: exact full width and full gap; prune removes it cleanly.
+        let td = t0 + Duration::from_millis(TASK_WIDTH_ANIM_DURATION_MS);
+        assert!(!anim.is_active(td));
+        assert_eq!(anim.current_width_to(160.0, td), 160.0);
+        assert_eq!(anim.gap_factor(td), 1.0);
+        st.prune_finished(td);
+        assert!(st.is_empty());
+    }
+
+    #[test] fn close_collapse_interpolates_to_zero_and_drops_ghost_on_completion() {
+        let t0 = Instant::now();
+        let mut st: TaskAnimState<u32> = TaskAnimState::default();
+        st.insert_closing_group(1, ClosingGroupGhost {
+            app_key: "firefox".into(), group_pos: 1, icon_name: "firefox".into(), dominant_rgb: [255, 128, 0],
+            label: Some("Firefox".into()), was_active: true, grouped_sliver: false, from_w: 160.0,
+            anim: TaskWidthAnim::new(160.0, 0.0, t0),
+        });
+        let g = &st.closing_groups()[0];
+
+        // At t = 0: matches exact pre-close width and gap (zero jump on close).
+        let (s0, _) = compute_visual_spans(&[(60.0, 1.0), (g.anim.current_width(t0), g.anim.gap_factor(t0)), (160.0, 1.0)], GAP);
+        assert_eq!(s0[1], (62.0, 222.0));
+        assert_eq!(s0[2].0, 224.0);
+
+        // Mid-flight: smoothly collapses toward 0 and pulls right neighbor left.
+        let tm = t0 + Duration::from_millis(TASK_WIDTH_ANIM_DURATION_MS / 2);
+        let wm = g.anim.current_width(tm);
+        let gm = g.anim.gap_factor(tm);
+        assert!(wm > 0.0 && wm < 40.0 && gm > 0.0 && gm < 0.25);
+        let (sm, _) = compute_visual_spans(&[(60.0, 1.0), (wm, gm), (160.0, 1.0)], GAP);
+        assert!((sm[2].0 - (62.0 + wm + GAP * gm)).abs() < 1e-4);
+
+        // At completion: reaches 0 width + 0 gap (matches post-drop neighbor x = 62.0) and drops ghost.
+        let td = t0 + Duration::from_millis(TASK_WIDTH_ANIM_DURATION_MS);
+        let (sd, _) = compute_visual_spans(&[(60.0, 1.0), (g.anim.current_width(td), g.anim.gap_factor(td)), (160.0, 1.0)], GAP);
+        assert_eq!(sd[2].0, 62.0);
+        st.prune_finished(td);
+        assert!(st.closing_groups().is_empty() && st.is_empty());
+    }
+
+    #[test] fn pin_compact_to_labeled_expand_and_collapse_interpolates_without_jump() {
+        let t0 = Instant::now();
+        let mut st: TaskAnimState<u32> = TaskAnimState::default();
+        st.start_pin_expand("brave".into(), 60.0, 60.0, 160.0, t0);
+        let exp = st.group_anim("brave").unwrap().anim;
+        assert_eq!(exp.current_width_to(160.0, t0), 60.0);
+        assert_eq!(exp.gap_factor(t0), 1.0);
+
+        let t_mid = t0 + Duration::from_millis(TASK_WIDTH_ANIM_DURATION_MS / 2);
+        let w_mid = exp.current_width_to(160.0, t_mid);
+        assert!(w_mid > 130.0 && w_mid < 160.0);
+
+        // Reversing mid-flight into collapse starts from exact current width (no jump).
+        st.start_pin_collapse("brave".into(), w_mid, 60.0, "Brave".into(), true, t_mid);
+        let col = st.group_anim("brave").unwrap().anim;
+        assert!((col.current_width_to(60.0, t_mid) - w_mid).abs() < 1e-4);
+        assert_eq!(col.gap_factor(t_mid), 1.0);
+        let t_done = t_mid + Duration::from_millis(TASK_WIDTH_ANIM_DURATION_MS);
+        assert_eq!(col.current_width_to(60.0, t_done), 60.0);
+        st.prune_finished(t_done);
+        assert!(st.is_empty());
+    }
+
+    #[test] fn multi_window_group_closing_tile_preserves_order_and_collapses_only_removed_tile() {
+        let t0 = Instant::now();
+        let mut st: TaskAnimState<u32> = TaskAnimState::default();
+        // Group has 3 tiles [W0, W1, W2]; close W2 (index 2), then W1 (index 1).
+        st.insert_closing_tile("code".into(), 2, ClosingTileGhost {
+            slot_pos: 2, label: "W2".into(), was_active: false, from_w: 160.0, anim: TaskWidthAnim::new(160.0, 0.0, t0),
+        });
+        let t1 = t0 + Duration::from_millis(30);
+        st.insert_closing_tile("code".into(), 1, ClosingTileGhost {
+            slot_pos: 1, label: "W1".into(), was_active: true, from_w: 160.0, anim: TaskWidthAnim::new(160.0, 0.0, t1),
+        });
+        let ghosts = st.closing_tiles_for("code", t1);
+        assert_eq!(ghosts.len(), 2);
+        assert_eq!((ghosts[0].label.as_str(), ghosts[0].slot_pos), ("W1", 1));
+        assert_eq!((ghosts[1].label.as_str(), ghosts[1].slot_pos), ("W2", 1));
+        // Live tile W0 remains full width while removed tiles collapse independently.
+        assert_eq!(st.tile_current_width(&0, 160.0, t1), 160.0);
+        assert!(ghosts[1].anim.current_width(t1) < ghosts[0].anim.current_width(t1));
+    }
+
+    #[test] fn animation_subscription_stops_completely_when_idle() {
+        let t0 = Instant::now();
+        let mut st: TaskAnimState<u32> = TaskAnimState::default();
+        assert!(!needs_anim_tick(false, true, &st));
+
+        st.start_tile_expand(42, 160.0, t0);
+        assert!(needs_anim_tick(false, true, &st));
+
+        let t_mid = t0 + Duration::from_millis(TASK_WIDTH_ANIM_DURATION_MS / 2);
+        st.prune_finished(t_mid);
+        assert!(needs_anim_tick(false, true, &st));
+
+        let t_done = t0 + Duration::from_millis(TASK_WIDTH_ANIM_DURATION_MS);
+        st.prune_finished(t_done);
+        assert!(st.is_empty());
+        assert!(!needs_anim_tick(false, true, &st));
+        // Still ticks if reorder snap or drag is active.
+        assert!(needs_anim_tick(true, true, &st));
+        assert!(needs_anim_tick(false, false, &st));
     }
 }

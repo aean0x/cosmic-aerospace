@@ -13,6 +13,7 @@ pub const URGENT_CYCLE_MS: u64 = 800;
 pub const URGENT_FLASH_DURATION_MS: u64 = URGENT_FLASH_CYCLES * URGENT_CYCLE_MS;
 pub const URGENT_STEADY_INTENSITY: f32 = 0.78;
 pub const REORDER_SNAP_DURATION_MS: u64 = 175;
+pub const TASK_WIDTH_ANIM_DURATION_MS: u64 = 180;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskbarLayoutPlan { pub button_width: f32, pub collapsed_groups: Vec<bool>, pub labeled: bool }
@@ -59,6 +60,11 @@ pub fn reorder_snap_remaining(ms: u64) -> f32 {
     if ms >= REORDER_SNAP_DURATION_MS { return 0.0; }
     let inv = (1.0 - ms as f32 / REORDER_SNAP_DURATION_MS as f32).clamp(0.0, 1.0);
     inv * inv * inv
+}
+pub fn task_width_anim_progress(ms: u64) -> f32 {
+    if ms >= TASK_WIDTH_ANIM_DURATION_MS { return 1.0; }
+    let inv = (1.0 - ms as f32 / TASK_WIDTH_ANIM_DURATION_MS as f32).clamp(0.0, 1.0);
+    1.0 - inv * inv * inv
 }
 
 #[derive(Debug, Clone, Default)]
@@ -114,6 +120,19 @@ mod tests {
         assert!(urgent_flash_is_animating(0) && urgent_flash_intensity(400) > 0.95 && !urgent_flash_is_animating(URGENT_FLASH_DURATION_MS));
         assert_eq!((urgent_flash_intensity(URGENT_FLASH_DURATION_MS), urgent_flash_intensity(URGENT_FLASH_DURATION_MS + 99_999)), (URGENT_STEADY_INTENSITY, URGENT_STEADY_INTENSITY));
         assert!(reorder_snap_remaining(0) == 1.0 && reorder_snap_remaining(75) > 0.0 && reorder_snap_remaining(75) < 0.2 && reorder_snap_remaining(REORDER_SNAP_DURATION_MS) == 0.0);
+    }
+    #[test]
+    fn task_width_anim_progress_is_monotonic_ease_out_and_bounded() {
+        let (p0, p_mid, p_done, p_past) = (
+            task_width_anim_progress(0),
+            task_width_anim_progress(TASK_WIDTH_ANIM_DURATION_MS / 2),
+            task_width_anim_progress(TASK_WIDTH_ANIM_DURATION_MS),
+            task_width_anim_progress(TASK_WIDTH_ANIM_DURATION_MS + 5_000),
+        );
+        assert_eq!(p0, 0.0);
+        assert!(p_mid > 0.75 && p_mid < 1.0);
+        assert_eq!(p_done, 1.0);
+        assert_eq!(p_past, 1.0);
     }
     #[test]
     fn dynamic_available_width_scales_across_monitor_widths_without_premature_shrink() {

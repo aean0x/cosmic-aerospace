@@ -43,6 +43,7 @@ pub enum WaylandUpdate {
     OutputWidth(u32),
     Workspaces { active: HashSet<ExtWorkspaceHandleV1>, urgent: HashSet<ExtWorkspaceHandleV1> },
     ActivateSlot(usize),
+    InitialSyncDone,
 }
 
 #[derive(Default)] struct SessionInner { formats: Option<Formats>, res: Option<Result<(), WEnum<FailureReason>>> }
@@ -205,8 +206,8 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
         seat: SeatState::new(&globals, &qh), toplevel_info: ToplevelInfoState::new(&reg, &qh),
         toplevel_mgr: ToplevelManagerState::new(&reg, &qh), qh, registry: reg, last_width: None,
     };
-    let _ = eq.roundtrip(&mut app_data); let _ = eq.roundtrip(&mut app_data);
-    app_data.emit_output_width(); app_data.emit_workspaces(); let _ = conn.flush();
+    let _ = eq.roundtrip(&mut app_data); let _ = eq.roundtrip(&mut app_data); let _ = eq.roundtrip(&mut app_data);
+    app_data.emit_output_width(); app_data.emit_workspaces(); app_data.emit(WaylandUpdate::InitialSyncDone); let _ = conn.flush();
 
     let Ok(mut el) = calloop::EventLoop::<AppData>::try_new() else { return };
     let h = el.handle();
