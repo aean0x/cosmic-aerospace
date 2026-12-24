@@ -1,37 +1,32 @@
 #!/usr/bin/env bash
-# Single-verdict documentation & agentic-structure guard for aerospace.
-# Modeled on the Compass proofread standard; safe to run on any host (no compilation).
-# Final line is always "proofread: ok" or "proofread: fail".
+# Single-verdict documentation & repository-structure guard for COSMIC Aerospace.
+# Safe to run on any host (no compilation). Each failing finding prints one line
+# prefixed by its gate name. The final line is always "proofread: ok" or "proofread: fail".
 
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
 fail=0
+BT=$(printf '\140')   # backtick, used by the shared-module path matcher
 
-# 0. Reject any docs/ directory (Compass no-docs rule)
-if [ -e docs ]; then
-  echo "docs-dir docs (no docs/ folder allowed; put design references under .agents/skills/)"
-  fail=1
-fi
+md_files() { git ls-files --cached --others --exclude-standard -- '*.md' | sort -u; }
 
-# --------------------------------------------------------------- allowlist
-doc_allow="AGENTS.md
-CLAUDE.md
-CONTRIBUTING.md
-README.md
-STAGE2_VISUAL_RUNBOOK.md
-scripts/demo-video/README.md
-crates/AGENTS.md
-patches/AGENTS.md
-nix/AGENTS.md"
+# Gate 1 (docs-ban): no docs/ or plans/ directory or file, tracked or untracked.
+for banned in docs plans; do
+  if [ -e "$banned" ] || [ -L "$banned" ]; then
+    echo "docs-ban $banned (no docs/ or plans/ allowed)"
+    fail=1
+  fi
+done
 
+# Markdown allowlist and line caps.
 doc_allowed() {
   case "$1" in
+    README.md|CLAUDE.md|AGENTS.md|CONTRIBUTING.md) return 0 ;;
+    */AGENTS.md) return 0 ;;
     .agents/skills/*/SKILL.md) return 0 ;;
-    .agents/skills/*/SOURCE.md) return 0 ;;
-    .agents/skills/*/rules/*.md) return 0 ;;
   esac
-  printf '%s\n' "$doc_allow" | grep -qxF "$1"
+  return 1
 }
 
 doc_cap() {
@@ -39,59 +34,55 @@ doc_cap() {
     CLAUDE.md) echo 40 ;;
     README.md) echo 60 ;;
     AGENTS.md|CONTRIBUTING.md|*/AGENTS.md) echo 130 ;;
-    .agents/skills/*/SKILL.md|.agents/skills/*/SOURCE.md) echo 330 ;;
-    .agents/skills/*/rules/*.md|STAGE2_VISUAL_RUNBOOK.md) echo 360 ;;
-    *) echo 330 ;;
+    .agents/skills/*/SKILL.md) echo 330 ;;
+    *) echo 0 ;;
   esac
 }
 
-# 1. Check allowlisted .md paths and line caps
 while IFS= read -r md; do
   [ -n "$md" ] || continue
   [ -f "$md" ] || continue
+  # Gate 2 (md-allowlist)
   if ! doc_allowed "$md"; then
-    echo "doc-path $md"
+    echo "md-allowlist $md"
     fail=1
   fi
+  # Gate 3 (doc-lines)
   n=$(wc -l < "$md" | tr -d ' ')
   cap=$(doc_cap "$md")
   if [ "$n" -gt "$cap" ]; then
     echo "doc-lines $md $n (cap $cap)"
     fail=1
   fi
-done < <(git ls-files --cached --others --exclude-standard '*.md')
+done < <(md_files)
 
-# 2. Check every local .md link in tracked markdown files
+# Gate 4 (doc-link): every relative markdown link [...](target) in any .md file resolves.
 while IFS= read -r file; do
   [ -n "$file" ] || continue
   [ -f "$file" ] || continue
   dir=$(dirname "$file")
   while IFS= read -r ref; do
     [ -n "$ref" ] || continue
-    ref="${ref%%#*}"
+    ref="${ref#'<'}"; ref="${ref%'>'}"
     case "$ref" in
-      http://*|https://*|mailto:*|"") continue ;;
+      *://*|mailto:*|'#'*|"") continue ;;
     esac
-    if [ ! -f "$dir/$ref" ] && [ ! -f "$ref" ]; then
+    ref="${ref%%#*}"
+    ref="${ref%%\?*}"
+    [ -n "$ref" ] || continue
+    ref=$(printf '%b' "${ref//%/\\x}")
+    case "$ref" in
+      /*) target="$ref" ;;
+      *) target="$dir/$ref" ;;
+    esac
+    if [ ! -e "$target" ] && { [ "$dir" = "." ] || [ ! -e "$ref" ]; }; then
       echo "doc-link $file $ref"
       fail=1
     fi
-  done < <(grep -oE '\]\([^)[:space:]]+\.md(#[^)]+)?\)' "$file" | sed -E 's/^\]\(//; s/\)$//' | sort -u)
-done < <(git ls-files --cached --others --exclude-standard '*.md')
+  done < <(grep -oE '\]\([^)[:space:]]+\)' "$file" | sed -E 's/^\]\(//; s/\)$//' | sort -u)
+done < <(md_files)
 
-# 3. Reject private supervisor/coordination IDs and Tailscale IPs in tracked markdown files
-private_id_re='(^|[^A-Za-z0-9_])(ANG-[0-9]+|t[0-9]+u)([^A-Za-z0-9_]|$)|a2a/coord|omp-collab|100\.[0-9]+\.[0-9]+\.[0-9]+'
-while IFS= read -r file; do
-  [ -n "$file" ] || continue
-  [ -f "$file" ] || continue
-  while IFS= read -r hit; do
-    [ -n "$hit" ] || continue
-    echo "private-id $file:$hit"
-    fail=1
-  done < <(grep -nE "$private_id_re" "$file" || true)
-done < <(git ls-files --cached --others --exclude-standard '*.md')
-
-# 4. Check every path listed under "Shared modules" in AGENTS.md exists (brace groups expand)
+# Gate 5 (shared-module): every backticked path under "## Shared modules" in AGENTS.md exists.
 expand_braces() {
   local p="$1"
   if [[ "$p" =~ ^([^{}]*)\{([^{}]+)\}(.*)$ ]]; then
@@ -108,18 +99,50 @@ expand_braces() {
   fi
 }
 
-while IFS= read -r token; do
-  [ -n "$token" ] || continue
-  while IFS= read -r p; do
-    [ -n "$p" ] || continue
-    if [ ! -e "$p" ]; then
-      echo "shared-module $p"
-      fail=1
-    fi
-  done < <(expand_braces "$token")
-done < <(awk '/^## Shared modules/{f=1;next} /^## /{f=0} f' AGENTS.md | grep -oE '`(\.agents|crates|nix|patches|assets|scripts)/[A-Za-z0-9_./{},-]+`' | tr -d '`')
+if [ ! -f AGENTS.md ]; then
+  echo "shared-module AGENTS.md (missing)"
+  fail=1
+else
+  while IFS= read -r token; do
+    [ -n "$token" ] || continue
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      if [ ! -e "$p" ]; then
+        echo "shared-module $p"
+        fail=1
+      fi
+    done < <(expand_braces "$token")
+  done < <(awk '/^## Shared modules/{f=1;next} /^## /{f=0} f' AGENTS.md | grep -oE "$BT[^$BT[:space:]]+$BT" | tr -d "$BT")
+fi
 
-# 5. Check .claude/skills/ symlinks match .agents/skills/ (no missing or orphaned links)
+# Gate 6 (retired-name): the pre-rename project name must not appear anywhere.
+# scripts/proofread.sh is excluded only because it spells the pattern below.
+retired_re='aero''theme[-_ ]?cosmic'
+while IFS= read -r hit; do
+  [ -n "$hit" ] || continue
+  case "$hit" in
+    crates/*|nix/*)
+      # Reported but non-fatal: legacy migration code left for post-merge cleanup.
+      echo "retired-name $hit [in crates/ or nix/: reported only]" ;;
+    *)
+      echo "retired-name $hit"
+      fail=1 ;;
+  esac
+done < <(git grep -inI --untracked --exclude-standard -E "$retired_re" -- . ':(exclude)scripts/proofread.sh' 2>/dev/null || true)
+
+# Private coordination IDs, internal machine paths, and private network addresses in markdown.
+private_id_re='(^|[^A-Za-z0-9_])(ANG-[0-9]+|t[0-9]+u)([^A-Za-z0-9_]|$)|a2a/coord|omp-collab|100\.[0-9]+\.[0-9]+\.[0-9]+|/home/box|/workspace/'
+while IFS= read -r file; do
+  [ -n "$file" ] || continue
+  [ -f "$file" ] || continue
+  while IFS= read -r hit; do
+    [ -n "$hit" ] || continue
+    echo "private-id $file:$hit"
+    fail=1
+  done < <(grep -nE "$private_id_re" "$file" || true)
+done < <(md_files)
+
+# .claude/skills/ symlinks must match .agents/skills/ (no missing or orphaned links).
 for skill_dir in .agents/skills/*; do
   [ -d "$skill_dir" ] || continue
   name=$(basename "$skill_dir")
