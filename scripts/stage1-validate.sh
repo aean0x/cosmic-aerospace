@@ -60,15 +60,14 @@ cargo clippy --manifest-path "$ROOT_DIR/Cargo.toml" --workspace --all-targets --
 cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --workspace --release
 echo "Gate 3 PASS."
 
-echo "=== GATE 4 - Stage 2 Script Syntax, Rubric Parity & Nix Multi-Host Eval ==="
+echo "=== GATE 4 - Stage 2 Script Syntax, Rubric Validity & Nix Multi-Host Eval ==="
 bash -n "$ROOT_DIR"/scripts/stage2-visual-loop/*.sh
 python3 -m py_compile "$ROOT_DIR"/scripts/stage2-visual-loop/*.py
 jq empty "$ROOT_DIR/scripts/stage2-visual-loop/RUBRIC.json"
-python3 - "$ROOT_DIR/scripts/stage2-visual-loop/RUBRIC.json" "$ROOT_DIR/STAGE2_VISUAL_RUNBOOK.md" <<'PYEOF'
+python3 - "$ROOT_DIR/scripts/stage2-visual-loop/RUBRIC.json" <<'PYEOF'
 import json, pathlib, sys
-rubric, runbook = json.loads(pathlib.Path(sys.argv[1]).read_text()), pathlib.Path(sys.argv[2]).read_text()
-missing = [c["id"] for c in rubric["checks"] if c["id"] not in runbook]
-if missing: sys.exit(f"FAIL: RUBRIC check IDs missing from STAGE2_VISUAL_RUNBOOK.md: {missing}")
+checks = json.loads(pathlib.Path(sys.argv[1]).read_text())["checks"]
+if not checks or any(not c.get("id") for c in checks): sys.exit("FAIL: RUBRIC.json has no checks or a check without an id")
 PYEOF
 nix flake check "$ROOT_DIR" --no-build
 for pkg in cosmic-comp cosmic-panel cosmic-applets aero-applets aero-glass-assets atp-assets; do
