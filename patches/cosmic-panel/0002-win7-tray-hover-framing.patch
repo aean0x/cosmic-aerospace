@@ -1,0 +1,513 @@
+From 6005b3bcad8d07a9560377313466f59872df27c0 Mon Sep 17 00:00:00 2001
+From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 06:17:13 +0100
+Subject: [PATCH] panel: draw unified Win7 tray hover framing for stock
+ right-wing applets
+
+---
+ cosmic-panel-bin/src/space/panel_space.rs   |  32 +++
+ cosmic-panel-bin/src/space/popup.rs         |   3 +
+ cosmic-panel-bin/src/space/render.rs        | 220 +++++++++++++++++++-
+ cosmic-panel-bin/src/space/wrapper_space.rs | 110 ++++++++++
+ 4 files changed, 362 insertions(+), 3 deletions(-)
+
+diff --git a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/space/panel_space.rs
+index 38a5bd5..bb4615d 100644
+--- a/cosmic-panel-bin/src/space/panel_space.rs
++++ b/cosmic-panel-bin/src/space/panel_space.rs
+@@ -297,6 +297,27 @@ pub enum HoverId {
+     Overflow(id::Id),
+ }
+ 
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct AeroTrayHover {
++    pub x: i32,
++    pub width: i32,
++    pub pressed: bool,
++}
++
++#[derive(Default)]
++pub struct AeroTrayHoverCache {
++    pub(crate) buffers: HashMap<
++        (u32, u32, bool, u32),
++        smithay::backend::renderer::element::memory::MemoryRenderBuffer,
++    >,
++}
++
++impl Debug for AeroTrayHoverCache {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("AeroTrayHoverCache").field("entries", &self.buffers.len()).finish()
++    }
++}
++
+ #[derive(Debug)]
+ pub struct PanelSharedState {
+     pub c_focused_surface: Rc<RefCell<ClientFocus>>,
+@@ -395,6 +416,10 @@ pub struct PanelSpace {
+     pub(crate) start_show_instant: Rc<RefCell<Option<Instant>>>,
+     pub shared: Rc<PanelSharedState>,
+     pub(crate) qh: QueueHandle<GlobalState>,
++    pub(crate) aero_tray_hover: Option<AeroTrayHover>,
++    pub(crate) aero_tray_pressed: bool,
++    pub(crate) aero_tray_last_cell: Option<(ClientId, i32, i32)>,
++    pub(crate) aero_tray_hover_cache: AeroTrayHoverCache,
+ }
+ 
+ impl PanelSpace {
+@@ -486,6 +511,10 @@ impl PanelSpace {
+             compositor_state: None,
+             corner_radius_manager: corner_radius_manager.cloned(),
+             corner_radius_wlr: None,
++            aero_tray_hover: None,
++            aero_tray_pressed: false,
++            aero_tray_last_cell: None,
++            aero_tray_hover_cache: AeroTrayHoverCache::default(),
+         }
+     }
+ 
+@@ -1385,6 +1414,9 @@ impl PanelSpace {
+                 }
+                 ret
+             });
++            if prev != self.popups.len() {
++                self.is_dirty = true;
++            }
+             self.subsurfaces.retain_mut(|s: &mut WrapperSubsurface| s.handle_events());
+             self.handle_overflow_popup_events(renderer);
+             if prev == self.popups.len()
+diff --git a/cosmic-panel-bin/src/space/popup.rs b/cosmic-panel-bin/src/space/popup.rs
+index 8aeabe1..e84e4cc 100644
+--- a/cosmic-panel-bin/src/space/popup.rs
++++ b/cosmic-panel-bin/src/space/popup.rs
+@@ -34,6 +34,9 @@ impl PanelSpace {
+                 None,
+             ));
+         }
++        if !to_destroy.is_empty() {
++            self.is_dirty = true;
++        }
+ 
+         for (popup, surface, s_surface) in to_destroy {
+             self.shared.c_focused_surface.borrow_mut().retain(|s| s.0 != surface);
+diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/render.rs
+index 38e3e62..dc0f40b 100644
+--- a/cosmic-panel-bin/src/space/render.rs
++++ b/cosmic-panel-bin/src/space/render.rs
+@@ -11,19 +11,25 @@ use itertools::Itertools;
+ use crate::xdg_shell_wrapper::shared_state::GlobalState;
+ use cosmic_panel_config::PanelAnchor;
+ use sctk::shell::WaylandSurface;
++use smithay::backend::allocator::Fourcc;
+ use smithay::backend::renderer::damage::OutputDamageTracker;
+-use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
++use smithay::backend::renderer::element::memory::{
++    MemoryRenderBuffer, MemoryRenderBufferRenderElement,
++};
+ use smithay::backend::renderer::element::surface::{
+     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
+ };
+ use smithay::backend::renderer::element::utils::CropRenderElement;
+-use smithay::backend::renderer::element::{AsRenderElements, RenderElement, UnderlyingStorage};
++use smithay::backend::renderer::element::{
++    AsRenderElements, Kind, RenderElement, UnderlyingStorage,
++};
+ use smithay::backend::renderer::gles::{GlesError, GlesFrame, GlesRenderer};
+ use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer};
++use smithay::desktop::space::SpaceElement;
+ use smithay::desktop::utils::send_frames_surface_tree;
+ use smithay::reexports::wayland_server::Resource;
+ use smithay::utils::user_data::UserDataMap;
+-use smithay::utils::{Buffer, IsAlive, Physical, Point, Rectangle};
++use smithay::utils::{Buffer, IsAlive, Physical, Point, Rectangle, Size, Transform};
+ use smithay::wayland::seat::WaylandFocus;
+ 
+ pub(crate) enum PanelRenderElement {
+@@ -129,6 +135,12 @@ impl PanelSpace {
+                 .iter()
+                 .filter_map(|c| c.surface.wl_surface().map(|s| s.id()))
+                 .collect();
++            let active_tray_hover = self.active_aero_tray_hover();
++            let (tray_panel_y, tray_panel_h) = self
++                .background_element
++                .as_ref()
++                .map(|e| e.with_program(|p| (p.logical_pos.1, p.logical_height)))
++                .unwrap_or((0, self.actual_size.h));
+             tracing::trace!("Rendering space");
+             let my_renderer = match self.damage_tracked_renderer.as_mut() {
+                 Some(r) => r,
+@@ -258,6 +270,19 @@ impl PanelSpace {
+                     })
+                     .flatten()
+                     .collect_vec();
++                if let Some(hover_elem) = active_tray_hover.and_then(|hover| {
++                    render_aero_tray_hover(
++                        renderer,
++                        &mut self.aero_tray_hover_cache,
++                        hover,
++                        tray_panel_y,
++                        tray_panel_h,
++                        self.scale,
++                        anim_gap_translation,
++                    )
++                }) {
++                    elements.push(hover_elem);
++                }
+ 
+                 if let Some(bg) = self.background_element.as_ref().map(|e| {
+                     let pos = e.with_program(|p| p.logical_pos);
+@@ -541,4 +566,193 @@ impl PanelSpace {
+ 
+         Ok(())
+     }
++
++    fn active_aero_tray_hover(&self) -> Option<super::panel_space::AeroTrayHover> {
++        if let Some(hover) = self.aero_tray_hover {
++            return Some(hover);
++        }
++        if !self.config.is_horizontal() {
++            return None;
++        }
++        for popup in self.popups.iter().rev() {
++            let Some(cid) = popup.s_surface.wl_surface().client().map(|c| c.id()) else {
++                continue;
++            };
++            let is_stock_tray = {
++                let guard = self.clients_right.lock().unwrap();
++                guard.iter().any(|c| {
++                    c.client.as_ref().is_some_and(|cl| cl.id() == cid)
++                        && c.name != "spacer-end"
++                        && !c.name.starts_with("com.aerospace.")
++                })
++            };
++            if !is_stock_tray {
++                continue;
++            }
++            if let Some((last_cid, x, width)) = self.aero_tray_last_cell.as_ref()
++                && *last_cid == cid
++            {
++                return Some(super::panel_space::AeroTrayHover {
++                    x: *x,
++                    width: *width,
++                    pressed: true,
++                });
++            }
++            for elem in self.space.elements() {
++                let CosmicMappedInternal::Window(w) = elem else { continue };
++                if w.wl_surface().and_then(|s| s.client().map(|c| c.id())).as_ref() != Some(&cid) {
++                    continue;
++                }
++                let Some(loc) = self.space.element_location(elem) else { continue };
++                let mut width = elem.geometry().size.w;
++                if let Some(configured) = elem
++                    .toplevel()
++                    .and_then(|t| t.with_committed_state(|s| s.as_ref().and_then(|s| s.size)))
++                    && configured.w > 0
++                {
++                    width = width.min(configured.w);
++                }
++                if width > 0 {
++                    return Some(super::panel_space::AeroTrayHover {
++                        x: loc.x,
++                        width,
++                        pressed: true,
++                    });
++                }
++            }
++        }
++        if self
++            .overflow_popup
++            .as_ref()
++            .is_some_and(|(_, section)| matches!(section, OverflowSection::Right))
++        {
++            for elem in self.space.elements() {
++                let CosmicMappedInternal::OverflowButton(b) = elem else { continue };
++                if b.with_program(|p| p.id == self.right_overflow_button_id)
++                    && let Some(loc) = self.space.element_location(elem)
++                {
++                    let width = elem.geometry().size.w;
++                    if width > 0 {
++                        return Some(super::panel_space::AeroTrayHover {
++                            x: loc.x,
++                            width,
++                            pressed: true,
++                        });
++                    }
++                }
++            }
++        }
++        None
++    }
++}
++
++/// Premultiplied ARGB8888 (little-endian BGRA) rendering of the Windows 7 taskbar tray hover:
++/// twin 1px vertical glass borders with smoothstep-faded ends plus a bottom-anchored triangular
++/// glow spike. Mirrors `aero_common::radial_glow::render_tray_widget_hover_rgba`.
++fn aero_tray_widget_hover_bgra(width: u32, height: u32, pressed: bool, scale: f32) -> Vec<u8> {
++    let w = width.max(1) as usize;
++    let h = height.max(1) as usize;
++    let mut out = vec![0u8; w * h * 4];
++    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
++    let line_px = (1.0 / scale).max(0.25);
++    let (glow_peak, tint_peak, line_peak) =
++        if pressed { (0.644_f32, 0.12_f32, 0.25_f32) } else { (0.532_f32, 0.0_f32, 0.20_f32) };
++    let wf = w as f32;
++    let hf = h as f32;
++    let cx = wf * 0.5;
++    let base_half = (wf * 0.40).min(hf * 0.36).max(1.0);
++    let spike_h = (hf * 0.385).max(1.0);
++    let smoothstep = |t: f32| {
++        let t = t.clamp(0.0, 1.0);
++        t * t * (3.0 - 2.0 * t)
++    };
++
++    for y in 0..h {
++        let py = y as f32 + 0.5;
++        let v = py / hf;
++        let t = (hf - py) / spike_h;
++        let lv = smoothstep((v - 0.165) / 0.19) * smoothstep((0.835 - v) / 0.19);
++        for x in 0..w {
++            let px = x as f32 + 0.5;
++            let glow = if t < 1.0 {
++                let half = base_half * (1.0 - t) + 0.6;
++                let dx = (px - cx).abs();
++                if dx < half { glow_peak * (1.0 - dx / half) * (1.0 - t) } else { 0.0 }
++            } else {
++                0.0
++            };
++            let mut a = 1.0 - (1.0 - glow) * (1.0 - tint_peak * (0.35 + 0.65 * v));
++            let mut rgb = [214.0_f32, 232.0, 250.0];
++            let la = line_peak * lv * (line_px - px.min(wf - px) + 0.5).clamp(0.0, 1.0);
++            if la > 0.0 {
++                let oa = la + a * (1.0 - la);
++                if oa > 0.0 {
++                    for c in &mut rgb {
++                        *c = (255.0 * la + *c * a * (1.0 - la)) / oa;
++                    }
++                }
++                a = oa;
++            }
++            if a <= 0.002 {
++                continue;
++            }
++            let idx = (y * w + x) * 4;
++            out[idx] = (rgb[2] * a).round().clamp(0.0, 255.0) as u8;
++            out[idx + 1] = (rgb[1] * a).round().clamp(0.0, 255.0) as u8;
++            out[idx + 2] = (rgb[0] * a).round().clamp(0.0, 255.0) as u8;
++            out[idx + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
++        }
++    }
++    out
++}
++
++fn render_aero_tray_hover(
++    renderer: &mut GlesRenderer,
++    cache: &mut super::panel_space::AeroTrayHoverCache,
++    hover: super::panel_space::AeroTrayHover,
++    panel_y: i32,
++    panel_h: i32,
++    scale: f64,
++    anim_gap_translation: Point<i32, Physical>,
++) -> Option<PanelRenderElement> {
++    if hover.width <= 0 || panel_h <= 0 {
++        return None;
++    }
++    let px_w = (hover.width as f64 * scale).round().max(1.0) as u32;
++    let px_h = (panel_h as f64 * scale).round().max(1.0) as u32;
++    let scale_key = (scale * 100.0).round() as u32;
++    let key = (px_w, px_h, hover.pressed, scale_key);
++
++    if !cache.buffers.contains_key(&key) {
++        if cache.buffers.len() >= 64 {
++            cache.buffers.clear();
++        }
++        let buf_size = Size::<i32, Buffer>::from((px_w as i32, px_h as i32));
++        let mut mem_buf =
++            MemoryRenderBuffer::new(Fourcc::Argb8888, buf_size, 1, Transform::Normal, None);
++        let bgra = aero_tray_widget_hover_bgra(px_w, px_h, hover.pressed, scale as f32);
++        let _ = mem_buf.render().draw(|dst| {
++            let len = dst.len().min(bgra.len());
++            dst[..len].copy_from_slice(&bgra[..len]);
++            Result::<_, ()>::Ok(vec![Rectangle::from_size(buf_size)])
++        });
++        cache.buffers.insert(key, mem_buf);
++    }
++
++    let mem_buf = cache.buffers.get(&key)?;
++    let loc = Point::<i32, Physical>::from((
++        (hover.x as f64 * scale).round() as i32 + anim_gap_translation.x,
++        (panel_y as f64 * scale).round() as i32 + anim_gap_translation.y,
++    ));
++    MemoryRenderBufferRenderElement::from_buffer(
++        renderer,
++        loc.to_f64(),
++        mem_buf,
++        Some(1.0),
++        None,
++        None,
++        Kind::Unspecified,
++    )
++    .ok()
++    .map(PanelRenderElement::Iced)
+ }
+diff --git a/cosmic-panel-bin/src/space/wrapper_space.rs b/cosmic-panel-bin/src/space/wrapper_space.rs
+index dcaf941..f8cbd7b 100644
+--- a/cosmic-panel-bin/src/space/wrapper_space.rs
++++ b/cosmic-panel-bin/src/space/wrapper_space.rs
+@@ -117,6 +117,82 @@ where
+     })
+ }
+ 
++/// Compute the Win7 tray hover cell `(client_id, logical_x, logical_w)` for right-wing stock
++/// COSMIC tray applets (and right-wing overflow button), subdividing multi-icon
++/// `CosmicAppletStatusArea` surfaces into per-icon square cells so hovering Steam or another
++/// third-party tray app frames only that icon.
++fn aero_tray_cell_at(
++    config: &CosmicPanelConfig,
++    clients_right: &super::panel_space::Clients,
++    right_overflow_button_id: &id::Id,
++    target: &CosmicMappedInternal,
++    elem_loc_x: i32,
++    ptr_x: i32,
++) -> Option<(Option<wayland_server::backend::ClientId>, i32, i32)> {
++    if !config.is_horizontal() {
++        return None;
++    }
++    match target {
++        CosmicMappedInternal::Window(w) => {
++            let cid = w.wl_surface().and_then(|s| s.client().map(|c| c.id()))?;
++            let client_name = {
++                let guard = clients_right.lock().unwrap();
++                guard
++                    .iter()
++                    .find(|c| c.client.as_ref().is_some_and(|cl| cl.id() == cid))
++                    .map(|c| c.name.clone())
++            }?;
++            if client_name == "spacer-end" || client_name.starts_with("com.aerospace.") {
++                return None;
++            }
++            let mut size = target.geometry().size;
++            if let Some(configured) = target
++                .toplevel()
++                .and_then(|t| t.with_committed_state(|s| s.as_ref().and_then(|s| s.size)))
++            {
++                if configured.w > 0 {
++                    size.w = size.w.min(configured.w);
++                }
++                if configured.h > 0 {
++                    size.h = size.h.min(configured.h);
++                }
++            }
++            if size.w <= 0 {
++                return None;
++            }
++            if client_name == "com.system76.CosmicAppletStatusArea"
++                && size.h > 0
++                && size.w > size.h + size.h / 2
++            {
++                let count = ((size.w as f32) / (size.h as f32)).round().max(1.0) as i32;
++                let cell_w = (size.w as f32) / (count as f32);
++                let idx =
++                    (((ptr_x - elem_loc_x) as f32 / cell_w).floor() as i32).clamp(0, count - 1);
++                let x0 = elem_loc_x + ((idx as f32) * cell_w).round() as i32;
++                let x1 = elem_loc_x + (((idx + 1) as f32) * cell_w).round() as i32;
++                return Some((Some(cid), x0, (x1 - x0).max(1)));
++            }
++            Some((Some(cid), elem_loc_x, size.w))
++        },
++        CosmicMappedInternal::OverflowButton(b)
++            if b.with_program(|p| p.id == *right_overflow_button_id) =>
++        {
++            let w = target.geometry().size.w;
++            (w > 0).then_some((None, elem_loc_x, w))
++        },
++        _ => None,
++    }
++}
++
++impl PanelSpace {
++    fn set_aero_tray_hover(&mut self, next: Option<super::panel_space::AeroTrayHover>) {
++        if self.aero_tray_hover != next {
++            self.aero_tray_hover = next;
++            self.is_dirty = true;
++        }
++    }
++}
++
+ impl WrapperSpace for PanelSpace {
+     type Config = CosmicPanelConfig;
+ 
+@@ -899,6 +975,13 @@ impl WrapperSpace for PanelSpace {
+ 
+     /// returns false to forward the button press, and true to intercept
+     fn handle_button(&mut self, seat_name: &str, press: bool) -> Option<SpaceTarget> {
++        self.aero_tray_pressed = press;
++        if let Some(mut h) = self.aero_tray_hover {
++            if h.pressed != press {
++                h.pressed = press;
++                self.set_aero_tray_hover(Some(h));
++            }
++        }
+         if let Some(prev_foc) = {
+             let c_hovered_surface: &ClientFocus = &self.shared.c_hovered_surface.borrow();
+ 
+@@ -953,6 +1036,8 @@ impl WrapperSpace for PanelSpace {
+         let mut overflow_client_hover_id = None;
+         let mut hover_relative_loc = None;
+         let mut hover_geo = None;
++        let mut next_tray_hover: Option<super::panel_space::AeroTrayHover> = None;
++        let mut next_tray_last_cell: Option<(wayland_server::backend::ClientId, i32, i32)> = None;
+ 
+         let ret = if let Some(p) =
+             self.popups.iter().find(|p| p.popup.c_popup.wl_surface() == &c_wl_surface)
+@@ -985,6 +1070,23 @@ impl WrapperSpace for PanelSpace {
+         } else if self.layer.as_ref().is_some_and(|s| *s.wl_surface() == c_wl_surface) {
+             // if not on this panel's client surface return None
+             if let Some(focus) = space_focus(&self.space, x, y) {
++                if let Some((cid, cell_x, cell_w)) = aero_tray_cell_at(
++                    &self.config,
++                    &self.clients_right,
++                    &self.right_overflow_button_id,
++                    &focus.target,
++                    focus.relative_loc.x,
++                    x,
++                ) {
++                    if let Some(cid) = cid {
++                        next_tray_last_cell = Some((cid, cell_x, cell_w));
++                    }
++                    next_tray_hover = Some(super::panel_space::AeroTrayHover {
++                        x: cell_x,
++                        width: cell_w,
++                        pressed: self.aero_tray_pressed,
++                    });
++                }
+                 let geo = focus.geo(self.scale);
+ 
+                 if let Some(prev_kbd) = prev_foc {
+@@ -1091,9 +1193,15 @@ impl WrapperSpace for PanelSpace {
+                 let (pos, _) = prev_hover.unwrap();
+                 self.s_hovered_surface.remove(pos);
+             }
++            self.set_aero_tray_hover(None);
+             return None;
+         };
+ 
++        if let Some(cell) = next_tray_last_cell {
++            self.aero_tray_last_cell = Some(cell);
++        }
++        self.set_aero_tray_hover(next_tray_hover);
++
+         let prev_popup_client = self
+             .popups
+             .iter()
+@@ -1437,6 +1545,8 @@ impl WrapperSpace for PanelSpace {
+     fn pointer_leave(&mut self, seat_name: &str, _s: Option<c_wl_surface::WlSurface>) {
+         self.hover_track.set_hover_id(None);
+         self.s_hovered_surface.retain(|focus| focus.seat_name != seat_name);
++        self.aero_tray_pressed = false;
++        self.set_aero_tray_hover(None);
+     }
+ 
+     fn pointer_enter(
+-- 
+2.54.0
+
