@@ -17,8 +17,8 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | change Superbar task grouping, reorder, or thumbnails | `crates/aero-tasks/src/` |
 | change the tray clock/calendar or Show Desktop sliver | `crates/aero-clock/src/`; `crates/aero-show-desktop/src/` |
 | change compositor glass, SSD frames, captions, animations, Peek, or shadows | `patches/cosmic-comp/` |
-| change the Superbar background or panel edge behavior | `patches/cosmic-panel/` |
-| change COSMIC applet, tray, or header-bar behavior | `patches/cosmic-applets/`; `patches/cosmic-apps/` |
+| change the Superbar background or unified tray hover framing | `patches/cosmic-panel/` |
+| change COSMIC app header-bar behavior (SSD close-button hide) | `patches/cosmic-apps/` |
 | share Nix option tables, session vars, GTK settings, glass config fields, or asset sources | `nix/lib/common.nix` |
 | wire theme tokens, activation, GTK/Qt/sound themes, or module options | `nix/modules/{nixos,home-manager}.nix`; `nix/lib/cosmic-config-writer.nix`; `nix/overlays.nix`; `nix/pkgs/{aero-applets,aero-glass-assets,atp-assets}.nix` |
 | change GTK/Qt/Firefox CSS, theme RON, caption, orb, or icon assets | `assets/config/`; `assets/captions/`; `assets/orbs/`; `assets/icons/` |
@@ -32,7 +32,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | --- | --- |
 | `crates/` | Rust COSMIC applets: `aero-common` (shared core), `aero-start`, `aero-tasks`, `aero-clock`, `aero-show-desktop`. Guide: `crates/AGENTS.md`. |
 | `nix/` | Flake modules (`modules/`), config helpers (`lib/`), overlay (`overlays.nix`), package derivations (`pkgs/`), multi-host eval check (`checks/`). Guide: `nix/AGENTS.md`. |
-| `patches/` | Narrow numbered overlays for `cosmic-comp`, `cosmic-panel`, `cosmic-applets`, and `cosmic-apps`, applied by `nix/overlays.nix`. Guide: `patches/AGENTS.md`. |
+| `patches/` | Narrow numbered overlays for `cosmic-comp`, `cosmic-panel`, and `cosmic-apps`, applied by `nix/overlays.nix` (`cosmic-applets` runs stock from nixpkgs). Guide: `patches/AGENTS.md`. |
 | `assets/` | Theme RON, GTK/Qt/Firefox CSS, caption bitmaps, Start orbs, icons. |
 | `scripts/` | `proofread.sh` (doc gates), `stage1-validate.sh` (eval/build), `stage2-visual-loop/` (nested captures), `demo-video/` (demo filming). |
 | `reference/` | Windows 7 and AeroThemePlasma reference screenshots for visual comparison. |

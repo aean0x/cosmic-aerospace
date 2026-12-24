@@ -10,7 +10,7 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 | `crates/aero-start/` | Distro Start orb (300ms fade, click-close grace), Cinnamon-inspired 3-column Evolved Aero Start Menu v2, `pop-launcher` IPC search, XDG catalog/places/recent files, `--toggle` socket, power rail |
 | `crates/aero-tasks/` | Superbar task pills, `CombineWhenFull` grouping, 1:1 smooth drag-to-reorder (`reorder.rs`), live thumbnail strip (`thumbnail.rs`), Wayland toplevel management (`wayland.rs`) |
 | `crates/aero-clock/` | Tray clock & calendar popup |
-| `crates/aero-show-desktop/` | Right-edge Show Desktop / Aero Peek sliver |
+| `crates/aero-show-desktop/` | Right-edge Show Desktop / Aero Peek sliver with native `wlr-layer-shell` bottom-right Fitts corner hitbox (`corner_hitbox.rs`) |
 
 ## Non-negotiables for `crates/`
 
