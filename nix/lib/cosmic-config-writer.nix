@@ -229,7 +229,8 @@ let
 
   writeGreeterConfigScript = pkgs.writeShellScript "aerospace-write-greeter-config" ''
     set -euo pipefail; export PATH="${lib.makeBinPath [ pkgs.coreutils ]}:$PATH"; XDG_CFG="''${XDG_CONFIG_HOME:-$HOME/.config}"; CFG="$XDG_CFG/cosmic"
-    "${migrateLegacyConfigScript}"; ${shHelpers}; install_theme_v2; mkdir -p "$CFG/com.system76.CosmicSettings/v1"
+    "${migrateLegacyConfigScript}"; ${shHelpers}
+    install_theme_v2; mkdir -p "$CFG/com.system76.CosmicSettings/v1"
     install -m 0644 "${accentPaletteLightRon}" "$CFG/com.system76.CosmicSettings/v1/accent_palette_light"
     install -m 0644 "${accentPaletteDarkRon}" "$CFG/com.system76.CosmicSettings/v1/accent_palette_dark"
     write_file "$CFG/com.system76.CosmicTheme.Mode/v1/auto_switch" 'false'; write_file "$CFG/com.system76.CosmicTheme.Mode/v1/is_dark" 'false'
