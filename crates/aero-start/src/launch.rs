@@ -42,7 +42,33 @@ pub fn spawn_desktop_entry(bus: Option<zbus::Connection>, gpus: Option<Arc<[gpu:
 }
 pub fn xdg_open(target: String) { spawn_detached("xdg-open", &[target.as_str()]); }
 pub fn spawn_detached(program: &str, args: &[&str]) { let _ = aero_common::process::spawn_and_reap(Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())); }
-
+pub fn needs_shell(raw: &str) -> bool {
+    raw.contains(['|', '&', ';', '>', '<', '$', '`', '*', '?', '~', '\n'])
+        || raw.split_whitespace().next().is_some_and(|t| t.contains('=') && !t.starts_with('='))
+}
+pub fn parse_command_tokens(raw: &str) -> Option<(String, Vec<String>)> {
+    let (mut out, mut cur, mut quote, mut esc) = (Vec::new(), String::new(), None::<char>, false);
+    for ch in raw.trim().chars() {
+        if esc { cur.push(ch); esc = false; continue; }
+        if ch == '\\' && quote != Some('\'') { esc = true; continue; }
+        if let Some(q) = quote { if ch == q { quote = None; } else { cur.push(ch); } continue; }
+        if ch == '\'' || ch == '"' { quote = Some(ch); continue; }
+        if ch.is_whitespace() { if !cur.is_empty() { out.push(std::mem::take(&mut cur)); } } else { cur.push(ch); }
+    }
+    if esc { cur.push('\\'); }
+    if !cur.is_empty() { out.push(cur); }
+    let mut it = out.into_iter();
+    Some((it.next()?, it.collect()))
+}
+pub fn spawn_custom_command(raw: &str) {
+    let cmd = raw.trim();
+    if cmd.is_empty() { return; }
+    if needs_shell(cmd) { spawn_detached("sh", &["-c", cmd]); return; }
+    if let Some((prog, args)) = parse_command_tokens(cmd) {
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        spawn_detached(&prog, &refs);
+    }
+}
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -62,5 +88,10 @@ mod tests {
         assert!(gpu_context_labels(&g[..1], false).is_empty());
         assert_eq!(gpu_context_labels(&g, false), vec![(0, "Launch using Intel Iris Xe (default)".into()), (1, "Launch using NVIDIA RTX 4070".into())]);
         assert_eq!(gpu_context_labels(&g, true), vec![(0, "Launch using Intel Iris Xe".into()), (1, "Launch using NVIDIA RTX 4070 (default)".into())]);
+    }
+    #[test] fn custom_command_tokenizes_quotes_and_detects_shell_syntax() {
+        assert_eq!(parse_command_tokens("foot -e \"htop -d 10\""), Some(("foot".into(), vec!["-e".into(), "htop -d 10".into()])));
+        assert_eq!(parse_command_tokens("  "), None);
+        assert!(needs_shell("echo hi | wl-copy") && needs_shell("ls ~/Projects") && needs_shell("GDK_BACKEND=wayland firefox") && !needs_shell("foot -e htop"));
     }
 }

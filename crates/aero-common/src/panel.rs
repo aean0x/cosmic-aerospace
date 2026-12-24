@@ -9,8 +9,9 @@ pub const SMALL_PANEL_HEIGHT: u32 = 30;
 pub const COSMIC_PANEL_CONFIG_ID: &str = "com.system76.CosmicPanel.Panel";
 pub const AERO_START_CONFIG_ID: &str = "com.aerospace.AeroStart";
 pub const TASKBAR_POPUP_GAP_PX: i32 = -7;
-pub const STANDARD_START_SLOT_W: f32 = 58.0;
-pub const STANDARD_ORB_H: f32 = 40.0;
+pub const STANDARD_START_SLOT_W: f32 = 57.0;
+pub const STANDARD_ORB_H: f32 = 36.0;
+pub const SMALL_ORB_H: f32 = 35.0;
 
 pub fn parse_panel_height_str(raw: &str) -> Option<u32> {
     let t = raw.trim();
@@ -53,9 +54,10 @@ impl PanelMetrics {
     pub fn for_height(height_px: u32) -> Self {
         let clamped = height_px.clamp(28, 48);
         let (bar_h, small) = (clamped as f32, clamped <= 34);
+        let orb_size = if small { SMALL_ORB_H } else { (bar_h - 4.0).max(STANDARD_ORB_H) };
+        let start_slot_w = if orb_size > STANDARD_ORB_H { (orb_size * (116.0 / 76.0)).round() + 2.0 } else { STANDARD_START_SLOT_W };
         Self {
-            bar_h, small_icons: small, start_slot_w: STANDARD_START_SLOT_W,
-            orb_size: if small { STANDARD_ORB_H } else { bar_h.max(STANDARD_ORB_H) },
+            bar_h, small_icons: small, start_slot_w, orb_size,
             task_icon_size: if small { 16 } else { 24 },
             task_compact_w: if small { 38.0 } else { 60.0 },
             task_expanded_w: if small { 144.0 } else { 160.0 },
@@ -68,8 +70,9 @@ impl PanelMetrics {
             show_desktop_w: if small { 14.0 } else { 15.0 },
         }
     }
+    pub fn orb_sprite_w(&self) -> f32 { (self.start_slot_w - 2.0).max(1.0) }
     pub fn orb_overflow_px(&self) -> f32 { (self.orb_size - self.bar_h).max(0.0) }
-    pub fn orb_bleed_px(&self) -> f32 { (self.orb_overflow_px() / 2.0).round() }
+    pub fn orb_bleed_px(&self) -> f32 { self.orb_overflow_px().round() }
     pub fn orb_screen_edge_clip_px(&self) -> f32 { (self.orb_overflow_px() - self.orb_bleed_px()).max(0.0) }
 }
 
@@ -87,13 +90,14 @@ mod tests {
     }
     #[test]
     fn metrics_scale_proportionally_for_small_vs_standard_mode() {
-        let (std, sm) = (PanelMetrics::for_height(40), PanelMetrics::for_height(30));
-        assert!(!std.small_icons && std.bar_h == 40.0 && std.orb_size == 40.0 && std.start_slot_w == 58.0);
+        let (std, sm, lg) = (PanelMetrics::for_height(40), PanelMetrics::for_height(30), PanelMetrics::for_height(48));
+        assert!(!std.small_icons && std.bar_h == 40.0 && std.orb_size == 36.0 && std.start_slot_w == 57.0 && std.orb_sprite_w() == 55.0);
         assert_eq!((std.orb_bleed_px(), std.orb_overflow_px(), std.orb_screen_edge_clip_px()), (0.0, 0.0, 0.0));
         assert_eq!((std.task_icon_size, std.task_compact_w, std.task_expanded_w, std.task_label_font_size, std.clock_font_size, std.clock_single_line), (24, 60.0, 160.0, 12.5, 12.0, false));
-        assert!(sm.small_icons && sm.bar_h == 30.0 && sm.orb_size == 40.0 && sm.start_slot_w == 58.0);
-        assert_eq!((sm.orb_overflow_px(), sm.orb_bleed_px(), sm.orb_screen_edge_clip_px()), (10.0, 5.0, 5.0));
+        assert!(sm.small_icons && sm.bar_h == 30.0 && sm.orb_size == 35.0 && sm.start_slot_w == 57.0 && sm.orb_sprite_w() == 55.0);
+        assert_eq!((sm.orb_overflow_px(), sm.orb_bleed_px(), sm.orb_screen_edge_clip_px()), (5.0, 5.0, 0.0));
         assert_eq!((sm.task_icon_size, sm.task_compact_w, sm.task_expanded_w, sm.clock_font_size, sm.clock_single_line), (16, 38.0, 144.0, 11.5, true));
+        assert!(!lg.small_icons && lg.orb_size == 44.0 && lg.start_slot_w > STANDARD_START_SLOT_W && lg.orb_bleed_px() == 0.0);
     }
     #[test]
     fn small_icons_toggle_writes_size_and_wings_cleanly() {

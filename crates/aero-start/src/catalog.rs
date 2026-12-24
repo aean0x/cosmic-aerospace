@@ -87,32 +87,41 @@ impl Catalog {
         for &c in self.apps.iter().flat_map(|a| &a.categories) { if !p.contains(&c) { p.push(c); } }
         sort_categories(&p, recent_files)
     }
-    pub fn apps_for_category(&self, cat: CategoryId, recent: &[String]) -> Vec<&AppItem> {
+    pub fn index_by_id(&self, id: &str) -> Option<usize> { self.apps.iter().position(|a| a.id.eq_ignore_ascii_case(id) || a.name.eq_ignore_ascii_case(id)) }
+    pub fn app_indices_for_category(&self, cat: CategoryId, recent: &[String]) -> Vec<usize> {
         match cat {
-            CategoryId::All => self.apps.iter().collect(),
-            CategoryId::RecentApps => { let mut out: Vec<&AppItem> = Vec::new(); for r in recent { if let Some(a) = self.find_by_id(r) && !out.iter().any(|e| e.id == a.id) { out.push(a); } } out }
+            CategoryId::All => (0..self.apps.len()).collect(),
+            CategoryId::RecentApps => { let mut out = Vec::new(); for r in recent { if let Some(idx) = self.index_by_id(r) && !out.contains(&idx) { out.push(idx); } } out }
             CategoryId::RecentFiles => Vec::new(),
-            o => self.apps.iter().filter(|a| a.categories.contains(&o)).collect(),
+            o => self.apps.iter().enumerate().filter_map(|(i, a)| a.categories.contains(&o).then_some(i)).collect(),
         }
     }
-    pub fn find_by_id(&self, id: &str) -> Option<&AppItem> { self.apps.iter().find(|a| a.id.eq_ignore_ascii_case(id) || a.name.eq_ignore_ascii_case(id)) }
+    #[cfg(test)]
+    pub fn apps_for_category(&self, cat: CategoryId, recent: &[String]) -> Vec<&AppItem> {
+        self.app_indices_for_category(cat, recent).into_iter().map(|i| &self.apps[i]).collect()
+    }
+    pub fn find_by_id(&self, id: &str) -> Option<&AppItem> { self.index_by_id(id).map(|i| &self.apps[i]) }
     pub fn find_by_path(&self, p: &Path) -> Option<&AppItem> { self.apps.iter().find(|a| a.entry.path.as_deref() == Some(p)) }
     pub fn find_by_name(&self, n: &str) -> Option<&AppItem> { self.apps.iter().find(|a| a.name.eq_ignore_ascii_case(n)) }
     pub fn mark_launched(&mut self, id: &str, known: &mut HashSet<String>) { known.insert(id.into()); for a in &mut self.apps { if a.id.eq_ignore_ascii_case(id) { a.is_new = false; } } }
-    pub fn search_local(&self, query: &str) -> Vec<&AppItem> {
+    pub fn search_local_indices(&self, query: &str) -> Vec<usize> {
         let q = query.trim().to_lowercase();
         if q.is_empty() { return Vec::new(); }
         let qs: String = q.chars().filter(|c| c.is_alphanumeric()).collect();
-        let mut sc: Vec<_> = self.apps.iter().filter_map(|a| {
+        let mut sc: Vec<_> = self.apps.iter().enumerate().filter_map(|(idx, a)| {
             let nl = a.name.to_lowercase();
             let s = if nl == q { Some((0, 0)) }
                 else if let Some(p) = nl.find(&q) { Some((if p == 0 { 10 } else { 50 }, p)) }
                 else if !qs.is_empty() && let Some(p) = nl.chars().filter(|c| c.is_alphanumeric()).collect::<String>().find(&qs) { Some((if p == 0 { 20 } else { 80 }, p)) }
                 else { [(&a.generic_name, 1000), (&a.keywords, 1000), (&a.comment, 2000), (&a.id, 3000)].into_iter().find_map(|(f, b)| f.to_lowercase().find(&q).map(|p| (b, p))) };
-            s.map(|(b, i)| (b, i, a))
+            s.map(|(b, i)| (b, i, idx, nl))
         }).collect();
-        sc.sort_by(|(ba, ia, a), (bb, ib, b)| ba.cmp(bb).then(ia.cmp(ib)).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
-        sc.into_iter().take(25).map(|(_, _, a)| a).collect()
+        sc.sort_by(|(ba, ia, _, na), (bb, ib, _, nb)| ba.cmp(bb).then(ia.cmp(ib)).then_with(|| na.cmp(nb)));
+        sc.into_iter().take(25).map(|(_, _, idx, _)| idx).collect()
+    }
+    #[cfg(test)]
+    pub fn search_local(&self, query: &str) -> Vec<&AppItem> {
+        self.search_local_indices(query).into_iter().map(|i| &self.apps[i]).collect()
     }
 }
 

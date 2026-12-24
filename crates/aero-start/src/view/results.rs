@@ -2,10 +2,11 @@
 use aero_common::prelude::*;
 use aero_common::ui::bg_class;
 use cosmic::iced::widget::scrollable::{Direction, Scrollbar, Viewport};
-use cosmic::widget::{icon::IconFallback, scrollable};
+use cosmic::widget::scrollable;
 use pop_launcher::GpuPreference;
 use crate::app::{AeroStart, Message, ScrollPane};
 use crate::catalog::{AppItem, CategoryId};
+use crate::config::compute_virtual_window;
 use crate::nav::FocusColumn;
 use crate::theme::{AeroPalette, aero_tooltip, result_row_style};
 
@@ -49,55 +50,89 @@ fn app_row<'a>(i: usize, it: &'a AppItem, sel: bool, p: AeroPalette, h: f32, des
     }, p)
 }
 
+fn virtualized_list<'a, F>(total: usize, scroll_y: f32, viewport_h: f32, row_h: f32, mut make_row: F, trailing: Option<Element<'a, Message>>) -> Element<'a, Message>
+where
+    F: FnMut(usize) -> Element<'a, Message>,
+{
+    let stride = row_h + 1.0;
+    let (mut start, mut end) = compute_virtual_window(total, scroll_y, viewport_h, stride, 5);
+    if total > 0 && start >= end {
+        start = start.min(total - 1);
+        end = (start + 1).min(total);
+    }
+    let top_h = start as f32 * stride;
+    let bot_h = if end < total { (total - end) as f32 * stride } else { 0.0 };
+    let vis: Vec<Element<'a, Message>> = (start..end).map(&mut make_row).collect();
+    let mut kids: Vec<Element<'a, Message>> = Vec::with_capacity(4);
+    kids.push(widget::space::vertical().height(Length::Fixed(top_h)).into());
+    kids.push(column::with_children(vis).spacing(1).width(Length::Fill).into());
+    kids.push(widget::space::vertical().height(Length::Fixed(bot_h)).into());
+    if let Some(tr) = trailing {
+        kids.push(container(tr).width(Length::Fill).padding(Padding::new(0.0).top(1.0)).into());
+    }
+    column::with_children(kids).spacing(0).padding(Padding { top: 5.0, right: RIGHT_INSET, bottom: 5.0, left: 6.0 }).into()
+}
+
 pub fn view_results(app: &AeroStart, p: AeroPalette) -> Element<'_, Message> {
     let (rh, compact) = (app.result_row_height(), app.config.compact_right_list);
     let (desc_on, ipx) = (app.config.show_descriptions && !compact, if compact { COMPACT_ICON_PX } else { NORMAL_ICON_PX });
     let is_sel = |i| app.nav.column == FocusColumn::Results && app.nav.result_idx == i;
-    let mut rows: Vec<Element<'_, Message>> = Vec::new();
+    let sy = app.scroll_y(ScrollPane::Results);
+    let vp_h = { let v = app.viewport_h(ScrollPane::Results); if v > 10.0 { v } else { app.view_geometry().list_viewport_h } };
 
-    if app.search_active() {
+    let content: Element<'_, Message> = if app.search_active() {
         if !app.launcher_unavailable && !app.search_results.is_empty() {
-            for (i, it) in app.search_results.iter().enumerate() {
+            virtualized_list(app.search_results.len(), sy, vp_h, rh, |i| {
+                let it = &app.search_results[i];
                 let (pri, sec) = if it.window.is_some() { (&it.description, &it.name) } else { (&it.name, &it.description) };
-                let icon = app.search_icons.get(i).and_then(Option::as_ref)
-                    .map_or_else(|| widget::icon::from_name("application-x-executable").size(ipx).icon().into(), |h| widget::icon::icon(h.clone()).size(ipx).into());
+                let icon_h = app.search_icons.get(i).and_then(Option::as_ref).cloned().unwrap_or_else(|| app.icons.default_app.clone());
                 let tip = if sec.trim().is_empty() { pri.into() } else { format!("{pri}\n{sec}") };
-                rows.push(build_row(RowSpec {
-                    icon, title: pri.lines().next().unwrap_or(pri), bold: false, sec: desc_on.then(|| sec.lines().next().unwrap_or(sec)),
-                    cat_icon: app.search_category_icons.get(i).cloned().flatten(), shortcut: Some(i), sel: is_sel(i), h: rh, sp: 8, compact,
+                build_row(RowSpec {
+                    icon: widget::icon::icon(icon_h).size(ipx).into(), title: pri.lines().next().unwrap_or(pri), bold: false,
+                    sec: desc_on.then(|| sec.lines().next().unwrap_or(sec)), cat_icon: app.search_category_icons.get(i).cloned().flatten(),
+                    shortcut: Some(i), sel: is_sel(i), h: rh, sp: 8, compact,
                     press: Message::ActivateSearchResult(i), right: Message::RequestSearchContext(i), tip,
-                }, p));
-            }
+                }, p)
+            }, None)
         } else if !app.launcher_unavailable && !app.search_pending {
-            rows.push(empty("No items match your search.", p));
+            empty("No items match your search.", p)
+        } else if app.cached_local_search_indices.is_empty() {
+            empty(if !app.launcher_unavailable && app.search_pending { "Searching..." } else { "No items match your search." }, p)
         } else {
-            let local = app.visible_local_search_apps();
-            if local.is_empty() { rows.push(empty(if app.search_pending { "Searching..." } else { "No items match your search." }, p)); }
-            else { rows.extend(local.iter().enumerate().map(|(i, it)| app_row(i, it, is_sel(i), p, rh, desc_on, ipx, true))); }
+            virtualized_list(app.cached_local_search_indices.len(), sy, vp_h, rh, |i| {
+                let it = &app.catalog.apps[app.cached_local_search_indices[i]];
+                app_row(i, it, is_sel(i), p, rh, desc_on, ipx, true)
+            }, None)
         }
     } else if app.active_category == CategoryId::RecentFiles {
-        if app.recent_files.is_empty() { rows.push(empty("No recent documents.", p)); } else {
-            for (i, f) in app.recent_files.iter().enumerate() {
-                let icon = widget::icon::from_name(f.mime_type.replace('/', "-")).prefer_svg(true).size(ipx)
-                    .fallback(Some(IconFallback::Names(vec!["text-x-generic".into(), "application-x-executable".into()]))).icon().into();
-                rows.push(build_row(RowSpec {
-                    icon, title: &f.name, bold: false, sec: desc_on.then_some(f.short_parent.as_str()), cat_icon: None, shortcut: None, sel: is_sel(i),
-                    h: rh, sp: if compact { 8 } else { 10 }, compact, press: Message::OpenRecentFile(f.uri.clone()), right: Message::OpenRecentFileContext(f.uri.clone()),
-                    tip: f.path.to_string_lossy().into_owned(),
-                }, p));
-            }
-            let cb = widget::button::custom(ui::vcentered(row::with_children(vec![widget::icon::from_name("edit-clear-all-symbolic").size(16).icon().into(), ui::txt("Clear Recent Files", 11.5, p.text_secondary, false)]).spacing(8).align_y(Vertical::Center)))
+        if app.recent_files.is_empty() {
+            empty("No recent documents.", p)
+        } else {
+            let cb = widget::button::custom(ui::vcentered(row::with_children(vec![widget::icon::icon(app.icons.clear_recent.clone()).size(16).into(), ui::txt("Clear Recent Files", 11.5, p.text_secondary, false)]).spacing(8).align_y(Vertical::Center)))
                 .width(Length::Fill).height(Length::Fixed(if compact { rh } else { 32.0 })).padding([4, 10])
                 .class(result_row_style(p, is_sel(app.recent_files.len()))).on_press(Message::ClearRecentFiles);
-            rows.push(aero_tooltip(cb, "Clear the recent documents list", widget::tooltip::Position::Top, p));
+            let clear_el = aero_tooltip(cb, "Clear the recent documents list", widget::tooltip::Position::Top, p);
+            virtualized_list(app.recent_files.len(), sy, vp_h, rh, |i| {
+                let f = &app.recent_files[i];
+                let ih = app.recent_file_icons.get(i).cloned().unwrap_or_else(|| app.icons.default_app.clone());
+                build_row(RowSpec {
+                    icon: widget::icon::icon(ih).size(ipx).into(), title: &f.name, bold: false, sec: desc_on.then_some(f.short_parent.as_str()),
+                    cat_icon: None, shortcut: None, sel: is_sel(i), h: rh, sp: if compact { 8 } else { 10 }, compact,
+                    press: Message::OpenRecentFile(f.uri.clone()), right: Message::OpenRecentFileContext(f.uri.clone()),
+                    tip: f.path.to_string_lossy().into_owned(),
+                }, p)
+            }, Some(clear_el))
         }
+    } else if app.cached_browse_indices.is_empty() {
+        empty(if app.active_category == CategoryId::RecentApps { "No recently launched applications yet." } else { "No applications in this category." }, p)
     } else {
-        let apps = app.visible_browse_apps();
-        if apps.is_empty() { rows.push(empty(if app.active_category == CategoryId::RecentApps { "No recently launched applications yet." } else { "No applications in this category." }, p)); }
-        else { rows.extend(apps.iter().enumerate().map(|(i, it)| app_row(i, it, is_sel(i), p, rh, desc_on, ipx, false))); }
-    }
+        virtualized_list(app.cached_browse_indices.len(), sy, vp_h, rh, |i| {
+            let it = &app.catalog.apps[app.cached_browse_indices[i]];
+            app_row(i, it, is_sel(i), p, rh, desc_on, ipx, false)
+        }, None)
+    };
 
-    let list = scrollable(column::with_children(rows).spacing(1).padding(Padding { top: 5.0, right: RIGHT_INSET, bottom: 5.0, left: 6.0 }))
+    let list = scrollable(content)
         .id(app.scroll_id(ScrollPane::Results)).direction(Direction::Vertical(Scrollbar::new().width(6).scroller_width(6).margin(2)))
         .on_scroll(|v: Viewport| Message::ScrollChanged(ScrollPane::Results, v.absolute_offset().y, v.bounds().height)).width(Length::Fill).height(Length::Fill);
     container(list).width(Length::Fill).height(Length::Fill).class(bg_class(p.col3_bg)).into()
