@@ -1,155 +1,75 @@
-{
-  nixpkgs,
-  system,
-  aerospace,
-}:
+{ nixpkgs, system, aerospace }:
 
 let
-  pkgs = import nixpkgs {
+  pkgs = import nixpkgs { inherit system; overlays = [ aerospace.overlays.default ]; };
+  gp = import ../lib/glass-presets.nix;
+  evalSystem = extra: nixpkgs.lib.nixosSystem {
     inherit system;
-    overlays = [ aerospace.overlays.default ];
+    modules = [
+      aerospace.nixosModules.default
+      { nixpkgs.overlays = [ aerospace.overlays.default ]; boot.loader.grub.device = "nodev"; fileSystems."/" = { device = "tmpfs"; fsType = "tmpfs"; }; system.stateVersion = "26.05"; }
+      extra
+    ];
   };
-  glassPresets = import ../lib/glass-presets.nix;
+  ruby = (evalSystem { programs.aerospace = { enable = true; glass.preset = "ruby"; }; }).config.programs.aerospace.glass;
+  presetChecksOk = builtins.length gp.names == 16 && builtins.all (n: gp.presets ? ${n}) gp.names
+    && ruby.preset == "ruby" && ruby.hue == 0.0 && ruby.saturation == 92.7 && ruby.brightness == 80.8 && ruby.intensity == 168 && ruby.reflectionIntensity == 50;
 
-  evalSystem =
-    extraModule:
-    nixpkgs.lib.nixosSystem {
-      inherit system;
-      modules = [
-        aerospace.nixosModules.default
-        {
-          nixpkgs.overlays = [ aerospace.overlays.default ];
-          boot.loader.grub.device = "nodev";
-          fileSystems."/" = {
-            device = "tmpfs";
-            fsType = "tmpfs";
-          };
-          system.stateVersion = "26.05";
-        }
-        extraModule
-      ];
-    };
-
-  presetRubyEvaled = evalSystem {
-    programs.aerospace = {
-      enable = true;
-      glass.preset = "ruby";
-    };
-  };
-
-  presetChecksOk =
-    builtins.length glassPresets.names == 16
-    && builtins.all (name: glassPresets.presets ? ${name}) glassPresets.names
-    && presetRubyEvaled.config.programs.aerospace.glass.preset == "ruby"
-    && presetRubyEvaled.config.programs.aerospace.glass.hue == 0.0
-    && presetRubyEvaled.config.programs.aerospace.glass.saturation == 92.7
-    && presetRubyEvaled.config.programs.aerospace.glass.brightness == 80.8
-    && presetRubyEvaled.config.programs.aerospace.glass.intensity == 168
-    && presetRubyEvaled.config.programs.aerospace.glass.reflectionIntensity == 50;
-
-  evalProfile =
-    name: extraModule: extraGrepChecks:
+  evalProfile = name: extra: expectedGlass:
     let
-      evaled = evalSystem extraModule;
-      failedAssertions = builtins.filter (a: !a.assertion) evaled.config.assertions;
-      assertionErrors = map (a: a.message) failedAssertions;
-      glassCfg = evaled.config.programs.aerospace.glass;
-      glassRon = builtins.unsafeDiscardStringContext evaled.config.environment.etc."xdg/aerospace/aero-glass.ron".text;
+      c = (evalSystem extra).config;
+      errs = map (a: a.message) (builtins.filter (a: !a.assertion) c.assertions);
+      g = c.programs.aerospace.glass;
+      ron = builtins.replaceStrings [ "\n" ] [ " " ] (builtins.unsafeDiscardStringContext c.environment.etc."xdg/aerospace/aero-glass.ron".text);
+      ronOk = builtins.match ".*hue: ${toString g.hue}.*saturation: ${toString g.saturation}.*brightness: ${toString g.brightness}.*intensity: ${toString g.intensity}.*reflection_intensity: ${toString g.reflectionIntensity}.*enable_corner_glow: ${nixpkgs.lib.boolToString g.enableCornerGlow}.*" ron != null;
+      facts = {
+        profile = name;
+        cosmic_comp_version = if c.services.desktopManager.cosmic.enable then pkgs.cosmic-comp.version else "disabled";
+        cosmic_greeter_enabled = builtins.toJSON c.services.displayManager.cosmic-greeter.enable;
+        sddm_enabled = builtins.toJSON c.services.displayManager.sddm.enable;
+        has_greeter_seed = builtins.toJSON (c.systemd.services ? aerospace-seed-greeter);
+        greeter_cursor_theme = c.systemd.services.greetd.environment.XCURSOR_THEME or "unset";
+        default_session = c.services.displayManager.defaultSession;
+        qt_platform_theme = c.environment.sessionVariables.QT_QPA_PLATFORMTHEME;
+        qt_wayland_no_csd = c.environment.sessionVariables.QT_WAYLAND_DISABLE_WINDOWDECORATION;
+        freetype_properties = c.environment.sessionVariables.FREETYPE_PROPERTIES;
+        fontconfig_hint = c.fonts.fontconfig.hinting.style;
+        fontconfig_subpixel = c.fonts.fontconfig.subpixel.rgba;
+        panel_height = toString c.programs.aerospace.panel.height;
+        scale_factor = toString c.programs.aerospace.scaleFactor;
+        has_session_sounds = builtins.toJSON (c.systemd.user.services ? aero-session-sounds);
+        has_legacy_sound_daemon = builtins.toJSON (c.systemd.user.services ? aero-sound-daemon);
+        has_qt_icon_restore = builtins.toJSON (c.systemd.user.services ? aero-qt-icon-theme);
+        glass_preset = g.preset;
+        glass_hue = toString g.hue;
+        glass_saturation = toString g.saturation;
+        glass_brightness = toString g.brightness;
+        glass_intensity = toString g.intensity;
+        glass_reflection_intensity = toString g.reflectionIntensity;
+        glass_enable_corner_glow = nixpkgs.lib.boolToString g.enableCornerGlow;
+        glass_ron_matches = builtins.toJSON ronOk;
+      };
+      commonGreps = [
+        "cosmic_greeter_enabled=true" "sddm_enabled=false" "has_greeter_seed=true" "greeter_cursor_theme=Win7OS-cursors"
+        "qt_platform_theme=qt6ct" "qt_wayland_no_csd=1" "truetype:interpreter-version=40" "fontconfig_hint=slight"
+        "fontconfig_subpixel=rgb" "cosmic_comp_version=1.12.0" "has_session_sounds=true" "has_legacy_sound_daemon=false"
+        "has_qt_icon_restore=true" "glass_ron_matches=true"
+      ] ++ expectedGlass;
     in
-    assert
-      presetChecksOk
-      || throw "Win7 glass preset evaluation failed";
-    assert
-      builtins.length assertionErrors == 0
-      || throw "NixOS evaluation failed for ${name}: ${builtins.concatStringsSep "; " assertionErrors}";
-    pkgs.runCommand "aerospace-${name}-eval-check" { } ''
+    assert presetChecksOk || throw "Win7 glass preset evaluation failed";
+    assert builtins.length errs == 0 || throw "NixOS evaluation failed for ${name}: ${builtins.concatStringsSep "; " errs}";
+    pkgs.runCommand "aerospace-${name}-eval-check" { } (''
       cat > "$out" <<'EOF'
-      profile=${name}
-      cosmic_comp_version=${if evaled.config.services.desktopManager.cosmic.enable then pkgs.cosmic-comp.version else "disabled"}
-      cosmic_greeter_enabled=${builtins.toJSON evaled.config.services.displayManager.cosmic-greeter.enable}
-      sddm_enabled=${builtins.toJSON evaled.config.services.displayManager.sddm.enable}
-      has_greeter_seed=${builtins.toJSON (evaled.config.systemd.services ? aerospace-seed-greeter)}
-      greeter_cursor_theme=${evaled.config.systemd.services.greetd.environment.XCURSOR_THEME or "unset"}
-      default_session=${evaled.config.services.displayManager.defaultSession}
-      qt_platform_theme=${evaled.config.environment.sessionVariables.QT_QPA_PLATFORMTHEME}
-      qt_wayland_no_csd=${evaled.config.environment.sessionVariables.QT_WAYLAND_DISABLE_WINDOWDECORATION}
-      freetype_properties=${evaled.config.environment.sessionVariables.FREETYPE_PROPERTIES}
-      fontconfig_hint=${evaled.config.fonts.fontconfig.hinting.style}
-      fontconfig_subpixel=${evaled.config.fonts.fontconfig.subpixel.rgba}
-      panel_height=${toString evaled.config.programs.aerospace.panel.height}
-      scale_factor=${toString evaled.config.programs.aerospace.scaleFactor}
-      has_session_sounds=${builtins.toJSON (evaled.config.systemd.user.services ? aero-session-sounds)}
-      has_legacy_sound_daemon=${builtins.toJSON (evaled.config.systemd.user.services ? aero-sound-daemon)}
-      has_qt_icon_restore=${builtins.toJSON (evaled.config.systemd.user.services ? aero-qt-icon-theme)}
-      glass_preset=${glassCfg.preset}
-      glass_hue=${toString glassCfg.hue}
-      glass_saturation=${toString glassCfg.saturation}
-      glass_brightness=${toString glassCfg.brightness}
-      glass_intensity=${toString glassCfg.intensity}
-      glass_reflection_intensity=${toString glassCfg.reflectionIntensity}
-      glass_enable_corner_glow=${nixpkgs.lib.boolToString glassCfg.enableCornerGlow}
-      glass_ron_matches=${builtins.toJSON (
-        builtins.match ".*hue: ${toString glassCfg.hue}.*saturation: ${toString glassCfg.saturation}.*brightness: ${toString glassCfg.brightness}.*intensity: ${toString glassCfg.intensity}.*reflection_intensity: ${toString glassCfg.reflectionIntensity}.*enable_corner_glow: ${nixpkgs.lib.boolToString glassCfg.enableCornerGlow}.*" (builtins.replaceStrings ["\n"] [" "] glassRon) != null
-      )}
+      ${nixpkgs.lib.concatStringsSep "\n" (nixpkgs.lib.mapAttrsToList (k: v: "${k}=${v}") facts)}
       EOF
-      grep -q "cosmic_greeter_enabled=true" "$out"
-      grep -q "sddm_enabled=false" "$out"
-      grep -q "has_greeter_seed=true" "$out"
-      grep -q "greeter_cursor_theme=Win7OS-cursors" "$out"
-      grep -q "qt_platform_theme=qt6ct" "$out"
-      grep -q "qt_wayland_no_csd=1" "$out"
-      grep -q "truetype:interpreter-version=40" "$out"
-      grep -q "fontconfig_hint=slight" "$out"
-      grep -q "fontconfig_subpixel=rgb" "$out"
-      grep -q "cosmic_comp_version=1.12.0" "$out"
-      grep -q "has_session_sounds=true" "$out"
-      grep -q "has_legacy_sound_daemon=false" "$out"
-      grep -q "has_qt_icon_restore=true" "$out"
-      grep -q "glass_ron_matches=true" "$out"
-      ${extraGrepChecks}
-    '';
+    '' + nixpkgs.lib.concatMapStringsSep "\n" (pat: ''grep -q "${pat}" "$out"'') commonGreps);
 in
 {
-  laptop-eval = evalProfile "laptop"
-    {
-      programs.aerospace = {
-        enable = true;
-        scaleFactor = 1.25;
-        panel.height = 40;
-        greeter.enable = true;
-      };
-    }
-    ''
-      grep -q "glass_preset=sky" "$out"
-      grep -q "glass_hue=${toString 210.0}" "$out"
-      grep -q "glass_saturation=${toString 54.0}" "$out"
-      grep -q "glass_brightness=${toString 98.8}" "$out"
-      grep -q "glass_intensity=107" "$out"
-      grep -q "glass_reflection_intensity=50" "$out"
-      grep -q "glass_enable_corner_glow=true" "$out"
-    '';
+  laptop-eval = evalProfile "laptop" {
+    programs.aerospace = { enable = true; scaleFactor = 1.25; panel.height = 40; greeter.enable = true; };
+  } [ "glass_preset=sky" "glass_hue=${toString 210.0}" "glass_saturation=${toString 54.0}" "glass_brightness=${toString 98.8}" "glass_intensity=107" "glass_reflection_intensity=50" "glass_enable_corner_glow=true" ];
 
-  desktop-pc-eval = evalProfile "desktop-pc"
-    {
-      programs.aerospace = {
-        enable = true;
-        scaleFactor = 1.0;
-        panel.height = 40;
-        greeter.enable = true;
-        glass = {
-          preset = "twilight";
-          intensity = 140;
-          opaqueMaximized = false;
-        };
-      };
-    }
-    ''
-      grep -q "glass_preset=twilight" "$out"
-      grep -q "glass_hue=${toString 215.7}" "$out"
-      grep -q "glass_saturation=${toString 100.0}" "$out"
-      grep -q "glass_brightness=${toString 67.8}" "$out"
-      grep -q "glass_intensity=140" "$out"
-      grep -q "glass_reflection_intensity=50" "$out"
-      grep -q "glass_enable_corner_glow=true" "$out"
-    '';
+  desktop-pc-eval = evalProfile "desktop-pc" {
+    programs.aerospace = { enable = true; scaleFactor = 1.0; panel.height = 40; greeter.enable = true; glass = { preset = "twilight"; intensity = 140; opaqueMaximized = false; }; };
+  } [ "glass_preset=twilight" "glass_hue=${toString 215.7}" "glass_saturation=${toString 100.0}" "glass_brightness=${toString 67.8}" "glass_intensity=140" "glass_reflection_intensity=50" "glass_enable_corner_glow=true" ];
 }
