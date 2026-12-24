@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
 use std::sync::Arc;
 use cosmic::cctk::sctk::compositor::{CompositorHandler, CompositorState, Region};
 use cosmic::cctk::sctk::output::{OutputHandler, OutputState};
@@ -44,11 +42,6 @@ pub fn subscription() -> Subscription<OrbBleedEvent> {
     })
 }
 
-fn connect_host_wayland() -> Option<Connection> {
-    let d = PathBuf::from(std::env::var_os("WAYLAND_DISPLAY")?);
-    let sock = if d.is_absolute() { d } else { PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(d) };
-    Connection::from_socket(UnixStream::connect(sock).ok()?).ok()
-}
 
 struct BleedSurface { output_id: Option<u32>, layer: LayerSurface, configured: bool }
 struct AppData {
@@ -116,7 +109,7 @@ pub fn compose_bleed_argb8888(sp: &OrbBleedSprites, open: bool, hp: f32, dw: u32
 }
 
 fn run_event_loop(tx: mpsc::Sender<OrbBleedEvent>, rx: calloop::channel::Channel<OrbBleedCommand>) {
-    let Some(conn) = connect_host_wayland() else { tracing::warn!("aero-start orb-bleed: host WAYLAND_DISPLAY unavailable"); return };
+    let Some(conn) = aero_common::connect_host_wayland() else { tracing::warn!("aero-start orb-bleed: host WAYLAND_DISPLAY unavailable"); return };
     let Ok((globals, eq)) = registry_queue_init(&conn) else { return };
     let Ok(mut el) = calloop::EventLoop::<AppData>::try_new() else { return };
     let (qh, h) = (eq.handle(), el.handle());
