@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-
 pub mod color;
 pub mod config;
 pub mod context_menu;
@@ -10,66 +9,97 @@ pub mod pins;
 pub mod process;
 pub mod radial_glow;
 pub mod tasks_config;
+pub mod ui;
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-
-/// Atomically writes `content` to `path` by creating parent directories, writing a sibling
-/// `.tmp` file, and renaming it into place.
-pub fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+pub mod prelude {
+    pub use cosmic::cctk::sctk::reexports::protocols::xdg::shell::client::xdg_positioner::{Anchor, Gravity};
+    pub use cosmic::iced::alignment::{Horizontal, Vertical};
+    pub use cosmic::iced::border::Radius;
+    pub use cosmic::iced::widget::{image, stack};
+    pub use cosmic::iced::{Background, Border, Color, Event, Length, Limits, Padding, Rectangle, Shadow, Subscription, mouse, window};
+    pub use cosmic::theme::{Button as ButtonClass, Container as ContainerClass};
+    pub use cosmic::widget::{self, column, container, mouse_area, row};
+    pub use cosmic::{Element, Task, app, surface};
+    pub use crate::config::load_follow_cosmic_accent;
+    pub use crate::context_menu::{context_menu_item, segoe_ui, segoe_ui_semibold, win7_context_menu, win7_light_menu_theme};
+    pub use crate::dwm::system_accent_rgb;
+    pub use crate::panel::{PanelMetrics, TASKBAR_POPUP_GAP_PX, panel_height_px, panel_size_subscription};
+    pub use crate::ui;
 }
 
-/// Resolves a COSMIC Aerospace asset filename across:
-/// 1. `$AERO_GLASS_ASSETS_DIR`
-/// 2. `$XDG_DATA_DIRS/aerospace/<name>`
-/// 3. `/run/current-system/sw/share/aerospace/<name>`
-pub fn find_asset(name: &str) -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("AERO_GLASS_ASSETS_DIR") {
-        let p = PathBuf::from(dir).join(name);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    if let Ok(xdg_dirs) = std::env::var("XDG_DATA_DIRS") {
-        for dir in xdg_dirs.split(':').filter(|s| !s.is_empty()) {
-            let p = PathBuf::from(dir).join("aerospace").join(name);
-            if p.is_file() {
-                return Some(p);
+use std::os::fd::{FromRawFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+#[macro_export]
+macro_rules! define_config_watch {
+    ($vis:vis $name:ident, $key:literal, $ty:ty, |$cfg:ident| $read:expr) => {
+        #[derive(Debug, Clone, Default, PartialEq)]
+        $vis struct $name(pub $ty);
+        impl ::cosmic::cosmic_config::CosmicConfigEntry for $name {
+            const VERSION: u64 = 1;
+            fn write_entry(&self, _: &::cosmic::cosmic_config::Config) -> Result<(), ::cosmic::cosmic_config::Error> { Ok(()) }
+            fn get_entry($cfg: &::cosmic::cosmic_config::Config) -> Result<Self, (Vec<::cosmic::cosmic_config::Error>, Self)> { Ok(Self($read)) }
+            fn update_keys<T: AsRef<str>>(&mut self, $cfg: &::cosmic::cosmic_config::Config, keys: &[T]) -> (Vec<::cosmic::cosmic_config::Error>, Vec<&'static str>) {
+                if keys.iter().any(|k| k.as_ref() == $key) { self.0 = $read; (Vec::new(), vec![$key]) } else { (Vec::new(), Vec::new()) }
             }
         }
+        impl $name {
+            $vis fn subscription(id: &'static str) -> ::cosmic::iced::Subscription<$ty> {
+                ::cosmic::cosmic_config::config_subscription::<_, Self>(::std::any::TypeId::of::<Self>(), ::std::borrow::Cow::Borrowed(id), 1).map(|u| u.config.0)
+            }
+        }
+    };
+}
+
+pub fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
+    if let Some(p) = path.parent() { fs::create_dir_all(p)?; }
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, content)?;
+    fs::rename(&tmp, path)
+}
+
+pub fn save_ron_atomic<T: serde::Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    let s = ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    write_atomic(path, &format!("{s}\n"))
+}
+
+pub fn load_ron_or_default<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    fs::read_to_string(path).ok().and_then(|raw| ron::from_str(&raw).ok()).unwrap_or_default()
+}
+
+pub fn find_asset(name: &str) -> Option<PathBuf> {
+    let mut roots: Vec<PathBuf> = std::env::var("AERO_GLASS_ASSETS_DIR").ok().map(PathBuf::from).into_iter().collect();
+    if let Ok(xdg) = std::env::var("XDG_DATA_DIRS") {
+        roots.extend(xdg.split(':').filter(|s| !s.is_empty()).map(|d| PathBuf::from(d).join("aerospace")));
     }
-    let fallback = PathBuf::from("/run/current-system/sw/share/aerospace").join(name);
-    if fallback.is_file() {
-        return Some(fallback);
+    roots.push(PathBuf::from("/run/current-system/sw/share/aerospace"));
+    roots.into_iter().map(|r| r.join(name)).find(|p| p.is_file())
+}
+
+pub fn connect_privileged_wayland() -> Option<cosmic::cctk::wayland_client::Connection> {
+    if let Ok(s) = std::env::var("X_PRIVILEGED_WAYLAND_SOCKET") && let Ok(fd) = s.parse::<RawFd>() {
+        let stream = unsafe { UnixStream::from_raw_fd(fd) };
+        if let Ok(conn) = cosmic::cctk::wayland_client::Connection::from_socket(stream) { return Some(conn); }
     }
-    None
+    cosmic::cctk::wayland_client::Connection::connect_to_env().ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn write_atomic_creates_parents_and_replaces_file() {
         let dir = std::env::temp_dir().join(format!("aero-write-atomic-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("nested").join("sample.ron");
-
         write_atomic(&path, "first\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "first\n");
-
         write_atomic(&path, "second\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "second\n");
         assert!(!path.with_extension("tmp").exists());
-
         let _ = fs::remove_dir_all(&dir);
     }
 }

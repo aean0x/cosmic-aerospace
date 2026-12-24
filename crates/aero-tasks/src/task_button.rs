@@ -1,1041 +1,187 @@
 // SPDX-License-Identifier: GPL-3.0-only
-
 use std::collections::HashMap;
-use std::f32::consts::PI;
 use std::sync::{LazyLock, Mutex};
-
 use aero_common::color::{SKY_GLASS_PRESET, aero_palette};
-use aero_common::context_menu::segoe_ui;
+use aero_common::prelude::*;
 use aero_common::radial_glow::{render_hot_track_rgba, render_tile_glass_glow_rgba};
-use cosmic::Element;
-use cosmic::iced::alignment::{Horizontal, Vertical};
-use cosmic::iced::border::Radius;
-use cosmic::iced::gradient::{ColorStop, Linear};
-use cosmic::iced::widget::{image, stack};
-use cosmic::iced::{
-    Background, Border, Color, Gradient, Length, Padding, Radians, Shadow, Vector,
-};
-use cosmic::theme::Container as ContainerClass;
-use cosmic::widget::{self, column, container, mouse_area, row};
-
+use aero_common::ui::{bg_class, box_class, mix8, rgba8, vgrad};
+use cosmic::iced::Vector;
 use crate::app::{Message, TaskGroup};
 
-/// Position of a tile inside a same-program taskbar button group.
-/// When uncollapsed (`CombineWhenFull` with room, or `NeverCombine`), multiple windows of the
-/// same program render side-by-side inside ONE shared outer rounded Aero glass frame with `0px`
-/// internal gap and a `1px` subtle vertical divider seam between adjacent tiles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TilePosition {
-    Single,
-    First,
-    Middle,
-    Last,
-}
+const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
+const BLACK: [u8; 3] = [0x00, 0x00, 0x00];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TilePosition { Single, First, Middle, Last }
 impl TilePosition {
-    pub fn outer_radius(self) -> Radius {
-        match self {
-            Self::Single => Radius::from(2.0),
-            Self::First => Radius::from([2.0, 0.0, 0.0, 2.0]),
-            Self::Middle => Radius::from(0.0),
-            Self::Last => Radius::from([0.0, 2.0, 2.0, 0.0]),
-        }
+    pub fn radius(self, r: f32) -> Radius {
+        match self { Self::Single => Radius::from(r), Self::First => Radius::from([r, 0.0, 0.0, r]), Self::Middle => Radius::from(0.0), Self::Last => Radius::from([0.0, r, r, 0.0]) }
     }
-
-    pub fn inner_bevel_radius(self) -> Radius {
-        match self {
-            Self::Single => Radius::from(1.0),
-            Self::First => Radius::from([1.0, 0.0, 0.0, 1.0]),
-            Self::Middle => Radius::from(0.0),
-            Self::Last => Radius::from([0.0, 1.0, 1.0, 0.0]),
-        }
-    }
-
-    pub fn has_right_seam(self) -> bool {
-        matches!(self, Self::First | Self::Middle)
-    }
+    pub fn has_right_seam(self) -> bool { matches!(self, Self::First | Self::Middle) }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EdgeSeamKind {
-    None,
-    Subtle,
-    FocusBoundary,
-}
-
+pub enum EdgeSeamKind { None, Subtle, FocusBoundary }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TileEdgeDecorations {
-    pub left_seam: EdgeSeamKind,
-    pub right_seam: EdgeSeamKind,
-    pub focus_highlight_left: bool,
-    pub focus_highlight_right: bool,
-}
+pub struct TileEdgeDecorations { pub left_seam: EdgeSeamKind, pub right_seam: EdgeSeamKind, pub focus_highlight_left: bool, pub focus_highlight_right: bool }
 
-/// Computes symmetric left/right edge seams and inner focus highlights for a tile inside an
-/// uncollapsed multi-window taskbar group.
-///
-/// At any boundary between an active tile and an inactive neighbor:
-/// - The ACTIVE tile renders the 1px bright inner highlight right on its boundary edge.
-/// - The INACTIVE tile renders the 1px dark focus-boundary seam right on its facing edge
-///   (over the inactive tile darker background) so both sides of a focused tile are
-///   pixel-symmetric and equally crisp.
-/// Between two inactive (or two active) neighbors, only the left tile draws a single subtle
-/// 1px right seam so we never get double-thick seams.
-pub fn tile_edge_decorations(
-    tile_pos: TilePosition,
-    active: bool,
-    left_neighbor_active: bool,
-    right_neighbor_active: bool,
-) -> TileEdgeDecorations {
-    let has_left_neighbor = matches!(tile_pos, TilePosition::Middle | TilePosition::Last);
-    let has_right_neighbor = tile_pos.has_right_seam();
-
-    let left_seam = if has_left_neighbor && !active && left_neighbor_active {
-        EdgeSeamKind::FocusBoundary
-    } else {
-        EdgeSeamKind::None
-    };
-
-    let right_seam = if has_right_neighbor {
-        if !active && right_neighbor_active {
-            EdgeSeamKind::FocusBoundary
-        } else if active && !right_neighbor_active {
-            EdgeSeamKind::None
-        } else {
-            EdgeSeamKind::Subtle
-        }
-    } else {
-        EdgeSeamKind::None
-    };
-
-    let focus_highlight_left = has_left_neighbor && active && !left_neighbor_active;
-    let focus_highlight_right = has_right_neighbor && active && !right_neighbor_active;
-
+pub fn tile_edge_decorations(pos: TilePosition, active: bool, left_act: bool, right_act: bool) -> TileEdgeDecorations {
+    let (hl, hr) = (matches!(pos, TilePosition::Middle | TilePosition::Last), pos.has_right_seam());
     TileEdgeDecorations {
-        left_seam,
-        right_seam,
-        focus_highlight_left,
-        focus_highlight_right,
+        left_seam: if hl && !active && left_act { EdgeSeamKind::FocusBoundary } else { EdgeSeamKind::None },
+        right_seam: if !hr || (active && !right_act) { EdgeSeamKind::None } else if !active && right_act { EdgeSeamKind::FocusBoundary } else { EdgeSeamKind::Subtle },
+        focus_highlight_left: hl && active && !left_act,
+        focus_highlight_right: hr && active && !right_act,
     }
 }
 
 pub struct ButtonSpec {
-    pub slot_idx: usize,
-    pub group_idx: usize,
-    pub win_idx: Option<usize>,
-    pub tile_pos: TilePosition,
-    pub anchor_x: i32,
-    pub btn_width: f32,
-    pub btn_height: f32,
-    pub icon_size: u16,
-    pub label_font_size: f32,
-    pub label: Option<String>,
-    pub running: bool,
-    pub active: bool,
-    pub left_neighbor_active: bool,
-    pub right_neighbor_active: bool,
-    pub grouped_sliver: bool,
-    pub hovered_cursor_x: Option<f32>,
-    pub launching: bool,
-    pub flash_intensity: f32,
-    pub urgent_intensity: f32,
-    pub is_dragging: bool,
+    pub slot_idx: usize, pub group_idx: usize, pub win_idx: Option<usize>, pub tile_pos: TilePosition,
+    pub anchor_x: i32, pub btn_width: f32, pub btn_height: f32, pub icon_size: u16, pub label_font_size: f32,
+    pub label: Option<String>, pub running: bool, pub active: bool, pub left_neighbor_active: bool,
+    pub right_neighbor_active: bool, pub grouped_sliver: bool, pub hovered_cursor_x: Option<f32>,
+    pub launching: bool, pub flash_intensity: f32, pub urgent_intensity: f32, pub is_dragging: bool,
 }
 
-fn tile_glass_glow_handle(width: u32, height: u32, active: bool) -> image::Handle {
-    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, bool), image::Handle>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
-    let key = (width, height, active);
-    if let Ok(mut map) = CACHE.lock() {
-        if let Some(handle) = map.get(&key) {
-            return handle.clone();
-        }
-        if map.len() >= 32 {
-            map.clear();
-        }
-        let rgba = render_tile_glass_glow_rgba(width, height, active);
-        let handle = image::Handle::from_rgba(width, height, rgba);
-        map.insert(key, handle.clone());
-        return handle;
-    }
-    let rgba = render_tile_glass_glow_rgba(width, height, active);
-    image::Handle::from_rgba(width, height, rgba)
+fn tile_glow(w: u32, h: u32, active: bool) -> image::Handle {
+    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    ui::cached_rgba(&CACHE, (w, h, active), 32, w, h, || render_tile_glass_glow_rgba(w, h, active))
 }
+fn hot_glow(w: u32, h: u32, cx: f32, rgb: [u8; 3], int: f32) -> image::Handle {
+    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, u8, [u8; 3], u8), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    let (cq, iq) = ((cx.clamp(0.0, 1.0) * 16.0).round() as u8, (int.clamp(0.0, 1.0) * 32.0).round() as u8);
+    ui::cached_rgba(&CACHE, (w, h, cq, rgb, iq), 128, w, h, || render_hot_track_rgba(w, h, cq as f32 / 16.0, rgb, iq as f32 / 32.0))
+}
+fn running_bg() -> Background { vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.22)), (0.48, mix8(SKY_GLASS_PRESET.rgb, WHITE, 0.68, 0.12)), (1.0, mix8(SKY_GLASS_PRESET.rgb, BLACK, 0.74, 0.18))]) }
+fn urgent_outer() -> Color { mix8(aero_palette::ATTENTION_PUMPKIN_RGB, BLACK, 0.52, 0.76) }
+fn urgent_bevel(a: f32) -> Color { mix8(aero_palette::ATTENTION_PUMPKIN_RGB, WHITE, 0.62, a) }
+fn drag_outer() -> Color { mix8(SKY_GLASS_PRESET.rgb, WHITE, 0.58, 0.92) }
+fn drag_shadow() -> Shadow { Shadow { color: mix8(SKY_GLASS_PRESET.rgb, WHITE, 0.45, 0.54), offset: Vector::new(0.0, 0.0), blur_radius: 6.0 } }
 
-fn hot_track_glow_handle(
-    width: u32,
-    height: u32,
-    cursor_x_norm: f32,
-    rgb: [u8; 3],
-    intensity: f32,
-) -> image::Handle {
-    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, u8, [u8; 3], u8), image::Handle>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
-    let cx_q = (cursor_x_norm.clamp(0.0, 1.0) * 16.0).round() as u8;
-    let int_q = (intensity.clamp(0.0, 1.0) * 32.0).round() as u8;
-    let key = (width, height, cx_q, rgb, int_q);
-    if let Ok(mut map) = CACHE.lock() {
-        if let Some(handle) = map.get(&key) {
-            return handle.clone();
-        }
-        if map.len() >= 128 {
-            map.clear();
-        }
-        let rgba = render_hot_track_rgba(
-            width,
-            height,
-            cx_q as f32 / 16.0,
-            rgb,
-            int_q as f32 / 32.0,
-        );
-        let handle = image::Handle::from_rgba(width, height, rgba);
-        map.insert(key, handle.clone());
-        return handle;
-    }
-    let rgba = render_hot_track_rgba(width, height, cursor_x_norm, rgb, intensity);
-    image::Handle::from_rgba(width, height, rgba)
+fn pill_bg(s: &ButtonSpec) -> Option<Background> {
+    let (sky, pump) = (SKY_GLASS_PRESET.rgb, aero_palette::ATTENTION_PUMPKIN_RGB);
+    if s.is_dragging { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.84)), (0.45, mix8(sky, WHITE, 0.78, 0.58)), (1.0, mix8(sky, WHITE, 0.56, 0.62))])) }
+    else if s.urgent_intensity > 0.01 && !s.active { let u = s.urgent_intensity.clamp(0.0, 1.0); Some(vgrad(&[(0.0, mix8(pump, WHITE, 0.36, 0.42 + 0.46 * u)), (0.45, rgba8(pump, 0.40 + 0.44 * u)), (1.0, mix8(pump, WHITE, 0.14, 0.42 + 0.42 * u))])) }
+    else if s.active { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.48)), (0.48, mix8(sky, WHITE, 0.74, 0.26)), (1.0, mix8(sky, WHITE, 0.56, 0.34))])) }
+    else if s.launching || (!s.running && (s.hovered_cursor_x.is_some() || s.flash_intensity > 0.01)) { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.42)), (0.45, mix8(sky, WHITE, 0.76, 0.22)), (1.0, mix8(sky, WHITE, 0.58, 0.26))])) }
+    else if s.running { Some(running_bg()) } else { None }
 }
-
-fn rgb8_rgba(rgb: [u8; 3], alpha: f32) -> Color {
-    Color::from_rgba(
-        rgb[0] as f32 / 255.0,
-        rgb[1] as f32 / 255.0,
-        rgb[2] as f32 / 255.0,
-        alpha,
-    )
+fn place<'a>(el: impl Into<Element<'a, Message>>, w: f32, h: f32, ax: Horizontal, ay: Vertical) -> Element<'a, Message> {
+    container(el).width(Length::Fixed(w)).height(Length::Fixed(h)).align_x(ax).align_y(ay).into()
 }
-
-fn mix_rgb8(a: [u8; 3], b: [u8; 3], t: f32, alpha: f32) -> Color {
-    let t = t.clamp(0.0, 1.0);
-    let inv = 1.0 - t;
-    Color::from_rgba(
-        (a[0] as f32 * inv + b[0] as f32 * t) / 255.0,
-        (a[1] as f32 * inv + b[1] as f32 * t) / 255.0,
-        (a[2] as f32 * inv + b[2] as f32 * t) / 255.0,
-        alpha,
-    )
-}
-
-fn vertical_gradient(stops: [(f32, Color); 3]) -> Background {
-    Background::Gradient(Gradient::Linear(Linear::new(Radians(PI)).add_stops([
-        ColorStop {
-            offset: stops[0].0,
-            color: stops[0].1,
-        },
-        ColorStop {
-            offset: stops[1].0,
-            color: stops[1].1,
-        },
-        ColorStop {
-            offset: stops[2].0,
-            color: stops[2].1,
-        },
-    ])))
-}
-
-fn running_glass_background() -> Background {
-    vertical_gradient([
-        (0.00, Color::from_rgba(1.00, 1.00, 1.00, 0.22)),
-        (
-            0.48,
-            mix_rgb8(SKY_GLASS_PRESET.rgb, [0xFF, 0xFF, 0xFF], 0.68, 0.12),
-        ),
-        (
-            1.00,
-            mix_rgb8(SKY_GLASS_PRESET.rgb, [0x00, 0x00, 0x00], 0.74, 0.18),
-        ),
-    ])
-}
-
-fn urgent_outer_border_color() -> Color {
-    mix_rgb8(
-        aero_palette::ATTENTION_PUMPKIN_RGB,
-        [0x00, 0x00, 0x00],
-        0.52,
-        0.76,
-    )
-}
-
-fn urgent_inner_bevel_color(alpha: f32) -> Color {
-    mix_rgb8(
-        aero_palette::ATTENTION_PUMPKIN_RGB,
-        [0xFF, 0xFF, 0xFF],
-        0.62,
-        alpha,
-    )
-}
-fn drag_outer_border_color() -> Color {
-    mix_rgb8(SKY_GLASS_PRESET.rgb, [0xFF, 0xFF, 0xFF], 0.58, 0.92)
-}
-
-fn drag_border_glow_shadow() -> Shadow {
-    Shadow {
-        color: mix_rgb8(SKY_GLASS_PRESET.rgb, [0xFF, 0xFF, 0xFF], 0.45, 0.54),
-        offset: Vector::new(0.0, 0.0),
-        blur_radius: 6.0,
-    }
-}
-
-fn drag_top_gloss_background() -> Background {
-    vertical_gradient([
-        (0.00, Color::from_rgba(1.00, 1.00, 1.00, 0.44)),
-        (0.55, Color::from_rgba(1.00, 1.00, 1.00, 0.16)),
-        (1.00, Color::from_rgba(1.00, 1.00, 1.00, 0.00)),
-    ])
-}
-
-fn pill_background(
-    active: bool,
-    running: bool,
-    hovered: bool,
-    flashing: bool,
-    launching: bool,
-    urgent_intensity: f32,
-    is_dragging: bool,
-) -> Option<Background> {
-    if is_dragging {
-        // Elevated frosted luminescent Evolved Aero glass while dragging in the foreground:
-        // brighter top gloss, higher-opacity white/Sky frost wash, stronger lower luminance.
-        Some(vertical_gradient([
-            (0.00, Color::from_rgba(1.00, 1.00, 1.00, 0.84)),
-            (
-                0.45,
-                mix_rgb8(SKY_GLASS_PRESET.rgb, [0xFF, 0xFF, 0xFF], 0.78, 0.58),
-            ),
-            (
-                1.00,
-                mix_rgb8(SKY_GLASS_PRESET.rgb, [0xFF, 0xFF, 0xFF], 0.56, 0.62),
-            ),
-        ]))
-    } else if urgent_intensity > 0.01 && !active {
-        let u = urgent_intensity.clamp(0.0, 1.0);
-        Some(vertical_gradient([
-            (
-                0.00,
-                mix_rgb8(
-                    aero_palette::ATTENTION_PUMPKIN_RGB,
-                    [0xFF, 0xFF, 0xFF],
-                    0.36,
-                    0.42 + 0.46 * u,
-                ),
-            ),
-            (
-                0.45,
-                rgb8_rgba(aero_palette::ATTENTION_PUMPKIN_RGB, 0.40 + 0.44 * u),
-            ),
-            (
-                1.00,
-                mix_rgb8(
-                    aero_palette::ATTENTION_PUMPKIN_RGB,
-                    [0xFF, 0xFF, 0xFF],
-                    0.14,
-                    0.42 + 0.42 * u,
-                ),
-            ),
-        ]))
-    } else if active {
-        Some(vertical_gradient([
-            (0.00, Color::from_rgba(1.00, 1.00, 1.00, 0.48)),
-            (
-                0.48,
-                mix_rgb8(SKY_GLASS_PRESET.rgb, [0xFF, 0xFF, 0xFF], 0.74, 0.26),
-            ),
-            (
-                1.00,
-                mix_rgb8(SKY_GLASS_PRESET.rgb, [0xFF, 0xFF, 0xFF], 0.56, 0.34),
-            ),
-        ]))
-    } else if launching {
-        Some(vertical_gradient([
-            (0.00, Color::from_rgba(1.00, 1.00, 1.00, 0.42)),
-            (
-                0.45,
-                mix_rgb8(SKY_GLASS_PRESET.rgb, [0xFF, 0xFF, 0xFF], 0.76, 0.22),
-            ),
-            (
-                1.00,
-                mix_rgb8(SKY_GLASS_PRESET.rgb, [0xFF, 0xFF, 0xFF], 0.58, 0.26),
-            ),
-        ]))
-    } else if running {
-        Some(running_glass_background())
-    } else if hovered || flashing {
-        Some(vertical_gradient([
-            (0.00, Color::from_rgba(1.00, 1.00, 1.00, 0.42)),
-            (
-                0.45,
-                mix_rgb8(SKY_GLASS_PRESET.rgb, [0xFF, 0xFF, 0xFF], 0.76, 0.22),
-            ),
-            (
-                1.00,
-                mix_rgb8(SKY_GLASS_PRESET.rgb, [0xFF, 0xFF, 0xFF], 0.58, 0.26),
-            ),
-        ]))
-    } else {
-        None
-    }
+fn bar<'a>(w: f32, h: f32, bg: Background) -> Element<'a, Message> {
+    container(widget::space::horizontal()).width(Length::Fixed(w)).height(Length::Fixed(h)).class(box_class(Some(bg), Color::TRANSPARENT, 0.0, 0.0)).into()
 }
 
 pub fn view_task_button<'a>(group: &'a TaskGroup, spec: ButtonSpec) -> Element<'a, Message> {
-    let running = spec.running;
-    let active = spec.active;
-    let is_hovered = spec.hovered_cursor_x.is_some();
-    let flashing = spec.flash_intensity > 0.01;
-    let launching = spec.launching;
+    let (running, active, hov, flash, launch, drag) = (spec.running, spec.active, spec.hovered_cursor_x.is_some(), spec.flash_intensity > 0.01, spec.launching, spec.is_dragging);
     let urgent = spec.urgent_intensity > 0.01 && !active;
-    let is_dragging = spec.is_dragging;
-    let show_glass = running || is_hovered || flashing || launching || urgent || is_dragging;
-    let grouped = spec.grouped_sliver;
-    let tile_pos = spec.tile_pos;
-    let sliver_width = 5.0_f32;
-    let btn_width = spec.btn_width;
-    let btn_height = spec.btn_height;
-    let main_width = if grouped {
-        (btn_width - sliver_width).max(20.0)
-    } else {
-        btn_width
-    };
-    let urgent_intensity = spec.urgent_intensity;
+    let show_glass = running || hov || flash || launch || urgent || drag;
+    let (tp, bw, bh, sw) = (spec.tile_pos, spec.btn_width, spec.btn_height, 5.0_f32);
+    let (mw, bg) = (if spec.grouped_sliver { (bw - sw).max(20.0) } else { bw }, pill_bg(&spec));
 
-    let icon_widget: Element<'a, Message> = widget::icon::from_name(group.icon_name.as_str())
-        .size(spec.icon_size)
-        .fallback(Some(widget::icon::IconFallback::Names(vec![
-            "utilities-terminal".into(),
-            "application-x-executable".into(),
-        ])))
-        .icon()
-        .into();
+    let icon: Element<'a, Message> = widget::icon::from_name(group.icon_name.as_str()).size(spec.icon_size)
+        .fallback(Some(widget::icon::IconFallback::Names(vec!["utilities-terminal".into(), "application-x-executable".into()]))).icon().into();
+    let content: Element<'a, Message> = if let Some(title) = spec.label {
+        let sz = spec.label_font_size;
+        let halo = container(ui::txt1(title.clone(), sz, Color::from_rgba(0.0, 0.0, 0.0, 0.14), false, true)).padding(Padding::new(0.0).top(0.5).left(0.5)).width(Length::Fill);
+        let shad = container(ui::txt1(title.clone(), sz, Color::from_rgba(0.0, 0.0, 0.0, 0.36), false, true)).padding(Padding::new(0.0).top(1.0)).width(Length::Fill);
+        let fg = ui::txt1(title, sz, Color::from_rgba(1.0, 1.0, 1.0, if active { 0.96 } else { 0.92 }), false, true);
+        container(row::with_children(vec![icon, stack(vec![halo.into(), shad.into(), fg]).width(Length::Fill).into()]).spacing(6).align_y(Vertical::Center))
+            .width(Length::Fixed(mw)).height(Length::Fixed(bh)).padding([0, 8, 0, 7]).align_y(Vertical::Center).into()
+    } else { place(icon, mw, bh, Horizontal::Center, Vertical::Center) };
 
-    let content_layer: Element<'a, Message> = if let Some(title) = spec.label {
-        let font_sz = spec.label_font_size;
-        let halo_lbl = container(
-            widget::text::text(title.clone())
-                .size(font_sz)
-                .font(segoe_ui())
-                .wrapping(cosmic::iced::core::text::Wrapping::None)
-                .ellipsize(cosmic::iced::core::text::Ellipsize::End(
-                    cosmic::iced::core::text::EllipsizeHeightLimit::Lines(1),
-                ))
-                .class(cosmic::theme::Text::Color(Color::from_rgba(
-                    0.0, 0.0, 0.0, 0.14,
-                )))
-                .width(Length::Fill),
-        )
-        .padding(Padding::new(0.0).top(0.5).left(0.5))
-        .width(Length::Fill);
-        let shadow_lbl = container(
-            widget::text::text(title.clone())
-                .size(font_sz)
-                .font(segoe_ui())
-                .wrapping(cosmic::iced::core::text::Wrapping::None)
-                .ellipsize(cosmic::iced::core::text::Ellipsize::End(
-                    cosmic::iced::core::text::EllipsizeHeightLimit::Lines(1),
-                ))
-                .class(cosmic::theme::Text::Color(Color::from_rgba(
-                    0.0, 0.0, 0.0, 0.36,
-                )))
-                .width(Length::Fill),
-        )
-        .padding(Padding::new(0.0).top(1.0))
-        .width(Length::Fill);
-        let fg_alpha = if active { 0.96 } else { 0.92 };
-        let fg_lbl = widget::text::text(title)
-            .size(font_sz)
-            .font(segoe_ui())
-            .wrapping(cosmic::iced::core::text::Wrapping::None)
-            .ellipsize(cosmic::iced::core::text::Ellipsize::End(
-                cosmic::iced::core::text::EllipsizeHeightLimit::Lines(1),
-            ))
-            .class(cosmic::theme::Text::Color(Color::from_rgba(
-                1.0, 1.0, 1.0, fg_alpha,
-            )))
-            .width(Length::Fill);
-        let title_stack =
-            stack(vec![halo_lbl.into(), shadow_lbl.into(), fg_lbl.into()]).width(Length::Fill);
-        container(
-            row::with_children(vec![icon_widget, title_stack.into()])
-                .spacing(6)
-                .align_y(Vertical::Center),
-        )
-        .width(Length::Fixed(main_width))
-        .height(Length::Fixed(btn_height))
-        .padding([0, 8, 0, 7])
-        .align_y(Vertical::Center)
-        .into()
-    } else {
-        container(icon_widget)
-            .width(Length::Fixed(main_width))
-            .height(Length::Fixed(btn_height))
-            .align_x(Horizontal::Center)
-            .align_y(Vertical::Center)
-            .into()
-    };
-
-    // 1. Outer glass pill with TilePosition-aware rounded corners (0px internal gap for shared frames)
-    let outer_radius = tile_pos.outer_radius();
-    let outer_border_color = if is_dragging {
-        drag_outer_border_color()
-    } else if urgent {
-        urgent_outer_border_color()
-    } else {
-        Color::from_rgba(0.0, 0.0, 0.0, 0.58)
-    };
-    let base = container(widget::space::horizontal())
-        .width(Length::Fixed(main_width))
-        .height(Length::Fixed(btn_height))
-        .class(ContainerClass::custom(move |_| {
-            let bg = pill_background(
-                active,
-                running,
-                is_hovered,
-                flashing,
-                launching,
-                urgent_intensity,
-                is_dragging,
-            );
-            container::Style {
-                background: bg,
-                border: Border {
-                    color: outer_border_color,
-                    width: if show_glass && tile_pos == TilePosition::Single {
-                        1.0
-                    } else {
-                        0.0
-                    },
-                    radius: outer_radius,
-                },
-                shadow: if is_dragging && tile_pos == TilePosition::Single {
-                    drag_border_glow_shadow()
-                } else {
-                    Shadow::default()
-                },
-                ..Default::default()
-            }
+    let outer_c = if drag { drag_outer() } else if urgent { urgent_outer() } else { Color::from_rgba(0.0, 0.0, 0.0, 0.58) };
+    let base = container(widget::space::horizontal()).width(Length::Fixed(mw)).height(Length::Fixed(bh))
+        .class(ContainerClass::custom(move |_| container::Style {
+            background: bg, border: Border { color: outer_c, width: if show_glass && tp == TilePosition::Single { 1.0 } else { 0.0 }, radius: tp.radius(2.0) },
+            shadow: if drag && tp == TilePosition::Single { drag_shadow() } else { Shadow::default() }, ..Default::default()
         }));
-
-    // 2. Hot-track / active / launch-flash / urgent radial glow layers
     let mut layers: Vec<Element<'a, Message>> = vec![base.into()];
-    let w_u32 = (main_width.round() as u32).max(1);
-    let h_u32 = (btn_height.round() as u32).max(1);
+    let (wu, hu) = ((mw.round() as u32).max(1), (bh.round() as u32).max(1));
 
-    if is_dragging {
-        // Pure vector upper-half Aero top-gloss wash for foreground drag elevation (zero bitmaps).
-        let gloss_h = (btn_height * 0.48).max(1.0);
-        let gloss_radius = match tile_pos {
-            TilePosition::Single => Radius::from([1.0, 1.0, 0.0, 0.0]),
-            TilePosition::First => Radius::from([1.0, 0.0, 0.0, 0.0]),
-            TilePosition::Middle => Radius::from(0.0),
-            TilePosition::Last => Radius::from([0.0, 1.0, 0.0, 0.0]),
-        };
-        let gloss = container(widget::space::horizontal())
-            .width(Length::Fixed((main_width - 2.0).max(1.0)))
-            .height(Length::Fixed(gloss_h))
-            .class(ContainerClass::custom(move |_| container::Style {
-                background: Some(drag_top_gloss_background()),
-                border: Border {
-                    radius: gloss_radius,
-                    ..Default::default()
-                },
-                ..Default::default()
-            }));
-        layers.push(
-            container(gloss)
-                .width(Length::Fixed(main_width))
-                .height(Length::Fixed(btn_height))
-                .padding(Padding::new(0.0).top(1.0))
-                .align_x(Horizontal::Center)
-                .align_y(Vertical::Top)
-                .into(),
-        );
-    } else if urgent {
-        let handle = hot_track_glow_handle(
-            w_u32,
-            h_u32,
-            0.5,
-            aero_palette::ATTENTION_PUMPKIN_RGB,
-            (0.40 + 0.55 * urgent_intensity).clamp(0.0, 1.0),
-        );
-        layers.push(
-            image(handle)
-                .width(Length::Fixed(main_width))
-                .height(Length::Fixed(btn_height))
-                .into(),
-        );
-    } else if let Some(cx_norm) = spec.hovered_cursor_x {
-        let handle = hot_track_glow_handle(w_u32, h_u32, cx_norm, group.dominant_rgb, 0.92);
-        layers.push(
-            image(handle)
-                .width(Length::Fixed(main_width))
-                .height(Length::Fixed(btn_height))
-                .into(),
-        );
-    } else if launching {
-        let handle = hot_track_glow_handle(w_u32, h_u32, 0.5, group.dominant_rgb, 0.85);
-        layers.push(
-            image(handle)
-                .width(Length::Fixed(main_width))
-                .height(Length::Fixed(btn_height))
-                .into(),
-        );
-    } else if running {
-        let glow_handle = tile_glass_glow_handle(w_u32, h_u32, active);
-        layers.push(
-            image(glow_handle)
-                .width(Length::Fixed(main_width))
-                .height(Length::Fixed(btn_height))
-                .into(),
-        );
+    if drag {
+        let r = match tp { TilePosition::Single => Radius::from([1.0, 1.0, 0.0, 0.0]), TilePosition::First => Radius::from([1.0, 0.0, 0.0, 0.0]), TilePosition::Middle => Radius::from(0.0), TilePosition::Last => Radius::from([0.0, 1.0, 0.0, 0.0]) };
+        let g = container(widget::space::horizontal()).width(Length::Fixed((mw - 2.0).max(1.0))).height(Length::Fixed((bh * 0.48).max(1.0)))
+            .class(box_class(Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.44)), (0.55, Color::from_rgba(1.0, 1.0, 1.0, 0.16)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.0))])), Color::TRANSPARENT, 0.0, r));
+        layers.push(container(g).width(Length::Fixed(mw)).height(Length::Fixed(bh)).padding(Padding::new(0.0).top(1.0)).align_x(Horizontal::Center).align_y(Vertical::Top).into());
+    } else if let Some(h) = if urgent { Some(hot_glow(wu, hu, 0.5, aero_palette::ATTENTION_PUMPKIN_RGB, (0.40 + 0.55 * spec.urgent_intensity).clamp(0.0, 1.0))) }
+        else if let Some(cx) = spec.hovered_cursor_x { Some(hot_glow(wu, hu, cx, group.dominant_rgb, 0.92)) }
+        else if launch { Some(hot_glow(wu, hu, 0.5, group.dominant_rgb, 0.85)) }
+        else if running { Some(tile_glow(wu, hu, active)) } else { None }
+    {
+        layers.push(image(h).width(Length::Fixed(mw)).height(Length::Fixed(bh)).into());
     }
+    if flash { layers.push(image(hot_glow(wu, hu, 0.5, SKY_GLASS_PRESET.rgb, (spec.flash_intensity * 0.96).clamp(0.0, 1.0))).width(Length::Fixed(mw)).height(Length::Fixed(bh)).into()); }
 
-    // Win7 radial light-blue/white launch flash pulse (~650ms ease-out)
-    if flashing {
-        let handle = hot_track_glow_handle(
-            w_u32,
-            h_u32,
-            0.5,
-            SKY_GLASS_PRESET.rgb,
-            (spec.flash_intensity * 0.96).clamp(0.0, 1.0),
-        );
-        layers.push(
-            image(handle)
-                .width(Length::Fixed(main_width))
-                .height(Length::Fixed(btn_height))
-                .into(),
-        );
-    }
-
-    // 3. Inner 1px bright white bevel, inset 1px from the outer edge (only on Single tiles;
-    //    multi-tile shared frames render one continuous outer dark border + white bevel around
-    //    the entire group and a subtle 1px vertical seam between adjacent tiles!)
-    if show_glass && tile_pos == TilePosition::Single {
-        let bevel_color = if is_dragging {
-            Color::from_rgba(1.0, 1.0, 1.0, 0.94)
-        } else if urgent {
-            urgent_inner_bevel_color(0.65 + 0.25 * urgent_intensity)
-        } else {
-            let bevel_alpha = if flashing {
-                (0.55 + 0.40 * spec.flash_intensity).min(0.95)
-            } else if active {
-                0.80
-            } else if launching {
-                0.72
-            } else {
-                0.46
-            };
-            Color::from_rgba(1.0, 1.0, 1.0, bevel_alpha)
-        };
-        let bevel_radius = tile_pos.inner_bevel_radius();
-        let bevel = container(widget::space::horizontal())
-            .width(Length::Fixed((main_width - 2.0).max(1.0)))
-            .height(Length::Fixed((btn_height - 2.0).max(1.0)))
-            .class(ContainerClass::custom(move |_| container::Style {
-                border: Border {
-                    color: bevel_color,
-                    width: 1.0,
-                    radius: bevel_radius,
-                },
-                ..Default::default()
-            }));
-        layers.push(
-            container(bevel)
-                .width(Length::Fixed(main_width))
-                .height(Length::Fixed(btn_height))
-                .align_x(Horizontal::Center)
-                .align_y(Vertical::Center)
-                .into(),
-        );
+    if show_glass && tp == TilePosition::Single {
+        let bc = if drag { Color::from_rgba(1.0, 1.0, 1.0, 0.94) } else if urgent { urgent_bevel(0.65 + 0.25 * spec.urgent_intensity) }
+            else { Color::from_rgba(1.0, 1.0, 1.0, if flash { (0.55 + 0.40 * spec.flash_intensity).min(0.95) } else if active { 0.80 } else if launch { 0.72 } else { 0.46 }) };
+        layers.push(place(container(widget::space::horizontal()).width(Length::Fixed((mw - 2.0).max(1.0))).height(Length::Fixed((bh - 2.0).max(1.0))).class(box_class(None, bc, 1.0, tp.radius(1.0))), mw, bh, Horizontal::Center, Vertical::Center));
     } else if show_glass {
-        let edges = tile_edge_decorations(
-            tile_pos,
-            active,
-            spec.left_neighbor_active,
-            spec.right_neighbor_active,
-        );
-
-        let push_seam =
-            |layers: &mut Vec<Element<'a, Message>>, kind: EdgeSeamKind, align: Horizontal| {
-                let (seam_bg, seam_h) = match kind {
-                    EdgeSeamKind::None => return,
-                    EdgeSeamKind::FocusBoundary => (
-                        vertical_gradient([
-                            (0.00, Color::from_rgba(0.0, 0.0, 0.0, 0.24)),
-                            (0.50, Color::from_rgba(0.0, 0.0, 0.0, 0.34)),
-                            (1.00, Color::from_rgba(0.0, 0.0, 0.0, 0.26)),
-                        ]),
-                        (btn_height - 2.0).max(1.0),
-                    ),
-                    EdgeSeamKind::Subtle => (
-                        vertical_gradient([
-                            (0.00, Color::from_rgba(0.0, 0.0, 0.0, 0.07)),
-                            (0.50, Color::from_rgba(0.0, 0.0, 0.0, 0.16)),
-                            (1.00, Color::from_rgba(0.0, 0.0, 0.0, 0.09)),
-                        ]),
-                        (btn_height - 6.0).max(1.0),
-                    ),
-                };
-                let seam = container(widget::space::horizontal())
-                    .width(Length::Fixed(1.0))
-                    .height(Length::Fixed(seam_h))
-                    .class(ContainerClass::custom(move |_| container::Style {
-                        background: Some(seam_bg),
-                        ..Default::default()
-                    }));
-                layers.push(
-                    container(seam)
-                        .width(Length::Fixed(main_width))
-                        .height(Length::Fixed(btn_height))
-                        .align_x(align)
-                        .align_y(Vertical::Center)
-                        .into(),
-                );
+        let e = tile_edge_decorations(tp, active, spec.left_neighbor_active, spec.right_neighbor_active);
+        for (k, ax) in [(e.left_seam, Horizontal::Left), (e.right_seam, Horizontal::Right)] {
+            let (sbg, sh) = match k {
+                EdgeSeamKind::None => continue,
+                EdgeSeamKind::FocusBoundary => (vgrad(&[(0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.24)), (0.5, Color::from_rgba(0.0, 0.0, 0.0, 0.34)), (1.0, Color::from_rgba(0.0, 0.0, 0.0, 0.26))]), (bh - 2.0).max(1.0)),
+                EdgeSeamKind::Subtle => (vgrad(&[(0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.07)), (0.5, Color::from_rgba(0.0, 0.0, 0.0, 0.16)), (1.0, Color::from_rgba(0.0, 0.0, 0.0, 0.09))]), (bh - 6.0).max(1.0)),
             };
-
-        push_seam(&mut layers, edges.left_seam, Horizontal::Left);
-        push_seam(&mut layers, edges.right_seam, Horizontal::Right);
-
-        let push_focus_hl = |layers: &mut Vec<Element<'a, Message>>, align: Horizontal| {
-            let hl_bg = vertical_gradient([
-                (0.00, Color::from_rgba(1.0, 1.0, 1.0, 0.72)),
-                (0.50, Color::from_rgba(1.0, 1.0, 1.0, 0.56)),
-                (1.00, Color::from_rgba(1.0, 1.0, 1.0, 0.38)),
-            ]);
-            let hl = container(widget::space::horizontal())
-                .width(Length::Fixed(1.0))
-                .height(Length::Fixed((btn_height - 2.0).max(1.0)))
-                .class(ContainerClass::custom(move |_| container::Style {
-                    background: Some(hl_bg),
-                    ..Default::default()
-                }));
-            layers.push(
-                container(hl)
-                    .width(Length::Fixed(main_width))
-                    .height(Length::Fixed(btn_height))
-                    .align_x(align)
-                    .align_y(Vertical::Center)
-                    .into(),
-            );
-        };
-
-        if edges.focus_highlight_left {
-            push_focus_hl(&mut layers, Horizontal::Left);
+            layers.push(place(bar(1.0, sh, sbg), mw, bh, ax, Vertical::Center));
         }
-        if edges.focus_highlight_right {
-            push_focus_hl(&mut layers, Horizontal::Right);
-        }
-        if active {
-            let top_hl = container(widget::space::horizontal())
-                .width(Length::Fixed(main_width))
-                .height(Length::Fixed(1.0))
-                .class(ContainerClass::custom(|_| container::Style {
-                    background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.42))),
-                    ..Default::default()
-                }));
-            layers.push(
-                container(top_hl)
-                    .width(Length::Fixed(main_width))
-                    .height(Length::Fixed(btn_height))
-                    .padding(Padding::new(0.0).top(1.0))
-                    .align_x(Horizontal::Center)
-                    .align_y(Vertical::Top)
-                    .into(),
-            );
-        }
+        let hl = vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.72)), (0.5, Color::from_rgba(1.0, 1.0, 1.0, 0.56)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.38))]);
+        for (f, ax) in [(e.focus_highlight_left, Horizontal::Left), (e.focus_highlight_right, Horizontal::Right)] { if f { layers.push(place(bar(1.0, (bh - 2.0).max(1.0), hl), mw, bh, ax, Vertical::Center)); } }
+        if active { layers.push(container(bar(mw, 1.0, Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.42)))).width(Length::Fixed(mw)).height(Length::Fixed(bh)).padding(Padding::new(0.0).top(1.0)).align_x(Horizontal::Center).align_y(Vertical::Top).into()); }
     }
+    layers.push(content);
+    let pill = stack(layers).width(Length::Fixed(mw)).height(Length::Fixed(bh));
 
-    // 4. Crisp icon (and title when expanded or labeled-collapsed)
-    layers.push(content_layer);
+    let button: Element<'a, Message> = if spec.grouped_sliver {
+        let (ih, sb) = ((bh - 2.0).max(1.0), if drag { drag_outer() } else { Color::from_rgba(0.0, 0.0, 0.0, 0.58) });
+        let sbc = if drag { Color::from_rgba(1.0, 1.0, 1.0, 0.94) } else if urgent { urgent_bevel(0.65 + 0.25 * spec.urgent_intensity) } else { Color::from_rgba(1.0, 1.0, 1.0, if active { 0.80 } else { 0.46 }) };
+        let bev = container(widget::space::horizontal()).width(Length::Fixed((sw - 3.0).max(1.0))).height(Length::Fixed((bh - 4.0).max(1.0))).class(box_class(None, sbc, 1.0, [0.0, 1.0, 1.0, 0.0]));
+        let mid = row::with_children(vec![
+            stack(vec![bar(sw - 1.0, ih, bg.unwrap_or_else(running_bg)), place(bev, sw - 1.0, ih, Horizontal::Center, Vertical::Center)]).width(Length::Fixed(sw - 1.0)).height(Length::Fixed(ih)).into(),
+            container(widget::space::horizontal()).width(Length::Fixed(1.0)).height(Length::Fixed(ih)).class(bg_class(sb)).into(),
+        ]).spacing(0).width(Length::Fixed(sw)).height(Length::Fixed(ih));
+        let hb = || container(widget::space::horizontal()).width(Length::Fixed(sw)).height(Length::Fixed(1.0)).class(bg_class(sb)).into();
+        row::with_children(vec![pill.into(), column::with_children(vec![hb(), mid.into(), hb()]).spacing(0).width(Length::Fixed(sw)).height(Length::Fixed(bh)).into()]).spacing(0).align_y(Vertical::Center).into()
+    } else { pill.into() };
 
-    let pill = stack(layers)
-        .width(Length::Fixed(main_width))
-        .height(Length::Fixed(btn_height));
-
-    let button: Element<'a, Message> = if grouped {
-        let sliver_glass = container(widget::space::horizontal())
-            .width(Length::Fixed(sliver_width - 1.0))
-            .height(Length::Fixed((btn_height - 2.0).max(1.0)))
-            .class(ContainerClass::custom(move |_| {
-                let bg = pill_background(
-                    active,
-                    running,
-                    is_hovered,
-                    flashing,
-                    launching,
-                    urgent_intensity,
-                    is_dragging,
-                )
-                .unwrap_or_else(running_glass_background);
-                container::Style {
-                    background: Some(bg),
-                    ..Default::default()
-                }
-            }));
-        let sliver_bevel = container(widget::space::horizontal())
-            .width(Length::Fixed((sliver_width - 3.0).max(1.0)))
-            .height(Length::Fixed((btn_height - 4.0).max(1.0)))
-            .class(ContainerClass::custom(move |_| container::Style {
-                border: Border {
-                    color: if is_dragging {
-                        Color::from_rgba(1.0, 1.0, 1.0, 0.94)
-                    } else if urgent {
-                        urgent_inner_bevel_color(0.65 + 0.25 * urgent_intensity)
-                    } else {
-                        Color::from_rgba(1.0, 1.0, 1.0, if active { 0.80 } else { 0.46 })
-                    },
-                    width: 1.0,
-                    radius: Radius::from([0.0, 1.0, 1.0, 0.0]),
-                },
-                ..Default::default()
-            }));
-        let sliver_middle = row::with_children(vec![
-            stack(vec![
-                sliver_glass.into(),
-                container(sliver_bevel)
-                    .width(Length::Fixed(sliver_width - 1.0))
-                    .height(Length::Fixed((btn_height - 2.0).max(1.0)))
-                    .align_x(Horizontal::Center)
-                    .align_y(Vertical::Center)
-                    .into(),
-            ])
-            .width(Length::Fixed(sliver_width - 1.0))
-            .height(Length::Fixed((btn_height - 2.0).max(1.0)))
-            .into(),
-            container(widget::space::horizontal())
-                .width(Length::Fixed(1.0))
-                .height(Length::Fixed((btn_height - 2.0).max(1.0)))
-                .class(ContainerClass::custom(move |_| container::Style {
-                    background: Some(
-                        if is_dragging {
-                            drag_outer_border_color()
-                        } else {
-                            Color::from_rgba(0.0, 0.0, 0.0, 0.58)
-                        }
-                        .into(),
-                    ),
-                    ..Default::default()
-                }))
-                .into(),
-        ])
-        .spacing(0)
-        .width(Length::Fixed(sliver_width))
-        .height(Length::Fixed((btn_height - 2.0).max(1.0)));
-
-        let sliver = column::with_children(vec![
-            container(widget::space::horizontal())
-                .width(Length::Fixed(sliver_width))
-                .height(Length::Fixed(1.0))
-                .class(ContainerClass::custom(move |_| container::Style {
-                    background: Some(
-                        if is_dragging {
-                            drag_outer_border_color()
-                        } else {
-                            Color::from_rgba(0.0, 0.0, 0.0, 0.58)
-                        }
-                        .into(),
-                    ),
-                    ..Default::default()
-                }))
-                .into(),
-            sliver_middle.into(),
-            container(widget::space::horizontal())
-                .width(Length::Fixed(sliver_width))
-                .height(Length::Fixed(1.0))
-                .class(ContainerClass::custom(move |_| container::Style {
-                    background: Some(
-                        if is_dragging {
-                            drag_outer_border_color()
-                        } else {
-                            Color::from_rgba(0.0, 0.0, 0.0, 0.58)
-                        }
-                        .into(),
-                    ),
-                    ..Default::default()
-                }))
-                .into(),
-        ])
-        .spacing(0)
-        .width(Length::Fixed(sliver_width))
-        .height(Length::Fixed(btn_height));
-
-        row::with_children(vec![pill.into(), sliver.into()])
-            .spacing(0)
-            .align_y(Vertical::Center)
-            .into()
-    } else {
-        pill.into()
-    };
-
-    if is_dragging {
-        return button;
-    }
-
-    let slot_idx = spec.slot_idx;
-    let group_idx = spec.group_idx;
-    let win_idx = spec.win_idx;
-    let anchor_x = spec.anchor_x;
-    let btn_w_i32 = btn_width.round() as i32;
-
+    if drag { return button; }
+    let (si, gi, wi, ax, bw_i) = (spec.slot_idx, spec.group_idx, spec.win_idx, spec.anchor_x, bw.round() as i32);
     mouse_area(button)
-        .on_enter(Message::HoverEnter {
-            slot_idx,
-            group_idx,
-            win_idx,
-            anchor_x,
-            btn_w: btn_w_i32,
-        })
-        .on_exit(Message::HoverExit(slot_idx))
-        .on_move(move |pt| {
-            let norm = (pt.x / btn_width.max(1.0)).clamp(0.0, 1.0);
-            Message::HoverMove {
-                slot_idx,
-                group_idx,
-                win_idx,
-                anchor_x,
-                btn_w: btn_w_i32,
-                x_norm: norm,
-                local_x: pt.x,
-            }
-        })
-        .on_press(Message::ButtonPress {
-            group_idx,
-            win_idx,
-            anchor_x,
-            btn_w: btn_w_i32,
-        })
-        .on_middle_press(Message::LaunchNewInstance(group_idx))
-        .on_right_press(Message::OpenJumpList {
-            group_idx,
-            win_idx,
-            anchor_x,
-            btn_w: btn_w_i32,
-        })
-        .on_scroll(move |delta| Message::ScrollGroup { group_idx, delta })
-        .into()
+        .on_enter(Message::HoverEnter { slot_idx: si, group_idx: gi, anchor_x: ax, btn_w: bw_i })
+        .on_exit(Message::HoverExit(si))
+        .on_move(move |pt| Message::HoverMove { slot_idx: si, group_idx: gi, anchor_x: ax, btn_w: bw_i, x_norm: (pt.x / bw.max(1.0)).clamp(0.0, 1.0), local_x: pt.x })
+        .on_press(Message::ButtonPress { group_idx: gi, win_idx: wi, anchor_x: ax, btn_w: bw_i })
+        .on_middle_press(Message::LaunchNewInstance(gi))
+        .on_right_press(Message::OpenJumpList { group_idx: gi, win_idx: wi, anchor_x: ax, btn_w: bw_i })
+        .on_scroll(move |delta| Message::ScrollGroup { group_idx: gi, delta }).into()
 }
 
-/// Wraps two or more uncollapsed tiles of the same program into ONE shared Windows 7 rounded
-/// Aero glass frame (1px dark outer hairline + 1px bright white inner bevel + 0px internal gap).
-pub fn wrap_shared_group_frame<'a>(
-    tiles: Vec<Element<'a, Message>>,
-    total_width: f32,
-    height: f32,
-    any_active: bool,
-    any_urgent: bool,
-    is_dragging: bool,
-) -> Element<'a, Message> {
-    let tiles_row = row::with_children(tiles)
-        .spacing(0)
-        .align_y(Vertical::Center);
-    let inner_w = (total_width - 2.0).max(1.0);
-    let inner_h = (height - 2.0).max(1.0);
-
-    let outer_color = if is_dragging {
-        drag_outer_border_color()
-    } else if any_urgent {
-        urgent_outer_border_color()
-    } else {
-        Color::from_rgba(0.0, 0.0, 0.0, 0.58)
-    };
-    let bevel_color = if is_dragging {
-        Color::from_rgba(1.0, 1.0, 1.0, 0.94)
-    } else if any_urgent {
-        urgent_inner_bevel_color(0.80)
-    } else if any_active {
-        Color::from_rgba(1.0, 1.0, 1.0, 0.56)
-    } else {
-        Color::from_rgba(1.0, 1.0, 1.0, 0.46)
-    };
-
-    let bevel = container(widget::space::horizontal())
-        .width(Length::Fixed(inner_w))
-        .height(Length::Fixed(inner_h))
-        .class(ContainerClass::custom(move |_| container::Style {
-            border: Border {
-                color: bevel_color,
-                width: 1.0,
-                radius: Radius::from(1.0),
-            },
-            ..Default::default()
-        }));
-
-    let outer = container(widget::space::horizontal())
-        .width(Length::Fixed(total_width))
-        .height(Length::Fixed(height))
-        .class(ContainerClass::custom(move |_| container::Style {
-            border: Border {
-                color: outer_color,
-                width: 1.0,
-                radius: Radius::from(2.0),
-            },
-            shadow: if is_dragging {
-                drag_border_glow_shadow()
-            } else {
-                Shadow::default()
-            },
-            ..Default::default()
-        }));
-
-    stack(vec![
-        tiles_row.into(),
-        container(bevel)
-            .width(Length::Fixed(total_width))
-            .height(Length::Fixed(height))
-            .align_x(Horizontal::Center)
-            .align_y(Vertical::Center)
-            .into(),
-        outer.into(),
-    ])
-    .width(Length::Fixed(total_width))
-    .height(Length::Fixed(height))
-    .into()
+pub fn wrap_shared_group_frame<'a>(tiles: Vec<Element<'a, Message>>, total_w: f32, h: f32, any_active: bool, any_urgent: bool, drag: bool) -> Element<'a, Message> {
+    let oc = if drag { drag_outer() } else if any_urgent { urgent_outer() } else { Color::from_rgba(0.0, 0.0, 0.0, 0.58) };
+    let bc = if drag { Color::from_rgba(1.0, 1.0, 1.0, 0.94) } else if any_urgent { urgent_bevel(0.80) } else { Color::from_rgba(1.0, 1.0, 1.0, if any_active { 0.56 } else { 0.46 }) };
+    let bev = container(widget::space::horizontal()).width(Length::Fixed((total_w - 2.0).max(1.0))).height(Length::Fixed((h - 2.0).max(1.0))).class(box_class(None, bc, 1.0, 1.0));
+    let outer = container(widget::space::horizontal()).width(Length::Fixed(total_w)).height(Length::Fixed(h))
+        .class(ContainerClass::custom(move |_| container::Style { border: Border { color: oc, width: 1.0, radius: Radius::from(2.0) }, shadow: if drag { drag_shadow() } else { Shadow::default() }, ..Default::default() }));
+    stack(vec![row::with_children(tiles).spacing(0).align_y(Vertical::Center).into(), place(bev, total_w, h, Horizontal::Center, Vertical::Center), outer.into()]).width(Length::Fixed(total_w)).height(Length::Fixed(h)).into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn middle_focused_group_borders_are_pixel_symmetric() {
-        let first = tile_edge_decorations(TilePosition::First, false, false, true);
-        let middle = tile_edge_decorations(TilePosition::Middle, true, false, false);
-        let last = tile_edge_decorations(TilePosition::Last, false, true, false);
-
-        assert_eq!(first.left_seam, EdgeSeamKind::None);
-        assert_eq!(first.right_seam, EdgeSeamKind::FocusBoundary);
-        assert!(middle.focus_highlight_left);
-        assert_eq!(middle.left_seam, EdgeSeamKind::None);
-
-        assert!(middle.focus_highlight_right);
-        assert_eq!(middle.right_seam, EdgeSeamKind::None);
-        assert_eq!(last.left_seam, EdgeSeamKind::FocusBoundary);
-        assert_eq!(last.right_seam, EdgeSeamKind::None);
+    #[test] fn middle_focused_group_borders_are_pixel_symmetric() {
+        let (f, m, l) = (tile_edge_decorations(TilePosition::First, false, false, true), tile_edge_decorations(TilePosition::Middle, true, false, false), tile_edge_decorations(TilePosition::Last, false, true, false));
+        assert_eq!((f.left_seam, f.right_seam, l.left_seam, l.right_seam), (EdgeSeamKind::None, EdgeSeamKind::FocusBoundary, EdgeSeamKind::FocusBoundary, EdgeSeamKind::None));
+        assert!(m.focus_highlight_left && m.focus_highlight_right && m.left_seam == EdgeSeamKind::None && m.right_seam == EdgeSeamKind::None);
     }
-
-    #[test]
-    fn first_or_last_focused_and_unfocused_groups_never_double_seam() {
-        let first = tile_edge_decorations(TilePosition::First, true, false, false);
-        let middle = tile_edge_decorations(TilePosition::Middle, false, true, false);
-        let last = tile_edge_decorations(TilePosition::Last, false, false, false);
-        assert!(first.focus_highlight_right);
-        assert_eq!(first.right_seam, EdgeSeamKind::None);
-        assert_eq!(middle.left_seam, EdgeSeamKind::FocusBoundary);
-        assert_eq!(middle.right_seam, EdgeSeamKind::Subtle);
-        assert_eq!(last.left_seam, EdgeSeamKind::None);
-
-        let first = tile_edge_decorations(TilePosition::First, false, false, false);
-        let middle = tile_edge_decorations(TilePosition::Middle, false, false, true);
-        let last = tile_edge_decorations(TilePosition::Last, true, false, false);
-        assert_eq!(first.right_seam, EdgeSeamKind::Subtle);
-        assert_eq!(middle.left_seam, EdgeSeamKind::None);
-        assert_eq!(middle.right_seam, EdgeSeamKind::FocusBoundary);
-        assert!(last.focus_highlight_left);
-        assert_eq!(last.left_seam, EdgeSeamKind::None);
-
-        let first = tile_edge_decorations(TilePosition::First, false, false, false);
-        let middle = tile_edge_decorations(TilePosition::Middle, false, false, false);
-        let last = tile_edge_decorations(TilePosition::Last, false, false, false);
-        assert_eq!(first.right_seam, EdgeSeamKind::Subtle);
-        assert_eq!(middle.left_seam, EdgeSeamKind::None);
-        assert_eq!(middle.right_seam, EdgeSeamKind::Subtle);
-        assert_eq!(last.left_seam, EdgeSeamKind::None);
+    #[test] fn first_or_last_focused_and_unfocused_groups_never_double_seam() {
+        let (f, m, l) = (tile_edge_decorations(TilePosition::First, true, false, false), tile_edge_decorations(TilePosition::Middle, false, true, false), tile_edge_decorations(TilePosition::Last, false, false, false));
+        assert!(f.focus_highlight_right && f.right_seam == EdgeSeamKind::None && m.left_seam == EdgeSeamKind::FocusBoundary && m.right_seam == EdgeSeamKind::Subtle && l.left_seam == EdgeSeamKind::None);
+        let (f, m, l) = (tile_edge_decorations(TilePosition::First, false, false, false), tile_edge_decorations(TilePosition::Middle, false, false, true), tile_edge_decorations(TilePosition::Last, true, false, false));
+        assert!(f.right_seam == EdgeSeamKind::Subtle && m.left_seam == EdgeSeamKind::None && m.right_seam == EdgeSeamKind::FocusBoundary && l.focus_highlight_left && l.left_seam == EdgeSeamKind::None);
+        let (f, m, l) = (tile_edge_decorations(TilePosition::First, false, false, false), tile_edge_decorations(TilePosition::Middle, false, false, false), tile_edge_decorations(TilePosition::Last, false, false, false));
+        assert_eq!((f.right_seam, m.left_seam, m.right_seam, l.left_seam), (EdgeSeamKind::Subtle, EdgeSeamKind::None, EdgeSeamKind::Subtle, EdgeSeamKind::None));
     }
 }

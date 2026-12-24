@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::f32::consts::PI;
+use std::hash::Hash;
+use std::sync::Mutex;
+
+use cosmic::Element;
+use cosmic::cctk::sctk::reexports::protocols::xdg::shell::client::xdg_positioner::{Anchor, Gravity};
+use cosmic::iced::alignment::{Horizontal, Vertical};
+use cosmic::iced::border::Radius;
+use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
+use cosmic::iced::gradient::{ColorStop, Linear};
+use cosmic::iced::platform_specific::runtime::wayland::popup::SctkPopupSettings;
+use cosmic::iced::widget::{image, stack};
+use cosmic::iced::{Background, Border, Color, Gradient, Length, Limits, Padding, Radians, Rectangle, Shadow, Vector, window};
+use cosmic::theme::{Button as ButtonClass, Container as ContainerClass};
+use cosmic::widget::button::Style as ButtonStyle;
+use cosmic::widget::{self, container};
+
+use crate::context_menu::{segoe_ui, segoe_ui_semibold};
+use crate::dwm::flyout_glass_background;
+
+pub trait StrArg<'a> { fn into_cow(self) -> Cow<'a, str>; }
+impl<'a, 'b: 'a> StrArg<'a> for &'b str { fn into_cow(self) -> Cow<'a, str> { Cow::Borrowed(self) } }
+impl<'a, 'b: 'a> StrArg<'a> for &'b String { fn into_cow(self) -> Cow<'a, str> { Cow::Borrowed(self.as_str()) } }
+impl<'a> StrArg<'a> for String { fn into_cow(self) -> Cow<'a, str> { Cow::Owned(self) } }
+
+pub fn rgb8(c: [u8; 3]) -> Color { Color::from_rgb8(c[0], c[1], c[2]) }
+pub fn rgba8(c: [u8; 3], a: f32) -> Color { Color::from_rgba(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, a) }
+pub fn mix8(a: [u8; 3], b: [u8; 3], t: f32, alpha: f32) -> Color {
+    let (t, inv) = (t.clamp(0.0, 1.0), 1.0 - t.clamp(0.0, 1.0));
+    Color::from_rgba((a[0] as f32 * inv + b[0] as f32 * t) / 255.0, (a[1] as f32 * inv + b[1] as f32 * t) / 255.0, (a[2] as f32 * inv + b[2] as f32 * t) / 255.0, alpha)
+}
+pub fn lgrad(angle: f32, stops: &[(f32, Color)]) -> Background {
+    Background::Gradient(Gradient::Linear(Linear::new(Radians(angle)).add_stops(stops.iter().map(|&(offset, color)| ColorStop { offset, color }))))
+}
+pub fn vgrad(stops: &[(f32, Color)]) -> Background { lgrad(PI, stops) }
+
+pub fn box_style(background: Option<Background>, color: Color, width: f32, radius: impl Into<Radius>) -> container::Style {
+    container::Style { background, border: Border { color, width, radius: radius.into() }, ..Default::default() }
+}
+pub fn box_class(background: Option<Background>, color: Color, width: f32, radius: impl Into<Radius>) -> ContainerClass<'static> {
+    let r = radius.into();
+    ContainerClass::custom(move |_| box_style(background, color, width, r))
+}
+pub fn bg_class(color: Color) -> ContainerClass<'static> { box_class(Some(Background::Color(color)), Color::TRANSPARENT, 0.0, 0.0) }
+
+pub fn btn_style(background: Option<Background>, border_color: Color, border_width: f32, radius: impl Into<Radius>, fg: Option<Color>) -> ButtonStyle {
+    ButtonStyle {
+        shadow_offset: Vector::new(0.0, 0.0), background, overlay: None, border_radius: radius.into(),
+        border_width, border_color, outline_width: 0.0, outline_color: Color::TRANSPARENT, icon_color: fg, text_color: fg,
+    }
+}
+pub fn btn_class<F: Fn(bool, bool) -> ButtonStyle + Clone + 'static>(make: F) -> ButtonClass {
+    let (f1, f2, f3) = (make.clone(), make.clone(), make.clone());
+    ButtonClass::Custom {
+        active: Box::new(move |_, _| make(false, false)),
+        disabled: Box::new(move |_| f1(false, false)),
+        hovered: Box::new(move |_, _| f2(true, false)),
+        pressed: Box::new(move |_, _| f3(false, true)),
+    }
+}
+
+pub fn font(semibold: bool) -> cosmic::iced::Font { if semibold { segoe_ui_semibold() } else { segoe_ui() } }
+pub fn txt<'a, M: 'a>(s: impl StrArg<'a>, size: f32, color: Color, semibold: bool) -> Element<'a, M> {
+    widget::text::text(s.into_cow()).size(size).font(font(semibold)).class(cosmic::theme::Text::Color(color)).into()
+}
+pub fn txt1<'a, M: 'a>(s: impl StrArg<'a>, size: f32, color: Color, semibold: bool, fill: bool) -> Element<'a, M> {
+    let t = widget::text::text(s.into_cow()).size(size).font(font(semibold))
+        .wrapping(Wrapping::None).ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
+        .class(cosmic::theme::Text::Color(color));
+    if fill { t.width(Length::Fill).into() } else { t.into() }
+}
+pub fn shadow_txt1<'a, M: 'a>(s: String, size: f32, semibold: bool, off: (f32, f32), sa: f32, fill: bool) -> Element<'a, M> {
+    let mut sh = container(txt1(s.clone(), size, Color::from_rgba(0.0, 0.0, 0.0, sa), semibold, fill))
+        .padding(Padding::new(0.0).top(off.1).left(off.0));
+    if fill { sh = sh.width(Length::Fill); }
+    let st = stack(vec![sh.into(), txt1(s, size, Color::WHITE, semibold, fill)]);
+    if fill { st.width(Length::Fill).into() } else { st.into() }
+}
+
+pub fn hline<'a, M: 'a>(c: Color) -> Element<'a, M> {
+    container(widget::space::horizontal().width(Length::Fill)).width(Length::Fill).height(Length::Fixed(1.0)).class(bg_class(c)).into()
+}
+pub fn vline<'a, M: 'a>(c: Color) -> Element<'a, M> {
+    container(widget::space::vertical().height(Length::Fill)).width(Length::Fixed(1.0)).height(Length::Fill).class(bg_class(c)).into()
+}
+pub fn centered<'a, M: 'a>(el: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    container(el).width(Length::Fill).height(Length::Fill).align_x(Horizontal::Center).align_y(Vertical::Center).into()
+}
+pub fn vcentered<'a, M: 'a>(el: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    container(el).width(Length::Fill).height(Length::Fill).align_y(Vertical::Center).into()
+}
+pub fn svg_icon<'a, M: 'a>(bytes: &'static [u8], size: u16) -> Element<'a, M> {
+    widget::icon::icon(widget::icon::from_svg_bytes(bytes).symbolic(false)).size(size).into()
+}
+
+pub fn flyout_glass_frame<'a, M: 'a>(content: impl Into<Element<'a, M>>, accent: Option<[f32; 3]>, pad: impl Into<Padding>, width: f32, fixed_h: Option<f32>) -> Element<'a, M> {
+    let (inner_h, outer_h) = fixed_h.map_or((Length::Shrink, Length::Shrink), |h| (Length::Fill, Length::Fixed(h)));
+    let inner = container(content).width(Length::Fill).height(inner_h).padding(pad)
+        .class(box_class(Some(flyout_glass_background(accent)), Color::from_rgba(1.0, 1.0, 1.0, 0.58), 1.0, 6.0));
+    container(inner).width(Length::Fixed(width)).height(outer_h).padding(1)
+        .class(ContainerClass::custom(|_| container::Style {
+            border: Border { color: Color::from_rgba(0.0, 0.0, 0.0, 0.62), width: 1.0, radius: Radius::from(7.0) },
+            shadow: Shadow::default(), ..Default::default()
+        })).into()
+}
+
+pub fn configure_taskbar_popup(mut s: SctkPopupSettings, limits: Limits, grab: bool, anchor_rect: Rectangle<i32>, offset_y: i32, placement: (Anchor, Gravity)) -> SctkPopupSettings {
+    s.grab = grab;
+    s.positioner.size_limits = limits;
+    s.positioner.anchor = placement.0;
+    s.positioner.gravity = placement.1;
+    s.positioner.offset = (0, offset_y);
+    s.positioner.anchor_rect = anchor_rect;
+    s
+}
+
+pub fn destroy_popup<M: Send + 'static>(id: Option<window::Id>) -> cosmic::app::Task<M> {
+    id.map_or_else(cosmic::Task::none, |id| cosmic::surface::surface_task(cosmic::surface::action::destroy_popup(id)))
+}
+
+pub fn spawn_settings(page: Option<&str>) {
+    let mut cmd = std::process::Command::new("cosmic-settings");
+    if let Some(p) = page { cmd.arg(p); }
+    let _ = crate::process::spawn_and_reap(&mut cmd);
+}
+
+pub fn cached_rgba<K: Eq + Hash>(cache: &Mutex<HashMap<K, image::Handle>>, key: K, cap: usize, w: u32, h: u32, render: impl FnOnce() -> Vec<u8>) -> image::Handle {
+    if let Ok(mut map) = cache.lock() {
+        if let Some(handle) = map.get(&key) { return handle.clone(); }
+        if map.len() >= cap { map.clear(); }
+        let handle = image::Handle::from_rgba(w, h, render());
+        map.insert(key, handle.clone());
+        return handle;
+    }
+    image::Handle::from_rgba(w, h, render())
+}
