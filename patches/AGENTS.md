@@ -1,6 +1,6 @@
 # AGENTS.md — Compositor, Panel & Applet Patches (`patches/`)
 
-Read root `AGENTS.md`, `.agents/skills/aero-design-reference/SKILL.md`, `.agents/skills/aero-design-reference/rules/AERO_PLUS_DWM_LIBRARY.md`, and `.agents/skills/aero-design-reference/rules/01-glass-and-materials.md` before editing any patch.
+Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before editing any patch.
 
 ## Patch inventory
 
@@ -23,7 +23,7 @@ Read root `AGENTS.md`, `.agents/skills/aero-design-reference/SKILL.md`, `.agents
 ## Non-negotiables for `patches/`
 
 1. **Keep patches narrow and numbered:** Never fork `cosmic-comp`, `cosmic-panel`, or `cosmic-files`. Patches apply cleanly via `nix/overlays.nix` on pinned upstream sources until upstream COSMIC Epoch 3 region shaders arrive.
-2. **Preserve DWM glass physics:** Keep the exact Win7 3-term additive colorization equation, screen-space reflection anchoring (so titlebar and `8 px` side borders never seam), and `0.40` inactive scaling documented in `.agents/skills/aero-design-reference/rules/01-glass-and-materials.md`.
+2. **Preserve DWM glass physics:** Keep the exact Win7 3-term additive colorization equation, screen-space reflection anchoring (so titlebar and `8 px` side borders never seam), and `0.40` inactive scaling documented in `.agents/skills/aero-design-reference/SKILL.md`.
 3. **Preserve locked CSD browser geometry:** Do not regress the `8 px` hollow `ShadowShader` cutout or break seamless titlebar-to-side-border luminance parity on Chromium/Brave. Keep dark-wallpaper tab legibility via subtle frosted `colorBalance` / shimmer floor without turning bright-wallpaper glass opaque.
 4. **Update hunk counts & tests cleanly:** When editing unified diffs by hand, verify `@@` hunk line counts and matching unit tests in `aero_config.rs` before building on `nix-pc`.
 
