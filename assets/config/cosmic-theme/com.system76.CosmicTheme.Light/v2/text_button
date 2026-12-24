@@ -1,6 +1,6 @@
 (
     base: "#00000000",
-    hover: "#68B3DB28",
+    hover: "#00000000",
     pressed: "#3C7FB13D",
     selected: "#BEE6FDFF",
     selected_text: "#0066CCFF",

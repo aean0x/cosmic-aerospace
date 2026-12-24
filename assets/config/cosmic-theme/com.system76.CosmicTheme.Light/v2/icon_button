@@ -3,7 +3,7 @@
     hover: "#EAF6FDEB",
     pressed: "#98D1EFF2",
     selected: "#BEE6FDFF",
-    selected_text: "#0066CCFF",
+    selected_text: "#000000FF",
     focus: "#5586A3FF",
     divider: "#CDD7DBFF",
     on: "#000000FF",
