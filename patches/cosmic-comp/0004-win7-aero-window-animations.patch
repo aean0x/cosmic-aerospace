@@ -1,35 +1,291 @@
-From ca7e5f9bd1e9fab1241d2a66b62750946bf0f1e9 Mon Sep 17 00:00:00 2001
-From: aean0x <3682177+aean0x@users.noreply.github.com>
-Date: Mon, 21 Dec 2026 00:35:05 +0100
-Subject: [PATCH] aero: add smooth bounded Win7 Aero open, snap preview/morph,
- and minimize/unminimize animations
-
----
- src/backend/render/mod.rs        |   5 +
- src/shell/element/mod.rs         |   5 +
- src/shell/grabs/moving.rs        | 636 ++++++++++++++++++++++++++++---
- src/shell/layout/floating/mod.rs | 483 ++++++++++++++++++++---
- src/shell/mod.rs                 |  20 +
- 5 files changed, 1054 insertions(+), 95 deletions(-)
-
 diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
-index 1767887..810acd1 100644
+index 1767887..a88f910 100644
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
-@@ -146,6 +146,11 @@ pub enum Usage {
+@@ -127,6 +127,7 @@ impl AsMut<GlowRenderer> for RendererRef<'_> {
+ 
+ pub static CLEAR_COLOR: Color32F = Color32F::new(0.153, 0.161, 0.165, 1.0);
+ pub static OUTLINE_SHADER: &str = include_str!("./shaders/rounded_outline.frag");
++pub static AERO_PEEK_SHEET_SHADER: &str = include_str!("./shaders/aero_peek_sheet.frag");
+ pub static RECTANGLE_SHADER: &str = include_str!("./shaders/rounded_rectangle.frag");
+ pub static POSTPROCESS_SHADER: &str = include_str!("./shaders/offscreen.frag");
+ pub static GROUP_COLOR: [f32; 3] = [0.788, 0.788, 0.788];
+@@ -146,6 +147,8 @@ pub enum Usage {
      AeroInnerHighlight,
      AeroClientBorder,
      AeroClientLip,
-+    AeroSnapOuter,
-+    AeroSnapInner,
-+    AeroSnapGlow,
-+    AeroSnapTopSheen,
-+    AeroSnapFill,
++    AeroSnapSheet,
++    AeroPeekSheet,
  }
  
  #[derive(Clone)]
+@@ -310,6 +313,135 @@ impl IndicatorShader {
+     }
+ }
+ 
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct AeroPeekWireframePalette {
++    pub outer_hairline: [f32; 3],
++    pub inner_bevel: [f32; 3],
++    pub top_highlight: [f32; 3],
++    pub glass_pane: [f32; 3],
++}
++
++#[inline]
++fn mix_aero_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
++    let k = t.clamp(0.0, 1.0);
++    [
++        a[0] + (b[0] - a[0]) * k,
++        a[1] + (b[1] - a[1]) * k,
++        a[2] + (b[2] - a[2]) * k,
++    ]
++}
++
++/// Harmonizes translucent Aero glass outline colors (shared by Aero Peek and Aero Snap preview)
++/// with the live `AeroGlassConfig` tint.
++pub fn aero_peek_wireframe_palette(
++    cfg: &wayland::aero_config::AeroGlassConfig,
++) -> AeroPeekWireframePalette {
++    let base = wayland::aero_config::hsv_to_rgb(cfg.hue, cfg.saturation, cfg.brightness);
++    let glass_pane = mix_aero_rgb(base, [0.82, 0.93, 1.0], 0.65);
++    AeroPeekWireframePalette {
++        outer_hairline: [0.05, 0.12, 0.22],
++        inner_bevel: mix_aero_rgb(glass_pane, [1.0, 1.0, 1.0], 0.72),
++        top_highlight: [0.94, 0.98, 1.0],
++        glass_pane,
++    }
++}
++
++pub struct AeroPeekSheetShader(pub GlesPixelProgram);
++
++#[derive(PartialEq)]
++struct AeroPeekSheetSettings {
++    outer_radius: [u8; 4],
++    alpha: f32,
++    glass_color: [f32; 3],
++    bevel_color: [f32; 3],
++    outer_color: [f32; 3],
++    scale: f64,
++}
++type AeroPeekSheetCache = RefCell<HashMap<Key, (AeroPeekSheetSettings, PixelShaderElement)>>;
++
++impl AeroPeekSheetShader {
++    pub fn get<R: AsGlowRenderer>(renderer: &R) -> GlesPixelProgram {
++        Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
++            .egl_context()
++            .user_data()
++            .get::<AeroPeekSheetShader>()
++            .expect("Custom Shaders not initialized")
++            .0
++            .clone()
++    }
++
++    pub fn element<R: AsGlowRenderer>(
++        renderer: &R,
++        key: impl Into<Key>,
++        geo: Rectangle<i32, Local>,
++        outer_radius: [u8; 4],
++        alpha: f32,
++        scale: f64,
++        glass_color: [f32; 3],
++        bevel_color: [f32; 3],
++        outer_color: [f32; 3],
++    ) -> PixelShaderElement {
++        let settings = AeroPeekSheetSettings {
++            outer_radius,
++            alpha,
++            glass_color,
++            bevel_color,
++            outer_color,
++            scale,
++        };
++
++        let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
++            .egl_context()
++            .user_data();
++
++        user_data.insert_if_missing(|| AeroPeekSheetCache::new(HashMap::new()));
++        let mut cache = user_data.get::<AeroPeekSheetCache>().unwrap().borrow_mut();
++        cache.retain(|k, _| match k {
++            Key::Static(w) => w.upgrade().is_some(),
++            Key::Group(w) => w.upgrade().is_some(),
++            Key::Window(_, w) => w.alive(),
++        });
++
++        let key = key.into();
++        if cache
++            .get(&key)
++            .filter(|(old_settings, _)| &settings == old_settings)
++            .is_none()
++        {
++            let shader = Self::get(renderer);
++            let elem = PixelShaderElement::new(
++                shader,
++                geo.as_logical(),
++                None,
++                alpha,
++                vec![
++                    Uniform::new("glass_color", glass_color),
++                    Uniform::new("bevel_color", bevel_color),
++                    Uniform::new("outer_color", outer_color),
++                    Uniform::new(
++                        "radius",
++                        [
++                            outer_radius[0] as f32,
++                            outer_radius[1] as f32,
++                            outer_radius[2] as f32,
++                            outer_radius[3] as f32,
++                        ],
++                    ),
++                    Uniform::new("scale", scale as f32),
++                ],
++                Kind::Unspecified,
++            );
++            cache.insert(key.clone(), (settings, elem));
++        }
++
++        let elem = &mut cache.get_mut(&key).unwrap().1;
++        if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
++            elem.resize(geo.as_logical(), None);
++        }
++        elem.clone()
++    }
++}
++
+ pub struct BackdropShader(pub GlesPixelProgram);
+ 
+ #[derive(PartialEq)]
+@@ -398,6 +530,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+         if egl_context.user_data().get::<IndicatorShader>().is_some()
+             && egl_context.user_data().get::<BackdropShader>().is_some()
+             && egl_context.user_data().get::<PostprocessShader>().is_some()
++            && egl_context.user_data().get::<AeroPeekSheetShader>().is_some()
+         {
+             return Ok(());
+         }
+@@ -450,6 +583,16 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+     )?;
+     let blur_shaders = BlurShaders::compile(renderer)?;
+     let aero_assets = wayland::blur_effect::AeroAssets::compile(renderer)?;
++    let aero_peek_sheet_shader = renderer.compile_custom_pixel_shader(
++        AERO_PEEK_SHEET_SHADER,
++        &[
++            UniformName::new("glass_color", UniformType::_3f),
++            UniformName::new("bevel_color", UniformType::_3f),
++            UniformName::new("outer_color", UniformType::_3f),
++            UniformName::new("radius", UniformType::_4f),
++            UniformName::new("scale", UniformType::_1f),
++        ],
++    )?;
+ 
+     let egl_context = renderer.egl_context();
+     egl_context
+@@ -469,6 +612,9 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+         .insert_if_missing(|| ShadowShader(shadow_shader));
+     egl_context.user_data().insert_if_missing(|| blur_shaders);
+     egl_context.user_data().insert_if_missing(|| aero_assets);
++    egl_context
++        .user_data()
++        .insert_if_missing(|| AeroPeekSheetShader(aero_peek_sheet_shader));
+     Ok(())
+ }
+ 
+diff --git a/src/backend/render/shaders/aero_peek_sheet.frag b/src/backend/render/shaders/aero_peek_sheet.frag
+new file mode 100644
+index 0000000..6fabeec
+--- /dev/null
++++ b/src/backend/render/shaders/aero_peek_sheet.frag
+@@ -0,0 +1,88 @@
++precision highp float;
++uniform float alpha;
++#if defined(DEBUG_FLAGS)
++uniform float tint;
++#endif
++uniform vec2 size;
++varying vec2 v_coords;
++
++uniform vec3 glass_color;
++uniform vec3 bevel_color;
++uniform vec3 outer_color;
++uniform vec4 radius;
++uniform float scale;
++
++float sd_rounded_box(vec2 p, vec2 b, vec4 r) {
++    // r = (tl, tr, br, bl) in top-left-origin coordinates (y down)
++    float corner_r;
++    if (p.x > 0.0) {
++        corner_r = (p.y > 0.0) ? r.z : r.y;
++    } else {
++        corner_r = (p.y > 0.0) ? r.w : r.x;
++    }
++    vec2 q = abs(p) - b + vec2(corner_r);
++    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - corner_r;
++}
++
++void main() {
++    vec2 px = v_coords * size;
++    vec2 half_size = size * 0.5;
++    float max_r = min(half_size.x, half_size.y);
++    vec4 rad = min(radius, vec4(max_r));
++
++    float d = sd_rounded_box(px - half_size, half_size, rad);
++    float aa = 0.5 / max(scale, 1.0);
++
++    float inside = 1.0 - smoothstep(-aa, aa, d);
++    if (inside <= 0.001) {
++        gl_FragColor = vec4(0.0);
++        return;
++    }
++
++    float inset = -d;
++
++    // 1. Crisp 1px dark outer glass edge hairline
++    float outer_ring = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, inset);
++    // 2. Crisp 1px luminous white / ice-blue inner specular bevel
++    float inner_bevel = smoothstep(1.0 - aa, 1.0 + aa, inset)
++                      * (1.0 - smoothstep(2.1 - aa, 2.1 + aa, inset));
++    // 3. Soft 3px inner rim glint right inside the bevel
++    float rim_glow = smoothstep(2.0 - aa, 2.0 + aa, inset)
++                   * (1.0 - smoothstep(2.0, 5.5, inset));
++
++    float top_left_bias = clamp(1.0 - (v_coords.x * 0.22 + v_coords.y * 0.30), 0.62, 1.0);
++
++    // 4. Win7-style diagonal glass shimmer streaks across the transparent sheet
++    float diag = v_coords.x * 0.78 + v_coords.y * 0.52;
++    float band1 = exp(-pow((diag - 0.34) / 0.11, 2.0)) * 0.20;
++    float band2 = exp(-pow((diag - 0.50) / 0.032, 2.0)) * 0.24;
++    float band3 = exp(-pow((diag - 0.76) / 0.085, 2.0)) * 0.11;
++    float light_falloff = mix(1.0, 0.42, clamp(v_coords.x * 0.45 + v_coords.y * 0.55, 0.0, 1.0));
++    float shimmer = (band1 + band2 + band3) * light_falloff;
++
++    float interior_mask = smoothstep(2.0 - aa, 2.0 + aa, inset);
++    float glass_a = (shimmer + rim_glow * 0.12) * interior_mask;
++    vec3 shimmer_rgb = mix(glass_color, vec3(0.96, 0.99, 1.0), 0.78);
++
++    // Composite layers in premultiplied alpha
++    vec3 rgb = shimmer_rgb * glass_a;
++    float out_a = glass_a;
++
++    float bevel_a = inner_bevel * 0.88 * top_left_bias;
++    rgb = rgb * (1.0 - bevel_a) + bevel_color * bevel_a;
++    out_a = bevel_a + out_a * (1.0 - bevel_a);
++
++    float outer_a = outer_ring * 0.52;
++    rgb = rgb * (1.0 - outer_a) + outer_color * outer_a;
++    out_a = outer_a + out_a * (1.0 - outer_a);
++
++    float final_a = clamp(out_a * alpha * inside, 0.0, 1.0);
++    vec3 final_rgb = rgb * alpha * inside;
++
++    #if defined(DEBUG_FLAGS)
++    if (tint == 1.0)
++        final_rgb = vec3(0.0, 0.3, 0.0) * 0.2 + final_rgb * 0.8;
++    #endif
++
++    gl_FragColor = vec4(final_rgb, final_a);
++}
 diff --git a/src/shell/element/mod.rs b/src/shell/element/mod.rs
-index ee7ae43..9a10e11 100644
+index 61e6f54..93dfece 100644
 --- a/src/shell/element/mod.rs
 +++ b/src/shell/element/mod.rs
 @@ -106,6 +106,9 @@ pub struct CosmicMapped {
@@ -42,7 +298,7 @@ index ee7ae43..9a10e11 100644
      pub floating_tiled: Arc<Mutex<Option<TiledCorners>>>,
      //sticky
      pub previous_layer: Arc<Mutex<Option<ManagedLayer>>>,
-@@ -1078,6 +1081,7 @@ impl From<CosmicWindow> for CosmicMapped {
+@@ -1098,6 +1101,7 @@ impl From<CosmicWindow> for CosmicMapped {
              resize_state: Arc::new(Mutex::new(None)),
              last_geometry: Arc::new(Mutex::new(None)),
              moved_since_mapped: Arc::new(AtomicBool::new(false)),
@@ -50,7 +306,7 @@ index ee7ae43..9a10e11 100644
              floating_tiled: Arc::new(Mutex::new(None)),
              previous_layer: Arc::new(Mutex::new(None)),
              #[cfg(feature = "debug")]
-@@ -1095,6 +1099,7 @@ impl From<CosmicStack> for CosmicMapped {
+@@ -1115,6 +1119,7 @@ impl From<CosmicStack> for CosmicMapped {
              resize_state: Arc::new(Mutex::new(None)),
              last_geometry: Arc::new(Mutex::new(None)),
              moved_since_mapped: Arc::new(AtomicBool::new(false)),
@@ -59,14 +315,17 @@ index ee7ae43..9a10e11 100644
              previous_layer: Arc::new(Mutex::new(None)),
              #[cfg(feature = "debug")]
 diff --git a/src/shell/grabs/moving.rs b/src/shell/grabs/moving.rs
-index d8b2dde..9c4406c 100644
+index d8b2dde..dd39ff9 100644
 --- a/src/shell/grabs/moving.rs
 +++ b/src/shell/grabs/moving.rs
-@@ -3,13 +3,17 @@
+@@ -2,14 +2,19 @@
+ 
  use crate::{
      backend::render::{
-         BackdropShader, IndicatorShader, Key, Usage, cursor::CursorState, element::AsGlowRenderer,
-+        wayland::aero_config::{AeroGlassConfig, current_aero_config, hsv_to_rgb},
+-        BackdropShader, IndicatorShader, Key, Usage, cursor::CursorState, element::AsGlowRenderer,
++        AeroPeekSheetShader, BackdropShader, IndicatorShader, Key, Usage,
++        aero_peek_wireframe_palette, cursor::CursorState, element::AsGlowRenderer,
++        wayland::aero_config::current_aero_config,
      },
      shell::{
          CosmicMapped, CosmicSurface, Direction, ManagedLayer, ModalBehavior,
@@ -81,7 +340,7 @@ index d8b2dde..9c4406c 100644
      },
      utils::prelude::*,
      wayland::protocols::toplevel_info::{toplevel_enter_output, toplevel_enter_workspace},
-@@ -54,19 +58,237 @@ use smithay::{
+@@ -54,19 +59,205 @@ use smithay::{
          },
      },
      output::Output,
@@ -107,40 +366,8 @@ index d8b2dde..9c4406c 100644
 +pub const AERO_SNAP_PREVIEW_IN_DURATION: Duration = Duration::from_millis(160);
 +pub const AERO_SNAP_PREVIEW_OUT_DURATION: Duration = Duration::from_millis(125);
 +const AERO_SNAP_PREVIEW_START_SCALE: f64 = 0.94;
-+const AERO_SNAP_PREVIEW_RADIUS: [u8; 4] = [7, 7, 7, 7];
++const AERO_SNAP_PREVIEW_RADIUS: [u8; 4] = [7, 7, 6, 6];
 +const AERO_SNAP_PREVIEW_EDGE_INSET: i32 = 4;
-+
-+#[derive(Debug, Clone, Copy, PartialEq)]
-+pub struct AeroSnapPreviewPalette {
-+    pub fill: [f32; 3],
-+    pub glow: [f32; 3],
-+    pub inner_bevel: [f32; 3],
-+    pub top_sheen: [f32; 3],
-+    pub outer_hairline: [f32; 3],
-+}
-+
-+#[inline]
-+fn mix_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-+    let k = t.clamp(0.0, 1.0);
-+    [
-+        a[0] + (b[0] - a[0]) * k,
-+        a[1] + (b[1] - a[1]) * k,
-+        a[2] + (b[2] - a[2]) * k,
-+    ]
-+}
-+
-+/// Harmonizes the Evolved Aero Snap preview colors with the live `AeroGlassConfig` tint
-+/// while preserving luminous sky/ice-blue glass legibility across dark or neutral accents.
-+pub fn aero_snap_preview_palette(cfg: &AeroGlassConfig) -> AeroSnapPreviewPalette {
-+    let base = hsv_to_rgb(cfg.hue, cfg.saturation, cfg.brightness);
-+    AeroSnapPreviewPalette {
-+        fill: mix_rgb(base, [0.76, 0.90, 1.0], 0.48),
-+        glow: mix_rgb(base, [0.92, 0.97, 1.0], 0.72),
-+        inner_bevel: mix_rgb(base, [0.95, 0.985, 1.0], 0.82),
-+        top_sheen: [0.96, 0.99, 1.0],
-+        outer_hairline: [0.04, 0.10, 0.18],
-+    }
-+}
 +
 +/// Computes the ripple/expand-in rectangle for an Aero Snap preview at visibility `v in [0, 1]`.
 +/// Scales gently from `0.94 -> 1.0` biased toward `anchor` (the drag cursor / screen edge)
@@ -323,7 +550,7 @@ index d8b2dde..9c4406c 100644
  
  pub struct MoveGrabState {
      window: CosmicMapped,
-@@ -75,11 +297,13 @@ pub struct MoveGrabState {
+@@ -75,11 +266,13 @@ pub struct MoveGrabState {
      start: Instant,
      previous: ManagedLayer,
      snapping_zone: Option<SnappingZone>,
@@ -338,7 +565,7 @@ index d8b2dde..9c4406c 100644
  impl MoveGrabState {
      #[profiling::function]
      pub fn render<R>(
-@@ -235,45 +459,200 @@ impl MoveGrabState {
+@@ -235,45 +428,122 @@ impl MoveGrabState {
          let gaps = (theme.gaps.0 as i32, theme.gaps.1 as i32);
          let thickness = self.indicator_thickness.max(1);
  
@@ -413,98 +640,20 @@ index d8b2dde..9c4406c 100644
 -                )
 -                .into(),
 -            )
-+                    let palette = aero_snap_preview_palette(&aero_cfg);
-+                    let mapped_key = self.window.key();
-+                    let radii = AERO_SNAP_PREVIEW_RADIUS;
-+                    let inner_radii = radii.map(|r| r.saturating_sub(1));
-+                    let glow_radii = inner_radii.map(|r| r.saturating_sub(1));
-+
-+                    // 1. Crisp 1px dark outer glass hairline (topmost of preview stack)
-+                    push(
-+                        IndicatorShader::element(
-+                            renderer,
-+                            Key::Window(Usage::AeroSnapOuter, mapped_key.clone()),
-+                            overlay_geometry,
-+                            1,
-+                            radii,
-+                            0.56 * vis,
-+                            output_scale.x,
-+                            palette.outer_hairline,
-+                        )
-+                        .into(),
-+                    );
-+
-+                    if overlay_geometry.size.w > 2 && overlay_geometry.size.h > 2 {
-+                        let inner_geo = Rectangle::new(
-+                            overlay_geometry.loc + Point::from((1, 1)),
-+                            overlay_geometry.size - Size::from((2, 2)),
-+                        );
-+                        // 2. Crisp 1px bright white / ice-blue inner specular bevel
++                    if overlay_geometry.size.w > 4 && overlay_geometry.size.h > 4 {
++                        let palette = aero_peek_wireframe_palette(&aero_cfg);
++                        let mapped_key = self.window.key();
 +                        push(
-+                            IndicatorShader::element(
++                            AeroPeekSheetShader::element(
 +                                renderer,
-+                                Key::Window(Usage::AeroSnapInner, mapped_key.clone()),
-+                                inner_geo,
-+                                1,
-+                                inner_radii,
-+                                0.86 * vis,
++                                Key::Window(Usage::AeroSnapSheet, mapped_key),
++                                overlay_geometry,
++                                AERO_SNAP_PREVIEW_RADIUS,
++                                vis,
 +                                output_scale.x,
++                                palette.glass_pane,
 +                                palette.inner_bevel,
-+                            )
-+                            .into(),
-+                        );
-+
-+                        if inner_geo.size.w > 4 && inner_geo.size.h > 4 {
-+                            let glow_geo = Rectangle::new(
-+                                inner_geo.loc + Point::from((1, 1)),
-+                                inner_geo.size - Size::from((2, 2)),
-+                            );
-+                            // 3. Subtle top-edge specular sheen band
-+                            let sheen_h = (glow_geo.size.h / 6).clamp(1, 26);
-+                            let sheen_geo = Rectangle::new(
-+                                glow_geo.loc,
-+                                Size::from((glow_geo.size.w, sheen_h)),
-+                            );
-+                            push(
-+                                IndicatorShader::element(
-+                                    renderer,
-+                                    Key::Window(Usage::AeroSnapTopSheen, mapped_key.clone()),
-+                                    sheen_geo,
-+                                    0,
-+                                    [glow_radii[0], glow_radii[1], 0, 0],
-+                                    0.14 * vis,
-+                                    output_scale.x,
-+                                    palette.top_sheen,
-+                                )
-+                                .into(),
-+                            );
-+                            // 4. Soft luminous inner glass rim glow
-+                            push(
-+                                IndicatorShader::element(
-+                                    renderer,
-+                                    Key::Window(Usage::AeroSnapGlow, mapped_key.clone()),
-+                                    glow_geo,
-+                                    4,
-+                                    glow_radii,
-+                                    0.18 * vis,
-+                                    output_scale.x,
-+                                    palette.glow,
-+                                )
-+                                .into(),
-+                            );
-+                        }
-+
-+                        // 5. Translucent tinted frosted glass fill wash
-+                        push(
-+                            IndicatorShader::element(
-+                                renderer,
-+                                Key::Window(Usage::AeroSnapFill, mapped_key),
-+                                inner_geo,
-+                                0,
-+                                inner_radii,
-+                                0.24 * vis,
-+                                output_scale.x,
-+                                palette.fill,
++                                palette.outer_hairline,
 +                            )
 +                            .into(),
 +                        );
@@ -575,7 +724,7 @@ index d8b2dde..9c4406c 100644
          }
      }
  
-@@ -415,8 +794,10 @@ impl MoveGrab {
+@@ -415,8 +685,10 @@ impl MoveGrab {
              .map(|s| s.lock().unwrap());
          if let Some(grab_state) = borrow.as_mut().and_then(|s| s.as_mut()) {
              grab_state.location = location;
@@ -588,7 +737,7 @@ index d8b2dde..9c4406c 100644
              let mut window_geo = self.window.geometry();
              window_geo.loc += location.to_i32_round() + grab_state.window_offset;
  
-@@ -484,7 +865,7 @@ impl MoveGrab {
+@@ -484,7 +756,7 @@ impl MoveGrab {
              // Check for overlapping with zones
              if grab_state.previous == ManagedLayer::Floating {
                  let output_geometry = current_output.geometry().to_local(&current_output);
@@ -597,7 +746,7 @@ index d8b2dde..9c4406c 100644
                      SnappingZone::Maximize,
                      SnappingZone::Top,
                      SnappingZone::TopLeft,
-@@ -506,6 +887,20 @@ impl MoveGrab {
+@@ -506,6 +778,20 @@ impl MoveGrab {
                      )
                  })
                  .cloned();
@@ -618,7 +767,7 @@ index d8b2dde..9c4406c 100644
              }
          }
          drop(borrow);
-@@ -841,7 +1236,7 @@ impl MoveGrab {
+@@ -841,7 +1127,7 @@ impl MoveGrab {
          outputs.insert(cursor_output.clone());
          window.output_enter(&cursor_output, window.geometry()); // not accurate but...
          window.moved_since_mapped.store(true, Ordering::SeqCst);
@@ -627,7 +776,7 @@ index d8b2dde..9c4406c 100644
          let grab_state = MoveGrabState {
              window: window.clone(),
              window_offset: (initial_window_location
-@@ -851,6 +1246,9 @@ impl MoveGrab {
+@@ -851,6 +1137,9 @@ impl MoveGrab {
              start: Instant::now(),
              stacking_indicator: None,
              snapping_zone: None,
@@ -637,7 +786,7 @@ index d8b2dde..9c4406c 100644
              previous: previous_layer,
              location: start_data.location(),
              cursor_output: cursor_output.clone(),
-@@ -1085,3 +1483,149 @@ impl Drop for MoveGrab {
+@@ -1085,3 +1374,148 @@ impl Drop for MoveGrab {
          });
      }
  }
@@ -770,13 +919,12 @@ index d8b2dde..9c4406c 100644
 +
 +    #[test]
 +    fn snap_preview_palette_harmonizes_with_aero_glass_config() {
-+        let cfg = AeroGlassConfig::default();
-+        let pal = aero_snap_preview_palette(&cfg);
++        let cfg = crate::backend::render::wayland::aero_config::AeroGlassConfig::default();
++        let pal = aero_peek_wireframe_palette(&cfg);
 +        for rgb in [
-+            pal.fill,
-+            pal.glow,
++            pal.glass_pane,
 +            pal.inner_bevel,
-+            pal.top_sheen,
++            pal.top_highlight,
 +            pal.outer_hairline,
 +        ] {
 +            for ch in rgb {
@@ -788,7 +936,7 @@ index d8b2dde..9c4406c 100644
 +    }
 +}
 diff --git a/src/shell/layout/floating/mod.rs b/src/shell/layout/floating/mod.rs
-index da54445..b3a4838 100644
+index da54445..c03720c 100644
 --- a/src/shell/layout/floating/mod.rs
 +++ b/src/shell/layout/floating/mod.rs
 @@ -2,7 +2,10 @@
@@ -803,7 +951,7 @@ index da54445..b3a4838 100644
      time::{Duration, Instant},
  };
  
-@@ -53,10 +56,155 @@ mod grabs;
+@@ -53,10 +56,208 @@ mod grabs;
  pub use self::grabs::*;
  
  pub const ANIMATION_DURATION: Duration = Duration::from_millis(200);
@@ -941,7 +1089,60 @@ index da54445..b3a4838 100644
 +        )),
 +    )
 +}
- 
++
++/// Compute an aspect-preserving uniform scale rectangle for minimizing `window_rect` smoothly
++/// toward the center of `origin_rect` (the taskbar task button) at normalized `progress in [0, 1]`.
++/// Uses one uniform scale factor so tall or narrow windows never squash or expand wider near
++/// a short, wide taskbar button.
++pub fn aero_minimize_rect(
++    window_rect: Rectangle<i32, Local>,
++    origin_rect: Rectangle<i32, Local>,
++    progress: f64,
++) -> Rectangle<i32, Local> {
++    let u = progress.clamp(0.0, 1.0);
++    if u <= 0.0 {
++        return window_rect;
++    }
++    let eased = aero_ease_in_out_cubic(u);
++    let win_w = window_rect.size.w.max(1) as f64;
++    let win_h = window_rect.size.h.max(1) as f64;
++    let origin_w = origin_rect.size.w.max(1) as f64;
++    let origin_h = origin_rect.size.h.max(1) as f64;
++    let min_scale = (origin_w / win_w).min(origin_h / win_h).clamp(0.04, 0.15);
++    let scale = 1.0 + (min_scale - 1.0) * eased;
++
++    let win_cx = window_rect.loc.x as f64 + win_w * 0.5;
++    let win_cy = window_rect.loc.y as f64 + win_h * 0.5;
++    let origin_cx = origin_rect.loc.x as f64 + origin_rect.size.w.max(0) as f64 * 0.5;
++    let origin_cy = origin_rect.loc.y as f64 + origin_rect.size.h.max(0) as f64 * 0.5;
++    let cx = win_cx + (origin_cx - win_cx) * eased;
++    let cy = win_cy + (origin_cy - win_cy) * eased;
++
++    let w = (win_w * scale).round().max(1.0) as i32;
++    let h = (win_h * scale).round().max(1.0) as i32;
++    Rectangle::new(
++        Point::from((
++            (cx - w as f64 * 0.5).round() as i32,
++            (cy - h as f64 * 0.5).round() as i32,
++        )),
++        Size::from((w, h)),
++    )
++}
++
++/// Compute an aspect-preserving uniform scale rectangle for unminimizing smoothly from the
++/// center of `origin_rect` (the taskbar task button) out to full `window_rect` at `progress in [0, 1]`.
++pub fn aero_unminimize_rect(
++    origin_rect: Rectangle<i32, Local>,
++    window_rect: Rectangle<i32, Local>,
++    progress: f64,
++) -> Rectangle<i32, Local> {
++    let u = progress.clamp(0.0, 1.0);
++    if u >= 1.0 {
++        return window_rect;
++    }
++    aero_minimize_rect(window_rect, origin_rect, 1.0 - u)
++}
++
 +#[inline]
 +pub fn aero_open_alpha(progress: f64) -> f32 {
 +    aero_ease_out_cubic(progress) as f32
@@ -951,7 +1152,7 @@ index da54445..b3a4838 100644
 +pub fn aero_minimize_alpha(progress: f64) -> f32 {
 +    (1.0 - aero_ease_in_out_cubic(progress)) as f32
 +}
-+
+ 
 +#[inline]
 +pub fn aero_unminimize_alpha(progress: f64) -> f32 {
 +    aero_ease_in_out_cubic(progress) as f32
@@ -959,7 +1160,7 @@ index da54445..b3a4838 100644
  #[derive(Debug, Default)]
  pub struct FloatingLayout {
      pub(crate) space: Space<CosmicMapped>,
-@@ -71,6 +219,10 @@ pub struct FloatingLayout {
+@@ -71,6 +272,10 @@ pub struct FloatingLayout {
  
  #[derive(Debug)]
  enum Animation {
@@ -970,7 +1171,7 @@ index da54445..b3a4838 100644
      Tiled {
          start: Instant,
          previous_geometry: Rectangle<i32, Local>,
-@@ -94,6 +246,7 @@ enum Animation {
+@@ -94,6 +299,7 @@ enum Animation {
  impl Animation {
      fn start(&self) -> &Instant {
          match self {
@@ -978,7 +1179,7 @@ index da54445..b3a4838 100644
              Animation::Tiled { start, .. } => start,
              Animation::Minimize { start, .. } => start,
              Animation::Unminimize { start, .. } => start,
-@@ -101,30 +254,59 @@ impl Animation {
+@@ -101,30 +307,59 @@ impl Animation {
          }
      }
  
@@ -1050,7 +1251,7 @@ index da54445..b3a4838 100644
              Animation::Tiled {
                  previous_geometry, ..
              } => previous_geometry,
-@@ -145,13 +327,18 @@ impl Animation {
+@@ -145,13 +380,18 @@ impl Animation {
          tiled_state: Option<&TiledCorners>,
          gaps: (i32, i32),
      ) -> Rectangle<i32, Local> {
@@ -1075,14 +1276,39 @@ index da54445..b3a4838 100644
                  let envelope: f32 = ease(EaseOutCubic, 1.0, 0.0, progress);
                  let offset =
                      (SHAKE_AMPLITUDE * envelope * (progress * 3.0 * std::f32::consts::TAU).sin())
-@@ -166,23 +353,29 @@ impl Animation {
+@@ -162,27 +402,51 @@ impl Animation {
+                 return geometry;
              }
-             | Animation::Unminimize {
-                 target_geometry, ..
+             Animation::Minimize {
+-                target_geometry, ..
++                start,
++                previous_geometry,
++                target_geometry,
++            } => {
++                if aero_animations_enabled() {
++                    let progress =
++                        animation_progress(Instant::now().duration_since(*start), duration);
++                    return aero_minimize_rect(*previous_geometry, *target_geometry, progress);
++                }
++                *target_geometry
+             }
+-            | Animation::Unminimize {
+-                target_geometry, ..
 -            } => (MINIMIZE_ANIMATION_DURATION, *target_geometry),
 -            Animation::Tiled { .. } => {
 -                let target_geometry = if let Some(target_rect) =
-+            } => *target_geometry,
++            Animation::Unminimize {
++                start,
++                previous_geometry,
++                target_geometry,
++            } => {
++                if aero_animations_enabled() {
++                    let progress =
++                        animation_progress(Instant::now().duration_since(*start), duration);
++                    return aero_unminimize_rect(*previous_geometry, *target_geometry, progress);
++                }
++                *target_geometry
++            }
 +            Animation::Tiled {
 +                start,
 +                previous_geometry,
@@ -1112,7 +1338,18 @@ index da54445..b3a4838 100644
  
          ease(
              EaseInOutCubic,
-@@ -401,10 +594,13 @@ impl FloatingLayout {
+@@ -389,9 +653,9 @@ impl FloatingLayout {
+         let layers = layer_map_for_output(&output);
+         let geometry = layers.non_exclusive_zone().as_local();
+ 
+-        mapped.set_bounds(geometry.size.as_logical());
+         mapped.set_tiled(true);
+         mapped.set_maximized(true);
++        mapped.set_bounds(geometry.size.as_logical());
+         mapped.set_geometry(geometry.to_global(&output));
+         mapped.configure();
+ 
+@@ -401,10 +665,13 @@ impl FloatingLayout {
  
          mapped.moved_since_mapped.store(true, Ordering::SeqCst);
  
@@ -1128,7 +1365,7 @@ index da54445..b3a4838 100644
                          target_geometry, ..
                      } => {
                          *target_geometry = geometry;
-@@ -413,7 +609,7 @@ impl FloatingLayout {
+@@ -413,7 +680,7 @@ impl FloatingLayout {
                      | Animation::Tiled { .. }
                      | Animation::Shake { .. } => {}
                  }
@@ -1137,7 +1374,7 @@ index da54445..b3a4838 100644
                  self.animations.insert(
                      mapped.clone(),
                      Animation::Tiled {
-@@ -421,6 +617,7 @@ impl FloatingLayout {
+@@ -421,6 +688,7 @@ impl FloatingLayout {
                          previous_geometry,
                      },
                  );
@@ -1145,7 +1382,7 @@ index da54445..b3a4838 100644
              }
          } else {
              self.animations.remove(&mapped);
-@@ -654,17 +851,54 @@ impl FloatingLayout {
+@@ -654,17 +922,54 @@ impl FloatingLayout {
          mapped.set_geometry(Rectangle::new(position, win_geo.size).to_global(&output));
          mapped.configure();
  
@@ -1210,7 +1447,19 @@ index da54445..b3a4838 100644
      }
  
      pub fn remap_minimized(
-@@ -1460,14 +1694,9 @@ impl FloatingLayout {
+@@ -1396,8 +1701,11 @@ impl FloatingLayout {
+             mapped.set_bounds(geometry.size.as_logical());
+             let prev = self.space.element_geometry(&mapped).map(RectExt::as_local);
+ 
++            let snapped = *mapped.floating_tiled.lock().unwrap();
+             let window_geometry = if mapped.is_maximized(true) {
+                 geometry
++            } else if let Some(corners) = snapped {
++                corners.relative_geometry(geometry.as_logical(), self.gaps())
+             } else {
+                 prev.map(|mut rect| {
+                     if let Some(old_size) = old_output_size {
+@@ -1460,14 +1768,9 @@ impl FloatingLayout {
  
      pub fn update_animation_state(&mut self) {
          let was_empty = self.animations.is_empty();
@@ -1228,7 +1477,7 @@ index da54445..b3a4838 100644
          if self.animations.is_empty() != was_empty {
              self.dirty.store(true, Ordering::SeqCst);
          }
-@@ -1602,8 +1831,8 @@ impl FloatingLayout {
+@@ -1602,8 +1905,8 @@ impl FloatingLayout {
  
                  let buffer_size = elem.geometry().size;
                  let scale = Scale {
@@ -1239,7 +1488,7 @@ index da54445..b3a4838 100644
                  };
  
                  Some(move |element| match element {
-@@ -1757,3 +1986,159 @@ impl FloatingLayout {
+@@ -1757,3 +2060,212 @@ impl FloatingLayout {
          (g.0 as i32, g.1 as i32)
      }
  }
@@ -1315,6 +1564,59 @@ index da54445..b3a4838 100644
 +            AERO_MINIMIZE_ANIMATION_DURATION,
 +            AERO_MINIMIZE_ANIMATION_DURATION
 +        ));
++    }
++
++    #[test]
++    fn minimize_and_unminimize_preserve_aspect_and_origin_without_widening() {
++        // Tall portrait window heading to a short, wide taskbar button
++        let tall_win = Rectangle::new(Point::from((300, 100)), Size::from((400, 800)));
++        let wide_task = Rectangle::new(Point::from((600, 1040)), Size::from((160, 40)));
++        assert_eq!(aero_minimize_rect(tall_win, wide_task, 0.0), tall_win);
++        assert_eq!(aero_unminimize_rect(wide_task, tall_win, 1.0), tall_win);
++
++        let mut prev_w = tall_win.size.w;
++        let mut prev_h = tall_win.size.h;
++        for i in 1..=20 {
++            let t = i as f64 / 20.0;
++            let r = aero_minimize_rect(tall_win, wide_task, t);
++            assert!(r.size.w <= prev_w, "minimize widened at t={t}: {} > {prev_w}", r.size.w);
++            assert!(r.size.h <= prev_h, "minimize grew taller at t={t}: {} > {prev_h}", r.size.h);
++            // Uniform scale preserves 1:2 aspect ratio within integer rounding
++            let sx = r.size.w as f64 / tall_win.size.w as f64;
++            let sy = r.size.h as f64 / tall_win.size.h as f64;
++            assert!((sx - sy).abs() < 0.015, "non-uniform scale at t={t}: sx={sx}, sy={sy}");
++            prev_w = r.size.w;
++            prev_h = r.size.h;
++        }
++
++        // At t=1.0, shrunk rect is centered on the taskbar task origin
++        let end = aero_minimize_rect(tall_win, wide_task, 1.0);
++        let end_cx = end.loc.x + end.size.w / 2;
++        let end_cy = end.loc.y + end.size.h / 2;
++        let task_cx = wide_task.loc.x + wide_task.size.w / 2;
++        let task_cy = wide_task.loc.y + wide_task.size.h / 2;
++        assert!((end_cx - task_cx).abs() <= 1);
++        assert!((end_cy - task_cy).abs() <= 1);
++
++        // Unminimize expands monotonically from taskbar origin to full size
++        let mut prev_uw = 0;
++        let mut prev_uh = 0;
++        for i in 0..=20 {
++            let t = i as f64 / 20.0;
++            let r = aero_unminimize_rect(wide_task, tall_win, t);
++            assert!(r.size.w >= prev_uw);
++            assert!(r.size.h >= prev_uh);
++            prev_uw = r.size.w;
++            prev_uh = r.size.h;
++        }
++        assert_eq!(prev_uw, tall_win.size.w);
++        assert_eq!(prev_uh, tall_win.size.h);
++
++        // Even a window narrower than the taskbar button still shrinks monotonically
++        let narrow_win = Rectangle::new(Point::from((100, 100)), Size::from((120, 500)));
++        let end_narrow = aero_minimize_rect(narrow_win, wide_task, 1.0);
++        assert!(end_narrow.size.w < narrow_win.size.w);
++        assert!(end_narrow.size.h < narrow_win.size.h);
 +    }
 +
 +    #[test]
@@ -1437,6 +1739,3 @@ index 8b9ea43..07c4f8a 100644
          clients
      }
  
--- 
-2.54.0
-

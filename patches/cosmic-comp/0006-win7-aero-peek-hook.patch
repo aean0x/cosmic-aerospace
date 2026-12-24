@@ -1,278 +1,9 @@
-From de73cfd498c9e65a0579071ae0c20ea9606b63f4 Mon Sep 17 00:00:00 2001
-From: aean0x <3682177+aean0x@users.noreply.github.com>
-Date: Wed, 23 Dec 2026 13:40:37 +0100
-Subject: [PATCH] aero: add event-driven Win7 Aero Peek Unix socket hook,
- smooth fade transitions, and transparent glass sheet shimmer renderer
-
----
- src/backend/render/mod.rs                     | 110 +++
- .../render/shaders/aero_peek_sheet.frag       |  88 ++
- src/backend/render/wayland/aero_peek.rs       | 799 ++++++++++++++++++
- src/backend/render/wayland/mod.rs             |   1 +
- src/shell/element/mod.rs                      | 111 ++-
- src/shell/mod.rs                              |   3 +-
- src/theme.rs                                  |   2 +
- src/wayland/protocols/toplevel_info.rs        |  12 +
- 8 files changed, 1098 insertions(+), 28 deletions(-)
- create mode 100644 src/backend/render/shaders/aero_peek_sheet.frag
- create mode 100644 src/backend/render/wayland/aero_peek.rs
-
-diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
-index 810acd1..9d9be4a 100644
---- a/src/backend/render/mod.rs
-+++ b/src/backend/render/mod.rs
-@@ -127,6 +127,7 @@ impl AsMut<GlowRenderer> for RendererRef<'_> {
- 
- pub static CLEAR_COLOR: Color32F = Color32F::new(0.153, 0.161, 0.165, 1.0);
- pub static OUTLINE_SHADER: &str = include_str!("./shaders/rounded_outline.frag");
-+pub static AERO_PEEK_SHEET_SHADER: &str = include_str!("./shaders/aero_peek_sheet.frag");
- pub static RECTANGLE_SHADER: &str = include_str!("./shaders/rounded_rectangle.frag");
- pub static POSTPROCESS_SHADER: &str = include_str!("./shaders/offscreen.frag");
- pub static GROUP_COLOR: [f32; 3] = [0.788, 0.788, 0.788];
-@@ -151,6 +152,7 @@ pub enum Usage {
-     AeroSnapGlow,
-     AeroSnapTopSheen,
-     AeroSnapFill,
-+    AeroPeekSheet,
- }
- 
- #[derive(Clone)]
-@@ -315,6 +317,102 @@ impl IndicatorShader {
-     }
- }
- 
-+pub struct AeroPeekSheetShader(pub GlesPixelProgram);
-+
-+#[derive(PartialEq)]
-+struct AeroPeekSheetSettings {
-+    outer_radius: [u8; 4],
-+    alpha: f32,
-+    glass_color: [f32; 3],
-+    bevel_color: [f32; 3],
-+    outer_color: [f32; 3],
-+    scale: f64,
-+}
-+type AeroPeekSheetCache = RefCell<HashMap<Key, (AeroPeekSheetSettings, PixelShaderElement)>>;
-+
-+impl AeroPeekSheetShader {
-+    pub fn get<R: AsGlowRenderer>(renderer: &R) -> GlesPixelProgram {
-+        Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
-+            .egl_context()
-+            .user_data()
-+            .get::<AeroPeekSheetShader>()
-+            .expect("Custom Shaders not initialized")
-+            .0
-+            .clone()
-+    }
-+
-+    pub fn element<R: AsGlowRenderer>(
-+        renderer: &R,
-+        key: impl Into<Key>,
-+        geo: Rectangle<i32, Local>,
-+        outer_radius: [u8; 4],
-+        alpha: f32,
-+        scale: f64,
-+        glass_color: [f32; 3],
-+        bevel_color: [f32; 3],
-+        outer_color: [f32; 3],
-+    ) -> PixelShaderElement {
-+        let settings = AeroPeekSheetSettings {
-+            outer_radius,
-+            alpha,
-+            glass_color,
-+            bevel_color,
-+            outer_color,
-+            scale,
-+        };
-+
-+        let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
-+            .egl_context()
-+            .user_data();
-+
-+        user_data.insert_if_missing(|| AeroPeekSheetCache::new(HashMap::new()));
-+        let mut cache = user_data.get::<AeroPeekSheetCache>().unwrap().borrow_mut();
-+        cache.retain(|k, _| match k {
-+            Key::Static(w) => w.upgrade().is_some(),
-+            Key::Group(w) => w.upgrade().is_some(),
-+            Key::Window(_, w) => w.alive(),
-+        });
-+
-+        let key = key.into();
-+        if cache
-+            .get(&key)
-+            .filter(|(old_settings, _)| &settings == old_settings)
-+            .is_none()
-+        {
-+            let shader = Self::get(renderer);
-+            let elem = PixelShaderElement::new(
-+                shader,
-+                geo.as_logical(),
-+                None,
-+                alpha,
-+                vec![
-+                    Uniform::new("glass_color", glass_color),
-+                    Uniform::new("bevel_color", bevel_color),
-+                    Uniform::new("outer_color", outer_color),
-+                    Uniform::new(
-+                        "radius",
-+                        [
-+                            outer_radius[0] as f32,
-+                            outer_radius[1] as f32,
-+                            outer_radius[2] as f32,
-+                            outer_radius[3] as f32,
-+                        ],
-+                    ),
-+                    Uniform::new("scale", scale as f32),
-+                ],
-+                Kind::Unspecified,
-+            );
-+            cache.insert(key.clone(), (settings, elem));
-+        }
-+
-+        let elem = &mut cache.get_mut(&key).unwrap().1;
-+        if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
-+            elem.resize(geo.as_logical(), None);
-+        }
-+        elem.clone()
-+    }
-+}
-+
- pub struct BackdropShader(pub GlesPixelProgram);
- 
- #[derive(PartialEq)]
-@@ -403,6 +501,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
-         if egl_context.user_data().get::<IndicatorShader>().is_some()
-             && egl_context.user_data().get::<BackdropShader>().is_some()
-             && egl_context.user_data().get::<PostprocessShader>().is_some()
-+            && egl_context.user_data().get::<AeroPeekSheetShader>().is_some()
-         {
-             return Ok(());
-         }
-@@ -455,6 +554,16 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
-     )?;
-     let blur_shaders = BlurShaders::compile(renderer)?;
-     let aero_assets = wayland::blur_effect::AeroAssets::compile(renderer)?;
-+    let aero_peek_sheet_shader = renderer.compile_custom_pixel_shader(
-+        AERO_PEEK_SHEET_SHADER,
-+        &[
-+            UniformName::new("glass_color", UniformType::_3f),
-+            UniformName::new("bevel_color", UniformType::_3f),
-+            UniformName::new("outer_color", UniformType::_3f),
-+            UniformName::new("radius", UniformType::_4f),
-+            UniformName::new("scale", UniformType::_1f),
-+        ],
-+    )?;
- 
-     let egl_context = renderer.egl_context();
-     egl_context
-@@ -474,6 +583,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
-         .insert_if_missing(|| ShadowShader(shadow_shader));
-     egl_context.user_data().insert_if_missing(|| blur_shaders);
-     egl_context.user_data().insert_if_missing(|| aero_assets);
-+    egl_context.user_data().insert_if_missing(|| AeroPeekSheetShader(aero_peek_sheet_shader));
-     Ok(())
- }
- 
-diff --git a/src/backend/render/shaders/aero_peek_sheet.frag b/src/backend/render/shaders/aero_peek_sheet.frag
-new file mode 100644
-index 0000000..6fabeec
---- /dev/null
-+++ b/src/backend/render/shaders/aero_peek_sheet.frag
-@@ -0,0 +1,88 @@
-+precision highp float;
-+uniform float alpha;
-+#if defined(DEBUG_FLAGS)
-+uniform float tint;
-+#endif
-+uniform vec2 size;
-+varying vec2 v_coords;
-+
-+uniform vec3 glass_color;
-+uniform vec3 bevel_color;
-+uniform vec3 outer_color;
-+uniform vec4 radius;
-+uniform float scale;
-+
-+float sd_rounded_box(vec2 p, vec2 b, vec4 r) {
-+    // r = (tl, tr, br, bl) in top-left-origin coordinates (y down)
-+    float corner_r;
-+    if (p.x > 0.0) {
-+        corner_r = (p.y > 0.0) ? r.z : r.y;
-+    } else {
-+        corner_r = (p.y > 0.0) ? r.w : r.x;
-+    }
-+    vec2 q = abs(p) - b + vec2(corner_r);
-+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - corner_r;
-+}
-+
-+void main() {
-+    vec2 px = v_coords * size;
-+    vec2 half_size = size * 0.5;
-+    float max_r = min(half_size.x, half_size.y);
-+    vec4 rad = min(radius, vec4(max_r));
-+
-+    float d = sd_rounded_box(px - half_size, half_size, rad);
-+    float aa = 0.5 / max(scale, 1.0);
-+
-+    float inside = 1.0 - smoothstep(-aa, aa, d);
-+    if (inside <= 0.001) {
-+        gl_FragColor = vec4(0.0);
-+        return;
-+    }
-+
-+    float inset = -d;
-+
-+    // 1. Crisp 1px dark outer glass edge hairline
-+    float outer_ring = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, inset);
-+    // 2. Crisp 1px luminous white / ice-blue inner specular bevel
-+    float inner_bevel = smoothstep(1.0 - aa, 1.0 + aa, inset)
-+                      * (1.0 - smoothstep(2.1 - aa, 2.1 + aa, inset));
-+    // 3. Soft 3px inner rim glint right inside the bevel
-+    float rim_glow = smoothstep(2.0 - aa, 2.0 + aa, inset)
-+                   * (1.0 - smoothstep(2.0, 5.5, inset));
-+
-+    float top_left_bias = clamp(1.0 - (v_coords.x * 0.22 + v_coords.y * 0.30), 0.62, 1.0);
-+
-+    // 4. Win7-style diagonal glass shimmer streaks across the transparent sheet
-+    float diag = v_coords.x * 0.78 + v_coords.y * 0.52;
-+    float band1 = exp(-pow((diag - 0.34) / 0.11, 2.0)) * 0.20;
-+    float band2 = exp(-pow((diag - 0.50) / 0.032, 2.0)) * 0.24;
-+    float band3 = exp(-pow((diag - 0.76) / 0.085, 2.0)) * 0.11;
-+    float light_falloff = mix(1.0, 0.42, clamp(v_coords.x * 0.45 + v_coords.y * 0.55, 0.0, 1.0));
-+    float shimmer = (band1 + band2 + band3) * light_falloff;
-+
-+    float interior_mask = smoothstep(2.0 - aa, 2.0 + aa, inset);
-+    float glass_a = (shimmer + rim_glow * 0.12) * interior_mask;
-+    vec3 shimmer_rgb = mix(glass_color, vec3(0.96, 0.99, 1.0), 0.78);
-+
-+    // Composite layers in premultiplied alpha
-+    vec3 rgb = shimmer_rgb * glass_a;
-+    float out_a = glass_a;
-+
-+    float bevel_a = inner_bevel * 0.88 * top_left_bias;
-+    rgb = rgb * (1.0 - bevel_a) + bevel_color * bevel_a;
-+    out_a = bevel_a + out_a * (1.0 - bevel_a);
-+
-+    float outer_a = outer_ring * 0.52;
-+    rgb = rgb * (1.0 - outer_a) + outer_color * outer_a;
-+    out_a = outer_a + out_a * (1.0 - outer_a);
-+
-+    float final_a = clamp(out_a * alpha * inside, 0.0, 1.0);
-+    vec3 final_rgb = rgb * alpha * inside;
-+
-+    #if defined(DEBUG_FLAGS)
-+    if (tint == 1.0)
-+        final_rgb = vec3(0.0, 0.3, 0.0) * 0.2 + final_rgb * 0.8;
-+    #endif
-+
-+    gl_FragColor = vec4(final_rgb, final_a);
-+}
 diff --git a/src/backend/render/wayland/aero_peek.rs b/src/backend/render/wayland/aero_peek.rs
 new file mode 100644
-index 0000000..21f6f8a
+index 0000000..cddba30
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_peek.rs
-@@ -0,0 +1,759 @@
+@@ -0,0 +1,731 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +use std::{
@@ -290,8 +21,8 @@ index 0000000..21f6f8a
 +use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
 +use tracing::{debug, warn};
 +
++pub use crate::backend::render::{AeroPeekWireframePalette, aero_peek_wireframe_palette};
 +use crate::{
-+    backend::render::wayland::aero_config::{AeroGlassConfig, hsv_to_rgb},
 +    shell::{
 +        element::CosmicSurface,
 +        layout::floating::{
@@ -316,36 +47,6 @@ index 0000000..21f6f8a
 +        app_id: String,
 +        title: String,
 +    },
-+}
-+
-+#[derive(Debug, Clone, Copy, PartialEq)]
-+pub struct AeroPeekWireframePalette {
-+    pub outer_hairline: [f32; 3],
-+    pub inner_bevel: [f32; 3],
-+    pub top_highlight: [f32; 3],
-+    pub glass_pane: [f32; 3],
-+}
-+
-+#[inline]
-+fn mix_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-+    let k = t.clamp(0.0, 1.0);
-+    [
-+        a[0] + (b[0] - a[0]) * k,
-+        a[1] + (b[1] - a[1]) * k,
-+        a[2] + (b[2] - a[2]) * k,
-+    ]
-+}
-+
-+/// Harmonizes Evolved Aero Peek translucent glass wireframe colors with `AeroGlassConfig`.
-+pub fn aero_peek_wireframe_palette(cfg: &AeroGlassConfig) -> AeroPeekWireframePalette {
-+    let base = hsv_to_rgb(cfg.hue, cfg.saturation, cfg.brightness);
-+    let glass_pane = mix_rgb(base, [0.82, 0.93, 1.0], 0.65);
-+    AeroPeekWireframePalette {
-+        outer_hairline: [0.05, 0.12, 0.22],
-+        inner_bevel: mix_rgb(glass_pane, [1.0, 1.0, 1.0], 0.72),
-+        top_highlight: [0.94, 0.98, 1.0],
-+        glass_pane,
-+    }
 +}
 +
 +/// Smoothly interpolates window content alpha from `alpha` (`ghost == 0.0`) down to
@@ -1028,12 +729,14 @@ index 0000000..21f6f8a
 +        assert_eq!(aero_peek_shadow_alpha(0.8, 1.0), None);
 +        assert!(aero_peek_shadow_alpha(1.0, 0.5).is_some_and(|a| (a - 0.5).abs() < 1e-6));
 +
-+        let pal = aero_peek_wireframe_palette(&AeroGlassConfig::default());
++        let pal = aero_peek_wireframe_palette(
++            &crate::backend::render::wayland::aero_config::AeroGlassConfig::default(),
++        );
 +        assert!(pal.inner_bevel[2] > pal.outer_hairline[2] + 0.5);
 +    }
 +}
 diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
-index 6b14698..6bb0e53 100644
+index 38447f0..c097b46 100644
 --- a/src/backend/render/wayland/mod.rs
 +++ b/src/backend/render/wayland/mod.rs
 @@ -17,6 +17,7 @@ use crate::backend::render::{
@@ -1045,7 +748,7 @@ index 6b14698..6bb0e53 100644
  pub mod clipped_surface;
  
 diff --git a/src/shell/element/mod.rs b/src/shell/element/mod.rs
-index 9a10e11..82385b4 100644
+index 93dfece..87f0e80 100644
 --- a/src/shell/element/mod.rs
 +++ b/src/shell/element/mod.rs
 @@ -1,5 +1,15 @@
@@ -1065,7 +768,7 @@ index 9a10e11..82385b4 100644
      state::State,
      utils::{
          iced::{IcedElementInternal, IcedRenderElement},
-@@ -660,6 +670,10 @@ impl CosmicMapped {
+@@ -667,6 +677,10 @@ impl CosmicMapped {
          if !self.element.alive() {
              return None;
          }
@@ -1076,7 +779,7 @@ index 9a10e11..82385b4 100644
  
          match &self.element {
              CosmicMappedInternal::Stack(s) => s
-@@ -669,7 +683,7 @@ impl CosmicMapped {
+@@ -676,7 +690,7 @@ impl CosmicMapped {
                      max_size,
                      output_scale,
                      scale,
@@ -1085,7 +788,7 @@ index 9a10e11..82385b4 100644
                  )
                  .map(Into::into),
              CosmicMappedInternal::Window(w) => w
-@@ -679,7 +693,7 @@ impl CosmicMapped {
+@@ -686,7 +700,7 @@ impl CosmicMapped {
                      max_size,
                      output_scale,
                      scale,
@@ -1094,7 +797,7 @@ index 9a10e11..82385b4 100644
                  )
                  .map(Into::into),
              _ => unreachable!(),
-@@ -871,30 +885,73 @@ impl CosmicMapped {
+@@ -878,30 +892,73 @@ impl CosmicMapped {
              }
          };
  
@@ -1249,6 +952,3 @@ index 5445e90..8dcf6c3 100644
  pub struct ToplevelHandleStateInner<W: Window> {
      outputs: Vec<Output>,
      geometry: Option<Rectangle<i32, Global>>,
--- 
-2.54.0
-
