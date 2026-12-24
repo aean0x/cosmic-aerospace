@@ -143,8 +143,8 @@ PYEOF
 import os, subprocess, sys, tempfile
 
 # All tray status icons share one 24x24 optical grid:
-#   safe optical glyph box: x in [2.0, 22.0], y in [2.0, 22.0] (2.0u margin on all 4 sides)
-#   shared baseline: y = 21.6 (with outline) so every tray icon sits on one dead-straight line
+#   safe optical glyph box: x in [1.0, 23.0], y in [1.0, 23.0] (1.0u margin on all 4 sides)
+#   shared baseline: y = 22.6 (with outline) so every tray icon sits on one dead-straight line
 #   matching 96 DPI rasterization at 16, 22, 24, 32, and 48 px
 #   Win7 Aero tray contrast: crisp #ffffff glyph with #2a3138 dark halo (legible on both
 #   translucent dark Superbar glass and light #F0F0F0 popups without SVG tinting).
@@ -153,204 +153,204 @@ OUT, SIZES = sys.argv[1], (16, 22, 24, 32, 48)
 def svg_wrap(body):
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">{body}</svg>'
 
-def red_x_badge(cx=17.8, cy=16.8, r=3.7):
+def red_x_badge(cx=18.0, cy=17.4, r=4.0):
     d = r * 0.46
     return (
         f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#d23b2a" stroke="#4a1510" stroke-width="0.9"/>'
         f'<path d="M{cx-d:.2f} {cy-d:.2f} L{cx+d:.2f} {cy+d:.2f} M{cx+d:.2f} {cy-d:.2f} L{cx-d:.2f} {cy+d:.2f}" '
-        f'stroke="#ffffff" stroke-width="1.65" stroke-linecap="round"/>'
+        f'stroke="#ffffff" stroke-width="1.75" stroke-linecap="round"/>'
     )
 
-def blue_dot_badge(cx=18.2, cy=5.8, r=3.1):
+def blue_dot_badge(cx=18.8, cy=5.2, r=3.3):
     return f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#2e8ce6" stroke="#ffffff" stroke-width="1.2"/>'
 
 def wifi_svg(active_bars, disconnected=False, acquiring=False):
     parts = []
-    for i, (x, h) in enumerate(((2.4, 5.6), (6.4, 8.6), (10.4, 11.6), (14.4, 14.6), (18.4, 18.2))):
-        y = 21.2 - h
+    for i, (x, h) in enumerate(((1.4, 6.2), (5.8, 9.6), (10.2, 13.0), (14.6, 16.4), (19.0, 20.6))):
+        y = 22.6 - h
         op = "" if i < active_bars else ' fill-opacity="0.28"'
         parts.append(
-            f'<rect x="{x:.1f}" y="{y:.1f}" width="3.2" height="{h:.1f}" rx="0.5" fill="#2a3138"/>'
-            f'<rect x="{x+0.8:.1f}" y="{y+0.8:.1f}" width="1.6" height="{h-1.6:.1f}" fill="#ffffff"{op}/>'
+            f'<rect x="{x:.1f}" y="{y:.1f}" width="3.6" height="{h:.1f}" rx="0.55" fill="#2a3138"/>'
+            f'<rect x="{x+0.85:.2f}" y="{y+0.85:.2f}" width="1.9" height="{h-1.7:.2f}" fill="#ffffff"{op}/>'
         )
     if disconnected:
-        parts.append(red_x_badge(17.8, 17.2, 3.6))
+        parts.append(red_x_badge(18.0, 17.6, 3.9))
     elif acquiring:
-        parts.append(blue_dot_badge(6.2, 6.2, 2.8))
+        parts.append(blue_dot_badge(5.6, 5.6, 3.0))
     return svg_wrap("".join(parts))
 
 def wired_svg(disconnected=False, acquiring=False):
     body = (
-        '<path d="M5.0 13.8 L5.0 10.6 C5.0 8.6 6.0 7.6 7.8 7.6 L9.0 7.6" fill="none" stroke="#2a3138" stroke-width="2.6" stroke-linecap="round"/>'
-        '<path d="M5.0 13.8 L5.0 10.6 C5.0 8.6 6.0 7.6 7.8 7.6 L9.0 7.6" fill="none" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round"/>'
-        '<rect x="2.6" y="13.4" width="4.8" height="7.4" rx="1.0" fill="#ffffff" stroke="#2a3138" stroke-width="1.2"/>'
-        '<rect x="4.0" y="15.0" width="2.0" height="2.6" fill="#2a3138"/>'
-        '<rect x="8.2" y="3.2" width="13.0" height="10.8" rx="1.4" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
-        '<rect x="9.9" y="4.9" width="9.6" height="7.4" rx="0.6" fill="#4f8cc9" stroke="#2a3138" stroke-width="0.7"/>'
-        '<rect x="13.4" y="14.0" width="2.6" height="3.8" fill="#ffffff" stroke="#2a3138" stroke-width="1.1"/>'
-        '<rect x="10.4" y="17.6" width="8.6" height="3.0" rx="0.9" fill="#ffffff" stroke="#2a3138" stroke-width="1.2"/>'
+        '<path d="M4.6 14.0 L4.6 10.2 C4.6 8.0 5.8 6.8 7.6 6.8 L8.4 6.8" fill="none" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
+        '<path d="M4.6 14.0 L4.6 10.2 C4.6 8.0 5.8 6.8 7.6 6.8 L8.4 6.8" fill="none" stroke="#ffffff" stroke-width="1.35" stroke-linecap="round"/>'
+        '<rect x="2.0" y="13.8" width="5.2" height="8.0" rx="1.0" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
+        '<rect x="3.6" y="15.6" width="2.0" height="2.8" fill="#2a3138"/>'
+        '<rect x="7.6" y="2.0" width="14.4" height="11.8" rx="1.5" fill="#ffffff" stroke="#2a3138" stroke-width="1.4"/>'
+        '<rect x="9.4" y="3.8" width="10.8" height="8.2" rx="0.6" fill="#4f8cc9" stroke="#2a3138" stroke-width="0.75"/>'
+        '<rect x="13.4" y="13.8" width="2.8" height="4.4" fill="#ffffff" stroke="#2a3138" stroke-width="1.2"/>'
+        '<rect x="10.0" y="18.0" width="9.6" height="3.8" rx="1.0" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
     )
     if disconnected:
-        body += red_x_badge(17.8, 17.2, 3.6)
+        body += red_x_badge(18.0, 17.6, 3.9)
     elif acquiring:
-        body += blue_dot_badge(18.2, 5.8, 2.8)
+        body += blue_dot_badge(18.8, 5.2, 3.0)
     return svg_wrap(body)
 
 def vpn_svg():
     return svg_wrap(
-        '<rect x="2.8" y="3.4" width="12.4" height="10.4" rx="1.4" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
-        '<rect x="4.5" y="5.1" width="9.0" height="7.0" rx="0.6" fill="#4f8cc9" stroke="#2a3138" stroke-width="0.7"/>'
-        '<rect x="7.7" y="13.8" width="2.6" height="3.8" fill="#ffffff" stroke="#2a3138" stroke-width="1.1"/>'
-        '<rect x="4.8" y="17.4" width="8.4" height="3.0" rx="0.9" fill="#ffffff" stroke="#2a3138" stroke-width="1.2"/>'
-        '<path d="M14.7 12.6 L14.7 10.6 A2.4 2.4 0 0 1 19.5 10.6 L19.5 12.6" fill="none" stroke="#2a3138" stroke-width="2.6" stroke-linecap="round"/>'
-        '<path d="M14.7 12.6 L14.7 10.6 A2.4 2.4 0 0 1 19.5 10.6 L19.5 12.6" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round"/>'
-        '<rect x="13.2" y="12.4" width="7.8" height="8.4" rx="1.2" fill="#f7d147" stroke="#2a3138" stroke-width="1.2"/>'
-        '<circle cx="17.1" cy="16.4" r="1.1" fill="#2a3138"/>'
+        '<rect x="2.0" y="2.2" width="13.8" height="11.4" rx="1.5" fill="#ffffff" stroke="#2a3138" stroke-width="1.4"/>'
+        '<rect x="3.8" y="4.0" width="10.2" height="7.8" rx="0.6" fill="#4f8cc9" stroke="#2a3138" stroke-width="0.75"/>'
+        '<rect x="7.5" y="13.6" width="2.8" height="4.4" fill="#ffffff" stroke="#2a3138" stroke-width="1.2"/>'
+        '<rect x="4.2" y="17.8" width="9.4" height="3.8" rx="1.0" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
+        '<path d="M14.6 12.6 L14.6 10.2 A2.6 2.6 0 0 1 19.8 10.2 L19.8 12.6" fill="none" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
+        '<path d="M14.6 12.6 L14.6 10.2 A2.6 2.6 0 0 1 19.8 10.2 L19.8 12.6" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>'
+        '<rect x="13.0" y="12.4" width="8.6" height="9.4" rx="1.3" fill="#f7d147" stroke="#2a3138" stroke-width="1.3"/>'
+        '<circle cx="17.3" cy="17.0" r="1.2" fill="#2a3138"/>'
     )
 
 def airplane_svg():
     return svg_wrap(
-        '<path d="M12.0 2.8 C12.9 2.8 13.5 3.4 13.5 4.3 L13.5 8.8 L20.8 13.2 L20.8 15.2 L13.5 13.0 L13.5 17.6 L16.2 19.6 L16.2 21.0 L12.0 19.8 L7.8 21.0 L7.8 19.6 L10.5 17.6 L10.5 13.0 L3.2 15.2 L3.2 13.2 L10.5 8.8 L10.5 4.3 C10.5 3.4 11.1 2.8 12.0 2.8 Z" '
-        'fill="#ffffff" stroke="#2a3138" stroke-width="1.4" stroke-linejoin="round"/>'
+        '<path d="M12.0 1.8 C13.0 1.8 13.7 2.5 13.7 3.5 L13.7 8.4 L21.8 13.2 L21.8 15.4 L13.7 13.0 L13.7 18.2 L16.7 20.3 L16.7 21.8 L12.0 20.5 L7.3 21.8 L7.3 20.3 L10.3 18.2 L10.3 13.0 L2.2 15.4 L2.2 13.2 L10.3 8.4 L10.3 3.5 C10.3 2.5 11.0 1.8 12.0 1.8 Z" '
+        'fill="#ffffff" stroke="#2a3138" stroke-width="1.5" stroke-linejoin="round"/>'
     )
 
 def speaker_svg(waves, muted=False):
-    body = '<path d="M2.8 8.8 L6.6 8.8 L11.0 4.2 L11.0 19.8 L6.6 15.2 L2.8 15.2 Z" fill="#ffffff" stroke="#2a3138" stroke-width="1.5" stroke-linejoin="round"/>'
+    body = '<path d="M1.9 7.8 L6.2 7.8 L11.4 2.4 L11.4 21.6 L6.2 16.2 L1.9 16.2 Z" fill="#ffffff" stroke="#2a3138" stroke-width="1.6" stroke-linejoin="round"/>'
     if muted:
-        body += red_x_badge(17.6, 17.0, 3.8)
+        body += red_x_badge(17.8, 17.4, 4.1)
     else:
-        # Concentric circular arcs centered at speaker mouth (11.0, 12.0), -45..+45 deg,
-        # apex x = 11.0 + r <= 20.4 (+ 1.3 half-stroke = 21.7 <= 22.0).
+        # Concentric circular arcs centered at speaker mouth (11.4, 12.0), -48..+48 deg,
+        # apex x = 11.4 + r <= 21.2 (+ 1.4 half-stroke = 22.6 <= 23.0).
         arcs = (
-            (1, "M13.55 9.45 A3.6 3.6 0 0 1 13.55 14.55"),
-            (2, "M15.60 7.40 A6.5 6.5 0 0 1 15.60 16.60"),
-            (3, "M17.65 5.35 A9.4 9.4 0 0 1 17.65 18.65"),
+            (1, "M13.81 9.32 A3.6 3.6 0 0 1 13.81 14.68"),
+            (2, "M15.88 7.02 A6.7 6.7 0 0 1 15.88 16.98"),
+            (3, "M17.96 4.72 A9.8 9.8 0 0 1 17.96 19.28"),
         )
         for lvl, d in arcs:
             if waves >= lvl:
                 body += (
-                    f'<path d="{d}" fill="none" stroke="#2a3138" stroke-width="2.6" stroke-linecap="round"/>'
-                    f'<path d="{d}" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>'
+                    f'<path d="{d}" fill="none" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
+                    f'<path d="{d}" fill="none" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round"/>'
                 )
     return svg_wrap(body)
 
 def mic_svg(muted=False):
     body = (
-        '<rect x="9.0" y="3.0" width="6.0" height="10.4" rx="3.0" fill="#ffffff" stroke="#2a3138" stroke-width="1.4"/>'
-        '<path d="M6.4 10.6 A5.6 5.6 0 0 0 17.6 10.6" fill="none" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
-        '<path d="M6.4 10.6 A5.6 5.6 0 0 0 17.6 10.6" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>'
-        '<path d="M12.0 16.4 L12.0 20.4 M8.4 20.4 L15.6 20.4" fill="none" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
-        '<path d="M12.0 16.4 L12.0 20.4 M8.4 20.4 L15.6 20.4" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>'
+        '<rect x="8.4" y="2.0" width="7.2" height="11.6" rx="3.6" fill="#ffffff" stroke="#2a3138" stroke-width="1.5"/>'
+        '<path d="M5.4 10.6 A6.6 6.6 0 0 0 18.6 10.6" fill="none" stroke="#2a3138" stroke-width="3.0" stroke-linecap="round"/>'
+        '<path d="M5.4 10.6 A6.6 6.6 0 0 0 18.6 10.6" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/>'
+        '<path d="M12.0 17.2 L12.0 21.1 M7.8 21.1 L16.2 21.1" fill="none" stroke="#2a3138" stroke-width="3.0" stroke-linecap="round"/>'
+        '<path d="M12.0 17.2 L12.0 21.1 M7.8 21.1 L16.2 21.1" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/>'
     )
     if muted:
         body = (
             f'<g opacity="0.68">{body}</g>'
-            '<path d="M4.0 4.0 L20.0 20.0" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/>'
-            '<path d="M4.0 4.0 L20.0 20.0" stroke="#d23b2a" stroke-width="2.0" stroke-linecap="round"/>'
+            '<path d="M3.2 3.2 L20.8 20.8" stroke="#ffffff" stroke-width="3.8" stroke-linecap="round"/>'
+            '<path d="M3.2 3.2 L20.8 20.8" stroke="#d23b2a" stroke-width="2.1" stroke-linecap="round"/>'
         )
     return svg_wrap(body)
 
 def notif_svg(state):
     bell = (
-        "M12.0 2.8 C12.9 2.8 13.5 3.4 13.5 4.2 L13.5 4.8 "
-        "C16.3 5.5 17.8 7.8 17.8 11.0 L17.8 14.3 L19.8 16.8 "
-        "C20.1 17.2 19.8 17.8 19.3 17.8 L4.7 17.8 C4.2 17.8 3.9 17.2 4.2 16.8 "
-        "L6.2 14.3 L6.2 11.0 C6.2 7.8 7.7 5.5 10.5 4.8 L10.5 4.2 "
-        "C10.5 3.4 11.1 2.8 12.0 2.8 Z"
+        "M12.0 1.8 C13.1 1.8 13.9 2.5 13.9 3.5 L13.9 4.2 "
+        "C17.4 5.0 19.4 7.7 19.4 11.4 L19.4 15.0 L21.6 17.7 "
+        "C22.0 18.2 21.6 18.9 21.0 18.9 L3.0 18.9 C2.4 18.9 2.0 18.2 2.4 17.7 "
+        "L4.6 15.0 L4.6 11.4 C4.6 7.7 6.6 5.0 10.1 4.2 L10.1 3.5 "
+        "C10.1 2.5 10.9 1.8 12.0 1.8 Z"
     )
     body = (
-        f'<circle cx="12.0" cy="19.1" r="1.9" fill="#ffffff" stroke="#2a3138" stroke-width="1.2"/>'
-        f'<path d="{bell}" fill="#ffffff" stroke="#2a3138" stroke-width="1.4" stroke-linejoin="round"/>'
-        '<path d="M8.3 11.2 C8.3 8.8 9.2 7.2 10.7 6.5" fill="none" stroke="#c8dff5" stroke-width="1.15" stroke-linecap="round"/>'
+        f'<circle cx="12.0" cy="19.8" r="2.15" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
+        f'<path d="{bell}" fill="#ffffff" stroke="#2a3138" stroke-width="1.5" stroke-linejoin="round"/>'
+        '<path d="M7.3 11.4 C7.3 8.6 8.5 6.8 10.4 5.9" fill="none" stroke="#c8dff5" stroke-width="1.3" stroke-linecap="round"/>'
     )
     if state == "disabled":
         body = (
             f'<g opacity="0.68">{body}</g>'
-            '<path d="M4.0 4.0 L20.0 20.0" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/>'
-            '<path d="M4.0 4.0 L20.0 20.0" stroke="#d23b2a" stroke-width="2.0" stroke-linecap="round"/>'
+            '<path d="M3.2 3.2 L20.8 20.8" stroke="#ffffff" stroke-width="3.8" stroke-linecap="round"/>'
+            '<path d="M3.2 3.2 L20.8 20.8" stroke="#d23b2a" stroke-width="2.1" stroke-linecap="round"/>'
         )
     elif state == "new":
-        body += blue_dot_badge(18.2, 5.8, 3.1)
+        body += blue_dot_badge(18.8, 5.2, 3.3)
     return svg_wrap(body)
 
 def bluetooth_svg(active=True):
-    rune = "M11.6 4.0 L11.6 20.0 L17.6 15.6 L6.6 8.2 M6.6 15.8 L17.6 8.4 L11.6 4.0"
+    rune = "M11.5 3.1 L11.5 20.7 L18.4 15.8 L5.8 7.8 M5.8 16.0 L18.4 8.0 L11.5 3.1"
     body = (
-        f'<path d="{rune}" fill="none" stroke="#2a3138" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>'
-        f'<path d="{rune}" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<path d="{rune}" fill="none" stroke="#2a3138" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<path d="{rune}" fill="none" stroke="#ffffff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>'
     )
     if not active:
         body = (
             f'<g opacity="0.60">{body}</g>'
-            '<path d="M4.2 4.2 L19.8 19.8" stroke="#ffffff" stroke-width="3.4" stroke-linecap="round"/>'
-            '<path d="M4.2 4.2 L19.8 19.8" stroke="#d23b2a" stroke-width="1.9" stroke-linecap="round"/>'
+            '<path d="M3.4 3.4 L20.6 20.6" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/>'
+            '<path d="M3.4 3.4 L20.6 20.6" stroke="#d23b2a" stroke-width="2.0" stroke-linecap="round"/>'
         )
     return svg_wrap(body)
 
 def battery_svg(level, charging=False, limited=False):
-    fill_h = round(12.4 * max(0, min(100, level)) / 100.0, 2)
-    fill_y = round(19.2 - fill_h, 2)
+    fill_h = round(13.6 * max(0, min(100, level)) / 100.0, 2)
+    fill_y = round(19.8 - fill_h, 2)
     fill_col = "#e04333" if (level <= 10 and not charging) else "#ffffff"
     parts = [
-        '<rect x="9.2" y="2.6" width="5.6" height="2.4" rx="0.7" fill="#ffffff" stroke="#2a3138" stroke-width="1.2"/>',
-        '<rect x="6.2" y="4.8" width="11.6" height="16.2" rx="1.5" fill="#2a3138" fill-opacity="0.55" stroke="#2a3138" stroke-width="1.4"/>',
-        '<rect x="6.9" y="5.5" width="10.2" height="14.8" rx="1.0" fill="none" stroke="#ffffff" stroke-width="1.2"/>',
+        '<rect x="8.8" y="1.8" width="6.4" height="2.6" rx="0.8" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>',
+        '<rect x="5.4" y="4.2" width="13.2" height="17.6" rx="1.6" fill="#2a3138" fill-opacity="0.55" stroke="#2a3138" stroke-width="1.5"/>',
+        '<rect x="6.2" y="5.0" width="11.6" height="16.0" rx="1.0" fill="none" stroke="#ffffff" stroke-width="1.3"/>',
     ]
     if fill_h >= 0.8:
-        parts.append(f'<rect x="8.3" y="{fill_y}" width="7.4" height="{fill_h}" rx="0.5" fill="{fill_col}"/>')
+        parts.append(f'<rect x="7.7" y="{fill_y}" width="8.6" height="{fill_h}" rx="0.5" fill="{fill_col}"/>')
     if charging:
         parts.append(
-            '<path d="M13.2 7.2 L9.0 13.4 L11.9 13.4 L10.8 18.8 L15.2 12.2 L12.2 12.2 Z" '
-            'fill="#f7d147" stroke="#2a3138" stroke-width="1.1" stroke-linejoin="round"/>'
+            '<path d="M13.4 6.8 L8.6 13.6 L11.8 13.6 L10.6 19.6 L15.6 12.4 L12.3 12.4 Z" '
+            'fill="#f7d147" stroke="#2a3138" stroke-width="1.15" stroke-linejoin="round"/>'
         )
     if limited:
-        parts.append(blue_dot_badge(18.2, 6.2, 2.7))
+        parts.append(blue_dot_badge(18.6, 5.8, 2.9))
     return svg_wrap("".join(parts))
 
 def plugged_svg():
     return svg_wrap(
-        '<path d="M9.0 3.6 L9.0 7.6 M15.0 3.6 L15.0 7.6" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
-        '<path d="M9.0 3.6 L9.0 7.6 M15.0 3.6 L15.0 7.6" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>'
-        '<path d="M6.4 7.6 L17.6 7.6 L17.6 11.4 C17.6 14.4 15.2 16.6 12.0 16.6 C8.8 16.6 6.4 14.4 6.4 11.4 Z" fill="#ffffff" stroke="#2a3138" stroke-width="1.4" stroke-linejoin="round"/>'
-        '<path d="M12.0 16.6 L12.0 20.4" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
-        '<path d="M12.0 16.6 L12.0 20.4" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>'
+        '<path d="M8.6 2.6 L8.6 7.0 M15.4 2.6 L15.4 7.0" stroke="#2a3138" stroke-width="3.0" stroke-linecap="round"/>'
+        '<path d="M8.6 2.6 L8.6 7.0 M15.4 2.6 L15.4 7.0" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round"/>'
+        '<path d="M5.6 7.0 L18.4 7.0 L18.4 11.4 C18.4 14.8 15.6 17.2 12.0 17.2 C8.4 17.2 5.6 14.8 5.6 11.4 Z" fill="#ffffff" stroke="#2a3138" stroke-width="1.5" stroke-linejoin="round"/>'
+        '<path d="M12.0 17.2 L12.0 21.1" stroke="#2a3138" stroke-width="3.0" stroke-linecap="round"/>'
+        '<path d="M12.0 17.2 L12.0 21.1" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round"/>'
     )
 
 def brightness_svg(mode):
     op = {"off": "0.35", "low": "0.58", "medium": "0.82", "high": "1.0"}[mode]
     rays = (
-        "M12 3.6 L12 5.8 M12 18.2 L12 20.4 M3.6 12 L5.8 12 M18.2 12 L20.4 12 "
-        "M6.06 6.06 L7.62 7.62 M16.38 16.38 L17.94 17.94 M17.94 6.06 L16.38 7.62 M7.62 16.38 L6.06 17.94"
+        "M12 2.6 L12 5.1 M12 18.9 L12 21.4 M2.6 12 L5.1 12 M18.9 12 L21.4 12 "
+        "M5.35 5.35 L7.12 7.12 M16.88 16.88 L18.65 18.65 M18.65 5.35 L16.88 7.12 M7.12 16.88 L5.35 18.65"
     )
     fill = "#ffffff" if mode in ("medium", "high") else "#2a3138"
     return svg_wrap(
         f'<g opacity="{op}">'
-        f'<path d="{rays}" stroke="#2a3138" stroke-width="2.6" stroke-linecap="round"/>'
-        f'<path d="{rays}" stroke="#ffffff" stroke-width="1.35" stroke-linecap="round"/>'
+        f'<path d="{rays}" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
+        f'<path d="{rays}" stroke="#ffffff" stroke-width="1.45" stroke-linecap="round"/>'
         '</g>'
-        f'<circle cx="12.0" cy="12.0" r="4.1" fill="{fill}" stroke="#2a3138" stroke-width="1.4"/>'
-        '<circle cx="12.0" cy="12.0" r="3.2" fill="none" stroke="#ffffff" stroke-width="1.15"/>'
+        f'<circle cx="12.0" cy="12.0" r="4.5" fill="{fill}" stroke="#2a3138" stroke-width="1.5"/>'
+        '<circle cx="12.0" cy="12.0" r="3.5" fill="none" stroke="#ffffff" stroke-width="1.2"/>'
     )
 
 def kbd_brightness_svg():
     return svg_wrap(
-        '<path d="M12 4.6 L12 7.4 M6.6 6.8 L8.4 8.8 M17.4 6.8 L15.6 8.8 M3.6 11.4 L6.0 11.8 M20.4 11.4 L18.0 11.8" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
-        '<path d="M12 4.6 L12 7.4 M6.6 6.8 L8.4 8.8 M17.4 6.8 L15.6 8.8 M3.6 11.4 L6.0 11.8 M20.4 11.4 L18.0 11.8" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>'
-        '<rect x="3.2" y="14.6" width="17.6" height="5.4" rx="1.2" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
-        '<rect x="6.4" y="16.6" width="11.2" height="1.5" rx="0.5" fill="#2a3138"/>'
+        '<path d="M12 3.6 L12 6.8 M6.0 6.0 L8.0 8.2 M18.0 6.0 L16.0 8.2 M2.8 11.2 L5.4 11.6 M21.2 11.2 L18.6 11.6" stroke="#2a3138" stroke-width="3.0" stroke-linecap="round"/>'
+        '<path d="M12 3.6 L12 6.8 M6.0 6.0 L8.0 8.2 M18.0 6.0 L16.0 8.2 M2.8 11.2 L5.4 11.6 M21.2 11.2 L18.6 11.6" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round"/>'
+        '<rect x="2.2" y="15.0" width="19.6" height="6.4" rx="1.3" fill="#ffffff" stroke="#2a3138" stroke-width="1.4"/>'
+        '<rect x="5.8" y="17.3" width="12.4" height="1.7" rx="0.55" fill="#2a3138"/>'
     )
 
 def chevron_svg(direction):
     paths = {
-        "up": "M5.4 15.2 L12.0 8.6 L18.6 15.2",
-        "down": "M5.4 8.8 L12.0 15.4 L18.6 8.8",
-        "previous": "M15.2 5.4 L8.6 12.0 L15.2 18.6",
-        "next": "M8.8 5.4 L15.4 12.0 L8.8 18.6",
+        "up": "M4.6 15.6 L12.0 8.2 L19.4 15.6",
+        "down": "M4.6 8.4 L12.0 15.8 L19.4 8.4",
+        "previous": "M15.6 4.6 L8.2 12.0 L15.6 19.4",
+        "next": "M8.4 4.6 L15.8 12.0 L8.4 19.4",
     }
     d = paths[direction]
     return svg_wrap(
-        f'<path d="{d}" fill="none" stroke="#2a3138" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>'
-        f'<path d="{d}" fill="none" stroke="#ffffff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<path d="{d}" fill="none" stroke="#2a3138" stroke-width="4.0" stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<path d="{d}" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>'
     )
 
 icons = {
