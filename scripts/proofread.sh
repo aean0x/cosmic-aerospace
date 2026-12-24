@@ -120,14 +120,8 @@ fi
 retired_re='aero''theme[-_ ]?cosmic'
 while IFS= read -r hit; do
   [ -n "$hit" ] || continue
-  case "$hit" in
-    crates/*|nix/*)
-      # Reported but non-fatal: legacy migration code left for post-merge cleanup.
-      echo "retired-name $hit [in crates/ or nix/: reported only]" ;;
-    *)
-      echo "retired-name $hit"
-      fail=1 ;;
-  esac
+  echo "retired-name $hit"
+  fail=1
 done < <(git grep -inI --untracked --exclude-standard -E "$retired_re" -- . ':(exclude)scripts/proofread.sh' 2>/dev/null || true)
 
 # Private coordination IDs, internal machine paths, and private network addresses in markdown.

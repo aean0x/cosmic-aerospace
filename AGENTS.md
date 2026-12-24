@@ -11,6 +11,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | compute Win7 DWM colorization, glass tint, or accent conversions | `crates/aero-common/src/{dwm,color}.rs`; `nix/lib/glass-presets.nix` |
 | read/write applet config, taskbar settings, pins, or panel layout | `crates/aero-common/src/{config,tasks_config,pins,panel}.rs` |
 | render context menus, radial hover glow, or Aero Peek IPC | `crates/aero-common/src/{context_menu,radial_glow,peek}.rs` |
+| draw shared Aero UI widgets or reuse the applet prelude | `crates/aero-common/src/ui.rs` |
 | share process helpers across applets | `crates/aero-common/src/process.rs` |
 | change the Start orb or Start menu | `crates/aero-start/src/`; `crates/aero-start/src/view/` |
 | change Superbar task grouping, reorder, or thumbnails | `crates/aero-tasks/src/` |
@@ -18,6 +19,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | change compositor glass, SSD frames, captions, animations, Peek, or shadows | `patches/cosmic-comp/` |
 | change the Superbar background or panel edge behavior | `patches/cosmic-panel/` |
 | change COSMIC applet, tray, or header-bar behavior | `patches/cosmic-applets/`; `patches/cosmic-apps/` |
+| share Nix option tables, session vars, GTK settings, glass config fields, or asset sources | `nix/lib/common.nix` |
 | wire theme tokens, activation, GTK/Qt/sound themes, or module options | `nix/modules/{nixos,home-manager}.nix`; `nix/lib/cosmic-config-writer.nix`; `nix/overlays.nix`; `nix/pkgs/{aero-applets,aero-glass-assets,atp-assets}.nix` |
 | change GTK/Qt/Firefox CSS, theme RON, caption, orb, or icon assets | `assets/config/`; `assets/captions/`; `assets/orbs/`; `assets/icons/` |
 | look up Aero/DWM design constants and guardrails | `.agents/skills/aero-design-reference/SKILL.md` |

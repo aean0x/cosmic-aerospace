@@ -80,6 +80,6 @@ for iter in $(seq 1 "$MAX_ITERS"); do
   echo "Iteration ${iter} result: $(jq -r '"weighted_score=\(.weighted_score)/\(.min_weighted_score), blockers=\(.blockers) (max \(.max_blockers)), summary='"$SUMMARY"'"' "$SUMMARY")"
   if [ "$(jq -r '.converged' "$SUMMARY")" = "true" ]; then echo "CONVERGED on iteration ${iter}! COSMIC Aerospace passed Stage 2 visual validation."; exit 0; fi
   if [ -n "${AUTO_TWEAK_CMD:-}" ]; then "$AUTO_TWEAK_CMD" "$SUMMARY" "$BUG_LOG"
-  else echo "Consult Tweak Lookup Table in STAGE2_VISUAL_RUNBOOK.md for failed IDs in ${SUMMARY}."; read -r -p "Apply mapped tweak(s) and press Enter for next iteration (or Ctrl+C to stop): " _; fi
+  else echo "Inspect the failed check IDs and their metrics in ${SUMMARY}."; read -r -p "Apply mapped tweak(s) and press Enter for next iteration (or Ctrl+C to stop): " _; fi
 done
 echo "Reached MAX_ITERS=${MAX_ITERS} without convergence. See ${BUG_LOG}." >&2; exit 1
