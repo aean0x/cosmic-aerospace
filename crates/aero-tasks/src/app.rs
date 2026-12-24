@@ -379,7 +379,8 @@ impl AeroTasks {
         let Some(g) = self.preview_group(p) else { return widget::space::horizontal().into() };
         let vis = g.visible_windows(&self.active_ws);
         if vis.is_empty() { return widget::space::horizontal().into(); }
-        let (l, fb_sz) = (compute_preview_layout(vis.len(), self.output_width), if compute_preview_layout(vis.len(), self.output_width).thumb_w < 140.0 { 36 } else { 48 });
+        let l = compute_preview_layout(vis.len(), self.output_width);
+        let fb_sz = if l.thumb_w < 140.0 { 36 } else { 48 };
         let cards: Vec<_> = vis.into_iter().take(l.visible_count).map(|(_, w)| {
             let title = if w.title.is_empty() { g.display_name.clone() } else { w.title.clone() };
             let (bg, bc, tc) = card_colors(preview_card_visual(TaskGroup::window_is_active(w), self.hovered_preview_win.as_ref() == Some(&w.foreign_toplevel)));

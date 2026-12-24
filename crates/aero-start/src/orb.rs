@@ -164,7 +164,8 @@ pub fn load_orb_sprites_from_path(path: &Path) -> Option<OrbSprites> {
 }
 pub fn load_orb_sprites() -> Option<OrbSprites> {
     let v = detect_distro_orb_variant();
-    for c in [format!("orbs/orb-{v}.png").as_str(), "orbs/orb-cosmic.png"] {
+    let vp = format!("orbs/orb-{v}.png");
+    for c in [vp.as_str(), "orbs/orb-cosmic.png"] {
         if let Some(p) = aero_common::find_asset(c) && let Some(s) = load_orb_sprites_from_path(&p) { tracing::info!(variant = v, asset = c, "loaded Start orb sprites"); return Some(s); }
     }
     None

@@ -22,8 +22,8 @@ use crate::context_menu::{segoe_ui, segoe_ui_semibold};
 use crate::dwm::flyout_glass_background;
 
 pub trait StrArg<'a> { fn into_cow(self) -> Cow<'a, str>; }
-impl<'a> StrArg<'a> for &'a str { fn into_cow(self) -> Cow<'a, str> { Cow::Borrowed(self) } }
-impl<'a> StrArg<'a> for &'a String { fn into_cow(self) -> Cow<'a, str> { Cow::Borrowed(self.as_str()) } }
+impl<'a, 'b: 'a> StrArg<'a> for &'b str { fn into_cow(self) -> Cow<'a, str> { Cow::Borrowed(self) } }
+impl<'a, 'b: 'a> StrArg<'a> for &'b String { fn into_cow(self) -> Cow<'a, str> { Cow::Borrowed(self.as_str()) } }
 impl<'a> StrArg<'a> for String { fn into_cow(self) -> Cow<'a, str> { Cow::Owned(self) } }
 
 pub fn rgb8(c: [u8; 3]) -> Color { Color::from_rgb8(c[0], c[1], c[2]) }
@@ -117,7 +117,7 @@ pub fn configure_taskbar_popup(mut s: SctkPopupSettings, limits: Limits, grab: b
     s
 }
 
-pub fn destroy_popup<M>(id: Option<window::Id>) -> cosmic::app::Task<M> {
+pub fn destroy_popup<M: Send + 'static>(id: Option<window::Id>) -> cosmic::app::Task<M> {
     id.map_or_else(cosmic::Task::none, |id| cosmic::surface::surface_task(cosmic::surface::action::destroy_popup(id)))
 }
 
