@@ -10,14 +10,14 @@ use aero_common::prelude::*;
 use aero_common::ui::{bg_class, box_class, vgrad};
 use cosmic::iced::ContentFit;
 use crate::app::{ActionMenu, AeroStart, Message};
-use crate::avatar::AVATAR_OVERHANG_SIZE_PX;
+use crate::avatar::{AVATAR_OVERHANG_PX, AVATAR_OVERHANG_SIZE_PX};
 use crate::config::{PowerRailAction, SIDEBAR_DIVIDER_W, SearchPosition};
 use crate::orb_bleed::BleedAnchor;
 use crate::power::PowerAction;
-use crate::theme::{AeroPalette, COGWHEEL_SVG, corner_glow_opacity, cosmic_menu_card_style, result_row_style, rgb8};
+use crate::theme::{AeroPalette, corner_glow_opacity, cosmic_menu_card_style, result_row_style, rgb8, theme_divider_hline};
 
-pub(crate) fn power_action_icon(a: PowerRailAction) -> Element<'static, Message> {
-    if a == PowerRailAction::Settings { ui::svg_icon(COGWHEEL_SVG, 15) } else { widget::icon::from_name(a.icon_name()).size(15).icon().into() }
+pub(crate) fn power_action_icon<'a>(app: &AeroStart, a: PowerRailAction) -> Element<'a, Message> {
+    widget::icon::icon(app.icons.power(a)).size(15).into()
 }
 pub(crate) fn power_action_message(a: PowerRailAction) -> Message {
     match a {
@@ -30,7 +30,7 @@ pub(crate) fn view_avatar_tile(app: &AeroStart, frame_sz: f32, inner_sz: f32, fb
     let inner: Element<'_, Message> = if let Some(av) = &app.avatar.avatar {
         image(av.clone()).width(Length::Fixed(inner_sz)).height(Length::Fixed(inner_sz)).content_fit(ContentFit::Cover).into()
     } else {
-        container(widget::icon::from_name("avatar-default-symbolic").size((inner_sz * fb_ratio).round() as u16).icon())
+        container(widget::icon::icon(app.icons.default_avatar.clone()).size((inner_sz * fb_ratio).round() as u16))
             .width(Length::Fixed(inner_sz)).height(Length::Fixed(inner_sz)).align_x(Horizontal::Center).align_y(Vertical::Center)
             .class(box_class(Some(Background::Color(rgb8(aero_palette::LIST_HOVER_FILL_RGB))), Color::from_rgba(1.0, 1.0, 1.0, 0.7), 1.0, 3.0)).into()
     };
@@ -40,9 +40,8 @@ pub(crate) fn view_avatar_tile(app: &AeroStart, frame_sz: f32, inner_sz: f32, fb
 }
 
 pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
-    let (g, pal) = (app.config.geometry(), AeroPalette::resolve(app.is_dark, app.follow_cosmic_accent.then_some(app.system_accent_rgb)));
+    let (g, pal) = (app.view_geometry(), AeroPalette::resolve(app.is_dark, app.follow_cosmic_accent.then_some(app.system_accent_rgb)));
     let (mw, mgh, th) = (g.width as f32, g.main_glass_h as f32, g.total_h as f32);
-
     let main_body: Element<'_, Message> = if app.customizer_open { settings::view_settings(app, pal, mgh) } else {
         let dhot = app.divider_hovered || app.is_dragging_sidebar();
         let sdiv = mouse_area(
@@ -74,8 +73,10 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
     if app.config.avatar_overhang && !app.customizer_open {
         let av_sz = (AVATAR_OVERHANG_SIZE_PX as f32).min(g.sidebar_w.max(40.0));
         let av_l = if g.sidebar_w >= 136.0 { 10.0 } else { (8.0 + (g.sidebar_w - av_sz) * 0.5).max(8.0) };
-        let tile = mouse_area(view_avatar_tile(app, av_sz, (av_sz * 0.80).round(), 0.72)).interaction(mouse::Interaction::Pointer).on_press(Message::OpenUserSettings);
-        layers.push(container(tile).width(Length::Fixed(mw)).height(Length::Fixed(th)).padding(Padding::new(0.0).left(av_l)).into());
+        let av_top = (g.overhang_px as f32 - (av_sz * (AVATAR_OVERHANG_PX as f32 / AVATAR_OVERHANG_SIZE_PX as f32)).round()).max(0.0);
+        let tile = container(mouse_area(view_avatar_tile(app, av_sz, (av_sz * 0.8125).round(), 0.72)).interaction(mouse::Interaction::Pointer).on_press(Message::OpenUserSettings))
+            .width(Length::Fixed(av_sz)).height(Length::Fixed(av_sz));
+        layers.push(container(tile).width(Length::Fixed(mw)).height(Length::Fixed(th)).align_x(Horizontal::Left).align_y(Vertical::Top).padding(Padding { top: av_top, right: 0.0, bottom: 0.0, left: av_l }).into());
     }
     let ghot = app.corner_grip_hovered || app.is_dragging_popup();
     let grip = mouse_area(container(ui::txt(if ghot { "⤢" } else { "" }, 11.0, Color::from_rgba(1.0, 1.0, 1.0, 0.85), false))
@@ -86,7 +87,7 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
 
     if app.power_overflow_open && !app.customizer_open {
         let l = app.config.power_rail_layout();
-        if l.has_overflow() { layers.push(view_power_overflow(&l.overflow, app.power_overflow_selected, pal, mw, th)); }
+        if l.has_overflow() { layers.push(view_power_overflow(app, &l.overflow, app.power_overflow_selected, pal, mw, th)); }
     }
     if app.context_popup.is_none() && let Some(m) = &app.action_menu { layers.push(view_action_overlay(m, pal, mw, th)); }
     let (pm, ba) = (PanelMetrics::for_height(app.panel_height), app.bleed_anchor());
@@ -95,14 +96,15 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
         layers.push(container(hit).width(Length::Fixed(mw)).height(Length::Fixed(th)).align_x(Horizontal::Left).align_y(if ba == BleedAnchor::Top { Vertical::Top } else { Vertical::Bottom }).into());
     }
     let root = container(stack(layers).width(Length::Fixed(mw)).height(Length::Fixed(th))).width(Length::Fixed(mw)).height(Length::Fixed(th)).padding(0);
-    if app.is_dragging_sidebar() { mouse_area(root).interaction(mouse::Interaction::ResizingHorizontally).into() }
-    else if app.is_dragging_popup() { mouse_area(root).interaction(mouse::Interaction::ResizingDiagonallyUp).into() }
-    else { root.into() }
+    let ma = mouse_area(root);
+    if app.is_dragging_sidebar() { ma.interaction(mouse::Interaction::ResizingHorizontally).into() }
+    else if app.is_dragging_popup() { ma.interaction(mouse::Interaction::ResizingDiagonallyUp).into() }
+    else { ma.into() }
 }
 
-fn view_power_overflow(acts: &[PowerRailAction], sel: usize, p: AeroPalette, mw: f32, th: f32) -> Element<'static, Message> {
-    let rows: Vec<Element<'static, Message>> = acts.iter().enumerate().map(|(i, &a)| {
-        widget::button::custom(row::with_children(vec![power_action_icon(a), ui::txt(a.label(), 12.0, p.text_primary, false)]).spacing(8).align_y(Vertical::Center))
+fn view_power_overflow<'a>(app: &AeroStart, acts: &[PowerRailAction], sel: usize, p: AeroPalette, mw: f32, th: f32) -> Element<'a, Message> {
+    let rows: Vec<Element<'a, Message>> = acts.iter().enumerate().map(|(i, &a)| {
+        widget::button::custom(row::with_children(vec![power_action_icon(app, a), ui::txt(a.label(), 12.0, p.text_primary, false)]).spacing(8).align_y(Vertical::Center))
             .width(Length::Fill).padding([6, 10]).class(result_row_style(p, i == sel)).on_press(power_action_message(a)).into()
     }).collect();
     let card = container(column::with_children(rows).spacing(1)).width(Length::Fixed(164.0)).padding(4).class(cosmic_menu_card_style(Some(12.0)));
@@ -114,7 +116,7 @@ fn action_menu_rows<'a>(m: &'a ActionMenu, p: AeroPalette, popup: bool) -> Vec<E
     let mut rows = Vec::with_capacity(m.items.len() + 2);
     if !m.title.is_empty() {
         rows.push(container(ui::txt(&m.title, if popup { 11.0 } else { 11.5 }, if popup { p.text_secondary } else { p.heading }, true)).width(Length::Fill).padding([4, 10]).into());
-        rows.push(ui::hline(p.divider));
+        rows.push(theme_divider_hline());
     }
     for (i, it) in m.items.iter().enumerate() {
         let mut b = widget::button::custom(ui::txt(&it.label, 12.0, p.text_primary, false)).width(Length::Fill).padding(if popup { [4, 10] } else { [6, 10] }).class(result_row_style(p, i == m.selected)).on_press(Message::ExecuteActionMenuItem(i));

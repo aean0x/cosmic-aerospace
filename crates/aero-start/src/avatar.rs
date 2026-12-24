@@ -37,7 +37,7 @@ pub fn load_rounded_avatar_handle(p: &Path) -> Option<image::Handle> {
 pub fn load_user_frame() -> Option<image::Handle> { load_image_handle(&aero_common::find_asset("start-user-frame.png")?) }
 pub fn parse_accounts_service_icon(u: &str) -> Option<PathBuf> {
     std::fs::read_to_string(format!("/var/lib/AccountsService/users/{u}")).ok()?
-        .lines().find_map(|l| l.trim().strip_prefix("Icon=").map(str::trim).filter(|s| !s.is_empty())).map(PathBuf::from).filter(|p| p.is_file())
+        .lines().find_map(|l| l.trim().strip_prefix("Icon=").map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from).filter(|p| p.is_file()))
 }
 pub async fn query_dbus_accounts_icon(u: String) -> Option<PathBuf> {
     let c = zbus::Connection::system().await.ok()?;
