@@ -124,6 +124,7 @@ pub fn destroy_popup<M: Send + 'static>(id: Option<window::Id>) -> cosmic::app::
 pub fn spawn_settings(page: Option<&str>) {
     let mut cmd = std::process::Command::new("cosmic-settings");
     if let Some(p) = page { cmd.arg(p); }
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     let _ = crate::process::spawn_and_reap(&mut cmd);
 }
 

@@ -22,6 +22,48 @@ impl OrbFrameRgba {
         Self { width: self.width, height: e - s, rgba: Arc::new(self.rgba[s as usize * rb..e as usize * rb].to_vec()) }
     }
     pub fn to_handle(&self) -> image::Handle { image::Handle::from_rgba(self.width, self.height, (*self.rgba).clone()) }
+    pub fn visible_y_bounds(&self) -> (u32, u32) {
+        if self.width == 0 || self.height == 0 { return (0, self.height); }
+        let (x0, x1) = (self.width / 4, (self.width * 3 / 4).max(1).min(self.width));
+        let (mut mn, mut mx) = (self.height, 0u32);
+        for y in 0..self.height {
+            for x in x0..x1 {
+                if self.rgba[((y * self.width + x) * 4 + 3) as usize] > 128 { mn = mn.min(y); mx = mx.max(y); break; }
+            }
+        }
+        if mn > mx { (0, self.height) } else { (mn, (mx + 1).min(self.height)) }
+    }
+    /// Soften the bright outermost specular arc at the top apex of the orb for small-taskbar top bleed only.
+    /// Preserves the dark outer rim, inner glass highlight, distro logo, and 3-tier hover/pressed pop.
+    pub fn soften_small_mode_top_blip(&mut self, y_offset: u32, vis_y0: u32, vis_y1: u32) {
+        let vis_h = vis_y1.saturating_sub(vis_y0);
+        if self.width < 4 || self.height == 0 || vis_h < 8 { return; }
+        let cx = (self.width as f32 - 2.0) * 0.5;
+        let cy = (vis_y0 + vis_y1 - 1) as f32 * 0.5;
+        let r_outer = vis_h as f32 * 0.5;
+        let (r_rim, r_fringe) = (r_outer - 1.7, r_outer - 1.0);
+        let rgba = Arc::make_mut(&mut self.rgba);
+        for y in 0..self.height {
+            let dy = (y_offset + y) as f32 - cy;
+            if dy >= 0.0 { continue; }
+            for x in 0..self.width {
+                let i = ((y * self.width + x) * 4) as usize;
+                let a = rgba[i + 3];
+                if a == 0 { continue; }
+                let dx = x as f32 - cx;
+                let dist = dx.hypot(dy);
+                let topness = (-dy) / dist.max(1e-4);
+                if dist > r_rim && topness > 0.78 {
+                    let t_r = ((dist - r_rim) / 1.4).clamp(0.0, 1.0);
+                    let t_a = ((topness - 0.78) / 0.14).clamp(0.0, 1.0);
+                    let scale_rgb = 1.0 - 0.62 * t_r * t_a;
+                    let alpha_fade = ((dist - r_fringe) / 1.3).clamp(0.0, 1.0) * t_a;
+                    for ch in 0..3 { rgba[i + ch] = (rgba[i + ch] as f32 * scale_rgb).round().clamp(0.0, 255.0) as u8; }
+                    rgba[i + 3] = (a as f32 * (1.0 - 0.85 * alpha_fade)).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
     pub fn tight_logical_x_span(&self, slot_w: u32) -> (i32, i32) {
         if self.width == 0 || self.height == 0 || slot_w == 0 { return (0, slot_w as i32); }
         let (mut mn, mut mx) = (self.width, 0u32);
@@ -43,13 +85,21 @@ impl OrbSprites {
     pub fn slice_for_bleed(&self, bar_h: u32, orb_h: u32, slot_w: u32, anchor: BleedAnchor) -> Option<OrbSlicedCache> {
         let (ov, fh) = (orb_h.saturating_sub(bar_h), self.normal_rgba.height);
         if ov == 0 || anchor == BleedAnchor::None || fh < 2 { return None; }
-        let (bp, rows) = ((ov as f32 / 2.0).round() as u32, |l: u32| ((l as f32 / orb_h.max(1) as f32) * fh as f32).round() as u32);
+        let (vy0, vy1) = self.normal_rgba.visible_y_bounds();
+        let vis_h = vy1.saturating_sub(vy0);
+        if vis_h < 2 { return None; }
+        let bleed_rows = ((ov as f32 / orb_h.max(1) as f32) * vis_h as f32).round().clamp(1.0, (vis_h - 1) as f32) as u32;
         let (by0, by1, cy0, cy1) = match anchor {
-            BleedAnchor::Bottom => { let b = rows(bp).clamp(1, fh - 1); (0, b, b, rows(bp + bar_h).clamp(b + 1, fh)) }
-            BleedAnchor::Top => { let s = rows(ov - bp).min(fh - 2); let e = rows(ov - bp + bar_h).clamp(s + 1, fh - 1); (e, fh, s, e) }
+            BleedAnchor::Bottom => { let split = (vy0 + bleed_rows).clamp(vy0 + 1, vy1 - 1); (vy0, split, split, vy1) }
+            BleedAnchor::Top => { let split = vy1.saturating_sub(bleed_rows).clamp(vy0 + 1, vy1 - 1); (split, vy1, vy0, split) }
             BleedAnchor::None => return None,
         };
-        let (bn, bh, bpr) = (self.normal_rgba.slice_rows(by0, by1), self.hover_rgba.slice_rows(by0, by1), self.pressed_rgba.slice_rows(by0, by1));
+        let (mut bn, mut bh, mut bpr) = (self.normal_rgba.slice_rows(by0, by1), self.hover_rgba.slice_rows(by0, by1), self.pressed_rgba.slice_rows(by0, by1));
+        if anchor == BleedAnchor::Bottom && vy0 > 0 {
+            bn.soften_small_mode_top_blip(by0, vy0, vy1);
+            bh.soften_small_mode_top_blip(by0, vy0, vy1);
+            bpr.soften_small_mode_top_blip(by0, vy0, vy1);
+        }
         Some(OrbSlicedCache {
             key: SliceKey { bar_h, orb_h, slot_w, anchor },
             body_normal: self.normal_rgba.slice_rows(cy0, cy1).to_handle(), body_hover: self.hover_rgba.slice_rows(cy0, cy1).to_handle(),
@@ -72,7 +122,7 @@ impl OrbState {
         Self { sprites, ..Default::default() }
     }
     pub fn ensure_slices(&mut self, pm: &PanelMetrics, anchor: BleedAnchor) -> Option<Arc<OrbBleedSprites>> {
-        let (bh, oh, sw) = (pm.bar_h.round() as u32, pm.orb_size.round() as u32, pm.start_slot_w.round() as u32);
+        let (bh, oh, sw) = (pm.bar_h.round() as u32, pm.orb_size.round() as u32, pm.orb_sprite_w().round() as u32);
         if oh <= bh || anchor == BleedAnchor::None { self.sliced = None; return None; }
         let k = SliceKey { bar_h: bh, orb_h: oh, slot_w: sw, anchor };
         if self.sliced.as_ref().is_none_or(|c| c.key != k) { self.sliced = self.sprites.as_ref().and_then(|s| s.slice_for_bleed(bh, oh, sw, anchor)); }
@@ -107,21 +157,22 @@ impl OrbState {
         }
     }
     pub fn view<'a, M: 'a>(&'a self, open: bool, pm: &PanelMetrics) -> Element<'a, M> {
-        let img = |h: &image::Handle| image(h.clone()).width(Length::Fixed(pm.start_slot_w)).height(Length::Fixed(pm.bar_h));
+        let (sw, sh) = (pm.orb_sprite_w(), if self.sliced.is_some() { pm.bar_h } else { pm.orb_size.min(pm.bar_h) });
+        let img = |h: &image::Handle| image(h.clone()).width(Length::Fixed(sw)).height(Length::Fixed(sh));
         let triple = self.sliced.as_ref().map(|s| (&s.body_normal, &s.body_hover, &s.body_pressed)).or_else(|| self.sprites.as_ref().map(|o| (&o.normal, &o.hover, &o.pressed)));
         let w: Element<'a, M> = if let Some((n, h, p)) = triple {
             if open { img(p).into() } else if self.hover_progress >= 0.999 { img(h).into() } else if self.hover_progress <= 0.001 { img(n).into() }
-            else { stack(vec![img(n).into(), img(h).opacity(self.hover_progress).into()]).width(Length::Fixed(pm.start_slot_w)).height(Length::Fixed(pm.bar_h)).into() }
+            else { stack(vec![img(n).into(), img(h).opacity(self.hover_progress).into()]).width(Length::Fixed(sw)).height(Length::Fixed(sh)).into() }
         } else {
             container(widget::icon::from_name("start-here").size(if pm.small_icons { 20 } else { 32 }).icon())
                 .width(Length::Fixed(pm.orb_size.min(pm.bar_h))).height(Length::Fixed(pm.orb_size.min(pm.bar_h))).align_x(Horizontal::Center).align_y(Vertical::Center).into()
         };
-        container(w).width(Length::Fixed(pm.start_slot_w)).height(Length::Fixed(pm.bar_h)).padding(Padding::ZERO).align_x(Horizontal::Center).align_y(Vertical::Center).into()
+        container(w).width(Length::Fixed(pm.start_slot_w)).height(Length::Fixed(pm.bar_h)).padding(Padding::ZERO).align_x(Horizontal::Left).align_y(Vertical::Center).into()
     }
     pub fn view_bleed_overlay<'a, M: 'a>(&'a self, pm: &PanelMetrics) -> Option<Element<'a, M>> {
-        let bh = pm.orb_bleed_px();
+        let (sw, bh) = (pm.orb_sprite_w(), pm.orb_bleed_px());
         let s = (bh > 0.0).then(|| self.sliced.as_ref()).flatten()?;
-        Some(container(image(s.bleed_pressed.clone()).width(Length::Fixed(pm.start_slot_w)).height(Length::Fixed(bh))).width(Length::Fixed(pm.start_slot_w)).height(Length::Fixed(bh)).padding(Padding::ZERO).into())
+        Some(container(image(s.bleed_pressed.clone()).width(Length::Fixed(sw)).height(Length::Fixed(bh))).width(Length::Fixed(sw)).height(Length::Fixed(bh)).padding(Padding::ZERO).into())
     }
 }
 
@@ -158,8 +209,11 @@ pub fn load_orb_sprites_from_path(path: &Path) -> Option<OrbSprites> {
     if h < 3 || w == 0 { return None; }
     let (fh, raw) = (h / 3, img.into_raw());
     let fb = (w * fh * 4) as usize;
-    let sl = |i: usize| { let b = raw[i * fb..(i + 1) * fb].to_vec(); (image::Handle::from_rgba(w, fh, b.clone()), OrbFrameRgba { width: w, height: fh, rgba: Arc::new(b) }) };
-    let ((normal, normal_rgba), (hover, hover_rgba), (pressed, pressed_rgba)) = (sl(0), sl(1), sl(2));
+    let mk = |i: usize| OrbFrameRgba { width: w, height: fh, rgba: Arc::new(raw[i * fb..(i + 1) * fb].to_vec()) };
+    let (normal_rgba, hover_rgba, pressed_rgba) = (mk(0), mk(1), mk(2));
+    let (vy0, vy1) = normal_rgba.visible_y_bounds();
+    let cy0 = vy0.saturating_sub(1);
+    let (normal, hover, pressed) = (normal_rgba.slice_rows(cy0, vy1).to_handle(), hover_rgba.slice_rows(cy0, vy1).to_handle(), pressed_rgba.slice_rows(cy0, vy1).to_handle());
     Some(OrbSprites { normal, hover, pressed, normal_rgba, hover_rgba, pressed_rgba })
 }
 pub fn load_orb_sprites() -> Option<OrbSprites> {
@@ -208,18 +262,38 @@ mod tests {
         assert!(h && p == 1.0 && t.is_none() && !orb_hover_is_animating(p, h));
         h = false; assert!(step_orb_hover_progress(&mut p, h, 150.0) && (p - 0.5).abs() < 1e-4 && !step_orb_hover_progress(&mut p, h, 150.0) && p.abs() < 1e-6);
     }
-    #[test] fn bleed_slicing_preserves_exact_rows_and_tight_alpha_bounds() {
+    #[test] fn bleed_slicing_keeps_bottom_flush_and_top_only_overhang() {
         let (w, h, mut rgba) = (116u32, 80u32, vec![0u8; 116 * 80 * 4]);
         for y in 0..h { for x in 18..98 { rgba[((y * w + x) * 4) as usize..((y * w + x) * 4 + 4) as usize].copy_from_slice(&[y as u8, x as u8, 200, 255]); } }
         let f = OrbFrameRgba { width: w, height: h, rgba: Arc::new(rgba) };
         let sp = OrbSprites { normal: f.to_handle(), hover: f.to_handle(), pressed: f.to_handle(), normal_rgba: f.clone(), hover_rgba: f.clone(), pressed_rgba: f };
-        let sl = sp.slice_for_bleed(30, 40, 58, BleedAnchor::Bottom).unwrap();
-        assert_eq!((sl.bleed_sprites.normal.width, sl.bleed_sprites.normal.height, sl.bleed_sprites.input_x_span), (116, 10, (9, 40)));
-        if let image::Handle::Rgba { height, pixels, .. } = &sl.body_normal { assert_eq!((*height, pixels[80], pixels[(59 * 116 + 20) * 4]), (60, 10, 69)); } else { panic!(); }
-        let top = sp.slice_for_bleed(30, 40, 58, BleedAnchor::Top).unwrap();
-        assert_eq!((top.bleed_sprites.normal.height, top.bleed_sprites.normal.rgba[80]), (10, 70));
-        if let image::Handle::Rgba { height, pixels, .. } = &top.body_normal { assert_eq!((*height, pixels[80]), (60, 10)); } else { panic!(); }
-        assert!(sp.slice_for_bleed(40, 40, 58, BleedAnchor::Bottom).is_none());
+        let sl = sp.slice_for_bleed(30, 35, 55, BleedAnchor::Bottom).unwrap();
+        assert_eq!((sl.bleed_sprites.normal.width, sl.bleed_sprites.normal.height, sl.bleed_sprites.input_x_span), (116, 11, (8, 39)));
+        if let image::Handle::Rgba { height, pixels, .. } = &sl.body_normal { assert_eq!((*height, pixels[80], pixels[(68 * 116 + 20) * 4]), (69, 11, 79)); } else { panic!(); }
+        let top = sp.slice_for_bleed(30, 35, 55, BleedAnchor::Top).unwrap();
+        assert_eq!((top.bleed_sprites.normal.height, top.bleed_sprites.normal.rgba[80]), (11, 69));
+        if let image::Handle::Rgba { height, pixels, .. } = &top.body_normal { assert_eq!((*height, pixels[80]), (69, 0)); } else { panic!(); }
+        assert!(sp.slice_for_bleed(40, 36, 55, BleedAnchor::Bottom).is_none());
+    }
+    #[test] fn small_mode_top_blip_softens_outer_arc_without_touching_inner_dome() {
+        let (w, h, mut rgba) = (116u32, 80u32, vec![0u8; 116 * 80 * 4]);
+        for y in 2..77 {
+            for x in 20..95 {
+                let dist = (x as f32 - 57.0).hypot(y as f32 - 39.0);
+                if dist <= 37.5 {
+                    let px = if y == 2 { [150, 170, 180, 255] } else if dist > 34.5 { [40, 75, 100, 255] } else { [220, 235, 240, 255] };
+                    rgba[((y * w + x) * 4) as usize..((y * w + x) * 4 + 4) as usize].copy_from_slice(&px);
+                }
+            }
+        }
+        let f = OrbFrameRgba { width: w, height: h, rgba: Arc::new(rgba) };
+        let sp = OrbSprites { normal: f.to_handle(), hover: f.to_handle(), pressed: f.to_handle(), normal_rgba: f.clone(), hover_rgba: f.clone(), pressed_rgba: f };
+        let sl = sp.slice_for_bleed(30, 35, 55, BleedAnchor::Bottom).unwrap();
+        let b = &sl.bleed_sprites.normal;
+        let apex = (57 * 4) as usize;
+        assert!(b.rgba[apex] < 100 && b.rgba[apex + 3] < 220);
+        let inner = ((6 * w + 57) * 4) as usize;
+        assert_eq!(&b.rgba[inner..inner + 4], &[220, 235, 240, 255]);
     }
     #[test] fn seamless_hover_across_panel_and_bleed_boundary() {
         let mut o = OrbState::default();
