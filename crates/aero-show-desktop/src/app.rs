@@ -3,15 +3,25 @@ use std::f32::consts::PI;
 use std::time::Duration;
 use aero_common::peek::{send_peek_clear, send_peek_desktop};
 use aero_common::prelude::*;
+use cosmic::applet::cosmic_panel_config::PanelAnchor;
 use cosmic::cctk::sctk::reexports::calloop;
 use cosmic::widget::space;
+use crate::corner_hitbox::{CornerAnchor, CornerCommand, CornerEvent, CornerGeometry};
 use crate::wayland::{ShowDesktopRequest, ShowDesktopUpdate};
 
 const PEEK_HOVER_DWELL_MS: u64 = 350;
 
 #[derive(Debug, Clone)]
-pub enum Message { Wayland(ShowDesktopUpdate), Toggle, HoverEnter, HoverMove, HoverExit, PeekDwellElapsed, PanelHeightChanged(u32) }
-
+pub enum Message {
+    Wayland(ShowDesktopUpdate),
+    Corner(CornerEvent),
+    Toggle,
+    HoverEnter,
+    HoverMove,
+    HoverExit,
+    PeekDwellElapsed,
+    PanelHeightChanged(u32),
+}
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct PeekHoverState { pub showing_desktop: bool, pub hovered: bool, pub hover_dwell_pending: bool, pub peeking: bool }
 impl PeekHoverState {
@@ -26,7 +36,44 @@ impl PeekHoverState {
     pub fn on_showing_desktop_changed(&mut self, active: bool) { self.showing_desktop = active; if active { self.hover_dwell_pending = false; } }
 }
 
-pub struct AeroShowDesktop { core: app::Core, tx: Option<calloop::channel::Sender<ShowDesktopRequest>>, peek: PeekHoverState, panel_height: u32 }
+pub struct AeroShowDesktop {
+    core: app::Core,
+    tx: Option<calloop::channel::Sender<ShowDesktopRequest>>,
+    corner_tx: Option<calloop::channel::Sender<CornerCommand>>,
+    peek: PeekHoverState,
+    panel_height: u32,
+    corner_hovered: bool,
+    corner_pressed: bool,
+}
+
+impl AeroShowDesktop {
+    fn corner_anchor(&self) -> CornerAnchor {
+        match self.core.applet.anchor {
+            PanelAnchor::Bottom => CornerAnchor::BottomRight,
+            PanelAnchor::Top => CornerAnchor::TopRight,
+            _ => CornerAnchor::None,
+        }
+    }
+
+    fn sync_corner_cfg(&self) {
+        let Some(tx) = &self.corner_tx else { return };
+        let pm = PanelMetrics::for_height(self.panel_height);
+        let geometry = CornerGeometry {
+            width: pm.show_desktop_w.round().max(1.0) as u32,
+            height: pm.bar_h.round().max(1.0) as u32,
+            anchor: self.corner_anchor(),
+        };
+        let _ = tx.send(CornerCommand::Configure {
+            geometry,
+            output_name: self.core.applet.output_name.clone(),
+        });
+    }
+
+    fn trigger_toggle(&mut self) {
+        if self.peek.on_toggle() { send_peek_clear(); }
+        if let Some(tx) = &self.tx { let _ = tx.send(ShowDesktopRequest::Toggle); }
+    }
+}
 
 impl cosmic::Application for AeroShowDesktop {
     type Executor = cosmic::SingleThreadExecutor;
@@ -35,12 +82,22 @@ impl cosmic::Application for AeroShowDesktop {
     const APP_ID: &'static str = "com.aerospace.AeroShowDesktop";
     fn core(&self) -> &app::Core { &self.core }
     fn core_mut(&mut self) -> &mut app::Core { &mut self.core }
-    fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) { (Self { core, tx: None, peek: PeekHoverState::default(), panel_height: panel_height_px() }, Task::none()) }
+    fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
+        (Self {
+            core,
+            tx: None,
+            corner_tx: None,
+            peek: PeekHoverState::default(),
+            panel_height: panel_height_px(),
+            corner_hovered: false,
+            corner_pressed: false,
+        }, Task::none())
+    }
     fn style(&self) -> Option<cosmic::iced::theme::Style> { Some(cosmic::applet::style()) }
-
     fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             crate::wayland::subscription().map(Message::Wayland),
+            crate::corner_hitbox::subscription().map(Message::Corner),
             panel_size_subscription().map(Message::PanelHeightChanged),
             cosmic::iced::event::listen_with(|ev, _, _| match ev {
                 Event::Mouse(mouse::Event::CursorEntered) => Some(Message::HoverEnter),
@@ -59,23 +116,33 @@ impl cosmic::Application for AeroShowDesktop {
         match msg {
             Message::Wayland(ShowDesktopUpdate::Ready(tx)) => self.tx = Some(tx),
             Message::Wayland(ShowDesktopUpdate::ShowingDesktop(a)) => self.peek.on_showing_desktop_changed(a),
-            Message::Toggle => { if self.peek.on_toggle() { send_peek_clear(); } if let Some(tx) = &self.tx { let _ = tx.send(ShowDesktopRequest::Toggle); } }
+            Message::Corner(CornerEvent::Ready(tx)) => { self.corner_tx = Some(tx); self.sync_corner_cfg(); }
+            Message::Corner(CornerEvent::Hover(true)) => { self.corner_hovered = true; self.peek.on_pointer_enter(); }
+            Message::Corner(CornerEvent::Hover(false)) => {
+                self.corner_hovered = false;
+                self.corner_pressed = false;
+                if self.peek.on_pointer_leave() { send_peek_clear(); }
+            }
+            Message::Corner(CornerEvent::Press(p)) => self.corner_pressed = p,
+            Message::Corner(CornerEvent::Click) | Message::Toggle => self.trigger_toggle(),
             Message::HoverEnter => self.peek.on_pointer_enter(),
             Message::HoverMove => self.peek.on_pointer_move(),
             Message::HoverExit => if self.peek.on_pointer_leave() { send_peek_clear(); },
             Message::PeekDwellElapsed => if self.peek.on_dwell_elapsed() { send_peek_desktop(); },
-            Message::PanelHeightChanged(h) => self.panel_height = h,
+            Message::PanelHeightChanged(h) => { self.panel_height = h; self.sync_corner_cfg(); }
         }
         Task::none()
     }
 
     fn view(&self) -> Element<'_, Message> {
         let (pm, active) = (PanelMetrics::for_height(self.panel_height), self.peek.showing_desktop || self.peek.peeking);
+        let (corner_hovered, corner_pressed) = (self.corner_hovered, self.corner_pressed);
         let inner = container(space::horizontal().width(Length::Fill))
             .width(Length::Fixed((pm.show_desktop_w - 2.0).max(8.0))).height(Length::Fixed((pm.bar_h - 2.0).max(16.0)))
             .class(ui::box_class(None, Color::from_rgba(1.0, 1.0, 1.0, 0.36), 1.0, 0.0));
         let btn = widget::button::custom(inner).width(Length::Fixed(pm.show_desktop_w)).height(Length::Fixed(pm.bar_h)).padding(1)
             .class(ui::btn_class(move |hovered, pressed| {
+                let (hovered, pressed) = (hovered || corner_hovered, pressed || corner_pressed);
                 let bg = if pressed { ui::lgrad(PI * 0.75, &[(0.0, Color::from_rgba(0.55, 0.62, 0.68, 0.58)), (1.0, Color::from_rgba(0.88, 0.92, 0.95, 0.42))]) }
                     else if hovered || active { ui::lgrad(PI * 0.80, &[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.48)), (0.45, Color::from_rgba(0.75, 0.90, 1.0, 0.26)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.38))]) }
                     else { ui::lgrad(PI * 0.80, &[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.22)), (0.40, Color::from_rgba(0.05, 0.15, 0.28, 0.18)), (0.75, Color::from_rgba(0.04, 0.12, 0.24, 0.22)), (1.0, Color::from_rgba(0.90, 0.96, 1.0, 0.14))]) };

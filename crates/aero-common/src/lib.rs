@@ -87,6 +87,12 @@ pub fn connect_privileged_wayland() -> Option<cosmic::cctk::wayland_client::Conn
     cosmic::cctk::wayland_client::Connection::connect_to_env().ok()
 }
 
+pub fn connect_host_wayland() -> Option<cosmic::cctk::wayland_client::Connection> {
+    let d = PathBuf::from(std::env::var_os("WAYLAND_DISPLAY")?);
+    let sock = if d.is_absolute() { d } else { PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(d) };
+    cosmic::cctk::wayland_client::Connection::from_socket(UnixStream::connect(sock).ok()?).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

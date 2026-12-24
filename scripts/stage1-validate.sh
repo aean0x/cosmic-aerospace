@@ -70,7 +70,7 @@ checks = json.loads(pathlib.Path(sys.argv[1]).read_text())["checks"]
 if not checks or any(not c.get("id") for c in checks): sys.exit("FAIL: RUBRIC.json has no checks or a check without an id")
 PYEOF
 nix flake check "$ROOT_DIR" --no-build
-for pkg in cosmic-comp cosmic-panel cosmic-applets aero-applets aero-glass-assets atp-assets; do
+for pkg in cosmic-comp cosmic-panel aero-applets aero-glass-assets atp-assets; do
   nix build --no-link "$ROOT_DIR#$pkg"
 done
 echo "Gate 4 PASS."

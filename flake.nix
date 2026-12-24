@@ -38,7 +38,6 @@
         packages = {
           cosmic-comp = pkgs.cosmic-comp;
           cosmic-panel = pkgs.cosmic-panel;
-          cosmic-applets = pkgs.cosmic-applets;
           cosmic-settings = pkgs.cosmic-settings;
           cosmic-files = pkgs.cosmic-files;
           aero-applets = pkgs.aero-applets;
@@ -55,7 +54,6 @@
           atp-assets = pkgs.atp-assets;
           aero-applets = pkgs.aero-applets;
           cosmic-panel = pkgs.cosmic-panel;
-          cosmic-applets = pkgs.cosmic-applets;
           cosmic-settings = pkgs.cosmic-settings;
           cosmic-files = pkgs.cosmic-files;
           cosmic-comp = pkgs.cosmic-comp;

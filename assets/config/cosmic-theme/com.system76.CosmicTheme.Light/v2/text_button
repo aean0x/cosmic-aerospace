@@ -1,7 +1,7 @@
 (
     base: "#00000000",
-    hover: "#EAF6FDEB",
-    pressed: "#98D1EFF2",
+    hover: "#68B3DB28",
+    pressed: "#3C7FB13D",
     selected: "#BEE6FDFF",
     selected_text: "#0066CCFF",
     focus: "#5586A3FF",
