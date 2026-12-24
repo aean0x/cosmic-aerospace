@@ -1,21 +1,163 @@
-From 6005b3bcad8d07a9560377313466f59872df27c0 Mon Sep 17 00:00:00 2001
+From 6fa71c2c1a81a81a7dd468d880b9b316286b8b60 Mon Sep 17 00:00:00 2001
 From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
-Date: Thu, 24 Dec 2026 06:17:13 +0100
-Subject: [PATCH] panel: draw unified Win7 tray hover framing for stock
- right-wing applets
+Date: Thu, 24 Dec 2026 20:40:41 +0100
+Subject: [PATCH] panel: universal Win7 tray hover, narrower cells, and Aero
+ popup glass frame
 
 ---
- cosmic-panel-bin/src/space/panel_space.rs   |  32 +++
- cosmic-panel-bin/src/space/popup.rs         |   3 +
- cosmic-panel-bin/src/space/render.rs        | 220 +++++++++++++++++++-
- cosmic-panel-bin/src/space/wrapper_space.rs | 110 ++++++++++
- 4 files changed, 362 insertions(+), 3 deletions(-)
+ cosmic-panel-bin/src/space/layout.rs          |  58 +-
+ cosmic-panel-bin/src/space/overflow.rs        |   1 +
+ cosmic-panel-bin/src/space/panel_space.rs     | 252 +++++++-
+ cosmic-panel-bin/src/space/popup.rs           |  15 +
+ cosmic-panel-bin/src/space/render.rs          | 543 +++++++++++++++++-
+ cosmic-panel-bin/src/space/wrapper_space.rs   | 231 +++++++-
+ .../src/xdg_shell_wrapper/space/popup.rs      |   2 +
+ 7 files changed, 1037 insertions(+), 65 deletions(-)
 
+diff --git a/cosmic-panel-bin/src/space/layout.rs b/cosmic-panel-bin/src/space/layout.rs
+index afc1ff1..9a48ab7 100644
+--- a/cosmic-panel-bin/src/space/layout.rs
++++ b/cosmic-panel-bin/src/space/layout.rs
+@@ -378,11 +378,18 @@ impl PanelSpace {
+         };
+         center_sum_scaled = center_sum_scaled.max(0.0);
+ 
++        let right_trims: Vec<(i32, i32)> = windows_right
++            .iter()
++            .map(|(_, w, ..)| self.aero_tray_horizontal_trim(w))
++            .collect();
+         let right =
+             windows_right.iter().map(|e| map_fn(e, anchor, Alignment::Right, applet_padding));
+         let right_sum_scaled = right
+             .clone()
+-            .map(|(_, _, _length, _, suggested_length, padding)| suggested_length - padding)
++            .zip(&right_trims)
++            .map(|((_, _, _length, _, suggested_length, padding), &(trim, cell_w))| {
++                if trim > 0 && cell_w > 0 { cell_w } else { suggested_length - padding }
++            })
+             .sum::<i32>() as f64
+             * self.scale
+             + spacing_scaled * windows_right.len().saturating_sub(1) as f64;
+@@ -659,9 +666,10 @@ impl PanelSpace {
+             '_,
+             (usize, CosmicMappedInternal, Option<u32>, ShrinkablePadding),
+         >,
++                               trims: Option<&[(i32, i32)]>,
+                                mut prev|
+          -> f64 {
+-            for (_, w, minimize_priority, padding_shrinkable) in windows {
++            for (idx, (_, w, minimize_priority, padding_shrinkable)) in windows.enumerate() {
+                 let mut size = w.geometry().size.to_f64();
+                 let configured_size = w
+                     .toplevel()
+@@ -682,26 +690,30 @@ impl PanelSpace {
+                 }
+                 let cur: f64 = prev;
+                 let (x, y);
++                let (trim_x, cell_w) =
++                    trims.and_then(|t| t.get(idx).copied()).unwrap_or((0, 0));
+ 
+                 if self.config.is_horizontal() {
+-                    let cur = (
+-                        cur,
+-                        margin_offset
+-                            + center_in_bar(
+-                                new_logical_crosswise_dim.try_into().unwrap(),
+-                                size.h as u32,
+-                            ),
+-                    );
+-                    (x, y) = (cur.0 as i32, cur.1);
+-                    prev += size.w + spacing_u32 as f64
+-                        - if matches!(
+-                            padding_shrinkable,
+-                            ShrinkablePadding::Both | ShrinkablePadding::Start
+-                        ) {
+-                            applet_padding
+-                        } else {
+-                            0.
+-                        } as f64;
++                    let cross_y = margin_offset
++                        + center_in_bar(
++                            new_logical_crosswise_dim.try_into().unwrap(),
++                            size.h as u32,
++                        );
++                    if trim_x > 0 && cell_w > 0 {
++                        (x, y) = (cur as i32 - trim_x, cross_y);
++                        prev += cell_w as f64 + spacing_u32 as f64;
++                    } else {
++                        (x, y) = (cur as i32, cross_y);
++                        prev += size.w + spacing_u32 as f64
++                            - if matches!(
++                                padding_shrinkable,
++                                ShrinkablePadding::Both | ShrinkablePadding::Start
++                            ) {
++                                applet_padding
++                            } else {
++                                0.
++                            } as f64;
++                    }
+                     self.space.map_element(w.clone(), (x, y), false);
+                 } else {
+                     let cur = (
+@@ -749,12 +761,12 @@ impl PanelSpace {
+             }
+             prev
+         };
+-        let left_pos = map_windows(windows_left.iter_mut(), left_pos);
++        let left_pos = map_windows(windows_left.iter_mut(), None, left_pos);
+ 
+         // will be already offset if dock
+-        map_windows(windows_center.iter_mut(), center_pos);
++        map_windows(windows_center.iter_mut(), None, center_pos);
+ 
+-        map_windows(windows_right.iter_mut(), right_pos);
++        map_windows(windows_right.iter_mut(), Some(&right_trims), right_pos);
+         // if there is a left overflow_button, map it
+         if let Some(left_button) = left_overflow_button {
+             let size = left_button.geometry().size.to_f64();
+diff --git a/cosmic-panel-bin/src/space/overflow.rs b/cosmic-panel-bin/src/space/overflow.rs
+index 10fe0ca..fc3bb67 100644
+--- a/cosmic-panel-bin/src/space/overflow.rs
++++ b/cosmic-panel-bin/src/space/overflow.rs
+@@ -169,6 +169,7 @@ impl PanelSpace {
+                 pending_initial_commit: false,
+                 blur_surface,
+                 corner_radius,
++                aero_frame_pad: 0,
+             },
+             section,
+         ));
 diff --git a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/space/panel_space.rs
-index 38a5bd5..bb4615d 100644
+index 38a5bd5..2c7509b 100644
 --- a/cosmic-panel-bin/src/space/panel_space.rs
 +++ b/cosmic-panel-bin/src/space/panel_space.rs
-@@ -297,6 +297,27 @@ pub enum HoverId {
+@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
+ use std::time::{Duration, Instant};
+ 
+ use crate::iced::elements::background::BackgroundElement;
+-use crate::iced::elements::{PanelSpaceElement, PopupMappedInternal};
++use crate::iced::elements::{PanelSpaceElement, PopupMappedInternal};
+ use crate::workspaces_dbus::CosmicWorkspaces;
+ use crate::xdg_shell_wrapper::client::handlers::overlap::OverlapNotifyV1;
+ use crate::xdg_shell_wrapper::client_state::{ClientFocus, FocusStatus};
+@@ -53,6 +53,7 @@ use smithay::backend::renderer::Bind;
+ use smithay::backend::renderer::damage::OutputDamageTracker;
+ use smithay::backend::renderer::gles::GlesRenderer;
+ use smithay::desktop::utils::bbox_from_surface_tree;
++use smithay::desktop::space::SpaceElement;
+ use smithay::desktop::{PopupManager, Space};
+ use smithay::output::Output;
+ use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_positioner::{Anchor, Gravity};
+@@ -75,7 +76,7 @@ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+ use wayland_protocols::xdg::shell::client::xdg_positioner::ConstraintAdjustment;
+ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1;
+ 
+-use cosmic_panel_config::{AutoHide, CosmicPanelBackground, CosmicPanelConfig, PanelAnchor};
++use cosmic_panel_config::{AutoHide, CosmicPanelBackground, CosmicPanelConfig, PanelAnchor, Side};
+ 
+ use crate::PanelCalloopMsg;
+ use crate::iced::elements::CosmicMappedInternal;
+@@ -297,6 +298,134 @@ pub enum HoverId {
      Overflow(id::Id),
  }
  
@@ -39,11 +181,118 @@ index 38a5bd5..bb4615d 100644
 +        f.debug_struct("AeroTrayHoverCache").field("entries", &self.buffers.len()).finish()
 +    }
 +}
++pub const AERO_POPUP_FRAME_PAD: i32 = 8;
++pub const AERO_POPUP_OUTER_RADIUS: u32 = 7;
++
++#[derive(Default)]
++pub struct AeroPopupFrameCache {
++    pub(crate) buffers: HashMap<
++        (u32, u32, bool, u32, [u8; 3]),
++        smithay::backend::renderer::element::memory::MemoryRenderBuffer,
++    >,
++}
++
++impl Debug for AeroPopupFrameCache {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("AeroPopupFrameCache").field("entries", &self.buffers.len()).finish()
++    }
++}
++
++pub(crate) fn aero_tray_horizontal_trim_for(
++    config: &CosmicPanelConfig,
++    clients_right: &Clients,
++    target: &CosmicMappedInternal,
++) -> (i32, i32) {
++    if !config.is_horizontal() {
++        return (0, 0);
++    }
++    let CosmicMappedInternal::Window(w) = target else {
++        return (0, 0);
++    };
++    let Some(cid) = w.wl_surface().and_then(|s| s.client().map(|c| c.id())) else {
++        return (0, 0);
++    };
++    let is_right_stock = {
++        let guard = clients_right.lock().unwrap();
++        guard.iter().any(|c| {
++            c.client.as_ref().is_some_and(|cl| cl.id() == cid)
++                && c.name != "spacer-end"
++                && !c.name.starts_with("com.aerospace.")
++        })
++    };
++    if !is_right_stock {
++        return (0, 0);
++    }
++    let mut size = target.geometry().size;
++    if let Some(configured) = target
++        .toplevel()
++        .and_then(|t| t.with_committed_state(|s| s.as_ref().and_then(|s| s.size)))
++    {
++        if configured.w > 0 {
++            size.w = size.w.min(configured.w);
++        }
++        if configured.h > 0 {
++            size.h = size.h.min(configured.h);
++        }
++    }
++    // Narrow single-icon stock right-wing tray cells by ~25% horizontally while leaving
++    // multi-icon surfaces (e.g. StatusArea with 2+ tray apps) intact.
++    if size.h <= 0 || size.w <= 0 || size.w > size.h + size.h / 2 {
++        return (0, 0);
++    }
++    let icon_w = config.get_effective_applet_size(Side::WingEnd).get_applet_icon_size(true) as i32;
++    let target_w = ((size.h as f32) * 0.75).round() as i32;
++    let cell_w = target_w.max(icon_w + 4).min(size.w);
++    let trim = ((size.w - cell_w) / 2).max(0);
++    if trim <= 0 {
++        return (0, 0);
++    }
++    (trim, size.w - trim * 2)
++}
++
++pub(crate) fn apply_aero_popup_backdrop(
++    popup: &mut PanelPopup,
++    blur_manager: Option<&ExtBackgroundEffectManagerV1>,
++    corner_radius_manager: Option<&CosmicCornerRadiusManagerV1>,
++    compositor_state: Option<&CompositorState>,
++    frosted_applets: bool,
++    qh: &QueueHandle<GlobalState>,
++) {
++    if popup.aero_frame_pad <= 0 {
++        return;
++    }
++    let w = popup.rectangle.size.w.max(1);
++    let h = popup.rectangle.size.h.max(1);
++    if frosted_applets
++        && let Some((blur_manager, compositor_state)) = blur_manager.zip(compositor_state)
++    {
++        let blur_surface = popup.blur_surface.take().unwrap_or_else(|| {
++            blur_manager.get_background_effect(popup.c_popup.wl_surface(), qh, ())
++        });
++        if let Ok(region) = Region::new(compositor_state) {
++            region.add(0, 0, w, h);
++            blur_surface.set_blur_region(Some(region.wl_region()));
++        }
++        popup.blur_surface = Some(blur_surface);
++    }
++    if let Some(corner_manager) = corner_radius_manager.filter(|m| m.version() >= 2) {
++        let corners_surface = popup.corner_radius.take().unwrap_or_else(|| {
++            corner_manager.get_corner_radius_surface(popup.c_popup.xdg_surface(), qh, ())
++        });
++        corners_surface.set_radius(
++            AERO_POPUP_OUTER_RADIUS,
++            AERO_POPUP_OUTER_RADIUS,
++            AERO_POPUP_OUTER_RADIUS,
++            AERO_POPUP_OUTER_RADIUS,
++        );
++        popup.corner_radius = Some(corners_surface);
++    }
++}
 +
  #[derive(Debug)]
  pub struct PanelSharedState {
      pub c_focused_surface: Rc<RefCell<ClientFocus>>,
-@@ -395,6 +416,10 @@ pub struct PanelSpace {
+@@ -395,6 +524,11 @@ pub struct PanelSpace {
      pub(crate) start_show_instant: Rc<RefCell<Option<Instant>>>,
      pub shared: Rc<PanelSharedState>,
      pub(crate) qh: QueueHandle<GlobalState>,
@@ -51,10 +300,11 @@ index 38a5bd5..bb4615d 100644
 +    pub(crate) aero_tray_pressed: bool,
 +    pub(crate) aero_tray_last_cell: Option<(ClientId, i32, i32)>,
 +    pub(crate) aero_tray_hover_cache: AeroTrayHoverCache,
++    pub(crate) aero_popup_frame_cache: AeroPopupFrameCache,
  }
  
  impl PanelSpace {
-@@ -486,6 +511,10 @@ impl PanelSpace {
+@@ -486,7 +620,27 @@ impl PanelSpace {
              compositor_state: None,
              corner_radius_manager: corner_radius_manager.cloned(),
              corner_radius_wlr: None,
@@ -62,10 +312,46 @@ index 38a5bd5..bb4615d 100644
 +            aero_tray_pressed: false,
 +            aero_tray_last_cell: None,
 +            aero_tray_hover_cache: AeroTrayHoverCache::default(),
++            aero_popup_frame_cache: AeroPopupFrameCache::default(),
++        }
++    }
++
++    pub(crate) fn client_name_by_id(&self, cid: &ClientId) -> Option<String> {
++        for clients in [&self.clients_left, &self.clients_center, &self.clients_right] {
++            let guard = clients.lock().unwrap();
++            if let Some(c) = guard.iter().find(|c| c.client.as_ref().is_some_and(|cl| cl.id() == *cid))
++            {
++                return Some(c.name.clone());
++            }
          }
++        None
++    }
++
++    pub(crate) fn aero_tray_horizontal_trim(&self, target: &CosmicMappedInternal) -> (i32, i32) {
++        aero_tray_horizontal_trim_for(&self.config, &self.clients_right, target)
      }
  
-@@ -1385,6 +1414,9 @@ impl PanelSpace {
+     pub fn has_toplevel_overlap(&self) -> bool {
+@@ -1358,7 +1512,18 @@ impl PanelSpace {
+         if let Some(renderer) = renderer.as_mut() {
+             let prev = self.popups.len();
+             self.popups.retain_mut(|p: &mut WrapperPopup| {
++                let was_pending = p.popup.state.is_some();
+                 let ret = p.handle_events(popup_manager, renderer);
++                if ret && was_pending && p.popup.state.is_none() && p.popup.aero_frame_pad > 0 {
++                    apply_aero_popup_backdrop(
++                        &mut p.popup,
++                        self.blur_manager.as_ref(),
++                        self.corner_radius_manager.as_ref(),
++                        self.compositor_state.as_ref(),
++                        self.colors.theme.cosmic().frosted_applets,
++                        &self.qh,
++                    );
++                }
+                 if !ret {
+                     if let Some(w) = p.popup.fractional_scale.as_ref() {
+                         w.destroy();
+@@ -1385,6 +1550,9 @@ impl PanelSpace {
                  }
                  ret
              });
@@ -75,8 +361,148 @@ index 38a5bd5..bb4615d 100644
              self.subsurfaces.retain_mut(|s: &mut WrapperSubsurface| s.handle_events());
              self.handle_overflow_popup_events(renderer);
              if prev == self.popups.len()
+@@ -1685,6 +1853,16 @@ impl PanelSpace {
+         positioner: &XdgPositioner,
+         pos_state: PositionerState,
+         s_surface: &PopupSurface,
++    ) {
++        self.apply_positioner_state_with_pad(positioner, pos_state, s_surface, 0);
++    }
++
++    pub fn apply_positioner_state_with_pad(
++        &self,
++        positioner: &XdgPositioner,
++        pos_state: PositionerState,
++        s_surface: &PopupSurface,
++        aero_frame_pad: i32,
+     ) {
+         let PositionerState {
+             rect_size,
+@@ -1697,6 +1875,7 @@ impl PanelSpace {
+             parent_size,
+             parent_configure: _,
+         } = pos_state;
++        let mut parent_is_popup = false;
+         let p_offset =
+             if let Some(s) = self.space.elements().find(|w| {
+                 s_surface
+@@ -1704,10 +1883,11 @@ impl PanelSpace {
+                     .is_some_and(|s| w.wl_surface().is_some_and(|w| w.as_ref() == &s))
+             }) {
+                 self.space.element_location(s).unwrap_or_else(|| (0, 0).into())
+-            } else if self.popups.iter().any(|p| {
++            } else if let Some(parent_p) = self.popups.iter().find(|p| {
+                 s_surface.get_parent_surface().is_some_and(|s| &s == p.s_surface.wl_surface())
+             }) {
+-                (0, 0).into()
++                parent_is_popup = true;
++                (parent_p.popup.aero_frame_pad, parent_p.popup.aero_frame_pad).into()
+             } else if let Some(p) = self.overflow_popup.as_ref().and_then(|(_, section)| {
+                 let space = match section {
+                     OverflowSection::Left => &self.overflow_left,
+@@ -1723,26 +1903,60 @@ impl PanelSpace {
+                     })
+                     .map(|w| space.element_location(w).unwrap_or_else(|| (0, 0).into()))
+             }) {
++                parent_is_popup = true;
+                 p
+             } else {
+                 tracing::warn!("No parent surface found for popup");
+                 (0, 0).into()
+             };
+ 
+-        positioner.set_size(rect_size.w.max(1), rect_size.h.max(1));
++        let pad = aero_frame_pad.max(0);
++        positioner.set_size((rect_size.w + pad * 2).max(1), (rect_size.h + pad * 2).max(1));
+         positioner.set_anchor_rect(
+             anchor_rect.loc.x + p_offset.x,
+             anchor_rect.loc.y + p_offset.y,
+             anchor_rect.size.w.max(1),
+             anchor_rect.size.h.max(1),
+         );
+-        positioner.set_anchor(Anchor::try_from(anchor_edges as u32).unwrap_or(Anchor::None));
+-        positioner.set_gravity(Gravity::try_from(gravity as u32).unwrap_or(Gravity::None));
++        let anchor_enum = Anchor::try_from(anchor_edges as u32).unwrap_or(Anchor::None);
++        let gravity_enum = Gravity::try_from(gravity as u32).unwrap_or(Gravity::None);
++        positioner.set_anchor(anchor_enum);
++        positioner.set_gravity(gravity_enum);
+ 
+         positioner.set_constraint_adjustment(
+             u32::from(constraint_adjustment).try_into().unwrap_or(ConstraintAdjustment::empty()),
+         );
+-        positioner.set_offset(offset.x, offset.y);
++        let mut eff_offset = offset;
++        if pad > 0 && !parent_is_popup {
++            match self.config.anchor {
++                PanelAnchor::Bottom
++                    if matches!(anchor_enum, Anchor::Top | Anchor::TopLeft | Anchor::TopRight)
++                        && matches!(
++                            gravity_enum,
++                            Gravity::Top | Gravity::TopLeft | Gravity::TopRight
++                        ) =>
++                {
++                    let desired_y = -(anchor_rect.loc.y + p_offset.y) - 7;
++                    eff_offset.y = eff_offset.y.min(desired_y);
++                },
++                PanelAnchor::Top
++                    if matches!(
++                        anchor_enum,
++                        Anchor::Bottom | Anchor::BottomLeft | Anchor::BottomRight
++                    ) && matches!(
++                        gravity_enum,
++                        Gravity::Bottom | Gravity::BottomLeft | Gravity::BottomRight
++                    ) =>
++                {
++                    let desired_y = (self.actual_size.h
++                        - (anchor_rect.loc.y + p_offset.y + anchor_rect.size.h))
++                        + 7;
++                    eff_offset.y = eff_offset.y.max(desired_y);
++                },
++                _ => {},
++            }
++        }
++        positioner.set_offset(eff_offset.x, eff_offset.y);
+         if positioner.version() >= 3 {
+             if reactive {
+                 positioner.set_reactive();
+@@ -2289,7 +2503,14 @@ impl PanelSpace {
+             )
+         });
+ 
+-        if let Some(Corners { top_left, top_right, bottom_right, bottom_left }) = corners.0 {
++        if popup.popup.aero_frame_pad > 0 {
++            corners_surface.set_radius(
++                AERO_POPUP_OUTER_RADIUS,
++                AERO_POPUP_OUTER_RADIUS,
++                AERO_POPUP_OUTER_RADIUS,
++                AERO_POPUP_OUTER_RADIUS,
++            );
++        } else if let Some(Corners { top_left, top_right, bottom_right, bottom_left }) = corners.0 {
+             corners_surface.set_radius(top_left, top_right, bottom_right, bottom_left);
+         } else {
+             corners_surface.unset_radius();
+@@ -2324,8 +2545,17 @@ impl PanelSpace {
+ 
+         let region = region.map(|r| {
+             let wl_region = Region::new(compositor_state).unwrap();
+-            for Rectangle { loc, size } in r {
+-                wl_region.add(loc.x, loc.y, size.w, size.h);
++            if popup.popup.aero_frame_pad > 0 {
++                wl_region.add(
++                    0,
++                    0,
++                    popup.popup.rectangle.size.w.max(1),
++                    popup.popup.rectangle.size.h.max(1),
++                );
++            } else {
++                for Rectangle { loc, size } in r {
++                    wl_region.add(loc.x, loc.y, size.w, size.h);
++                }
+             }
+             wl_region
+         });
 diff --git a/cosmic-panel-bin/src/space/popup.rs b/cosmic-panel-bin/src/space/popup.rs
-index 8aeabe1..e84e4cc 100644
+index 8aeabe1..58d4178 100644
 --- a/cosmic-panel-bin/src/space/popup.rs
 +++ b/cosmic-panel-bin/src/space/popup.rs
 @@ -34,6 +34,9 @@ impl PanelSpace {
@@ -89,8 +515,27 @@ index 8aeabe1..e84e4cc 100644
  
          for (popup, surface, s_surface) in to_destroy {
              self.shared.c_focused_surface.borrow_mut().retain(|s| s.0 != surface);
+@@ -90,6 +93,18 @@ impl PanelSpace {
+             });
+ 
+             if let Some(s) = s_popup {
++                if p.aero_frame_pad > 0 {
++                    let inner_w = (width - p.aero_frame_pad * 2).max(1);
++                    let inner_h = (height - p.aero_frame_pad * 2).max(1);
++                    s.with_pending_state(|state| {
++                        if state.geometry.size.w == 0 || state.geometry.size.w > inner_w {
++                            state.geometry.size.w = inner_w;
++                        }
++                        if state.geometry.size.h == 0 || state.geometry.size.h > inner_h {
++                            state.geometry.size.h = inner_h;
++                        }
++                    });
++                }
+                 _ = s.send_configure()
+             }
+ 
 diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/render.rs
-index 38e3e62..dc0f40b 100644
+index 38e3e62..f59361c 100644
 --- a/cosmic-panel-bin/src/space/render.rs
 +++ b/cosmic-panel-bin/src/space/render.rs
 @@ -11,19 +11,25 @@ use itertools::Itertools;
@@ -135,7 +580,60 @@ index 38e3e62..dc0f40b 100644
              tracing::trace!("Rendering space");
              let my_renderer = match self.damage_tracked_renderer.as_mut() {
                  Some(r) => r,
-@@ -258,6 +270,19 @@ impl PanelSpace {
+@@ -211,16 +223,18 @@ impl PanelSpace {
+                             );
+                         }
+ 
++                        let (trim_x, cell_w) = super::panel_space::aero_tray_horizontal_trim_for(
++                            &self.config,
++                            &self.clients_right,
++                            w,
++                        );
++                        let elem_loc = self.space.element_location(w).unwrap_or_default();
+                         w.toplevel().map(|t| {
+                             let configured_size = t
+                                 .with_committed_state(|s| s.as_ref().and_then(|s| s.size))
+                                 .map(|s| {
+                                     let mut r = Rectangle::new(
+-                                        self.space
+-                                            .element_location(w)
+-                                            .unwrap_or_default()
+-                                            .to_f64()
+-                                            .to_physical_precise_round(self.scale),
++                                        elem_loc.to_f64().to_physical_precise_round(self.scale),
+                                         s.to_f64().to_physical_precise_round(self.scale),
+                                     );
+                                     if r.size.w == 0 {
+@@ -230,8 +244,27 @@ impl PanelSpace {
+                                         r.size.h = i32::MAX;
+                                     }
+                                     r
++                                })
++                                .or_else(|| {
++                                    (trim_x > 0 && cell_w > 0).then(|| {
++                                        Rectangle::new(
++                                            elem_loc
++                                                .to_f64()
++                                                .to_physical_precise_round(self.scale),
++                                            Size::from((i32::MAX, i32::MAX)),
++                                        )
++                                    })
++                                })
++                                .map(|mut r| {
++                                    if trim_x > 0 && cell_w > 0 {
++                                        r.loc.x = ((elem_loc.x + trim_x) as f64 * self.scale)
++                                            .round() as i32
++                                            + anim_gap_translation.x;
++                                        r.size.w =
++                                            (cell_w as f64 * self.scale).round().max(1.0) as i32;
++                                    }
++                                    r
+                                 });
+-
+                             render_elements_from_surface_tree(
+                                 renderer,
+                                 t.wl_surface(),
+@@ -258,6 +291,19 @@ impl PanelSpace {
                      })
                      .flatten()
                      .collect_vec();
@@ -155,7 +653,49 @@ index 38e3e62..dc0f40b 100644
  
                  if let Some(bg) = self.background_element.as_ref().map(|e| {
                      let pos = e.with_program(|p| p.logical_pos);
-@@ -541,4 +566,193 @@ impl PanelSpace {
+@@ -338,14 +384,38 @@ impl PanelSpace {
+ 
+             let mut f = renderer.bind(p.popup.egl_surface.as_mut().unwrap())?;
+ 
+-            let elements: Vec<WaylandSurfaceRenderElement<_>> = render_elements_from_surface_tree(
++            let pad = p.popup.aero_frame_pad;
++            let inner_loc = if pad > 0 {
++                Point::<i32, Physical>::from((
++                    (pad as f64 * self.scale).round() as i32,
++                    (pad as f64 * self.scale).round() as i32,
++                ))
++            } else {
++                Point::from((0, 0))
++            };
++            let mut elements: Vec<PanelRenderElement> = render_elements_from_surface_tree(
+                 renderer,
+                 p.s_surface.wl_surface(),
+-                (0, 0),
++                inner_loc,
+                 self.scale,
+                 1.0,
+                 smithay::backend::renderer::element::Kind::Unspecified,
+-            );
++            )
++            .into_iter()
++            .map(PanelRenderElement::Wayland)
++            .collect();
++            if pad > 0
++                && let Some(frame_elem) = render_aero_popup_frame(
++                    renderer,
++                    &mut self.aero_popup_frame_cache,
++                    p.popup.rectangle.size,
++                    pad,
++                    self.scale,
++                    &self.colors.theme,
++                )
++            {
++                elements.push(frame_elem);
++            }
+             let res = p.popup.damage_tracked_renderer.render_output(
+                 renderer,
+                 &mut f,
+@@ -541,4 +611,453 @@ impl PanelSpace {
  
          Ok(())
      }
@@ -197,6 +737,14 @@ index 38e3e62..dc0f40b 100644
 +                    continue;
 +                }
 +                let Some(loc) = self.space.element_location(elem) else { continue };
++                let (trim_x, cell_w) = self.aero_tray_horizontal_trim(elem);
++                if trim_x > 0 && cell_w > 0 {
++                    return Some(super::panel_space::AeroTrayHover {
++                        x: loc.x + trim_x,
++                        width: cell_w,
++                        pressed: true,
++                    });
++                }
 +                let mut width = elem.geometry().size.w;
 +                if let Some(configured) = elem
 +                    .toplevel()
@@ -247,7 +795,7 @@ index 38e3e62..dc0f40b 100644
 +    let h = height.max(1) as usize;
 +    let mut out = vec![0u8; w * h * 4];
 +    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
-+    let line_px = (1.0 / scale).max(0.25);
++    let line_px = scale.max(1.0);
 +    let (glow_peak, tint_peak, line_peak) =
 +        if pressed { (0.644_f32, 0.12_f32, 0.25_f32) } else { (0.532_f32, 0.0_f32, 0.20_f32) };
 +    let wf = w as f32;
@@ -348,12 +896,297 @@ index 38e3e62..dc0f40b 100644
 +    )
 +    .ok()
 +    .map(PanelRenderElement::Iced)
++}
++
++fn aero_rgb_to_hsv(rgb: [f32; 3]) -> (f32, f32, f32) {
++    let r = rgb[0].clamp(0.0, 1.0);
++    let g = rgb[1].clamp(0.0, 1.0);
++    let b = rgb[2].clamp(0.0, 1.0);
++    let max = r.max(g).max(b);
++    let min = r.min(g).min(b);
++    let delta = max - min;
++    let h = if delta <= 1e-6 {
++        0.0
++    } else if (max - r).abs() <= 1e-6 {
++        60.0 * (((g - b) / delta).rem_euclid(6.0))
++    } else if (max - g).abs() <= 1e-6 {
++        60.0 * (((b - r) / delta) + 2.0)
++    } else {
++        60.0 * (((r - g) / delta) + 4.0)
++    };
++    let s = if max <= 1e-6 { 0.0 } else { (delta / max) * 100.0 };
++    let v = max * 100.0;
++    (h.rem_euclid(360.0), s.clamp(0.0, 100.0), v.clamp(0.0, 100.0))
++}
++
++fn aero_hsv_to_rgb(h_deg: f32, s_pct: f32, v_pct: f32) -> [f32; 3] {
++    let s = (s_pct / 100.0).clamp(0.0, 1.0);
++    let v = (v_pct / 100.0).clamp(0.0, 1.0);
++    let c = v * s;
++    let h_prime = h_deg.rem_euclid(360.0) / 60.0;
++    let x = c * (1.0 - ((h_prime % 2.0) - 1.0).abs());
++    let m = v - c;
++    let (r, g, b) = if h_prime < 1.0 {
++        (c, x, 0.0)
++    } else if h_prime < 2.0 {
++        (x, c, 0.0)
++    } else if h_prime < 3.0 {
++        (0.0, c, x)
++    } else if h_prime < 4.0 {
++        (0.0, x, c)
++    } else if h_prime < 5.0 {
++        (x, 0.0, c)
++    } else {
++        (c, 0.0, x)
++    };
++    [r + m, g + m, b + m]
++}
++
++fn aero_popup_glass_stops(accent_rgb: [f32; 3], is_dark: bool) -> ([f32; 4], [f32; 4], [f32; 4]) {
++    let (h, s_raw, v_raw) = aero_rgb_to_hsv(accent_rgb);
++    let s = if s_raw < 8.0 { s_raw.clamp(0.0, 12.0) } else { s_raw.clamp(22.0, 58.0) };
++    let v = v_raw.clamp(62.0, 90.0);
++    if is_dark {
++        let top = aero_hsv_to_rgb(h, (s * 0.45).clamp(0.0, 32.0), 54.0);
++        let mid = aero_hsv_to_rgb(h, (s * 1.05).clamp(10.0, 60.0), (v * 0.38).clamp(18.0, 40.0));
++        let bot = aero_hsv_to_rgb(h, (s * 1.15).clamp(10.0, 64.0), (v * 0.30).clamp(14.0, 32.0));
++        (
++            [top[0] * 255.0, top[1] * 255.0, top[2] * 255.0, 0.82],
++            [mid[0] * 255.0, mid[1] * 255.0, mid[2] * 255.0, 0.88],
++            [bot[0] * 255.0, bot[1] * 255.0, bot[2] * 255.0, 0.90],
++        )
++    } else {
++        let top = aero_hsv_to_rgb(h, (s * 0.45).clamp(0.0, 32.0), 96.0);
++        let mid = aero_hsv_to_rgb(h, (s * 1.15).clamp(10.0, 68.0), (v * 0.68).clamp(32.0, 68.0));
++        let bot = aero_hsv_to_rgb(h, (s * 1.25).clamp(10.0, 74.0), (v * 0.56).clamp(24.0, 58.0));
++        (
++            [top[0] * 255.0, top[1] * 255.0, top[2] * 255.0, 0.76],
++            [mid[0] * 255.0, mid[1] * 255.0, mid[2] * 255.0, 0.82],
++            [bot[0] * 255.0, bot[1] * 255.0, bot[2] * 255.0, 0.84],
++        )
++    }
++}
++
++fn sd_rounded_box(dx: f32, dy: f32, hx: f32, hy: f32, r: f32) -> f32 {
++    let rc = r.min(hx).min(hy).max(0.0);
++    let qx = dx - (hx - rc);
++    let qy = dy - (hy - rc);
++    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rc
++}
++
++/// Premultiplied ARGB8888 (little-endian BGRA) rendering of the Windows 7 Aero glass popup frame:
++/// 1px dark outer bevel (radius 7), 7px translucent Aero glass gradient with 1px white specular
++/// inner highlight (radius 6), and 1px inner content-card border hugging the embedded stock
++/// applet popup surface.
++fn aero_popup_frame_bgra(
++    width: u32,
++    height: u32,
++    pad: i32,
++    scale: f32,
++    accent_rgb: [f32; 3],
++    is_dark: bool,
++) -> Vec<u8> {
++    let w = width.max(1) as usize;
++    let h = height.max(1) as usize;
++    let mut out = vec![0u8; w * h * 4];
++    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
++    let aa = 1.0 / scale;
++    let lw = (w as f32) / scale;
++    let lh = (h as f32) / scale;
++    let cx = lw * 0.5;
++    let cy = lh * 0.5;
++    let pad_f = pad.max(1) as f32;
++    let (s0, s1, s2) = aero_popup_glass_stops(accent_rgb, is_dark);
++    let hi_alpha = if is_dark { 0.34_f32 } else { 0.58_f32 };
++    let (in_rgb, in_alpha) =
++        if is_dark { ([140.25_f32, 173.4, 204.0], 0.42_f32) } else { ([75.0_f32, 100.0, 120.0], 0.92_f32) };
++    let cov = |sd: f32| (0.5 - sd / aa).clamp(0.0, 1.0);
++    let inner_fast_margin = pad_f + 2.0;
++
++    for y in 0..h {
++        let v = (y as f32 + 0.5) / scale;
++        let t = (v / lh.max(1.0)).clamp(0.0, 1.0);
++        let glass = if t <= 0.25 {
++            let k = t / 0.25;
++            [
++                s0[0] + (s1[0] - s0[0]) * k,
++                s0[1] + (s1[1] - s0[1]) * k,
++                s0[2] + (s1[2] - s0[2]) * k,
++                s0[3] + (s1[3] - s0[3]) * k,
++            ]
++        } else {
++            let k = (t - 0.25) / 0.75;
++            [
++                s1[0] + (s2[0] - s1[0]) * k,
++                s1[1] + (s2[1] - s1[1]) * k,
++                s1[2] + (s2[2] - s1[2]) * k,
++                s1[3] + (s2[3] - s1[3]) * k,
++            ]
++        };
++        let dy = (v - cy).abs();
++        let in_interior_y = v > inner_fast_margin && v < lh - inner_fast_margin;
++        let interior_px = [
++            (glass[2] * glass[3]).round().clamp(0.0, 255.0) as u8,
++            (glass[1] * glass[3]).round().clamp(0.0, 255.0) as u8,
++            (glass[0] * glass[3]).round().clamp(0.0, 255.0) as u8,
++            (glass[3] * 255.0).round().clamp(0.0, 255.0) as u8,
++        ];
++        for x in 0..w {
++            let u = (x as f32 + 0.5) / scale;
++            let idx = (y * w + x) * 4;
++            if in_interior_y && u > inner_fast_margin && u < lw - inner_fast_margin {
++                out[idx..idx + 4].copy_from_slice(&interior_px);
++                continue;
++            }
++            let dx = (u - cx).abs();
++            let c0 = cov(sd_rounded_box(dx, dy, cx, cy, 7.0));
++            if c0 <= 0.002 {
++                continue;
++            }
++            let c1 = cov(sd_rounded_box(dx, dy, (cx - 1.0).max(0.0), (cy - 1.0).max(0.0), 6.0));
++            let c2 = cov(sd_rounded_box(dx, dy, (cx - 2.0).max(0.0), (cy - 2.0).max(0.0), 5.0));
++            let cin_out = cov(sd_rounded_box(
++                dx,
++                dy,
++                (cx - (pad_f - 1.0)).max(0.0),
++                (cy - (pad_f - 1.0)).max(0.0),
++                7.0,
++            ));
++            let cin_in = cov(sd_rounded_box(
++                dx,
++                dy,
++                (cx - pad_f).max(0.0),
++                (cy - pad_f).max(0.0),
++                6.0,
++            ));
++
++            let w_bevel = (c0 - c1).max(0.0);
++            let ga = glass[3] * c1;
++            let mut pr = glass[0] * ga;
++            let mut pg = glass[1] * ga;
++            let mut pb = glass[2] * ga;
++            let mut pa = 0.62 * w_bevel + ga;
++
++            let a_hi = hi_alpha * (c1 - c2).max(0.0);
++            if a_hi > 0.0 {
++                pr = 255.0 * a_hi + pr * (1.0 - a_hi);
++                pg = 255.0 * a_hi + pg * (1.0 - a_hi);
++                pb = 255.0 * a_hi + pb * (1.0 - a_hi);
++                pa = a_hi + pa * (1.0 - a_hi);
++            }
++
++            let a_in = in_alpha * (cin_out - cin_in).max(0.0);
++            if a_in > 0.0 {
++                pr = in_rgb[0] * a_in + pr * (1.0 - a_in);
++                pg = in_rgb[1] * a_in + pg * (1.0 - a_in);
++                pb = in_rgb[2] * a_in + pb * (1.0 - a_in);
++                pa = a_in + pa * (1.0 - a_in);
++            }
++
++            if pa <= 0.002 {
++                continue;
++            }
++            out[idx] = pb.round().clamp(0.0, 255.0) as u8;
++            out[idx + 1] = pg.round().clamp(0.0, 255.0) as u8;
++            out[idx + 2] = pr.round().clamp(0.0, 255.0) as u8;
++            out[idx + 3] = (pa * 255.0).round().clamp(0.0, 255.0) as u8;
++        }
++    }
++    out
++}
++
++fn render_aero_popup_frame(
++    renderer: &mut GlesRenderer,
++    cache: &mut super::panel_space::AeroPopupFrameCache,
++    logical_size: Size<i32, smithay::utils::Logical>,
++    pad: i32,
++    scale: f64,
++    theme: &cosmic::Theme,
++) -> Option<PanelRenderElement> {
++    if logical_size.w <= 0 || logical_size.h <= 0 || pad <= 0 {
++        return None;
++    }
++    let px_w = (logical_size.w as f64 * scale).round().max(1.0) as u32;
++    let px_h = (logical_size.h as f64 * scale).round().max(1.0) as u32;
++    let cosmic = theme.cosmic();
++    let is_dark = cosmic.is_dark;
++    let accent = cosmic.accent_color();
++    let accent_rgb = [accent.red, accent.green, accent.blue];
++    let accent_key = [
++        (accent.red.clamp(0.0, 1.0) * 255.0).round() as u8,
++        (accent.green.clamp(0.0, 1.0) * 255.0).round() as u8,
++        (accent.blue.clamp(0.0, 1.0) * 255.0).round() as u8,
++    ];
++    let scale_key = (scale * 100.0).round() as u32;
++    let key = (px_w, px_h, is_dark, scale_key, accent_key);
++
++    if !cache.buffers.contains_key(&key) {
++        if cache.buffers.len() >= 32 {
++            cache.buffers.clear();
++        }
++        let buf_size = Size::<i32, Buffer>::from((px_w as i32, px_h as i32));
++        let mut mem_buf =
++            MemoryRenderBuffer::new(Fourcc::Argb8888, buf_size, 1, Transform::Normal, None);
++        let bgra = aero_popup_frame_bgra(px_w, px_h, pad, scale as f32, accent_rgb, is_dark);
++        let _ = mem_buf.render().draw(|dst| {
++            let len = dst.len().min(bgra.len());
++            dst[..len].copy_from_slice(&bgra[..len]);
++            Result::<_, ()>::Ok(vec![Rectangle::from_size(buf_size)])
++        });
++        cache.buffers.insert(key, mem_buf);
++    }
++
++    let mem_buf = cache.buffers.get(&key)?;
++    MemoryRenderBufferRenderElement::from_buffer(
++        renderer,
++        Point::<f64, Physical>::from((0.0, 0.0)),
++        mem_buf,
++        Some(1.0),
++        None,
++        None,
++        Kind::Unspecified,
++    )
++    .ok()
++    .map(PanelRenderElement::Iced)
  }
 diff --git a/cosmic-panel-bin/src/space/wrapper_space.rs b/cosmic-panel-bin/src/space/wrapper_space.rs
-index dcaf941..f8cbd7b 100644
+index dcaf941..a5e67e7 100644
 --- a/cosmic-panel-bin/src/space/wrapper_space.rs
 +++ b/cosmic-panel-bin/src/space/wrapper_space.rs
-@@ -117,6 +117,82 @@ where
+@@ -89,6 +89,20 @@ fn space_focus<T>(space: &Space<T>, x: i32, y: i32) -> Option<SpaceFocus<T>>
+ where
+     T: PanelSpaceElement,
+     SpaceTarget: TryFrom<T>,
++{
++    space_focus_with_trim(space, x, y, |_| (0, 0))
++}
++
++fn space_focus_with_trim<T, F>(
++    space: &Space<T>,
++    x: i32,
++    y: i32,
++    trim_fn: F,
++) -> Option<SpaceFocus<T>>
++where
++    T: PanelSpaceElement,
++    SpaceTarget: TryFrom<T>,
++    F: Fn(&T) -> (i32, i32),
+ {
+     space.elements().rev().find_map(|e| {
+         let location = space.element_location(e)?;
+@@ -104,6 +118,11 @@ where
+                 bbox.size.h = bbox.size.h.min(configured_size.h as f64);
+             }
+         }
++        let (trim_x, cell_w) = trim_fn(e);
++        if trim_x > 0 && cell_w > 0 {
++            bbox.loc.x += trim_x as f64;
++            bbox.size.w = cell_w as f64;
++        }
+ 
+         if bbox.contains((x as f64, y as f64)) {
+             SpaceTarget::try_from(e.clone()).ok().map(|s| SpaceFocus {
+@@ -117,6 +136,87 @@ where
      })
  }
  
@@ -412,6 +1245,11 @@ index dcaf941..f8cbd7b 100644
 +                let x1 = elem_loc_x + (((idx + 1) as f32) * cell_w).round() as i32;
 +                return Some((Some(cid), x0, (x1 - x0).max(1)));
 +            }
++            let (trim_x, cell_w) =
++                super::panel_space::aero_tray_horizontal_trim_for(config, clients_right, target);
++            if trim_x > 0 && cell_w > 0 {
++                return Some((Some(cid), elem_loc_x + trim_x, cell_w));
++            }
 +            Some((Some(cid), elem_loc_x, size.w))
 +        },
 +        CosmicMappedInternal::OverflowButton(b)
@@ -436,7 +1274,153 @@ index dcaf941..f8cbd7b 100644
  impl WrapperSpace for PanelSpace {
      type Config = CosmicPanelConfig;
  
-@@ -899,6 +975,13 @@ impl WrapperSpace for PanelSpace {
+@@ -178,7 +278,25 @@ impl WrapperSpace for PanelSpace {
+         positioner: sctk::shell::xdg::XdgPositioner,
+         positioner_state: PositionerState,
+     ) -> anyhow::Result<()> {
+-        self.apply_positioner_state(&positioner, positioner_state, &s_surface);
++        let is_nested_popup = self.popups.iter().any(|p| {
++            s_surface.get_parent_surface().is_some_and(|s| &s == p.s_surface.wl_surface())
++        });
++        let is_aero_own_applet = s_surface
++            .wl_surface()
++            .client()
++            .and_then(|c| self.client_name_by_id(&c.id()))
++            .is_some_and(|name| name.starts_with("com.aerospace."));
++        let aero_frame_pad = if !is_nested_popup && !is_aero_own_applet {
++            super::panel_space::AERO_POPUP_FRAME_PAD
++        } else {
++            0
++        };
++        self.apply_positioner_state_with_pad(
++            &positioner,
++            positioner_state,
++            &s_surface,
++            aero_frame_pad,
++        );
+         let c_wl_surface = compositor_state.create_surface(qh);
+         let mut clear_exclude = Vec::new();
+         let mut parent_parents = Vec::new();
+@@ -254,8 +372,8 @@ impl WrapperSpace for PanelSpace {
+             c_popup.xdg_surface().set_window_geometry(
+                 s_window_geometry.loc.x,
+                 s_window_geometry.loc.y,
+-                s_window_geometry.size.w.max(1),
+-                s_window_geometry.size.h.max(1),
++                (s_window_geometry.size.w + aero_frame_pad * 2).max(1),
++                (s_window_geometry.size.h + aero_frame_pad * 2).max(1),
+             );
+         }
+ 
+@@ -266,14 +384,20 @@ impl WrapperSpace for PanelSpace {
+         }) {
+             let mut area: i32 = 0;
+             for r in input_regions.rects {
+-                area = area.saturating_add(r.1.size.w.saturating_mul(r.1.size.h));
+-                input_region.add(0, 0, r.1.size.w, r.1.size.h);
++                let w = r.1.size.w.saturating_add(aero_frame_pad * 2);
++                let h = r.1.size.h.saturating_add(aero_frame_pad * 2);
++                area = area.saturating_add(w.saturating_mul(h));
++                input_region.add(0, 0, w, h);
+             }
+             c_wl_surface.set_input_region(Some(input_region.wl_region()));
+         }
+         let fractional_scale =
+             fractional_scale_manager.map(|f| f.fractional_scaling(&c_wl_surface, qh));
+ 
++        let outer_rect_size = Size::from((
++            (positioner_state.rect_size.w + aero_frame_pad * 2).max(1),
++            (positioner_state.rect_size.h + aero_frame_pad * 2).max(1),
++        ));
+         let viewport = viewport.map(|v| {
+             with_states(s_surface.wl_surface(), |states| {
+                 with_fractional_scale(states, |fractional_scale| {
+@@ -281,10 +405,7 @@ impl WrapperSpace for PanelSpace {
+                 });
+             });
+             let viewport = v.get_viewport(&c_wl_surface, qh);
+-            viewport.set_destination(
+-                positioner_state.rect_size.w.max(1),
+-                positioner_state.rect_size.h.max(1),
+-            );
++            viewport.set_destination(outer_rect_size.w, outer_rect_size.h);
+             viewport
+         });
+         if fractional_scale.is_none() {
+@@ -296,17 +417,17 @@ impl WrapperSpace for PanelSpace {
+         self.popups.push(WrapperPopup {
+             popup: PanelPopup {
+                 damage_tracked_renderer: OutputDamageTracker::new(
+-                    positioner_state.rect_size.to_f64().to_physical(self.scale).to_i32_round(),
++                    outer_rect_size.to_f64().to_physical(self.scale).to_i32_round(),
+                     self.scale,
+                     smithay::utils::Transform::Flipped180,
+                 ),
+                 c_popup,
+                 egl_surface: None,
+                 dirty: false,
+-                rectangle: Rectangle::from_size(positioner_state.rect_size),
++                rectangle: Rectangle::from_size(outer_rect_size),
+                 state: cur_popup_state,
+                 input_region: Some(input_region),
+-                wrapper_rectangle: Rectangle::from_size(positioner_state.rect_size),
++                wrapper_rectangle: Rectangle::from_size(outer_rect_size),
+                 positioner,
+                 has_frame: true,
+                 fractional_scale,
+@@ -319,9 +440,22 @@ impl WrapperSpace for PanelSpace {
+                 pending_initial_commit: true,
+                 blur_surface: None,
+                 corner_radius: None,
++                aero_frame_pad,
+             },
+             s_surface,
+         });
++        if aero_frame_pad > 0
++            && let Some(wp) = self.popups.last_mut()
++        {
++            super::panel_space::apply_aero_popup_backdrop(
++                &mut wp.popup,
++                self.blur_manager.as_ref(),
++                self.corner_radius_manager.as_ref(),
++                Some(compositor_state),
++                self.colors.theme.cosmic().frosted_applets,
++                &self.qh,
++            );
++        }
+ 
+         Ok(())
+     }
+@@ -349,9 +483,10 @@ impl WrapperSpace for PanelSpace {
+         });
+         if let Some(i) = self.popups.iter().position(|wp| wp.s_surface == popup) {
+             let p = &self.popups[i];
++            let pad = p.popup.aero_frame_pad;
+ 
+             let positioner: &sctk::shell::xdg::XdgPositioner = &p.popup.positioner;
+-            self.apply_positioner_state(positioner, pos_state, &p.s_surface);
++            self.apply_positioner_state_with_pad(positioner, pos_state, &p.s_surface, pad);
+             let p = &mut self.popups[i];
+             let positioner: &sctk::shell::xdg::XdgPositioner = &p.popup.positioner;
+ 
+@@ -871,7 +1006,15 @@ impl WrapperSpace for PanelSpace {
+             p.popup.map();
+ 
+             let p_bbox = bbox_from_surface_tree(p.s_surface.wl_surface(), (0, 0));
+-            if p_bbox.size == p.popup.rectangle.size {
++            let expected_size = if p.popup.aero_frame_pad > 0 {
++                Size::from((
++                    (p.popup.rectangle.size.w - p.popup.aero_frame_pad * 2).max(0),
++                    (p.popup.rectangle.size.h - p.popup.aero_frame_pad * 2).max(0),
++                ))
++            } else {
++                p.popup.rectangle.size
++            };
++            if p_bbox.size == expected_size {
+                 p.popup.dirty = true;
+             }
+         }
+@@ -899,6 +1042,13 @@ impl WrapperSpace for PanelSpace {
  
      /// returns false to forward the button press, and true to intercept
      fn handle_button(&mut self, seat_name: &str, press: bool) -> Option<SpaceTarget> {
@@ -450,7 +1434,7 @@ index dcaf941..f8cbd7b 100644
          if let Some(prev_foc) = {
              let c_hovered_surface: &ClientFocus = &self.shared.c_hovered_surface.borrow();
  
-@@ -953,6 +1036,8 @@ impl WrapperSpace for PanelSpace {
+@@ -953,6 +1103,8 @@ impl WrapperSpace for PanelSpace {
          let mut overflow_client_hover_id = None;
          let mut hover_relative_loc = None;
          let mut hover_geo = None;
@@ -459,10 +1443,38 @@ index dcaf941..f8cbd7b 100644
  
          let ret = if let Some(p) =
              self.popups.iter().find(|p| p.popup.c_popup.wl_surface() == &c_wl_surface)
-@@ -985,6 +1070,23 @@ impl WrapperSpace for PanelSpace {
+@@ -967,9 +1119,11 @@ impl WrapperSpace for PanelSpace {
+                 self.s_focused_surface
+                     .push((p.s_surface.wl_surface().clone().into(), seat_name.to_string()));
+             }
++            let frame_pad =
++                smithay::utils::Point::from((p.popup.aero_frame_pad, p.popup.aero_frame_pad));
+             if let Some((_, prev_foc)) = prev_hover.as_mut() {
+                 prev_foc.c_pos = p.popup.rectangle.loc;
+-                prev_foc.s_pos = (p.popup.rectangle.loc - geo.loc).to_f64();
++                prev_foc.s_pos = (p.popup.rectangle.loc - geo.loc + frame_pad).to_f64();
+ 
+                 prev_foc.surface = p.s_surface.wl_surface().clone().into();
+                 Some(prev_foc.clone())
+@@ -978,13 +1132,36 @@ impl WrapperSpace for PanelSpace {
+                     surface: p.s_surface.wl_surface().clone().into(),
+                     seat_name: seat_name.to_string(),
+                     c_pos: p.popup.rectangle.loc,
+-                    s_pos: (p.popup.rectangle.loc - geo.loc).to_f64(),
++                    s_pos: (p.popup.rectangle.loc - geo.loc + frame_pad).to_f64(),
+                 });
+                 self.s_hovered_surface.last().cloned()
+             }
          } else if self.layer.as_ref().is_some_and(|s| *s.wl_surface() == c_wl_surface) {
              // if not on this panel's client surface return None
-             if let Some(focus) = space_focus(&self.space, x, y) {
+-            if let Some(focus) = space_focus(&self.space, x, y) {
++            if let Some(focus) = space_focus_with_trim(&self.space, x, y, |e| {
++                super::panel_space::aero_tray_horizontal_trim_for(
++                    &self.config,
++                    &self.clients_right,
++                    e,
++                )
++            }) {
 +                if let Some((cid, cell_x, cell_w)) = aero_tray_cell_at(
 +                    &self.config,
 +                    &self.clients_right,
@@ -483,7 +1495,7 @@ index dcaf941..f8cbd7b 100644
                  let geo = focus.geo(self.scale);
  
                  if let Some(prev_kbd) = prev_foc {
-@@ -1091,9 +1193,15 @@ impl WrapperSpace for PanelSpace {
+@@ -1091,9 +1268,15 @@ impl WrapperSpace for PanelSpace {
                  let (pos, _) = prev_hover.unwrap();
                  self.s_hovered_surface.remove(pos);
              }
@@ -499,7 +1511,37 @@ index dcaf941..f8cbd7b 100644
          let prev_popup_client = self
              .popups
              .iter()
-@@ -1437,6 +1545,8 @@ impl WrapperSpace for PanelSpace {
+@@ -1352,11 +1535,13 @@ impl WrapperSpace for PanelSpace {
+         if let Some(p) = self.popups.iter().find(|p| p.popup.c_popup.wl_surface() == &c_wl_surface)
+         {
+             let geo = smithay::desktop::PopupKind::Xdg(p.s_surface.clone()).geometry();
++            let frame_pad =
++                smithay::utils::Point::from((p.popup.aero_frame_pad, p.popup.aero_frame_pad));
+             Some(ServerPointerFocus {
+                 surface: p.s_surface.wl_surface().clone().into(),
+                 seat_name: seat_name.to_string(),
+                 c_pos: p.popup.rectangle.loc,
+-                s_pos: (p.popup.rectangle.loc - geo.loc).to_f64(),
++                s_pos: (p.popup.rectangle.loc - geo.loc + frame_pad).to_f64(),
+             })
+         } else if self
+             .overflow_popup
+@@ -1386,7 +1571,13 @@ impl WrapperSpace for PanelSpace {
+             if self.layer.as_ref().map(|s| *s.wl_surface() != c_wl_surface).unwrap_or(true) {
+                 return None;
+             }
+-            if let Some(focus) = space_focus(&self.space, x, y) {
++            if let Some(focus) = space_focus_with_trim(&self.space, x, y, |e| {
++                super::panel_space::aero_tray_horizontal_trim_for(
++                    &self.config,
++                    &self.clients_right,
++                    e,
++                )
++            }) {
+                 let geo = focus.geo(self.scale);
+                 Some(ServerPointerFocus {
+                     surface: focus.space_target,
+@@ -1437,6 +1628,8 @@ impl WrapperSpace for PanelSpace {
      fn pointer_leave(&mut self, seat_name: &str, _s: Option<c_wl_surface::WlSurface>) {
          self.hover_track.set_hover_id(None);
          self.s_hovered_surface.retain(|focus| focus.seat_name != seat_name);
@@ -508,6 +1550,19 @@ index dcaf941..f8cbd7b 100644
      }
  
      fn pointer_enter(
+diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
+index 5840bb5..d48d491 100644
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
+@@ -98,6 +98,8 @@ pub struct PanelPopup {
+     /// `c_popup` has not been committed yet, so it is not mapped and may still
+     /// be grabbed. See [`PanelPopup::map`].
+     pub pending_initial_commit: bool,
++    /// logical padding (per side) added around stock applet popups for the Aero glass frame
++    pub aero_frame_pad: i32,
+ }
+ 
+ impl PanelPopup {
 -- 
 2.54.0
 
