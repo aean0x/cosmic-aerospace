@@ -137,7 +137,7 @@ impl StartConfig {
         let (width, main_glass_h, overhang_px) = (self.popup_width.clamp(min_popup_width_for_sidebar(sw), MAX_POPUP_WIDTH_PX), self.popup_height.clamp(MIN_POPUP_HEIGHT_PX, MAX_POPUP_HEIGHT_PX), if self.avatar_overhang { AVATAR_OVERHANG_PX } else { 0 });
         let (sidebar_w, cx) = (sw as f32, 8.0 + sw as f32 + SIDEBAR_DIVIDER_W + 2.0);
         let iw = (width as f32 - cx - 11.0).max(316.0);
-        let pref = if width <= 560 { 136.0 } else if width <= 640 { 152.0 } else if width >= 780 { 176.0 } else { 168.0 };
+        let pref: f32 = if width <= 560 { 136.0 } else if width <= 640 { 152.0 } else if width >= 780 { 176.0 } else { 168.0 };
         let cw = pref.min((iw - MIN_RESULTS_W as f32).max(MIN_CATEGORIES_W as f32));
         let vh = ((main_glass_h as f32 - 19.0).max(200.0) - SEARCH_WELL_H).max(160.0);
         let cy = overhang_px as f32 + 10.0 + if self.search_position == SearchPosition::Top { SEARCH_WELL_H } else { 0.0 };
@@ -222,7 +222,7 @@ mod tests {
     #[test] fn power_rail_collapses_progressively_from_182px_down_to_48px() {
         use PowerRailAction::*;
         for (w, inl, ov, s) in [(182, 5, vec![], 6), (168, 4, vec![Lock], 6), (140, 3, vec![Lock, Suspend], 5), (112, 2, vec![Lock, Suspend, Reboot], 4), (84, 1, vec![Lock, Suspend, Reboot, LogOff], 3)] {
-            let l = power_rail_layout(w); assert_eq!((l.inline_secondary.len(), l.overflow, l.focus_slot_count()), (inl, ov, s));
+            let l = power_rail_layout(w); assert_eq!((l.inline_secondary.len(), l.focus_slot_count(), l.overflow), (inl, s, ov));
         }
         assert_eq!(power_rail_layout(84).inline_secondary, vec![Settings]);
         for w in [76, 60, 48] { let l = power_rail_layout(w); assert!(l.inline_secondary.is_empty() && l.overflow == PowerRailAction::SECONDARY_COLLAPSE_ORDER && l.focus_slot_count() == 2); }

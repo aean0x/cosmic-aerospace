@@ -105,10 +105,10 @@ async fn ensure_spawned(etx: &mpsc::Sender<LauncherEvent>, c: &mut Client, lates
 }
 
 pub fn resolve_icon(src: &IconSource, sz: u16) -> icon::Handle {
-    let mk = |n: String, fb: Vec<&str>| icon::from_name(n).prefer_svg(true).size(sz).fallback(Some(IconFallback::Names(fb.into_iter().map(Into::into).collect()))).handle();
+    let mk = |n: String, fb: &[&str]| icon::from_name(n).prefer_svg(true).size(sz).fallback(Some(IconFallback::Names(fb.iter().map(|s| (*s).to_string().into()).collect()))).handle();
     match src {
-        IconSource::Name(n) if n.contains('/') => { let p = Path::new(&**n); if p.exists() { icon::from_path(p.to_path_buf()) } else { mk("application-default".into(), vec!["application-x-executable"]) } }
-        IconSource::Name(n) => mk((&**n).into(), vec!["application-default", "application-x-executable"]),
-        IconSource::Mime(m) => { let g = m.split('/').next().map_or_else(|| "application-x-executable".into(), |p| format!("{p}-x-generic")); mk(m.as_ref().replace('/', "-"), vec![&g, "application-default", "application-x-executable"]) }
+        IconSource::Name(n) if n.contains('/') => { let p = Path::new(&**n); if p.exists() { icon::from_path(p.to_path_buf()) } else { mk("application-default".into(), &["application-x-executable"]) } }
+        IconSource::Name(n) => mk((&**n).into(), &["application-default", "application-x-executable"]),
+        IconSource::Mime(m) => { let g = m.split('/').next().map_or_else(|| "application-x-executable".into(), |p| format!("{p}-x-generic")); mk(m.as_ref().replace('/', "-"), &[g.as_str(), "application-default", "application-x-executable"]) }
     }
 }
