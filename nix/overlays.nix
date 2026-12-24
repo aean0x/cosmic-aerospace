@@ -37,18 +37,9 @@ in
     doCheck = false; separateDebugInfo = false;
     patches = (old.patches or [ ]) ++ map (mkPatch "cosmic-panel") [
       "0001-win7-superbar-gloss-background.patch"
-      "0002-win7-panel-edge-cursor-and-fitts-hitbox.patch"
+      "0002-win7-tray-hover-framing.patch"
     ];
   });
-
-  cosmic-applets = patchVendoredLibcosmic "cosmic-applets" (map (mkPatch "cosmic-applets") [
-    "0002-libcosmic-aero-glass-applet-hover-and-width.patch"
-    "0003-libcosmic-win7-tray-widget-hover-glow.patch"
-    "0004-libcosmic-win7-tray-volume-notifications-icon-size.patch"
-  ]) (prev.cosmic-applets.overrideAttrs (old: {
-    doCheck = false; separateDebugInfo = false;
-    patches = (old.patches or [ ]) ++ [ (mkPatch "cosmic-applets" "0001-status-area-white-symbolic-and-spacing.patch") ];
-  }));
 
   cosmic-settings = patchVendoredLibcosmic "cosmic-settings" [ hideHeaderbarPatch ] prev.cosmic-settings;
   cosmic-files = patchVendoredLibcosmic "cosmic-files" [ hideHeaderbarPatch ] prev.cosmic-files;

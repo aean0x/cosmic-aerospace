@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod app;
+mod corner_hitbox;
 mod wayland;
 
 fn main() -> cosmic::iced::Result {
