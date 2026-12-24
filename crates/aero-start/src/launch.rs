@@ -35,7 +35,7 @@ pub fn spawn_desktop_entry(bus: Option<zbus::Connection>, gpus: Option<Arc<[gpu:
         let conn = match bus { Some(c) => c, None => match zbus::Connection::session().await { Ok(c) => c, Err(e) => { tracing::error!(?e, "D-Bus session failed"); return; } } };
         let env = token.map(|t| vec![("XDG_ACTIVATION_TOKEN".into(), t.clone()), ("DESKTOP_STARTUP_ID".into(), t)]).unwrap_or_default();
         let (gs, act) = (gpus.as_deref().unwrap_or_default(), resolve_action_name(&req.entry, req.action_name.as_deref(), &locales));
-        if req.entry.exec.is_some() && let Err(why) = cosmic_launch::spawn(&conn, &req.entry, act.as_deref(), gs, select_gpu_preference(gs, req.gpu_preference), env, &[] as &[String]).await {
+        if req.entry.exec.is_some() && let Err(why) = cosmic_launch::spawn(&conn, &*req.entry, act.as_deref(), gs, select_gpu_preference(gs, req.gpu_preference), env, &[] as &[String]).await {
             tracing::error!(app_id = %req.entry.id, ?why, "spawn failed");
         }
     });

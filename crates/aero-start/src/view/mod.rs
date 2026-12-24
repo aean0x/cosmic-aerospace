@@ -101,7 +101,7 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
 }
 
 fn view_power_overflow(acts: &[PowerRailAction], sel: usize, p: AeroPalette, mw: f32, th: f32) -> Element<'static, Message> {
-    let rows = acts.iter().enumerate().map(|(i, &a)| {
+    let rows: Vec<Element<'static, Message>> = acts.iter().enumerate().map(|(i, &a)| {
         widget::button::custom(row::with_children(vec![power_action_icon(a), ui::txt(a.label(), 12.0, p.text_primary, false)]).spacing(8).align_y(Vertical::Center))
             .width(Length::Fill).padding([6, 10]).class(result_row_style(p, i == sel)).on_press(power_action_message(a)).into()
     }).collect();

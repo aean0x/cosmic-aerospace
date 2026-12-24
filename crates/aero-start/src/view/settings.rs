@@ -19,7 +19,7 @@ fn lbl<'a>(l: &'static str, d: Option<&'static str>, p: AeroPalette) -> Element<
     column::with_children(v).spacing(1).width(Length::Fill).into()
 }
 fn choice<'a>(l: &'static str, d: Option<&'static str>, opts: Vec<(&'static str, bool, Message)>, p: AeroPalette) -> Element<'a, Message> {
-    let segs = opts.into_iter().map(|(s, sel, m)| widget::button::custom(widget::text::text(s).size(11.5).font(ui::font(sel))).padding([4, 14]).class(settings_segment_style(p, sel)).on_press(m).into()).collect();
+    let segs: Vec<Element<'a, Message>> = opts.into_iter().map(|(s, sel, m)| widget::button::custom(widget::text::text(s).size(11.5).font(ui::font(sel))).padding([4, 14]).class(settings_segment_style(p, sel)).on_press(m).into()).collect();
     row::with_children(vec![lbl(l, d, p), container(row::with_children(segs).spacing(2)).padding(2).class(settings_segment_track_style(p)).into()]).spacing(12).align_y(Vertical::Center).into()
 }
 fn toggle<'a>(l: &'static str, d: Option<&'static str>, on: bool, m: Message, p: AeroPalette) -> Element<'a, Message> {
@@ -55,8 +55,8 @@ pub fn view_settings(app: &AeroStart, p: AeroPalette, mgh: f32) -> Element<'_, M
             .padding([4, 12]).class(settings_segment_style(p, on)).on_press(Message::Setting(SettingChange::Place(t))).into()
     };
     let places = card("Sidebar Places", Some("Choose which shortcuts appear in the left sidebar."), vec![
-        row::with_children(PlaceToggle::ALL[..4].iter().copied().map(ppill).collect()).spacing(6).into(),
-        row::with_children(PlaceToggle::ALL[4..].iter().copied().map(ppill).collect()).spacing(6).into(),
+        row::with_children(PlaceToggle::ALL[..4].iter().copied().map(ppill)).spacing(6).into(),
+        row::with_children(PlaceToggle::ALL[4..].iter().copied().map(ppill)).spacing(6).into(),
     ], p);
     let body = scrollable(column::with_children(vec![taskbar, card("Start Menu", None, srows, p), places]).spacing(10).padding([2, 8, 4, 2])).width(Length::Fill).height(Length::Fill);
     let ftr = container(row::with_children(vec![

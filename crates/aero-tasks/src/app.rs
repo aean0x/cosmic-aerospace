@@ -686,7 +686,7 @@ impl cosmic::Application for AeroTasks {
         } else {
             let sw = tx + ew;
             let base: Element<'_, Message> = if self.groups.is_empty() { ectx } else { row::with_children(vec![widget::space::horizontal().width(Length::Fixed(gtw)).height(Length::Fixed(pm.bar_h)).into(), ectx]).spacing(GROUP_GAP).align_y(Vertical::Center).into() };
-            let put = |el: Element<'_, Message>, x: f32| -> Element<'_, Message> { container(el).width(Length::Fixed(sw)).height(Length::Fixed(pm.bar_h)).padding(Padding::new(0.0).left(x)).align_x(Horizontal::Left).align_y(Vertical::Center).into() };
+            let put = |el, x: f32| Element::from(container(el).width(Length::Fixed(sw)).height(Length::Fixed(pm.bar_h)).padding(Padding::new(0.0).left(x)).align_x(Horizontal::Left).align_y(Vertical::Center));
             let (mut layers, mut fg) = (vec![base], None);
             for (gi, key, sx, gw, el) in rendered {
                 if let Some(d) = active_drag && d.group_idx == gi { fg = Some(put(el, clamped_drag_left(d.current_x, d.grab_offset_x, gw, gtw))); }
