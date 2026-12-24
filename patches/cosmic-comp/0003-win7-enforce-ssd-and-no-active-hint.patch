@@ -35,10 +35,10 @@ index 87fdd2e..532d701 100644
  
              let width = softness;
 diff --git a/src/shell/element/surface.rs b/src/shell/element/surface.rs
-index 8dfefcc..f93b5d6 100644
+index fb86712..698fffa 100644
 --- a/src/shell/element/surface.rs
 +++ b/src/shell/element/surface.rs
-@@ -368,7 +368,18 @@ impl CosmicSurface {
+@@ -373,7 +373,18 @@ impl CosmicSurface {
                      })
                  });
  
@@ -76,10 +76,10 @@ index be53df4..8b9ea43 100644
          } else {
              0
 diff --git a/src/wayland/handlers/decoration.rs b/src/wayland/handlers/decoration.rs
-index a1efbd0..cfb7b75 100644
+index a1efbd0..b219428 100644
 --- a/src/wayland/handlers/decoration.rs
 +++ b/src/wayland/handlers/decoration.rs
-@@ -1,4 +1,10 @@
+@@ -1,8 +1,14 @@
 -use std::{cell::RefCell, sync::Mutex};
 +use std::{
 +    cell::RefCell,
@@ -91,7 +91,12 @@ index a1efbd0..cfb7b75 100644
  
  use cosmic_comp_config::DecorationPreference;
  use smithay::{
-@@ -15,7 +21,7 @@ use smithay::{
+-    desktop::Window,
++    desktop::{Window, layer_map_for_output},
+     reexports::{
+         wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as XdgMode,
+         wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration::{
+@@ -15,13 +21,17 @@ use smithay::{
          seat::WaylandFocus,
          shell::{
              kde::decoration::{KdeDecorationHandler, KdeDecorationState},
@@ -100,7 +105,18 @@ index a1efbd0..cfb7b75 100644
          },
      },
  };
-@@ -59,6 +65,18 @@ impl State {
+ use wayland_backend::protocol::WEnum;
+ 
+-use crate::{shell::CosmicMapped, state::State};
++use crate::{
++    shell::{CosmicMapped, Shell},
++    state::State,
++    utils::prelude::*,
++};
+ 
+ pub struct PreferredDecorationMode(RefCell<Option<XdgMode>>);
+ 
+@@ -59,25 +69,64 @@ impl State {
          self.common.config.cosmic_conf.decoration_preference
      }
  
@@ -116,20 +132,97 @@ index a1efbd0..cfb7b75 100644
 +            && !crate::shell::element::aero_decorations::is_aero_csd_browser_app_id(app_id)
 +    }
 +
++    fn default_xdg_mode_for(&self, app_id: &str) -> XdgMode {
++        if self.enforce_ssd()
++            && crate::shell::element::aero_decorations::is_aero_csd_browser_app_id(app_id)
++        {
++            XdgMode::ClientSide
++        } else {
++            XdgMode::from_preference(self.default_decoration())
++        }
++    }
++
++    fn default_kde_mode_for(&self, app_id: &str) -> KdeMode {
++        if self.enforce_ssd()
++            && crate::shell::element::aero_decorations::is_aero_csd_browser_app_id(app_id)
++        {
++            KdeMode::Client
++        } else {
++            KdeMode::from_preference(self.default_decoration())
++        }
++    }
++
      pub fn update_decorations(&self) {
          let shell = self.common.shell.read();
  
-@@ -69,7 +87,8 @@ impl State {
-                 XdgMode::from_preference(self.default_decoration())
-             };
+         let update = |mapped: &CosmicMapped| {
+-            let mode = if mapped.is_stack() {
+-                XdgMode::ServerSide
+-            } else {
+-                XdgMode::from_preference(self.default_decoration())
+-            };
              for (window, _) in mapped.windows() {
 -                if PreferredDecorationMode::is_unset(&window.0)
-+                if (self.enforce_ssd_for(&window.app_id())
++                let app_id = window.app_id();
++                let mode = if mapped.is_stack() {
++                    XdgMode::ServerSide
++                } else {
++                    self.default_xdg_mode_for(&app_id)
++                };
++                if (self.enforce_ssd_for(&app_id)
 +                    || PreferredDecorationMode::is_unset(&window.0))
                      && let Some(toplevel) = window.0.toplevel()
                      && toplevel.with_committed_state(|state| {
                          state.is_some_and(|state| state.decoration_mode.is_some())
-@@ -155,6 +174,13 @@ impl XdgDecorationHandler for State {
+                     })
+                 {
++                    let mut previous_mode = None;
+                     toplevel.with_pending_state(|state| {
++                        previous_mode = state.decoration_mode;
+                         state.decoration_mode = Some(mode);
+                     });
++                    if previous_mode != Some(mode) {
++                        sync_mapped_geometry_for_decoration(&shell, mapped);
++                    }
+                     toplevel.send_configure();
+                 }
+             }
+@@ -129,12 +178,14 @@ pub struct KdeDecorationSurfaceState {
+ 
+ impl XdgDecorationHandler for State {
+     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
++        let app_id = surface_app_id(toplevel.wl_surface());
++        let default_mode = self.default_xdg_mode_for(&app_id);
+         let shell = self.common.shell.read();
+         if let Some(mapped) = shell.element_for_surface(toplevel.wl_surface()) {
+             let mode = if mapped.is_stack() {
+                 XdgMode::ServerSide
+             } else {
+-                XdgMode::from_preference(self.default_decoration())
++                default_mode
+             };
+ 
+             if let Some((window, _)) = mapped
+@@ -142,19 +193,31 @@ impl XdgDecorationHandler for State {
+                 .find(|(window, _)| window.wl_surface().as_deref() == Some(toplevel.wl_surface()))
+                 && let Some(toplevel) = window.0.toplevel()
+             {
++                let mut previous_mode = None;
+                 toplevel.with_pending_state(|state| {
++                    previous_mode = state.decoration_mode;
+                     state.decoration_mode = Some(mode);
+                 });
++                if previous_mode != Some(mode) {
++                    sync_mapped_geometry_for_decoration(&shell, mapped);
++                }
+                 toplevel.send_configure();
+             }
+         } else {
+             toplevel.with_pending_state(|state| {
+-                state.decoration_mode = Some(XdgMode::from_preference(self.default_decoration()))
++                state.decoration_mode = Some(default_mode);
+             })
+         }
      }
  
      fn request_mode(&mut self, toplevel: ToplevelSurface, mode: XdgMode) {
@@ -143,7 +236,7 @@ index a1efbd0..cfb7b75 100644
          let shell = self.common.shell.read();
          if let Some(mapped) = shell.element_for_surface(toplevel.wl_surface()) {
              if let Some((window, _)) = mapped
-@@ -163,10 +189,26 @@ impl XdgDecorationHandler for State {
+@@ -163,10 +226,29 @@ impl XdgDecorationHandler for State {
                  && let Some(toplevel) = window.0.toplevel()
              {
                  PreferredDecorationMode::update(&window.0, Some(mode));
@@ -163,6 +256,9 @@ index a1efbd0..cfb7b75 100644
 +                {
 +                    return;
 +                }
++                if previous_mode != Some(mode) {
++                    sync_mapped_geometry_for_decoration(&shell, mapped);
++                }
                  toplevel.send_configure();
 +                if enforced {
 +                    aero_mark_ssd_delivered(toplevel);
@@ -170,7 +266,60 @@ index a1efbd0..cfb7b75 100644
              }
          } else {
              toplevel.with_pending_state(|state| state.decoration_mode = Some(mode));
-@@ -253,14 +295,30 @@ impl KdeDecorationHandler for State {
+@@ -181,6 +263,8 @@ impl XdgDecorationHandler for State {
+     }
+ 
+     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
++        let app_id = surface_app_id(toplevel.wl_surface());
++        let default_mode = self.default_xdg_mode_for(&app_id);
+         let shell = self.common.shell.read();
+         if let Some(mapped) = shell.element_for_surface(toplevel.wl_surface())
+             && let Some((window, _)) = mapped
+@@ -191,17 +275,22 @@ impl XdgDecorationHandler for State {
+             let mode = if mapped.is_stack() {
+                 XdgMode::ServerSide
+             } else {
+-                XdgMode::from_preference(self.default_decoration())
++                default_mode
+             };
+ 
+             PreferredDecorationMode::update(&window.0, None);
++            let mut previous_mode = None;
+             toplevel.with_pending_state(|state| {
++                previous_mode = state.decoration_mode;
+                 state.decoration_mode = Some(mode);
+             });
++            if previous_mode != Some(mode) {
++                sync_mapped_geometry_for_decoration(&shell, mapped);
++            }
+             toplevel.send_configure();
+         } else {
+             toplevel.with_pending_state(|state| {
+-                state.decoration_mode = Some(XdgMode::from_preference(self.default_decoration()))
++                state.decoration_mode = Some(default_mode);
+             });
+             if let Some(pending) = shell
+                 .pending_windows
+@@ -220,14 +309,16 @@ impl KdeDecorationHandler for State {
+     }
+ 
+     fn new_decoration(&mut self, surface: &WlSurface, decoration: &OrgKdeKwinServerDecoration) {
++        let app_id = surface_app_id(surface);
++        let default_mode = self.default_kde_mode_for(&app_id);
+         let mode = if let Some(mapped) = self.common.shell.read().element_for_surface(surface) {
+             if mapped.is_stack() {
+                 KdeMode::Server
+             } else {
+-                KdeMode::from_preference(self.default_decoration())
++                default_mode
+             }
+         } else {
+-            KdeMode::from_preference(self.default_decoration())
++            default_mode
+         };
+ 
+         with_states(surface, |states| {
+@@ -253,15 +344,39 @@ impl KdeDecorationHandler for State {
          mode: WEnum<KdeMode>,
      ) {
          if let WEnum::Value(mode) = mode {
@@ -183,7 +332,7 @@ index a1efbd0..cfb7b75 100644
 +                mode
 +            };
 +            let enforce = self.enforce_ssd_for(&app_id);
-+            let already_server = with_states(surface, |states| {
++            let (already_server, changed) = with_states(surface, |states| {
 +                let mut state = states
                      .data_map
                      .get_or_insert_threadsafe::<KdeDecorationData, _>(Default::default)
@@ -192,8 +341,9 @@ index a1efbd0..cfb7b75 100644
 -                    .mode = Some(mode);
 +                    .unwrap();
 +                let already_server = state.mode == Some(KdeMode::Server);
++                let changed = state.mode != Some(mode);
 +                state.mode = Some(mode);
-+                already_server
++                (already_server, changed)
              });
 +            // GTK KDE-decoration clients answer `Server` on a CSD window by requesting
 +            // `Client` again. Re-sending `mode(Server)` for every such request spins both
@@ -203,9 +353,17 @@ index a1efbd0..cfb7b75 100644
 +                return;
 +            }
              decoration.mode(mode);
++            if changed {
++                let shell = self.common.shell.read();
++                if let Some(mapped) = shell.element_for_surface(surface) {
++                    sync_mapped_geometry_for_decoration(&shell, mapped);
++                    mapped.configure();
++                }
++            }
          }
      }
-@@ -280,3 +338,40 @@ impl KdeDecorationHandler for State {
+ 
+@@ -280,3 +395,82 @@ impl KdeDecorationHandler for State {
          });
      }
  }
@@ -245,4 +403,46 @@ index a1efbd0..cfb7b75 100644
 +            .0
 +            .store(true, Ordering::Relaxed);
 +    });
++}
++
++/// Re-applies client bounds and geometry when a mapped window's decoration mode
++/// changes so its configured size matches the new `SsdMargins` without leaving a
++/// titlebar-height gap above the taskbar or clipping behind it.
++fn sync_mapped_geometry_for_decoration(shell: &Shell, mapped: &CosmicMapped) {
++    if mapped.is_stack() || mapped.is_minimized() || mapped.is_fullscreen(true) {
++        return;
++    }
++    let target = if let Some(workspace) = shell.space_for(mapped) {
++        let output = workspace.output();
++        let zone = layer_map_for_output(output).non_exclusive_zone();
++        let geo = if mapped.is_maximized(true) {
++            Some(zone.as_local().to_global(output))
++        } else {
++            workspace
++                .element_geometry(mapped)
++                .map(|geo| geo.to_global(output))
++        };
++        geo.map(|geo| (geo, zone.size))
++    } else if let Some((output, set)) = shell
++        .workspaces
++        .sets
++        .iter()
++        .find(|(_, set)| set.sticky_layer.mapped().any(|m| m == mapped))
++    {
++        let zone = layer_map_for_output(output).non_exclusive_zone();
++        let geo = if mapped.is_maximized(true) {
++            Some(zone.as_local().to_global(output))
++        } else {
++            set.sticky_layer
++                .element_geometry(mapped)
++                .map(|geo| geo.to_global(output))
++        };
++        geo.map(|geo| (geo, zone.size))
++    } else {
++        None
++    };
++    if let Some((geo, bounds)) = target {
++        mapped.set_bounds(bounds);
++        mapped.set_geometry(geo);
++    }
 +}
