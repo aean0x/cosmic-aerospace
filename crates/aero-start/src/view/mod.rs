@@ -53,7 +53,11 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
                 .class(box_class(Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, if dhot { 0.56 } else { 0.12 }))), Color::TRANSPARENT, 0.0, 1.0)))
                 .width(Length::Fixed(SIDEBAR_DIVIDER_W)).height(Length::Fill).padding([10, 0]).align_x(Horizontal::Center),
         ).interaction(mouse::Interaction::ResizingHorizontally).on_press(Message::StartSidebarResize).on_enter(Message::DividerHover(true)).on_exit(Message::DividerHover(false));
-        let cols: Element<'_, Message> = row::with_children(vec![categories::view_categories(app, pal, g.categories_w), ui::vline(pal.divider), results::view_results(app, pal)]).spacing(0).width(Length::Fill).height(Length::Fill).into();
+        let cols: Element<'_, Message> = if app.search_active() {
+            results::view_results(app, pal)
+        } else {
+            row::with_children(vec![categories::view_categories(app, pal, g.categories_w), ui::vline(pal.divider), results::view_results(app, pal)]).spacing(0).width(Length::Fill).height(Length::Fill).into()
+        };
         let sw = search_bar::view_search_well(app, pal);
         let rkids = if app.config.search_position == SearchPosition::Top { vec![sw, cols] } else { vec![cols, sw] };
         let rcard = container(container(column::with_children(rkids).spacing(0).width(Length::Fill).height(Length::Fill)).width(Length::Fill).height(Length::Fill).padding(1)
@@ -62,25 +66,31 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
         row::with_children(vec![sidebar::view_sidebar(app, pal, g.sidebar_w), sdiv.into(), rcard.into()]).spacing(0).width(Length::Fill).height(Length::Fill).into()
     };
 
-    let (ga, gw, gh) = (corner_glow_opacity(pal.is_dark), (fw * 0.48).min(app.corner_glow.tex_w).max(64.0), (mgh * 0.45).min(app.corner_glow.tex_h).max(48.0));
+    let (ga, gw, gh) = (corner_glow_opacity(pal.is_dark), (mw * 0.48).min(app.corner_glow.tex_w).max(64.0), (mgh * 0.45).min(app.corner_glow.tex_h).max(48.0));
     let gimg = |h: &image::Handle| image(h.clone()).width(Length::Fixed(gw)).height(Length::Fixed(gh)).content_fit(ContentFit::Fill).opacity(ga).into();
+    let body_el: Element<'_, Message> = if sweeping {
+        container(container(main_body).width(Length::Fixed((fw - 16.0).max(1.0))).height(Length::Fill))
+            .width(Length::Fill).height(Length::Fill).padding(7).clip(true).align_x(Horizontal::Left).into()
+    } else {
+        container(main_body).width(Length::Fill).height(Length::Fill).padding(7).into()
+    };
     let gc = stack(vec![
         container(row::with_children(vec![gimg(&app.corner_glow.top_left), widget::space::horizontal().width(Length::Fill).into(), gimg(&app.corner_glow.top_right)]).width(Length::Fill).height(Length::Fixed(gh)))
             .width(Length::Fill).height(Length::Fill).align_y(Vertical::Top).into(),
-        container(main_body).width(Length::Fill).height(Length::Fill).padding(7).into(),
+        body_el,
     ]).width(Length::Fill).height(Length::Fill);
     let gbg = vgrad(&pal.glass_stops.map(|(o, c)| (o, Color::from_rgba(c[0], c[1], c[2], c[3]))));
     let glass = container(container(gc).width(Length::Fill).height(Length::Fill).padding(0).class(box_class(Some(gbg), Color::from_rgba(1.0, 1.0, 1.0, 0.45), 1.0, [7.0, 7.0, 0.0, 0.0])))
-        .width(Length::Fixed(fw)).height(Length::Fixed(mgh)).padding([1, 1, 0, 1]).class(box_class(None, Color::from_rgba(0.0, 0.0, 0.0, 0.62), 1.0, [8.0, 8.0, 0.0, 0.0]));
+        .width(Length::Fixed(mw)).height(Length::Fixed(mgh)).padding([1, 1, 0, 1]).class(box_class(None, Color::from_rgba(0.0, 0.0, 0.0, 0.62), 1.0, [8.0, 8.0, 0.0, 0.0]));
 
-    let mut layers: Vec<Element<'_, Message>> = vec![container(glass).width(Length::Fixed(fw)).height(Length::Fixed(th)).padding(Padding::new(0.0).top(g.overhang_px as f32)).into()];
+    let mut layers: Vec<Element<'_, Message>> = vec![container(glass).width(Length::Fixed(mw)).height(Length::Fixed(th)).padding(Padding::new(0.0).top(g.overhang_px as f32)).into()];
     if app.config.avatar_overhang && !app.customizer_open {
         let av_sz = (AVATAR_OVERHANG_SIZE_PX as f32).min(g.sidebar_w.max(40.0));
         let av_l = if g.sidebar_w >= 136.0 { 10.0 } else { (8.0 + (g.sidebar_w - av_sz) * 0.5).max(8.0) };
         let av_top = (g.overhang_px as f32 - (av_sz * (AVATAR_OVERHANG_PX as f32 / AVATAR_OVERHANG_SIZE_PX as f32)).round()).max(0.0);
         let tile = container(mouse_area(view_avatar_tile(app, av_sz, (av_sz * 0.8125).round(), 0.72)).interaction(mouse::Interaction::Pointer).on_press(Message::OpenUserSettings))
             .width(Length::Fixed(av_sz)).height(Length::Fixed(av_sz));
-        layers.push(container(tile).width(Length::Fixed(fw)).height(Length::Fixed(th)).align_x(Horizontal::Left).align_y(Vertical::Top).padding(Padding { top: av_top, right: 0.0, bottom: 0.0, left: av_l }).into());
+        layers.push(container(tile).width(Length::Fixed(mw)).height(Length::Fixed(th)).align_x(Horizontal::Left).align_y(Vertical::Top).padding(Padding { top: av_top, right: 0.0, bottom: 0.0, left: av_l }).into());
     }
     let ghot = app.corner_grip_hovered || app.is_dragging_popup();
     let grip = mouse_area(container(ui::txt(if ghot { "⤢" } else { "" }, 11.0, Color::from_rgba(1.0, 1.0, 1.0, 0.85), false))
@@ -99,17 +109,8 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
         let hit = mouse_area(be).on_press(Message::ToggleMenu).on_enter(Message::OrbHover(true)).on_exit(Message::OrbHover(false));
         layers.push(container(hit).width(Length::Fixed(mw)).height(Length::Fixed(th)).align_x(Horizontal::Left).align_y(if ba == BleedAnchor::Top { Vertical::Top } else { Vertical::Bottom }).into());
     }
-    let full_root = container(stack(layers).width(Length::Fixed(fw)).height(Length::Fixed(th))).width(Length::Fixed(fw)).height(Length::Fixed(th)).padding(0);
-    let root: Element<'_, Message> = if sweeping {
-        // Clip the full layout to the animated glass width and draw the moving right edge
-        // (the full layout's own right border is clipped away until the sweep completes).
-        let strip = |w: f32, c: Color| container(widget::space::horizontal().width(Length::Fixed(w))).width(Length::Fixed(w)).height(Length::Fill).class(bg_class(c));
-        let edge = container(row::with_children(vec![strip(1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.45)).into(), strip(1.0, Color::from_rgba(0.0, 0.0, 0.0, 0.62)).into()]).spacing(0))
-            .width(Length::Fixed(mw)).height(Length::Fixed(mgh)).align_x(Horizontal::Right);
-        let clipped = container(full_root).width(Length::Fixed(mw)).height(Length::Fixed(th)).clip(true).align_x(Horizontal::Left);
-        stack(vec![clipped.into(), container(edge).width(Length::Fixed(mw)).height(Length::Fixed(th)).padding(Padding::new(0.0).top(g.overhang_px as f32)).into()])
-            .width(Length::Fixed(mw)).height(Length::Fixed(th)).into()
-    } else { full_root.into() };
+    let root: Element<'_, Message> = container(stack(layers).width(Length::Fixed(mw)).height(Length::Fixed(th)))
+        .width(Length::Fixed(mw)).height(Length::Fixed(th)).padding(0).into();
     let (sw, sh) = app.surface_size();
     if app.is_dragging_popup() || sw as f32 > mw + 0.5 || sh > g.total_h {
         let cw = (sw as f32).max(mw);
