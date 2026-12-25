@@ -31,6 +31,7 @@ in
       "0007-win7-x11-workarea-and-toast-clamp.patch"
       "0008-win7-popup-drop-shadows.patch"
       "0009-gtk3-advertise-ssd-default.patch"
+      "0010-aero-popup-fade-in.patch"
     ];
   });
 
