@@ -7,7 +7,7 @@ rustPlatform.buildRustPackage {
     root = ../..;
     fileset = lib.fileset.difference (lib.fileset.unions [ ../../Cargo.toml ../../Cargo.lock ../../crates ]) ../../crates/AGENTS.md;
   };
-  cargoHash = "sha256-J3sQIi5OFE6Xrn8t0/5dKH0I6ZWbPmuGZtiW9by6Z7w=";
+  cargoHash = "sha256-t+fUXIGqvegIKg8/knYQPfftaKBQ1W4bK+2HasKnLKo=";
   nativeBuildInputs = [ pkg-config libcosmicAppHook ];
   postInstall = ''
     for p in aero-start:AeroStart aero-tasks:AeroTasks aero-show-desktop:AeroShowDesktop aero-clock:AeroClock; do
