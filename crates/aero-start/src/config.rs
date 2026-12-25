@@ -307,6 +307,20 @@ pub fn compact_width_for(g: &PopupGeometry) -> u32 {
     g.width.saturating_sub(cut).max(MIN_COMPACT_WIDTH_PX).min(g.width)
 }
 
+/// Search-mode width: sidebar + exact 2x category column (results width) + chrome.
+pub fn search_width_for(g: &PopupGeometry) -> u32 {
+    let cut = (g.categories_w + COLUMN_DIVIDER_W).round().max(0.0) as u32;
+    g.width.saturating_sub(cut).max(compact_width_for(g)).min(g.width)
+}
+
+/// Normalized drawer sweep position for search mode (between 0.0 compact and 1.0 full 3-column).
+pub fn search_progress_for(g: &PopupGeometry) -> f32 {
+    let compact = compact_width_for(g);
+    let span = g.width.saturating_sub(compact);
+    if span == 0 { return 1.0; }
+    (search_width_for(g).saturating_sub(compact) as f32 / span as f32).clamp(0.0, 1.0)
+}
+
 /// Ease-out cubic: fast start, gentle landing.
 pub fn ease_out_cubic(t: f32) -> f32 {
     let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 1.0 };
@@ -373,6 +387,9 @@ mod tests {
             assert_eq!(g.width - c, RESULTS_COL_W + 1);
             assert_eq!(c, sw + MENU_CHROME_W + CATEGORY_COL_W);
             assert!(c as f32 > g.categories_rect.x + g.categories_w);
+            let sw_search = search_width_for(&g);
+            assert_eq!(sw_search, sw + MENU_CHROME_W + RESULTS_COL_W);
+            assert_eq!(sweep_width(c, g.width, search_progress_for(&g)), sw_search);
         }
     }
     #[test] fn sweep_eases_out_and_spans_compact_to_full() {
