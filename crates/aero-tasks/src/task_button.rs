@@ -5,7 +5,7 @@ use aero_common::color::{SKY_GLASS_PRESET, aero_palette};
 use aero_common::prelude::*;
 use aero_common::radial_glow::{render_hot_track_rgba, render_tile_glass_glow_rgba};
 use aero_common::ui::{bg_class, box_class, mix8, rgba8, vgrad};
-use cosmic::iced::Vector;
+use cosmic::iced::{ContentFit, Vector};
 use crate::app::{Message, TaskGroup};
 
 const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
@@ -146,9 +146,9 @@ pub fn view_task_button_parts<'a>(icon_name: &'a str, dominant_rgb: [u8; 3], spe
         else if launch { Some(hot_glow(wu, hu, 0.5, dominant_rgb, 0.85)) }
         else if running { Some(tile_glow(wu, hu, active)) } else { None }
     {
-        layers.push(image(h).width(Length::Fixed(mw)).height(Length::Fixed(bh)).into());
+        layers.push(image(h).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).into());
     }
-    if flash { layers.push(image(hot_glow(wu, hu, 0.5, SKY_GLASS_PRESET.rgb, (spec.flash_intensity * 0.96).clamp(0.0, 1.0))).width(Length::Fixed(mw)).height(Length::Fixed(bh)).into()); }
+    if flash { layers.push(image(hot_glow(wu, hu, 0.5, SKY_GLASS_PRESET.rgb, (spec.flash_intensity * 0.96).clamp(0.0, 1.0))).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).into()); }
 
     if show_glass && tp == TilePosition::Single {
         if mw >= 4.0 {
