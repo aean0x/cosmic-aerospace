@@ -55,7 +55,7 @@ where
     F: FnMut(usize) -> Element<'a, Message>,
 {
     let stride = row_h + 1.0;
-    let (mut start, mut end) = compute_virtual_window(total, scroll_y, viewport_h, stride, 5);
+    let (mut start, mut end) = compute_virtual_window(total, scroll_y, viewport_h, stride, 2);
     if total > 0 && start >= end {
         start = start.min(total - 1);
         end = (start + 1).min(total);

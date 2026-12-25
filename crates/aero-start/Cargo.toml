@@ -11,7 +11,7 @@ cosmic-launch.workspace = true
 dirs.workspace = true
 futures.workspace = true
 image.workspace = true
-libcosmic.workspace = true
+libcosmic = { workspace = true, features = ["wgpu"] }
 pop-launcher.workspace = true
 pop-launcher-service.workspace = true
 ron.workspace = true
