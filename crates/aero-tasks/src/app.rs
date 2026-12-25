@@ -21,10 +21,10 @@ use cosmic::iced::keyboard;
 use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1;
 
 use crate::config::*;
-use crate::preview_glass::{preview_glass_accent, preview_glass_frame};
+use aero_common::preview_glass::{preview_glass_accent, preview_glass_frame};
 use crate::reorder::*;
 use crate::task_button::{ButtonSpec, TilePosition, view_task_button, view_task_button_parts, wrap_shared_group_frame};
-use crate::thumbnail::*;
+use aero_common::preview_layout::*;
 use crate::urgency::{UrgencyTracker, WindowObservation, WindowStateFlags};
 use crate::wayland::{WaylandRequest, WaylandUpdate};
 
@@ -150,24 +150,6 @@ fn render_closing_group<'a>(gh: &'a ClosingGroupGhost, pm: &PanelMetrics, sx: f3
         hovered_cursor_x: None, launching: false, flash_intensity: 0.0, urgent_intensity: 0.0, is_dragging: false,
     };
     Some((w, gap_px, view_task_button_parts(gh.icon_name.as_str(), gh.dominant_rgb, sp)))
-}
-
-fn close_btn_style() -> ButtonClass {
-    ui::btn_class(|h, p| {
-        let (bg, bc) = if p { (ui::vgrad(&[(0.0, Color::from_rgb8(204, 72, 46)), (0.48, Color::from_rgb8(168, 36, 18)), (1.0, Color::from_rgb8(186, 48, 24))]), Color::from_rgb8(102, 22, 12)) }
-            else if h { (ui::vgrad(&[(0.0, Color::from_rgb8(251, 157, 139)), (0.46, Color::from_rgb8(238, 109, 86)), (0.50, Color::from_rgb8(212, 40, 9)), (1.0, Color::from_rgb8(232, 72, 34))]), Color::from_rgba(1.0, 0.86, 0.78, 0.92)) }
-            else { (ui::vgrad(&[(0.0, Color::from_rgba(0.88, 0.54, 0.48, 0.82)), (0.48, Color::from_rgba(0.81, 0.34, 0.25, 0.86)), (1.0, Color::from_rgba(0.76, 0.24, 0.16, 0.84))]), Color::from_rgba(0.32, 0.06, 0.04, 0.72)) };
-        ui::btn_style(Some(bg), bc, 1.0, 2.5, Some(Color::WHITE))
-    })
-}
-
-fn card_colors(v: PreviewCardVisual) -> (Background, Color, Color) {
-    match v {
-        PreviewCardVisual::ActiveHovered => (ui::vgrad(&[(0.0, Color::from_rgba(0.96, 0.99, 1.0, 0.42)), (0.48, Color::from_rgba(0.68, 0.86, 1.0, 0.25)), (1.0, Color::from_rgba(0.58, 0.81, 0.98, 0.33))]), Color::from_rgba(0.74, 0.90, 1.0, 0.95), Color::from_rgba(0.76, 0.91, 1.0, 0.84)),
-        PreviewCardVisual::Active => (ui::vgrad(&[(0.0, Color::from_rgba(0.90, 0.96, 1.0, 0.34)), (0.48, Color::from_rgba(0.55, 0.80, 1.0, 0.18)), (1.0, Color::from_rgba(0.45, 0.74, 0.98, 0.26))]), Color::from_rgba(0.56, 0.80, 1.0, 0.86), Color::from_rgba(0.66, 0.86, 1.0, 0.72)),
-        PreviewCardVisual::Hovered => (ui::vgrad(&[(0.0, Color::from_rgba(0.94, 0.95, 0.96, 0.28)), (0.48, Color::from_rgba(0.75, 0.78, 0.81, 0.17)), (1.0, Color::from_rgba(0.66, 0.69, 0.73, 0.23))]), Color::from_rgba(0.84, 0.86, 0.89, 0.82), Color::from_rgba(0.88, 0.90, 0.92, 0.66)),
-        PreviewCardVisual::Normal => (ui::vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.07)), (1.0, Color::from_rgba(0.88, 0.94, 1.0, 0.03))]), Color::from_rgba(1.0, 1.0, 1.0, 0.16), Color::from_rgba(1.0, 1.0, 1.0, 0.36)),
-    }
 }
 
 fn menu_row<'a>(icon: Element<'a, Message>, label: impl ui::StrArg<'a>, en: bool, msg: Message) -> Element<'a, Message> {
@@ -540,13 +522,13 @@ impl AeroTasks {
         let fb_sz = if l.thumb_w < 140.0 { 36 } else { 48 };
         let cards: Vec<_> = vis.into_iter().take(l.visible_count).map(|(_, w)| {
             let title = if w.title.is_empty() { g.display_name.clone() } else { w.title.clone() };
-            let (bg, bc, tc) = card_colors(preview_card_visual(TaskGroup::window_is_active(w), self.hovered_preview_win.as_ref() == Some(&w.foreign_toplevel)));
+            let (bg, bc, tc) = preview_card_colors(preview_card_visual(TaskGroup::window_is_active(w), self.hovered_preview_win.as_ref() == Some(&w.foreign_toplevel)));
             let hdr = container(row::with_children(vec![widget::icon::from_name(g.icon_name.as_str()).size(16).icon().into(), ui::shadow_txt1(title, 11.5, false, (1.0, 1.0), 0.65, true)]).spacing(5).align_y(Vertical::Center))
                 .width(Length::Fill).height(Length::Fixed(PREVIEW_HEADER_H)).align_y(Vertical::Center);
             let media: Element<'_, Message> = if let Some(h) = self.thumbnails.get(&w.foreign_toplevel) { image(h.clone()).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).into() }
                 else { container(widget::icon::from_name(g.icon_name.as_str()).size(fb_sz).icon()).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).align_x(Horizontal::Center).align_y(Vertical::Center).into() };
             let cbtn = widget::button::custom(ui::centered(ui::svg_icon(PREVIEW_CLOSE_SVG, PREVIEW_CLOSE_ICON_SIZE)))
-                .width(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).height(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).padding(0).class(close_btn_style()).on_press(Message::CloseWindow(w.foreign_toplevel.clone()));
+                .width(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).height(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).padding(0).class(preview_close_btn_style()).on_press(Message::CloseWindow(w.foreign_toplevel.clone()));
             let cov = container(cbtn).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).padding(Padding::new(0.0).top(PREVIEW_CLOSE_INSET_PX).right(PREVIEW_CLOSE_INSET_PX)).align_x(Horizontal::Right).align_y(Vertical::Top);
             let tf = container(stack(vec![media, cov.into()]).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)))
                 .padding(1).class(ui::box_class(Some(Background::Color(Color::from_rgba(0.03, 0.08, 0.14, 0.45))), tc, 1.0, 2.0));
