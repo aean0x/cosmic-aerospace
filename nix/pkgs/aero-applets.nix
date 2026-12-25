@@ -15,8 +15,8 @@ rustPlatform.buildRustPackage {
     iced_root="''${iced_file%/tiny_skia/src/window/compositor.rs}"
     chmod -R u+w "$iced_root"
     patch -d "$iced_root" -p1 < ${../../patches/cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch}
-    [ -f "$iced_root/../.cargo-checksum.json" ] && printf '{"files":{}}' > "$iced_root/../.cargo-checksum.json" || true
-    [ -f "$iced_root/.cargo-checksum.json" ] && printf '{"files":{}}' > "$iced_root/.cargo-checksum.json" || true
+    find "$iced_root" -maxdepth 2 -name .cargo-checksum.json -exec sh -c 'chmod u+w "$1" && printf "{\"files\":{}}" > "$1"' _ {} \;
+    [ -f "$iced_root/../.cargo-checksum.json" ] && chmod u+w "$iced_root/../.cargo-checksum.json" && printf '{"files":{}}' > "$iced_root/../.cargo-checksum.json" || true
   '';
   postInstall = ''
     for p in aero-start:AeroStart aero-tasks:AeroTasks aero-show-desktop:AeroShowDesktop aero-clock:AeroClock; do
