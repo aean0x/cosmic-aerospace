@@ -3,6 +3,7 @@ pub mod color;
 pub mod config;
 pub mod context_menu;
 pub mod dwm;
+pub mod glass_tile;
 pub mod panel;
 pub mod peek;
 pub mod pins;
