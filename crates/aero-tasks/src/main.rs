@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod app;
+mod preview_glass;
 mod config;
 mod reorder;
 mod task_button;
