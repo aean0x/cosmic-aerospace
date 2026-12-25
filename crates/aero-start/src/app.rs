@@ -229,7 +229,7 @@ pub enum Message {
     OpenAppContext(String), OpenFavoriteContext(usize, String), OpenRecentFileContext(String),
     RequestSearchContext(usize), ExecuteActionMenuItem(usize), CloseActionMenu, OpenUserSettings,
     RemoteOpenSettings(u64), OpenSettingsMenu, OpenSettingsMenuNow, LaunchCosmicSettings, Power(PowerAction),
-    ToggleCustomizer, Setting(SettingChange), DrawerTick, DrawerSurfaceFallback(u64),
+    ToggleCustomizer, Setting(SettingChange), DrawerTick, DrawerSurfaceFallback(u64), BlurSyncTick,
     Shortcut(ShortcutAction), PanelHeightChanged(u32), AvatarLoaded(Option<StampedAvatar>),
     BackgroundRefreshDone(Box<BackgroundRefreshSnapshot>), LaunchEnvReady(LaunchEnv),
     LaunchWithToken { req: LaunchRequest, token: Option<String> }, LauncherEvent(LauncherEvent), Surface(surface::Action<Message>),
@@ -291,6 +291,7 @@ impl AeroStart {
     pub fn scroll_y(&self, p: ScrollPane) -> f32 { self.scroll_y[p as usize] }
     pub fn viewport_h(&self, p: ScrollPane) -> f32 { self.viewport_h[p as usize] }
     pub fn is_dragging_popup(&self) -> bool { matches!(self.drag_mode, Some(DragMode::PopupTopRight { .. })) }
+    pub fn is_surface_resizing(&self) -> bool { self.is_dragging_popup() || self.drawer_animating() || self.resize_in_flight.is_some() }
     pub fn is_dragging_sidebar(&self) -> bool { matches!(self.drag_mode, Some(DragMode::SidebarDivider { .. })) }
     pub fn surface_size(&self) -> (u32, u32) { (self.surface_width, self.surface_total_h) }
     pub fn bleed_anchor(&self) -> BleedAnchor { match self.core.applet.anchor { PanelAnchor::Bottom => BleedAnchor::Bottom, PanelAnchor::Top => BleedAnchor::Top, _ => BleedAnchor::None } }
@@ -328,13 +329,21 @@ impl AeroStart {
         if self.drawer_compact_settled() { compact_width_for(&g) } else { g.width }
     }
     fn sync_visible_blur(&mut self, id: window::Id) -> app::Task<Message> {
-        if self.is_dragging_popup() { return Task::none(); }
         let g = self.config.geometry();
         let w = self.visible_menu_width();
-        let key = (w, g.overhang_px, g.main_glass_h);
+        let y_off = if self.bleed_anchor() == BleedAnchor::Top {
+            g.overhang_px
+        } else {
+            self.surface_total_h.saturating_sub(g.total_h) + g.overhang_px
+        };
+        let key = (w, y_off, g.main_glass_h);
         if self.last_blur_key == Some(key) { return Task::none(); }
         self.last_blur_key = Some(key);
-        wayland_blur::blur(id, Some(vec![Rectangle::new(Point::new(0.0, g.overhang_px as f32), Size::new(w as f32, g.main_glass_h as f32))])).discard()
+        let blur = wayland_blur::blur(id, Some(vec![Rectangle::new(Point::new(0.0, y_off as f32), Size::new(w as f32, g.main_glass_h as f32))])).discard();
+        if self.is_dragging_popup() {
+            let flush = Task::perform(async { tokio::time::sleep(Duration::from_millis(16)).await }, |_| cosmic::Action::App(Message::BlurSyncTick));
+            Task::batch([blur, flush])
+        } else { blur }
     }
     /// Resize the popup surface to its resting width (one request; deduplicated) and match the blur region.
     fn settle_surface(&mut self) -> app::Task<Message> {
@@ -378,9 +387,10 @@ impl AeroStart {
                 self.drawer_wait_surface = true; self.drawer_wait_since = Some(Instant::now()); self.drawer_started = None;
                 self.drawer_seq = self.drawer_seq.wrapping_add(1);
                 let seq = self.drawer_seq;
+                let bl = self.sync_visible_blur(id);
                 let grow = self.request_popup_surface_size(id, g.width, g.total_h);
                 let fallback = Task::perform(async move { tokio::time::sleep(Duration::from_millis(90)).await }, move |_| cosmic::Action::App(Message::DrawerSurfaceFallback(seq)));
-                return Task::batch([grow, fallback]);
+                return Task::batch([bl, grow, fallback]);
             }
         }
         self.begin_drawer_sweep();
@@ -630,7 +640,7 @@ impl AeroStart {
                 app.popup = Some(id);
                 let (pm, pl) = (PanelMetrics::for_height(app.panel_height), if matches!(app.core.applet.anchor, PanelAnchor::Top) { (Anchor::BottomLeft, Gravity::BottomRight) } else { (Anchor::TopLeft, Gravity::TopRight) });
                 let s = app.core.applet.get_popup_settings(parent_id, id, Some((open_w, g.total_h)), None, None);
-                let mut s = ui::configure_taskbar_popup(s, Limits::NONE.min_width(MIN_POPUP_WIDTH_PX as f32).max_width(MAX_POPUP_WIDTH_PX as f32).min_height(MIN_POPUP_HEIGHT_PX as f32).max_height((MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX) as f32), grab, Rectangle { x: 0, y: 0, width: pm.start_slot_w.round() as i32, height: pm.bar_h.round() as i32 }, 0, pl);
+                let min_w = if app.drawer_enabled() { MIN_COMPACT_WIDTH_PX } else { MIN_POPUP_WIDTH_PX }; let mut s = ui::configure_taskbar_popup(s, Limits::NONE.min_width(min_w as f32).max_width(MAX_POPUP_WIDTH_PX as f32).min_height(MIN_POPUP_HEIGHT_PX as f32).max_height((MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX) as f32), grab, Rectangle { x: 0, y: 0, width: pm.start_slot_w.round() as i32, height: pm.bar_h.round() as i32 }, 0, pl);
                 s.positioner.constraint_adjustment = (ConstraintAdjustment::ResizeX | ConstraintAdjustment::ResizeY).bits();
                 s.positioner.constraint_adjustment = (ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY | ConstraintAdjustment::ResizeX | ConstraintAdjustment::ResizeY).bits();
                 s
@@ -902,7 +912,7 @@ impl Application for AeroStart {
             }),
         ];
         if self.orb.is_animating(self.popup.is_some()) { subs.push(cosmic::iced::time::every(Duration::from_millis(16)).map(|_| Message::OrbHoverTick)); }
-        if self.popup.is_some() && self.drawer_animating() { subs.push(cosmic::iced::time::every(Duration::from_millis(8)).map(|_| Message::DrawerTick)); }
+        if self.popup.is_some() && self.drawer_animating() { subs.push(cosmic::iced::time::every(Duration::from_millis(16)).map(|_| Message::DrawerTick)); }
         if self.popup.is_some() {
             subs.push(cosmic::iced::event::listen_raw(|ev, _, id| match ev {
                 Event::Mouse(mouse::Event::CursorMoved { position }) => {
@@ -980,10 +990,7 @@ impl Application for AeroStart {
                     self.resize_in_flight = None;
                     self.last_drag_cursor = None;
                     if self.drawer_wait_surface && self.surface_width + 1 >= self.config.geometry().width { self.begin_drawer_sweep(); }
-                    if !self.is_dragging_popup() {
-                        if self.drawer_enabled() { return self.sync_visible_blur(id); }
-                        return self.sync_popup_blur(id, self.surface_width, self.surface_total_h);
-                    }
+                    return self.sync_visible_blur(id);
                 }
             }
             Message::PopupResized(..) => {}
@@ -1021,13 +1028,11 @@ impl Application for AeroStart {
                 self.drag_mode = Some(DragMode::PopupTopRight { right_inset: ri, top_inset: ti });
                 self.sync_cursor_track();
                 if let Some(id) = self.popup {
-                    // Expand the transparent popup surface once to cover the full resize area so
-                    // cosmic-panel continues forwarding wl_pointer motion & button-release when
-                    // dragging outward, without any mid-drag xdg_popup.reposition round-trips.
-                    let cw = (g.width + 180).min(MAX_POPUP_WIDTH_PX).max(self.surface_width);
-                    let ch = (g.total_h + 180).min(MAX_POPUP_HEIGHT_PX + g.overhang_px);
-                    self.last_blur_key = None;
-                    return Task::batch([wayland_blur::blur(id, None).discard(), self.request_popup_surface_size(id, cw, ch)]);
+                    // Expand transparent pointer-capture headroom once while keeping blur + shadow
+                    // tightly locked to the exact live menu rectangle (zero glass overhang).
+                    let cw = (g.width + 120).min(MAX_POPUP_WIDTH_PX).max(self.surface_width);
+                    let ch = (g.total_h + 120).min(MAX_POPUP_HEIGHT_PX + g.overhang_px).max(self.surface_total_h);
+                    return Task::batch([self.sync_visible_blur(id), self.request_popup_surface_size(id, cw, ch)]);
                 }
             }
             Message::StartSidebarResize => {
@@ -1048,6 +1053,7 @@ impl Application for AeroStart {
                 }
             }
             Message::DrawerTick => return self.on_drawer_tick(),
+            Message::BlurSyncTick => {}
             Message::DrawerSurfaceFallback(seq) => {
                 if self.drawer_wait_surface && seq == self.drawer_seq { self.begin_drawer_sweep(); }
             }
@@ -1064,8 +1070,8 @@ impl Application for AeroStart {
                     self.search_results.clear(); self.search_icons.clear(); self.search_category_icons.clear(); self.search_pending = false; self.send_launcher(LauncherRequest::Interrupt);
                 } else if !self.launcher_unavailable { self.search_pending = true; self.send_launcher(LauncherRequest::Search { seq: self.search_seq, query: self.search_query.clone() }); }
                 self.sync_cursor_track();
-                let sc = if self.scroll_y[2] > 0.0 { self.scroll_results_top() } else { Task::none() };
                 let dr = if self.drawer_enabled() { self.sync_drawer() } else { Task::none() };
+                let sc = if self.scroll_y[2] > 0.0 && !self.drawer_wait_surface { self.scroll_results_top() } else { Task::none() };
                 return Task::batch([cc, sc, dr]);
             }
             Message::SelectAllSearch => if self.popup.is_some() && !self.customizer_open && !self.search_query.is_empty() { let id = self.search_input_id.clone(); return Task::batch([widget::text_input::focus(id.clone()), widget::text_input::select_all(id)]); }
@@ -1112,19 +1118,25 @@ impl Application for AeroStart {
                             let shown = sweep_width(compact, full, self.drawer_progress_now());
                             raw_w.saturating_add(full.saturating_sub(shown))
                         } else { raw_w };
-                        let (nw, nh) = (raw_w.min(max_w), raw_h.min(max_h));
+                        let min_w = min_popup_width_for_sidebar(self.config.clamped_sidebar_width());
+                        let row_step = self.result_row_height().round().max(16.0) as u32;
+                        let snap_w = (min_w + ((raw_w.saturating_sub(min_w) + 8) / 16) * 16).clamp(min_w, max_w.min(MAX_POPUP_WIDTH_PX));
+                        let snap_h = (MIN_POPUP_HEIGHT_PX + ((raw_h.saturating_sub(MIN_POPUP_HEIGHT_PX) + row_step / 2) / row_step) * row_step).clamp(MIN_POPUP_HEIGHT_PX, max_h.min(MAX_POPUP_HEIGHT_PX));
+                        let (nw, nh) = (snap_w, snap_h);
                         if (nw, nh) != (self.config.popup_width, self.config.popup_height) {
                             self.config.popup_width = nw; self.config.popup_height = nh;
                             self.sync_cursor_track();
                             let ng = self.config.geometry();
-                            let near_edge = (ng.width + 48 > self.surface_width && self.surface_width < MAX_POPUP_WIDTH_PX)
-                                || (ng.total_h + 48 > self.surface_total_h && self.surface_total_h < MAX_POPUP_HEIGHT_PX + ng.overhang_px);
+                            let bl = self.sync_visible_blur(id);
+                            let near_edge = (ng.width + 40 > self.surface_width && self.surface_width < MAX_POPUP_WIDTH_PX)
+                                || (ng.total_h + 40 > self.surface_total_h && self.surface_total_h < MAX_POPUP_HEIGHT_PX + ng.overhang_px);
                             let in_flight = self.resize_in_flight.is_some_and(|t| t.elapsed() < Duration::from_millis(120));
                             if near_edge && !in_flight {
-                                let cw = (ng.width + 180).min(MAX_POPUP_WIDTH_PX).max(self.surface_width);
-                                let ch = (ng.total_h + 180).min(MAX_POPUP_HEIGHT_PX + ng.overhang_px).max(self.surface_total_h);
-                                return self.request_popup_surface_size(id, cw, ch);
+                                let cw = (ng.width + 120).min(MAX_POPUP_WIDTH_PX).max(self.surface_width);
+                                let ch = (ng.total_h + 120).min(MAX_POPUP_HEIGHT_PX + ng.overhang_px).max(self.surface_total_h);
+                                return Task::batch([bl, self.request_popup_surface_size(id, cw, ch)]);
                             }
+                            return bl;
                         }
                     }
                     Some(DragMode::SidebarDivider { start_x, start_sidebar_w }) => {

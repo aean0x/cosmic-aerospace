@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 use aero_common::prelude::*;
+use cosmic::iced::ContentFit;
 use crate::orb_bleed::BleedAnchor;
 
 pub const ORB_HOVER_FADE_MS: f32 = 300.0;
@@ -167,7 +168,7 @@ impl OrbState {
     }
     pub fn view<'a, M: 'a>(&'a self, open: bool, pm: &PanelMetrics) -> Element<'a, M> {
         let (sw, sh) = (pm.orb_sprite_w(), if self.sliced.is_some() { pm.bar_h } else { pm.orb_size.min(pm.bar_h) });
-        let img = |h: &image::Handle| image(h.clone()).width(Length::Fixed(sw)).height(Length::Fixed(sh));
+        let img = |h: &image::Handle| image(h.clone()).width(Length::Fixed(sw)).height(Length::Fixed(sh)).content_fit(ContentFit::Fill);
         let triple = self.sliced.as_ref().map(|s| (&s.body_normal, &s.body_hover, &s.body_pressed)).or_else(|| self.sprites.as_ref().map(|o| (&o.normal, &o.hover, &o.pressed)));
         let w: Element<'a, M> = if let Some((n, h, p)) = triple {
             if open { img(p).into() } else if self.hover_progress >= 0.999 { img(h).into() } else if self.hover_progress <= 0.001 { img(n).into() }
@@ -181,7 +182,7 @@ impl OrbState {
     pub fn view_bleed_overlay<'a, M: 'a>(&'a self, pm: &PanelMetrics) -> Option<Element<'a, M>> {
         let (sw, bh) = (pm.orb_sprite_w(), pm.orb_bleed_px());
         let s = (bh > 0.0).then(|| self.sliced.as_ref()).flatten()?;
-        Some(container(image(s.bleed_pressed.clone()).width(Length::Fixed(sw)).height(Length::Fixed(bh))).width(Length::Fixed(sw)).height(Length::Fixed(bh)).padding(Padding::ZERO).into())
+        Some(container(image(s.bleed_pressed.clone()).width(Length::Fixed(sw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill)).width(Length::Fixed(sw)).height(Length::Fixed(bh)).padding(Padding::ZERO).into())
     }
 }
 

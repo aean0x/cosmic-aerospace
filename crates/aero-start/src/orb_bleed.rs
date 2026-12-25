@@ -75,7 +75,7 @@ impl AppData {
         if bw == 0 || bh == 0 { return; }
         for e in self.surfs.iter().filter(|s| s.configured) {
             let Ok((buf, cv)) = self.pool.create_buffer(bw as i32, bh as i32, (bw * 4) as i32, wl_shm::Format::Argb8888) else { continue };
-            compose_bleed_argb8888(&sp, self.popup_open, self.hover_progress, bw, bh, cv);
+            if self.popup_open { cv.fill(0); } else { compose_bleed_argb8888(&sp, false, self.hover_progress, bw, bh, cv); }
             let s = e.layer.wl_surface(); s.set_buffer_scale(2);
             if buf.attach_to(s).is_ok() { s.damage_buffer(0, 0, bw as i32, bh as i32); s.commit(); }
         }

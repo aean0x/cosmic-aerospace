@@ -50,7 +50,7 @@ pub fn view_sidebar(app: &AeroStart, p: AeroPalette, width: f32) -> Element<'_, 
     }
     let mut mid = scrollable(column::with_children(items).spacing(2).padding([2, 2, 4, 2])).id(app.scroll_id(ScrollPane::Sidebar))
         .direction(Direction::Vertical(Scrollbar::hidden())).width(Length::Fill).height(Length::Fill);
-    if !app.is_dragging_popup() { mid = mid.on_scroll(|v: Viewport| Message::ScrollChanged(ScrollPane::Sidebar, v.absolute_offset().y, v.bounds().height)); }
+    if !app.is_surface_resizing() { mid = mid.on_scroll(|v: Viewport| Message::ScrollChanged(ScrollPane::Sidebar, v.absolute_offset().y, v.bounds().height)); }
     container(column::with_children(vec![user_hdr(app, sm, p, width), container(glass_etched_separator()).width(Length::Fill).padding([4, 4]).into(), mid.into(), power_rail(app, p)]).spacing(2).height(Length::Fill))
         .width(Length::Fixed(width)).height(Length::Fill).padding(Padding::from([2.0, 2.0])).into()
 }
