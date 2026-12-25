@@ -229,7 +229,7 @@ pub enum Message {
     OpenAppContext(String), OpenFavoriteContext(usize, String), OpenRecentFileContext(String),
     RequestSearchContext(usize), ExecuteActionMenuItem(usize), CloseActionMenu, OpenUserSettings,
     RemoteOpenSettings(u64), OpenSettingsMenu, OpenSettingsMenuNow, LaunchCosmicSettings, Power(PowerAction),
-    ToggleCustomizer, Setting(SettingChange), DrawerTick(u64), ClosePopupOutside, BlurSyncTick(u64),
+    ToggleCustomizer, Setting(SettingChange), DrawerTick(u64), DragTick(u64), DropResizeBlur(u64), ClosePopupOutside, BlurSyncTick(u64),
     Shortcut(ShortcutAction), PanelHeightChanged(u32), AvatarLoaded(Option<StampedAvatar>),
     BackgroundRefreshDone(Box<BackgroundRefreshSnapshot>), LaunchEnvReady(LaunchEnv),
     LaunchWithToken { req: LaunchRequest, token: Option<String> }, LauncherEvent(LauncherEvent), Surface(surface::Action<Message>),
@@ -284,6 +284,12 @@ pub struct AeroStart {
     drawer_open: bool,
     /// Sweep position: 0 = compact 2-column, 1 = expanded 3-column.
     drawer_progress: f32, drawer_from: f32, drawer_to: f32, drawer_started: Option<Instant>,
+    drawer_next_tick: Option<Instant>,
+    /// Coalesced + velocity-gated vertical height drag state (prevents redraw backlog on fast drags).
+    drag_pending_h: Option<u32>, drag_last_y: f32, drag_last_motion: Option<Instant>,
+    drag_velocity_px_ms: f32, drag_tick_seq: u64, drag_tick_active: bool,
+    search_focused_on_open: bool,
+    pub resize_opaque: bool,
 
 }
 
@@ -362,10 +368,51 @@ impl AeroStart {
     pub fn can_resize_height(&self) -> bool {
         self.drawer_compact_settled() || self.is_dragging_popup()
     }
+    /// True whenever any pixel of the 3rd column is visible (expanded or mid-sweep).
+    pub fn third_column_visible(&self) -> bool {
+        self.customizer_open || self.drawer_open || self.drawer_animating() || self.drawer_progress > 0.001
+    }
     fn schedule_drawer_tick(&mut self) -> app::Task<Message> {
         self.blur_tick_seq = self.blur_tick_seq.wrapping_add(1);
         let seq = self.blur_tick_seq;
-        Task::perform(async { tokio::time::sleep(Duration::from_millis(16)).await }, move |_| cosmic::Action::App(Message::DrawerTick(seq)))
+        let now = Instant::now();
+        let next = self.drawer_next_tick.map_or(now + Duration::from_millis(16), |d| d + Duration::from_millis(16));
+        let deadline = if next <= now + Duration::from_millis(2) { now + Duration::from_millis(2) } else { next };
+        self.drawer_next_tick = Some(deadline);
+        let wait = deadline.saturating_duration_since(now);
+        Task::perform(async move { tokio::time::sleep(wait).await }, move |_| cosmic::Action::App(Message::DrawerTick(seq)))
+    }
+    fn schedule_drag_tick(&mut self) -> app::Task<Message> {
+        if self.drag_tick_active { return Task::none(); }
+        self.drag_tick_active = true;
+        self.drag_tick_seq = self.drag_tick_seq.wrapping_add(1);
+        let seq = self.drag_tick_seq;
+        Task::perform(async { tokio::time::sleep(Duration::from_millis(16)).await }, move |_| cosmic::Action::App(Message::DragTick(seq)))
+    }
+    /// Immediate single-commit blur update for settled/drag height changes (avoids double-render BlurSyncTick).
+    fn commit_blur_now(&mut self, id: window::Id) -> app::Task<Message> {
+        let g = self.target_geometry();
+        let retracting = self.drawer_started.is_some() && self.drawer_to < self.drawer_from;
+        let w = if retracting {
+            sweep_width(compact_width_for(&g), g.width, self.drawer_to)
+        } else {
+            self.target_visible_width()
+        };
+        let h = g.main_glass_h;
+        let total_h = h + g.overhang_px;
+        let y_off = if self.bleed_anchor() == BleedAnchor::Top {
+            g.overhang_px
+        } else {
+            self.surface_total_h.saturating_sub(total_h) + g.overhang_px
+        };
+        let key = (w, y_off, h);
+        self.rendered_menu_w = w;
+        self.rendered_glass_h = h;
+        self.queued_blur_w = w;
+        self.queued_blur_h = h;
+        if self.last_blur_key == Some(key) { return Task::none(); }
+        self.last_blur_key = Some(key);
+        wayland_blur::blur(id, Some(vec![Rectangle::new(Point::new(0.0, y_off as f32), Size::new(w as f32, h as f32))])).discard()
     }
     /// Queue the next Wayland blur rect for the upcoming commit without jumping `rendered_*` ahead of it.
     fn sync_visible_blur(&mut self, id: window::Id) -> app::Task<Message> {
@@ -399,7 +446,12 @@ impl AeroStart {
     }
     fn begin_drawer_sweep(&mut self) {
         self.drawer_from = self.drawer_progress;
-        self.drawer_started = Some(Instant::now());
+        let now = Instant::now();
+        // On expand, start 16ms into the easing curve so frame 0 immediately queues a moved blur rect.
+        // On retract, start at t=0 so the pre-shrunk compact blur commits while the card still covers it.
+        let retracting = self.drawer_to < self.drawer_from;
+        self.drawer_started = Some(if retracting { now } else { now.checked_sub(Duration::from_millis(16)).unwrap_or(now) });
+        self.drawer_next_tick = Some(now);
     }
     /// Drive the sweep toward the current reveal target. Because the popup surface opens once at
     /// full bounds, expanding/collapsing never calls xdg_popup.reposition or reallocates buffers.
@@ -422,13 +474,18 @@ impl AeroStart {
         if seq != self.blur_tick_seq { return Task::none(); }
         // 1. Promote the blur rect that SctkState::apply_blur ALREADY queued on the previous tick
         //    so this frame's present() commits buffer + blur atomically with zero frame lag.
-        if self.queued_blur_w >= MIN_COMPACT_WIDTH_PX { self.rendered_menu_w = self.queued_blur_w; }
+        let retracting = self.drawer_started.is_some() && self.drawer_to < self.drawer_from;
+        if retracting {
+            self.rendered_menu_w = self.target_visible_width();
+        } else if self.queued_blur_w >= MIN_COMPACT_WIDTH_PX {
+            self.rendered_menu_w = self.queued_blur_w;
+        }
         if self.queued_blur_h >= MIN_POPUP_HEIGHT_PX { self.rendered_glass_h = self.queued_blur_h; }
         // 2. Advance the clock and queue the NEXT tick's blur rect (if still sweeping).
         if let Some(st) = self.drawer_started {
             let done = st.elapsed() >= Duration::from_millis(DRAWER_SWEEP_MS);
             self.drawer_progress = if done { self.drawer_to } else { self.drawer_progress_now() };
-            if done { self.drawer_started = None; }
+            if done { self.drawer_started = None; self.drawer_next_tick = None; }
             if let Some(id) = self.popup { return self.sync_visible_blur(id); }
         }
         Task::none()
@@ -654,6 +711,7 @@ impl AeroStart {
             },
             Some(Box::new(|app: &Self| Element::from(view_start_menu(app)).map(cosmic::Action::App))),
         )).chain(wayland_blur::blur(id, Some(vec![br])).discard());
+        self.search_focused_on_open = foc;
         if foc { open.chain(widget::text_input::focus(sid)) } else { open }
     }
     fn reset_state(&mut self) {
@@ -666,7 +724,9 @@ impl AeroStart {
         self.search_results.clear(); self.search_icons.clear(); self.search_category_icons.clear();
         self.search_pending = false; self.search_seq = self.search_seq.wrapping_add(1);
         self.pending_context_result = None; self.action_menu = None;
-        self.drawer_open = false; self.drawer_started = None;
+        self.drawer_open = false; self.drawer_started = None; self.drawer_next_tick = None;
+        self.drag_pending_h = None; self.drag_last_motion = None; self.drag_velocity_px_ms = 0.0; self.drag_tick_active = false;
+        self.search_focused_on_open = false; self.resize_opaque = false;
         self.drawer_progress = 0.0; self.drawer_from = 0.0; self.drawer_to = 0.0;
         if self.active_category != CategoryId::All { self.active_category = CategoryId::All; self.rebuild_browse_cache(); }
         self.nav.reset_for_open(); reset_tracked_hover_aim(); self.sync_cursor_track(); self.send_launcher(LauncherRequest::Interrupt);
@@ -682,7 +742,7 @@ impl AeroStart {
     fn open_fresh(&mut self, grab: bool) -> app::Task<Message> {
         self.orb.on_popup_open(); let cc = self.close_ctx(); self.sync_bleed_cfg(); self.reset_state();
         let (rs, op) = (self.reset_scrolls(), self.open_popup(grab)); self.sync_bleed_render();
-        if self.last_refresh_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(10)) {
+        if self.last_refresh_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
             let (bg, av) = (self.bg_refresh(true), self.refresh_avatar()); Task::batch([cc, rs, op, bg, av])
         } else { Task::batch([cc, rs, op]) }
     }
@@ -860,6 +920,8 @@ impl Application for AeroStart {
             tasks_config: load_tasks_config(), is_dark: sys.cosmic().is_dark, system_accent_rgb: system_accent_rgb(sys.cosmic()),
             follow_cosmic_accent: load_follow_cosmic_accent(),
             drawer_open: false, drawer_progress: 0.0, drawer_from: 0.0, drawer_to: 0.0, drawer_started: None,
+            drawer_next_tick: None, drag_pending_h: None, drag_last_y: 0.0, drag_last_motion: None,
+            drag_velocity_px_ms: 0.0, drag_tick_seq: 0, drag_tick_active: false, search_focused_on_open: false, resize_opaque: false,
             last_settings_nonce: cosmic_config::Config::new(AERO_START_CONFIG_ID, 1).ok().and_then(|c| c.get::<u64>("open_settings_nonce").ok()).unwrap_or(0),
         };
         app.rebuild_favorites_cache();
@@ -981,14 +1043,19 @@ impl Application for AeroStart {
             },
             Message::WindowEvent(id, e) => { self.orb.on_window_hover(self.core.main_window_id() == Some(id), self.popup.is_some(), e); self.sync_bleed_render(); }
             Message::PopupFocused(id) if self.popup == Some(id) && !self.customizer_open && self.action_menu.is_none() && !self.power_overflow_open => {
+                if std::mem::take(&mut self.search_focused_on_open) { return Task::none(); }
                 return self.focus_search();
             }
             Message::PopupFocused(_) => {}
             Message::PopupResized(id, s) if self.popup == Some(id) => {
                 if s.width.is_finite() && s.height.is_finite() && s.width >= 100.0 && s.height >= 100.0 {
-                    self.surface_width = (s.width.round() as u32).clamp(MIN_COMPACT_WIDTH_PX, MAX_EXPANDED_WIDTH_PX);
-                    self.surface_total_h = (s.height.round() as u32).clamp(MIN_POPUP_HEIGHT_PX, MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX);
-                    return self.sync_visible_blur(id);
+                    let nw = (s.width.round() as u32).clamp(MIN_COMPACT_WIDTH_PX, MAX_EXPANDED_WIDTH_PX);
+                    let nh = (s.height.round() as u32).clamp(MIN_POPUP_HEIGHT_PX, MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX);
+                    if nw != self.surface_width || nh != self.surface_total_h {
+                        self.surface_width = nw;
+                        self.surface_total_h = nh;
+                        return self.commit_blur_now(id);
+                    }
                 }
             }
             Message::PopupResized(..) => {}
@@ -1021,7 +1088,16 @@ impl Application for AeroStart {
                 self.action_menu = None; self.power_overflow_open = false;
                 let start_h = self.view_geometry().main_glass_h;
                 self.drag_mode = Some(DragMode::PopupHeight { start_y: pos.y, start_h });
+                self.drag_pending_h = None;
+                self.drag_last_y = pos.y;
+                self.drag_last_motion = Some(Instant::now());
+                self.drag_velocity_px_ms = 0.0;
+                self.drag_tick_active = false;
+                self.resize_opaque = true;
                 self.sync_cursor_track();
+                self.blur_tick_seq = self.blur_tick_seq.wrapping_add(1);
+                let seq = self.blur_tick_seq;
+                return Task::perform(async { tokio::time::sleep(Duration::from_millis(16)).await }, move |_| cosmic::Action::App(Message::DropResizeBlur(seq)));
             }
             Message::StartSidebarResize => {
                 let pos = last_tracked_cursor_pos();
@@ -1031,15 +1107,59 @@ impl Application for AeroStart {
             }
             Message::EndResizeDrag => {
                 if self.drag_mode.take().is_some() {
+                    self.drag_tick_active = false;
+                    self.drag_last_motion = None;
+                    self.drag_velocity_px_ms = 0.0;
+                    if let Some(nh) = self.drag_pending_h.take() {
+                        self.config.popup_height = nh;
+                    }
                     self.sync_cursor_track();
                     let _ = save_config(&self.config);
-                    if let Some(id) = self.popup { return self.sync_visible_blur(id); }
+                    if let Some(id) = self.popup {
+                        let g = self.target_geometry();
+                        self.rendered_glass_h = g.main_glass_h;
+                        self.last_blur_key = None;
+                        return self.sync_visible_blur(id);
+                    }
+                    self.resize_opaque = false;
+                }
+            }
+            Message::DragTick(seq) => {
+                if seq != self.drag_tick_seq { return Task::none(); }
+                self.drag_tick_active = false;
+                if matches!(self.drag_mode, Some(DragMode::PopupHeight { .. }))
+                    && let Some(nh) = self.drag_pending_h
+                {
+                    let settled = self.drag_last_motion.is_none_or(|t| t.elapsed() >= Duration::from_millis(28));
+                    // Velocity gate: during smooth drag (<= 1.2 px/ms) or once cursor slows/pauses,
+                    // commit the latest height in one single frame; while whipping fast, defer so
+                    // redraws never queue a backlog.
+                    if settled || self.drag_velocity_px_ms <= 0.55 {
+                        self.drag_pending_h = None;
+                        self.drag_velocity_px_ms *= 0.4;
+                        if nh != self.config.popup_height {
+                            self.config.popup_height = nh;
+                            self.rendered_glass_h = nh;
+                            self.sync_cursor_track();
+                        }
+                    } else {
+                        self.drag_velocity_px_ms *= 0.7;
+                        return self.schedule_drag_tick();
+                    }
                 }
             }
             Message::DrawerTick(seq) => return self.on_drawer_tick(seq),
+            Message::DropResizeBlur(seq) if seq == self.blur_tick_seq && self.is_dragging_popup() => {
+                if let Some(id) = self.popup {
+                    self.last_blur_key = None;
+                    return wayland_blur::blur(id, None).discard();
+                }
+            }
+            Message::DropResizeBlur(_) => {}
             Message::BlurSyncTick(seq) if seq == self.blur_tick_seq => {
                 if self.queued_blur_w >= MIN_COMPACT_WIDTH_PX { self.rendered_menu_w = self.queued_blur_w; }
                 if self.queued_blur_h >= MIN_POPUP_HEIGHT_PX { self.rendered_glass_h = self.queued_blur_h; }
+                self.resize_opaque = false;
             }
             Message::BlurSyncTick(_) => {}
             Message::ClosePopupOutside => {
@@ -1093,12 +1213,17 @@ impl Application for AeroStart {
                 }
                 match self.drag_mode {
                     Some(DragMode::PopupHeight { start_y, start_h }) => {
+                        let now = Instant::now();
+                        let dt_ms = self.drag_last_motion.map_or(16.0, |t| (t.elapsed().as_secs_f32() * 1000.0).max(1.0));
+                        let inst_v = (pos.y - self.drag_last_y).abs() / dt_ms;
+                        self.drag_velocity_px_ms = self.drag_velocity_px_ms * 0.65 + inst_v * 0.35;
+                        self.drag_last_y = pos.y;
+                        self.drag_last_motion = Some(now);
                         let max_h = self.max_usable_glass_h();
                         let nh = compute_height_resize(start_h, start_y, pos.y, max_h, self.bleed_anchor() == BleedAnchor::Top);
-                        if nh != self.config.popup_height {
-                            self.config.popup_height = nh;
-                            self.sync_cursor_track();
-                            return self.sync_visible_blur(id);
+                        if nh != self.config.popup_height || self.drag_pending_h.is_some() {
+                            self.drag_pending_h = Some(nh);
+                            return self.schedule_drag_tick();
                         }
                     }
                     Some(DragMode::SidebarDivider { start_x, start_sidebar_w }) => {
