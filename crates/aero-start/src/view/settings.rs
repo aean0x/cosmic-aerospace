@@ -215,6 +215,7 @@ pub fn view_settings(app: &AeroStart, p: AeroPalette, mgh: f32) -> Element<'_, M
         ("Hide left-column icons", "Show text-only labels in the left column (icons stay visible in narrow icon-rail mode).", app.config.hide_sidebar_icons, SettingChange::HideSidebarIcons),
         ("Show Recent Files", "Add a Recent Files category to the menu.", app.config.show_recent_files, SettingChange::ShowRecentFiles),
         ("Profile picture above the menu", "Let your profile picture overlap the top edge of the Start menu.", app.config.avatar_overhang, SettingChange::AvatarOverhang),
+        ("Collapsible third column", "Open as two columns; click a category to sweep its apps out to the right, and click it again to fold them back.", app.config.collapsible_third_column, SettingChange::CollapsibleThirdColumn),
     ] { srows.push(toggle(l, Some(d), on, Message::Setting(sc), p)); }
     let shortcuts = view_shortcuts_card(app, p);
     let body = scrollable(column::with_children(vec![taskbar, card("Start Menu", None, srows, p), shortcuts]).spacing(10).padding([2, 8, 4, 2])).width(Length::Fill).height(Length::Fill);
