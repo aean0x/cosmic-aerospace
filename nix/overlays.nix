@@ -32,6 +32,7 @@ in
       "0008-win7-popup-drop-shadows.patch"
       "0009-gtk3-advertise-ssd-default.patch"
       "0010-aero-popup-fade-in.patch"
+      "0011-restore-blur-capture-gl-target.patch"
     ];
   });
 
@@ -42,6 +43,7 @@ in
       "0002-win7-tray-hover-framing.patch"
       "0003-fix-inverted-blur-hook-and-unset.patch"
       "0004-decouple-popup-dirty-and-render-order.patch"
+      "0005-dmabuf-v4-default-feedback.patch"
     ];
   });
 

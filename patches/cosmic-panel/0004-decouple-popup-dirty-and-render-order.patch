@@ -11,7 +11,7 @@ Subject: [PATCH] panel: stop dirty_popup from dirtying Superbar and render popup
 diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/render.rs
 --- a/cosmic-panel-bin/src/space/render.rs
 +++ b/cosmic-panel-bin/src/space/render.rs
-@@ -128,6 +128,92 @@
+@@ -128,6 +128,108 @@
              });
  
          let clear_color = [0., 0., 0., 0.];
@@ -59,6 +59,22 @@ diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/r
 +            .into_iter()
 +            .map(PanelRenderElement::Wayland)
 +            .collect();
++            if elements.is_empty() {
++                // The embedded client has not committed its first content buffer yet.
++                // Do not commit a blank c_popup frame: the compositor would display
++                // the blur/frame backdrop alone and start the open fade before content.
++                if let Some(output) = popup_output.as_ref() {
++                    let primary_output = output.clone();
++                    send_frames_surface_tree(
++                        p.s_surface.wl_surface(),
++                        output,
++                        Duration::from_millis(time as u64),
++                        throttle,
++                        move |_, _| Some(primary_output.clone()),
++                    );
++                }
++                continue;
++            }
 +            if pad > 0
 +                && let Some(frame_elem) = render_aero_popup_frame(
 +                    renderer,

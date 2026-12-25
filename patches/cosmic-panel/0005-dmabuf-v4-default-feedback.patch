@@ -1,0 +1,84 @@
+From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+Subject: [PATCH] cosmic-panel: advertise dmabuf v4 default feedback on the embedded server
+
+The embedded applet Wayland server only bound EGL and created zwp_linux_dmabuf_v1 during the
+first 30 ms startup dispatch, before the panel renderer existed, so it normally exposed no
+dmabuf global at all. Clients such as iced_wgpu therefore saw no main device and hardware
+Vulkan adapters reported the panel display surface as unsupported, forcing a software fallback.
+Retry display binding once the renderer is available, build default feedback from the panel
+EGL render node when available, and keep the v3 global as fallback.
+---
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs	1970-01-01 01:00:01.000000000 +0100
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs	2026-12-25 19:22:31.493838001 +0100
+@@ -6,6 +6,7 @@
+ use itertools::Itertools;
+ use sctk::reexports::client::protocol::wl_surface::WlSurface;
+ use sctk::shell::WaylandSurface;
++use smithay::backend::egl::EGLDevice;
+ use smithay::backend::input::KeyState;
+ use smithay::backend::renderer::damage::OutputDamageTracker;
+ use smithay::backend::renderer::element::surface::{
+@@ -18,7 +19,7 @@
+ use smithay::reexports::wayland_server::DisplayHandle;
+ use smithay::utils::SERIAL_COUNTER;
+ use smithay::wayland::compositor::with_states;
+-use smithay::wayland::dmabuf::DmabufState;
++use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
+ use smithay::wayland::fractional_scale::with_fractional_scale;
+ use tracing::{error, info};
+
+@@ -138,14 +139,38 @@
+ impl GlobalState {
+     /// bind the display for the space
+     pub fn bind_display(&mut self, dh: &DisplayHandle) {
++        if self.server_state.dmabuf_state.is_some() {
++            return;
++        }
+         if let Some(renderer) = self.space.renderer() {
+             let res = renderer.bind_wl_display(dh);
+             if let Err(err) = res {
+                 error!("{:?}", err);
+             } else {
+                 let dmabuf_formats = renderer.dmabuf_formats().into_iter().collect_vec();
++                let render_node =
++                    EGLDevice::device_for_display(renderer.egl_context().display())
++                        .and_then(|device| device.try_get_render_node())
++                        .ok()
++                        .flatten();
+                 let mut state = DmabufState::new();
+-                let global = state.create_global::<GlobalState>(dh, dmabuf_formats);
++                let global = match render_node {
++                    Some(node) => match DmabufFeedbackBuilder::new(
++                        node.dev_id(),
++                        dmabuf_formats.clone(),
++                    )
++                    .build()
++                    {
++                        Ok(feedback) => {
++                            state.create_global_with_default_feedback::<GlobalState>(dh, &feedback)
++                        }
++                        Err(err) => {
++                            error!("Failed to build dmabuf feedback: {:?}", err);
++                            state.create_global::<GlobalState>(dh, dmabuf_formats)
++                        }
++                    },
++                    _ => state.create_global::<GlobalState>(dh, dmabuf_formats),
++                };
+                 self.server_state.dmabuf_state.replace((state, global));
+             }
+         }
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs	1970-01-01 01:00:01.000000000 +0100
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs	2026-12-25 19:22:31.494837989 +0100
+@@ -138,6 +138,12 @@
+
+         event_loop.dispatch(dispatch_timeout, &mut global_state)?;
+
++        if global_state.server_state.dmabuf_state.is_none()
++            && global_state.space.renderer().is_some()
++        {
++            global_state.bind_display(&s_dh);
++        }
++
+         // rendering
+         {
+             let space = &mut global_state.space;

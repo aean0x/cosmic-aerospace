@@ -101,7 +101,7 @@ diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
                          elements.extend(
                              crop_to_output(NamespacedElement::new(elem, namespace).into())
                                  .map(Into::into),
-@@ -1060,11 +1102,13 @@
+@@ -1060,11 +1102,18 @@
                  );
  
                  if pushed_surface
@@ -114,11 +114,16 @@ diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
 +                    && aero_enabled
 +                    && (inset_blur_rect.is_some()
 +                        || local_geo.size.w < 700
-+                        || local_geo.size.h < 700)
++                        || local_geo.size.h < 700
++                        || !matches!(popup, PopupKind::Xdg(_))
++                        || !matches!(layer.layer(), Layer::Top | Layer::Overlay)
++                        || !crate::backend::render::wayland::aero_popup_fade::popup_awaiting_blur(
++                            popup.wl_surface(),
++                        ))
                      && let Some((shadow_geo, shadow_radii)) =
                          resolve_layer_popup_shadow(local_geo, surface_loc, inset_blur_rect, radii)
                  {
-@@ -1074,13 +1118,53 @@
+@@ -1074,13 +1119,53 @@
                          namespace,
                          shadow_geo,
                          shadow_radii,

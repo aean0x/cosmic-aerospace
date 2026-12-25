@@ -14,10 +14,26 @@ Subject: [PATCH] iced: skip no-op presents, send partial SHM damage, and dedupli
 diff --git a/tiny_skia/src/window/compositor.rs b/tiny_skia/src/window/compositor.rs
 --- a/tiny_skia/src/window/compositor.rs
 +++ b/tiny_skia/src/window/compositor.rs
-@@ -186,10 +186,12 @@
+@@ -167,13 +167,14 @@
+         surface.layer_stack.truncate(surface.max_age as usize);
+
+         if age > 0 {
+-            surface.layer_stack.get(age as usize - 1)
++            surface.layer_stack.get(age as usize - 1).cloned()
+         } else {
+             None
+         }
+     };
+
+     let damage = last_layers
++        .as_deref()
+         .and_then(|last_layers| {
+             (surface.background_color == background_color).then(|| {
+                 damage::diff(
+@@ -186,10 +187,12 @@
          })
          .unwrap_or_else(|| vec![Rectangle::with_size(viewport.logical_size())]);
- 
+
 -    if damage.is_empty() {
 -        if let Some(last_layers) = last_layers {
 -            surface.layer_stack.push_front(last_layers.clone());
@@ -31,7 +47,7 @@ diff --git a/tiny_skia/src/window/compositor.rs b/tiny_skia/src/window/composito
      } else {
          surface.layer_stack.push_front(renderer.layers().to_vec());
          surface.background_color = background_color;
-@@ -213,10 +215,45 @@
+@@ -213,10 +216,45 @@
              &damage,
              background_color,
          );
@@ -65,7 +81,7 @@ diff --git a/tiny_skia/src/window/compositor.rs b/tiny_skia/src/window/composito
 +    if physical_damage.is_empty() && last_layers.is_some() {
 +        return Ok(());
      }
- 
+
      on_pre_present();
 -    buffer.present().map_err(|_| compositor::SurfaceError::Lost)
 +    if physical_damage.is_empty() {
@@ -76,7 +92,7 @@ diff --git a/tiny_skia/src/window/compositor.rs b/tiny_skia/src/window/composito
 +            .map_err(|_| compositor::SurfaceError::Lost)
 +    }
  }
- 
+
  pub fn screenshot(
 diff --git a/wgpu/src/layer.rs b/wgpu/src/layer.rs
 --- a/wgpu/src/layer.rs
@@ -84,7 +100,7 @@ diff --git a/wgpu/src/layer.rs b/wgpu/src/layer.rs
 @@ -39,6 +39,14 @@
              && self.pending_text.is_empty()
      }
- 
+
 +    pub(crate) fn is_static_quad_image_only(&self) -> bool {
 +        self.triangles.is_empty()
 +            && self.primitives.is_empty()
@@ -102,7 +118,7 @@ diff --git a/wgpu/src/lib.rs b/wgpu/src/lib.rs
 @@ -71,6 +71,23 @@
  use crate::graphics::text::{Editor, Paragraph};
  use crate::graphics::{Shell, Viewport};
- 
+
 +#[derive(PartialEq)]
 +pub(crate) struct StaticSceneSnapshot {
 +    physical_size: (u32, u32),
@@ -125,15 +141,15 @@ diff --git a/wgpu/src/lib.rs b/wgpu/src/lib.rs
  /// [`wgpu`]: https://github.com/gfx-rs/wgpu-rs
 @@ -95,6 +112,7 @@
      image_cache: std::cell::RefCell<image::Cache>,
- 
+
      staging_belt: wgpu::util::StagingBelt,
 +    pub(crate) last_static_scene: Option<StaticSceneSnapshot>,
  }
- 
+
  impl Renderer {
 @@ -131,7 +149,47 @@
              ),
- 
+
              engine,
 +            last_static_scene: None,
 +        }
@@ -177,7 +193,7 @@ diff --git a/wgpu/src/lib.rs b/wgpu/src/lib.rs
 +            layers,
 +        })
      }
- 
+
      fn draw(
 diff --git a/wgpu/src/quad.rs b/wgpu/src/quad.rs
 --- a/wgpu/src/quad.rs
@@ -185,7 +201,7 @@ diff --git a/wgpu/src/quad.rs b/wgpu/src/quad.rs
 @@ -263,6 +263,13 @@
          self.solids.is_empty() && self.gradients.is_empty()
      }
- 
+
 +    pub(crate) fn snapshot_bytes(&self) -> (Vec<u8>, Vec<u8>) {
 +        (
 +            bytemuck::cast_slice(&self.solids).to_vec(),
@@ -218,15 +234,15 @@ diff --git a/wgpu/src/window/compositor.rs b/wgpu/src/window/compositor.rs
 +                renderer.last_static_scene = None;
                  return Err(compositor::SurfaceError::Outdated);
              }
- 
+
 @@ -382,24 +388,31 @@
              frame.present();
- 
+
              if suboptimal {
 +                renderer.last_static_scene = None;
                  return Err(compositor::SurfaceError::Outdated);
              }
- 
+
 +            renderer.last_static_scene = static_snap;
              Ok(())
          }
@@ -262,13 +278,13 @@ diff --git a/wgpu/src/window/compositor.rs b/wgpu/src/window/compositor.rs
 +        }
      }
  }
- 
+
 diff --git a/winit/src/lib.rs b/winit/src/lib.rs
 --- a/winit/src/lib.rs
 +++ b/winit/src/lib.rs
 @@ -1254,17 +1254,34 @@
                  window.draw_preedit();
- 
+
                  let present_span = debug::present(id);
 +                let mut presented = false;
                  match current_compositor.present(
@@ -362,7 +378,7 @@ diff --git a/winit/src/platform_specific/wayland/event_loop/mod.rs b/winit/src/p
 @@ -570,7 +606,6 @@
                          }
                          wake_up = true;
- 
+
 -                        _ = s.frame(&state.state.queue_handle, s.clone());
                          _ = state.state.frame_status.remove(&id);
                          _ = state.state.events_sender.unbounded_send(

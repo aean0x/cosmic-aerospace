@@ -1,0 +1,74 @@
+From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+Subject: [PATCH] comp: restore outer render target after blur capture
+
+BlurElement::capture_framebuffer renders the blur into its own FBO textures
+through temporary GlesFrames. Renderer::render binds each temporary target;
+for texture targets it makes the context current with EGL_NO_SURFACE, sets
+viewport/scissor/blend, and GlesFrame::finish disables blend and scissor-test.
+Nothing restored the outer EGL surface or target afterward, so the blur
+element and the popup content elements drawn after it either failed to draw
+or rendered into a blur scratch texture. Popup content therefore vanished
+whenever the blur rect or fade alpha changed every frame (vertical resize,
+width sweep, open fade) and returned once the blur element had no damage and
+was skipped. Rebind the outer target through a no-op one-pixel blit into the
+scratch texture (Smithay's BlitFrame restores the target's EGL surface and
+framebuffer), then restore viewport, scissor box, scissor test, blend and
+blend func.
+---
+--- a/src/backend/render/wayland/blur_effect.rs
++++ b/src/backend/render/wayland/blur_effect.rs
+@@ -789,6 +789,20 @@
+         let active_size = Size::<i32, Buffer>::from((raw_active.w.max(1), raw_active.h.max(1)));
+         let glow_frame = <R as AsGlowRenderer>::glow_frame_mut(frame);
+         let gles_frame = BorrowMut::<GlesFrame<'_, '_>>::borrow_mut(glow_frame);
++        // `render_blur` renders into its own FBOs and leaves that target bound (with blend and
++        // scissor-test disabled by the temporary frame's `finish`). Save the outer target state
++        // so the blur element and the content drawn after it still render to the output target.
++        let saved_gl = gles_frame
++            .with_context(|gl| unsafe {
++                let mut fbo = 0i32;
++                gl.GetIntegerv(ffi::FRAMEBUFFER_BINDING, &mut fbo);
++                let mut viewport = [0i32; 4];
++                gl.GetIntegerv(ffi::VIEWPORT, viewport.as_mut_ptr());
++                let mut scissor = [0i32; 4];
++                gl.GetIntegerv(ffi::SCISSOR_BOX, scissor.as_mut_ptr());
++                (fbo, viewport, scissor)
++            })
++            .map_err(R::from_gles_error)?;
+         let mut renderer = gles_frame.renderer();
+
+         let texture_ref = cache.get_or_insert_threadsafe(BlurTexture::<R::TextureId>::default);
+@@ -862,6 +876,33 @@
+             self.passes,
+         )
+         .map_err(R::from_gles_error)?;
++        // `render_blur` leaves a texture target and EGL_NO_SURFACE current. Use a no-op
++        // one-pixel blit into the scratch texture to rebind the outer target through
++        // Smithay (it restores the real EGL surface and framebuffer binding).
++        let mut restore_target = {
++            let mut renderer = gles_frame.renderer();
++            renderer
++                .as_mut()
++                .bind(&mut off_texture)
++                .map_err(R::from_gles_error)?
++        };
++        let _ = gles_frame.blit_to(
++            &mut restore_target,
++            Rectangle::new(Point::from((0, 0)), Size::from((1, 1))),
++            Rectangle::new(Point::from((0, 0)), Size::from((1, 1))),
++            TextureFilter::Nearest,
++        );
++        drop(restore_target);
++        gles_frame
++            .with_context(|gl| unsafe {
++                gl.BindFramebuffer(ffi::FRAMEBUFFER, saved_gl.0 as u32);
++                gl.Viewport(saved_gl.1[0], saved_gl.1[1], saved_gl.1[2], saved_gl.1[3]);
++                gl.Scissor(saved_gl.2[0], saved_gl.2[1], saved_gl.2[2], saved_gl.2[3]);
++                gl.Enable(ffi::SCISSOR_TEST);
++                gl.Enable(ffi::BLEND);
++                gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
++            })
++            .map_err(R::from_gles_error)?;
+
+         Ok(())
+     }

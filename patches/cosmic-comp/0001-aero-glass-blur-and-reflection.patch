@@ -1563,7 +1563,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
      ) -> Result<(), <R>::Error> {
          let transform = frame.transformation();
 -        let tex_size = self.src.to_i32_round();
-+        let raw_active = self.src.to_i32_round();
++        let raw_active: Size<i32, Buffer> = self.src.to_i32_round();
 +        let active_size = Size::<i32, Buffer>::from((raw_active.w.max(1), raw_active.h.max(1)));
          let glow_frame = <R as AsGlowRenderer>::glow_frame_mut(frame);
          let gles_frame = BorrowMut::<GlesFrame<'_, '_>>::borrow_mut(glow_frame);
