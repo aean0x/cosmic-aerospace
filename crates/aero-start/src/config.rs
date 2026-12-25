@@ -217,6 +217,7 @@ pub struct StartConfig {
     pub hide_sidebar_icons: bool, pub places: PlacesConfig,
     #[serde(default = "serde_none")] pub sidebar_shortcuts: Option<Vec<SidebarShortcut>>,
     #[serde(default = "serde_none")] pub show_gtk_bookmarks: Option<bool>,
+    pub collapsible_third_column: bool,
 }
 impl Default for StartConfig {
     fn default() -> Self {
@@ -225,6 +226,7 @@ impl Default for StartConfig {
             sidebar_width: SIDEBAR_DEFAULT_W, search_position: SearchPosition::Bottom, category_hover: true, show_descriptions: true,
             show_recent_files: true, avatar_overhang: true, compact_right_list: false, hide_sidebar_icons: false, places: PlacesConfig::default(),
             sidebar_shortcuts: Some(default_sidebar_shortcuts()), show_gtk_bookmarks: Some(true),
+            collapsible_third_column: false,
         }
     }
 }
@@ -289,6 +291,46 @@ impl StartConfig {
     }
 }
 
+
+/// Width of the hairline divider between the categories column and the results column.
+pub const COLUMN_DIVIDER_W: f32 = 1.0;
+/// Smallest compact (2-column) width; keeps the categories column and search well usable.
+pub const MIN_COMPACT_WIDTH_PX: u32 = 280;
+/// Sweep duration for the collapsible third column (~140-180 ms window).
+pub const DRAWER_SWEEP_MS: u64 = 160;
+
+/// Compact 2-column width: the full menu minus the results column and its divider.
+/// The categories column keeps exactly the width it has in the expanded 3-column layout.
+pub fn compact_width_for(g: &PopupGeometry) -> u32 {
+    let cut = (g.results_w + COLUMN_DIVIDER_W).round().max(0.0) as u32;
+    g.width.saturating_sub(cut).max(MIN_COMPACT_WIDTH_PX).min(g.width)
+}
+
+/// Ease-out cubic: fast start, gentle landing.
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 1.0 };
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// Visible glass width for a sweep position `p` (0 = compact 2-column, 1 = expanded 3-column).
+pub fn sweep_width(compact: u32, full: u32, p: f32) -> u32 {
+    if full <= compact { return full; }
+    let p = if p.is_finite() { p.clamp(0.0, 1.0) } else { 1.0 };
+    (compact as f32 + (full - compact) as f32 * p).round() as u32
+}
+
+/// What a category click does to the collapsible third column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawerClick { Expand, Collapse, Switch }
+
+pub fn drawer_click(revealed: bool, clicked_active: bool) -> DrawerClick {
+    match (revealed, clicked_active) {
+        (false, _) => DrawerClick::Expand,
+        (true, true) => DrawerClick::Collapse,
+        (true, false) => DrawerClick::Switch,
+    }
+}
+
 pub fn config_path() -> PathBuf { aero_common::pins::xdg_config_dir().join("aerospace/aero-start.ron") }
 pub fn load_config_from(path: &Path) -> StartConfig {
     let mut c: StartConfig = aero_common::load_ron_or_default(path);
@@ -311,6 +353,45 @@ mod tests {
         let m: StartConfig = ron::from_str(r#"(pinned_ids: ["org.mozilla.firefox", "com.system76.CosmicTerm"], recent_ids: ["com.system76.CosmicEdit"], visible_rows: 11, quick_links: [(id: "home", label: "$USER", target: "home", enabled: true, separator_before: false)], show_status_bar: true, size_preset: Large)"#).unwrap();
         assert_eq!((m.favorite_apps.as_slice(), m.recent_ids.as_slice(), m.popup_width, m.popup_height, m.sidebar_width, m.search_position), (&["org.mozilla.firefox".to_string(), "com.system76.CosmicTerm".to_string()][..], &["com.system76.CosmicEdit".to_string()][..], DEFAULT_POPUP_WIDTH_PX, DEFAULT_POPUP_HEIGHT_PX, SIDEBAR_DEFAULT_W, SearchPosition::Bottom));
         assert!(m.category_hover && m.show_descriptions && m.show_recent_files && m.avatar_overhang && !m.compact_right_list);
+        assert!(!m.collapsible_third_column);
+    }
+    #[test] fn collapsible_third_column_defaults_off_and_roundtrips_through_ron() {
+        assert!(!StartConfig::default().collapsible_third_column);
+        assert!(!ron::from_str::<StartConfig>("(popup_width: 640)").unwrap().collapsible_third_column);
+        let dir = std::env::temp_dir().join(format!("aero-start-drawer-cfg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (path, cfg) = (dir.join("aero-start.ron"), StartConfig { collapsible_third_column: true, ..Default::default() });
+        save_config_to(&cfg, &path).unwrap();
+        assert!(load_config_from(&path).collapsible_third_column);
+        let _ = fs::remove_dir_all(&dir);
+    }
+    #[test] fn compact_width_hides_exactly_results_column_and_divider() {
+        for (w, sw) in [(700, 182), (526, 179), (620, 182), (780, 120), (529, 182)] {
+            let cfg = StartConfig { popup_width: w, sidebar_width: sw, ..Default::default() };
+            let g = cfg.geometry();
+            let c = compact_width_for(&g);
+            assert!(c < g.width, "{w}/{sw}: compact {c} full {}", g.width);
+            assert_eq!(g.width - c, (g.results_w + COLUMN_DIVIDER_W).round() as u32);
+            // Categories column keeps its expanded width inside the compact menu.
+            assert!(c as f32 > g.categories_rect.x + g.categories_w);
+        }
+    }
+    #[test] fn sweep_eases_out_and_spans_compact_to_full() {
+        assert_eq!(ease_out_cubic(0.0), 0.0);
+        assert!((ease_out_cubic(1.0) - 1.0).abs() < 1e-6);
+        assert!(ease_out_cubic(0.5) > 0.5);
+        assert!(ease_out_cubic(0.25) - ease_out_cubic(0.0) > ease_out_cubic(1.0) - ease_out_cubic(0.75));
+        assert_eq!(sweep_width(380, 700, 0.0), 380);
+        assert_eq!(sweep_width(380, 700, 1.0), 700);
+        let mid = sweep_width(380, 700, ease_out_cubic(0.5));
+        assert!(mid > 540 && mid < 700);
+        assert_eq!(sweep_width(500, 500, 0.3), 500);
+    }
+    #[test] fn drawer_click_expands_collapses_same_and_switches_other() {
+        assert_eq!(drawer_click(false, false), DrawerClick::Expand);
+        assert_eq!(drawer_click(false, true), DrawerClick::Expand);
+        assert_eq!(drawer_click(true, true), DrawerClick::Collapse);
+        assert_eq!(drawer_click(true, false), DrawerClick::Switch);
     }
     #[test] fn compact_right_list_defaults_off_and_roundtrips_through_ron() {
         assert!(!StartConfig::default().compact_right_list && !ron::from_str::<StartConfig>("(show_descriptions: false)").unwrap().compact_right_list);
