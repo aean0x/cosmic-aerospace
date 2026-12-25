@@ -132,8 +132,9 @@ pub fn view_results(app: &AeroStart, p: AeroPalette) -> Element<'_, Message> {
         }, None)
     };
 
-    let list = scrollable(content)
+    let mut list = scrollable(content)
         .id(app.scroll_id(ScrollPane::Results)).direction(Direction::Vertical(Scrollbar::new().width(6).scroller_width(6).margin(2)))
-        .on_scroll(|v: Viewport| Message::ScrollChanged(ScrollPane::Results, v.absolute_offset().y, v.bounds().height)).width(Length::Fill).height(Length::Fill);
+        .width(Length::Fill).height(Length::Fill);
+    if !app.is_dragging_popup() { list = list.on_scroll(|v: Viewport| Message::ScrollChanged(ScrollPane::Results, v.absolute_offset().y, v.bounds().height)); }
     container(list).width(Length::Fill).height(Length::Fill).class(bg_class(p.col3_bg)).into()
 }

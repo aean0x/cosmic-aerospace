@@ -48,9 +48,9 @@ pub fn view_sidebar(app: &AeroStart, p: AeroPalette, width: f32) -> Element<'_, 
         let icon = show_icons.then(|| widget::icon::icon(it.icon_handle.clone()).size(sm.fav_icon_px).into());
         items.push(sb_row(icon, it.name.clone(), tip, sm, row_h, p, sel, 3, Message::LaunchCatalogApp { id: it.id.clone(), gpu: GpuPreference::Default, action: None }, Message::OpenFavoriteContext(fi, it.id.clone())));
     }
-    let mid = scrollable(column::with_children(items).spacing(2).padding([2, 2, 4, 2])).id(app.scroll_id(ScrollPane::Sidebar))
-        .direction(Direction::Vertical(Scrollbar::hidden())).on_scroll(|v: Viewport| Message::ScrollChanged(ScrollPane::Sidebar, v.absolute_offset().y, v.bounds().height))
-        .width(Length::Fill).height(Length::Fill);
+    let mut mid = scrollable(column::with_children(items).spacing(2).padding([2, 2, 4, 2])).id(app.scroll_id(ScrollPane::Sidebar))
+        .direction(Direction::Vertical(Scrollbar::hidden())).width(Length::Fill).height(Length::Fill);
+    if !app.is_dragging_popup() { mid = mid.on_scroll(|v: Viewport| Message::ScrollChanged(ScrollPane::Sidebar, v.absolute_offset().y, v.bounds().height)); }
     container(column::with_children(vec![user_hdr(app, sm, p, width), container(glass_etched_separator()).width(Length::Fill).padding([4, 4]).into(), mid.into(), power_rail(app, p)]).spacing(2).height(Length::Fill))
         .width(Length::Fixed(width)).height(Length::Fill).padding(Padding::from([2.0, 2.0])).into()
 }
