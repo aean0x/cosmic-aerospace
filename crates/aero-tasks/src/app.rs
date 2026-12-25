@@ -9,6 +9,7 @@ use aero_common::panel::{panel_has_custom_center_or_trailing_left_applets, reque
 use aero_common::peek::{send_peek_clear, send_peek_window};
 use aero_common::pins::{load_pinned_tasks, save_pinned_tasks, toggle_pinned_task};
 use aero_common::prelude::*;
+use aero_common::ui::StrArg;
 use aero_common::tasks_config::AERO_TASKS_CONFIG_ID;
 use cosmic::cctk::sctk::reexports::calloop;
 use cosmic::cctk::toplevel_info::ToplevelInfo;
@@ -17,10 +18,10 @@ use cosmic::cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_h
 use cosmic::cosmic_config::ConfigGet;
 use cosmic::desktop::{DesktopEntryData, fde};
 use cosmic::iced::keyboard;
-use cosmic::widget::button::Style as ButtonStyle;
 use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1;
 
 use crate::config::*;
+use crate::preview_glass::{preview_glass_accent, preview_glass_frame};
 use crate::reorder::*;
 use crate::task_button::{ButtonSpec, TilePosition, view_task_button, view_task_button_parts, wrap_shared_group_frame};
 use crate::thumbnail::*;
@@ -151,18 +152,6 @@ fn render_closing_group<'a>(gh: &'a ClosingGroupGhost, pm: &PanelMetrics, sx: f3
     Some((w, gap_px, view_task_button_parts(gh.icon_name.as_str(), gh.dominant_rgb, sp)))
 }
 
-fn jl_item_style(disabled: bool) -> ButtonClass {
-    ui::btn_class(move |h, p| {
-        if disabled {
-            return ButtonStyle { icon_color: Some(Color::from_rgb8(148, 156, 166)), ..ui::btn_style(Some(Background::Color(Color::TRANSPARENT)), Color::TRANSPARENT, 0.0, 3.0, Some(Color::from_rgb8(138, 146, 156))) };
-        }
-        let (bg, bc) = if p { (Some(Background::Color(Color::from_rgb8(181, 216, 250))), Color::from_rgb8(86, 157, 229)) }
-            else if h { (Some(ui::vgrad(&[(0.0, Color::from_rgb8(232, 244, 255)), (1.0, Color::from_rgb8(204, 228, 252))])), Color::from_rgb8(126, 180, 234)) }
-            else { (Some(Background::Color(Color::TRANSPARENT)), Color::TRANSPARENT) };
-        ui::btn_style(bg, bc, if h || p { 1.0 } else { 0.0 }, 3.0, Some(Color::from_rgb8(16, 28, 42)))
-    })
-}
-
 fn close_btn_style() -> ButtonClass {
     ui::btn_class(|h, p| {
         let (bg, bc) = if p { (ui::vgrad(&[(0.0, Color::from_rgb8(204, 72, 46)), (0.48, Color::from_rgb8(168, 36, 18)), (1.0, Color::from_rgb8(186, 48, 24))]), Color::from_rgb8(102, 22, 12)) }
@@ -182,10 +171,22 @@ fn card_colors(v: PreviewCardVisual) -> (Background, Color, Color) {
 }
 
 fn menu_row<'a>(icon: Element<'a, Message>, label: impl ui::StrArg<'a>, en: bool, msg: Message) -> Element<'a, Message> {
-    let fg = if en { Color::from_rgb8(16, 28, 42) } else { Color::from_rgb8(138, 146, 156) };
-    let b = widget::button::custom(row::with_children(vec![icon, ui::txt1(label, 11.5, fg, false, false)]).spacing(8).align_y(Vertical::Center))
-        .width(Length::Fill).padding([5, 10]).class(jl_item_style(!en));
+    let b = cosmic::applet::menu_button(row::with_children(vec![icon, widget::text::body(label.into_cow()).into()]).spacing(8).align_y(Vertical::Center)).width(Length::Fill);
     if en { b.on_press(msg).into() } else { b.into() }
+}
+
+/// Standard COSMIC applet popup surface (theme background, divider border, medium radius).
+fn cosmic_menu_popup<'a>(content: impl Into<Element<'a, Message>>, id: widget::Id, width: f32, max_h: f32) -> Element<'a, Message> {
+    let card = container(content).width(Length::Fixed(width)).padding(4).class(ContainerClass::custom(|theme| {
+        let cosmic = theme.cosmic();
+        let bg = cosmic.background(theme.transparent);
+        container::Style {
+            text_color: Some(bg.on.into()), background: Some(Color::from(bg.base).into()),
+            border: Border { radius: cosmic.corner_radii.radius_m.into(), width: 1.0, color: bg.divider.into() },
+            icon_color: Some(bg.on.into()), shadow: Shadow::default(), snap: true,
+        }
+    }));
+    widget::autosize::autosize(card, id).limits(Limits::NONE.min_width(width).max_width(width).min_height(1.0).max_height(max_h)).into()
 }
 
 impl AeroTasks {
@@ -557,12 +558,11 @@ impl AeroTasks {
                 .on_press(Message::ActivateWindow(w.foreign_toplevel.clone()))
                 .on_middle_press(Message::CloseWindow(w.foreign_toplevel.clone())).into()
         }).collect();
-        ui::flyout_glass_frame(row::with_children(cards).spacing(l.card_gap), self.follow_cosmic_accent.then_some(self.system_accent_rgb), Padding { top: l.inner_pad_v, right: l.inner_pad_h, bottom: l.inner_pad_v, left: l.inner_pad_h }, l.popup_w, Some(l.popup_h))
+        preview_glass_frame(row::with_children(cards).spacing(l.card_gap), preview_glass_accent(self.follow_cosmic_accent, self.system_accent_rgb), Padding { top: l.inner_pad_v, right: l.inner_pad_h, bottom: l.inner_pad_v, left: l.inner_pad_h }, l.popup_w, l.popup_h)
     }
 
     fn view_jl(&self, jl: &JumpListPopup) -> Element<'_, Message> {
         let Some(g) = self.groups.get(jl.group_idx) else { return widget::space::horizontal().into() };
-        let div = Color::from_rgb8(214, 229, 245);
         if jl.mode == PopupMenuMode::WindowMenu {
             let Some(w) = jl.win_idx.and_then(|i| g.windows.get(i)).or_else(|| g.foremost(&self.active_ws).map(|(_, w)| w)) else { return widget::space::horizontal().into() };
             let (min, max, h) = (TaskGroup::window_is_minimized(w), TaskGroup::window_is_maximized(w), &w.foreign_toplevel);
@@ -570,26 +570,23 @@ impl AeroTasks {
                 menu_row(ui::svg_icon(WM_RESTORE_SVG, 16), "Restore", min || max, Message::WindowAction(WaylandRequest::Restore(h.clone()))),
                 menu_row(ui::svg_icon(WM_MINIMIZE_SVG, 16), "Minimize", !min, Message::WindowAction(WaylandRequest::Minimize(h.clone()))),
                 menu_row(ui::svg_icon(WM_MAXIMIZE_SVG, 16), "Maximize", !max, Message::WindowAction(WaylandRequest::Maximize(h.clone()))),
-                ui::hline(div), menu_row(ui::svg_icon(JL_CLOSE_SVG, 16), "Close", true, Message::CloseWindow(h.clone())),
-            ]).spacing(2).width(Length::Fill)).width(Length::Fixed(178.0)).padding(5)
-                .class(ui::box_class(Some(Background::Color(Color::from_rgb8(245, 247, 250))), Color::from_rgb8(151, 151, 151), 1.0, 2.0));
-            return widget::autosize::autosize(card, WM_ID.clone()).limits(Limits::NONE.min_width(178.0).max_width(178.0).min_height(1.0).max_height(320.0)).into();
+                widget::divider::horizontal::default().into(), menu_row(ui::svg_icon(JL_CLOSE_SVG, 16), "Close", true, Message::CloseWindow(h.clone())),
+            ]).spacing(2).width(Length::Fill)).width(Length::Fixed(178.0));
+            return cosmic_menu_popup(card, WM_ID.clone(), 178.0, 320.0);
         }
         let mut rows = Vec::new();
         if let Some(e) = &g.desktop_entry && !e.desktop_actions.is_empty() {
-            rows.push(container(ui::txt("Tasks", 11.0, Color::from_rgb8(11, 79, 138), false)).padding([2, 8]).into());
+            rows.push(container(widget::text::caption("Tasks")).padding([2, 8]).into());
             for a in e.desktop_actions.iter().take(6) { rows.push(menu_row(ui::svg_icon(JL_TASK_SVG, 16), &a.name, true, Message::LaunchDesktopAction(a.exec.clone()))); }
-            rows.push(ui::hline(div));
+            rows.push(widget::divider::horizontal::default().into());
         }
         rows.push(menu_row(widget::icon::from_name(g.icon_name.as_str()).size(16).icon().into(), &g.display_name, true, Message::LaunchNewInstance(jl.group_idx)));
         let (ps, pl) = if g.pinned { (JL_UNPIN_SVG, "Unpin this program from taskbar") } else { (JL_PIN_SVG, "Pin this program to taskbar") };
         rows.push(menu_row(ui::svg_icon(ps, 16), pl, true, Message::TogglePinApp(g.app_id.clone())));
         let vc = g.visible_windows(&self.active_ws).len();
         if vc > 0 { rows.push(menu_row(ui::svg_icon(JL_CLOSE_SVG, 16), if jl.win_idx.is_some() || vc == 1 { "Close window" } else { "Close all windows" }, true, Message::CloseGroupWindows(jl.group_idx, jl.win_idx))); }
-        let card = container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill).padding(6)
-            .class(ui::box_class(Some(Background::Color(Color::WHITE)), Color::from_rgb8(75, 100, 120), 1.0, 4.0));
-        let frame = ui::flyout_glass_frame(card, self.follow_cosmic_accent.then_some(self.system_accent_rgb), 6, 242.0, None);
-        widget::autosize::autosize(frame, JL_ID.clone()).limits(Limits::NONE.min_width(242.0).max_width(242.0).min_height(1.0).max_height(600.0)).into()
+        let card = container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill);
+        cosmic_menu_popup(card, JL_ID.clone(), 242.0, 600.0)
     }
 }
 
@@ -612,13 +609,13 @@ impl cosmic::Application for AeroTasks {
             last_pointer_x: None, drag_state: None, reorder_anims: HashMap::new(), settling_key: None,
             task_anims: TaskAnimState::default(), last_scroll_at: None,
             system_accent_rgb: system_accent_rgb(sys.cosmic()), follow_cosmic_accent: load_follow_cosmic_accent(),
-        }, cosmic::command::set_theme(win7_light_menu_theme()))
+        }, Task::none())
     }
     fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
-        self.system_accent_rgb = system_accent_rgb(t); self.follow_cosmic_accent = load_follow_cosmic_accent(); cosmic::command::set_theme(win7_light_menu_theme())
+        self.system_accent_rgb = system_accent_rgb(t); self.follow_cosmic_accent = load_follow_cosmic_accent(); Task::none()
     }
     fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
-        self.system_accent_rgb = system_accent_rgb(cosmic::theme::system_preference().cosmic()); self.follow_cosmic_accent = load_follow_cosmic_accent(); cosmic::command::set_theme(win7_light_menu_theme())
+        self.system_accent_rgb = system_accent_rgb(cosmic::theme::system_preference().cosmic()); self.follow_cosmic_accent = load_follow_cosmic_accent(); Task::none()
     }
     fn on_close_requested(&self, id: window::Id) -> Option<Message> { Some(Message::PopupClosed(id)) }
     fn on_escape(&mut self) -> app::Task<Message> { Task::batch([self.close_jl(), self.close_preview()]) }

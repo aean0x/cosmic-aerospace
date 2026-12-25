@@ -170,6 +170,7 @@ dependencies = [
  "cosmic-launch",
  "cosmic-protocols",
  "futures",
+ "image",
  "libcosmic",
  "memmap2 0.9.12",
  "rustix 1.1.6",
