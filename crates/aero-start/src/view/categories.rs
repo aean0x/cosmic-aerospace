@@ -31,6 +31,6 @@ pub fn view_categories(app: &AeroStart, p: AeroPalette, width: f32) -> Element<'
     }
     let mut list = scrollable(column::with_children(rows).spacing(1).padding(5)).id(app.scroll_id(ScrollPane::Categories))
         .direction(Direction::Vertical(Scrollbar::hidden())).width(Length::Fill).height(Length::Fill);
-    if !app.is_dragging_popup() { list = list.on_scroll(|v: Viewport| Message::ScrollChanged(ScrollPane::Categories, v.absolute_offset().y, v.bounds().height)); }
+    if !app.is_surface_resizing() { list = list.on_scroll(|v: Viewport| Message::ScrollChanged(ScrollPane::Categories, v.absolute_offset().y, v.bounds().height)); }
     container(list).width(Length::Fixed(width)).height(Length::Fill).class(bg_class(p.col2_bg)).into()
 }
