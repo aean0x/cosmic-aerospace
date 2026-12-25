@@ -52,9 +52,21 @@ diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/
  
                  let namespace = output
                      .user_data()
-@@ -1035,6 +1053,13 @@
+@@ -1035,6 +1053,25 @@
                      .unwrap_or(workspace_idx);
  
++                if aero_enabled
++                    && matches!(popup, PopupKind::Xdg(_))
++                    && matches!(layer.layer(), Layer::Top | Layer::Overlay)
++                    && inset_blur_rect.is_none()
++                    && local_geo.size.w >= 700
++                    && local_geo.size.h >= 700
++                    && crate::backend::render::wayland::aero_popup_fade::popup_awaiting_blur(
++                        popup.wl_surface(),
++                    )
++                {
++                    return std::ops::ControlFlow::Continue(());
++                }
                  let mut pushed_surface = false;
 +                let (popup_alpha, fade_settled) =
 +                    crate::backend::render::wayland::aero_popup_fade::popup_fade_alpha(
@@ -66,7 +78,7 @@ diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/
                  push_render_elements_from_surface_tree(
                      renderer,
                      popup.wl_surface(),
-@@ -1043,14 +1068,19 @@
+@@ -1043,14 +1079,19 @@
                          .to_physical_precise_round(scale),
                      local_geo.as_logical().to_f64(),
                      Scale::from(scale),
@@ -88,8 +100,9 @@ diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/
                          elements.extend(
                              crop_to_output(NamespacedElement::new(elem, namespace).into())
                                  .map(Into::into),
-@@ -1062,9 +1092,7 @@
+@@ -1062,9 +1103,8 @@
                  if pushed_surface
++                    && popup_alpha > 0.001
                      && matches!(popup, PopupKind::Xdg(_))
                      && matches!(layer.layer(), Layer::Top | Layer::Overlay)
 -                    && crate::backend::render::wayland::aero_config::current_aero_config()
@@ -99,7 +112,7 @@ diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/
                      && let Some((shadow_geo, shadow_radii)) =
                          resolve_layer_popup_shadow(local_geo, surface_loc, inset_blur_rect, radii)
                  {
-@@ -1074,13 +1102,53 @@
+@@ -1074,13 +1114,53 @@
                          namespace,
                          shadow_geo,
                          shadow_radii,
@@ -159,7 +172,7 @@ diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/
 diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-comp-edit/src/backend/render/wayland/aero_popup_fade.rs
 --- a/src/backend/render/wayland/aero_popup_fade.rs	1970-01-01 01:00:00.000000000 +0100
 +++ b/src/backend/render/wayland/aero_popup_fade.rs	2026-12-25 10:16:17.556385448 +0100
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,145 @@
 +//! Fast fade-in for Aero glass layer-shell popups (Start menu).
 +//!
 +//! The popup glass, its outline, the compositor blur and the popup drop shadow are
@@ -168,7 +181,7 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +//! rendered buffer arrives and applied to all of them together on the same compositor frame.
 +
 +use std::{
-+    collections::HashMap,
++    collections::{HashMap, HashSet},
 +    sync::{
 +        LazyLock, Mutex,
 +        atomic::{AtomicBool, Ordering},
@@ -179,6 +192,7 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +use smithay::reexports::wayland_server::{Resource, backend::ObjectId};
 +
 +pub const AERO_POPUP_FADE_IN_DURATION: Duration = Duration::from_millis(140);
++pub const AERO_POPUP_BLUR_WAIT_TIMEOUT: Duration = Duration::from_millis(150);
 +
 +struct FadeEntry {
 +    weak: smithay::reexports::wayland_server::Weak<
@@ -190,6 +204,8 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +
 +struct FadeState {
 +    entries: HashMap<ObjectId, FadeEntry>,
++    awaiting: HashMap<ObjectId, (smithay::reexports::wayland_server::Weak<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>, Instant)>,
++    seen_blur: HashSet<ObjectId>,
 +    animating: bool,
 +    final_frame_pending: bool,
 +}
@@ -197,11 +213,40 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +static STATE: LazyLock<Mutex<FadeState>> = LazyLock::new(|| {
 +    Mutex::new(FadeState {
 +        entries: HashMap::new(),
++        awaiting: HashMap::new(),
++        seen_blur: HashSet::new(),
 +        animating: false,
 +        final_frame_pending: false,
 +    })
 +});
 +static ANY: AtomicBool = AtomicBool::new(false);
++
++/// Suppresses frame-0 max-size shadow flash for large Aero Start popups until their initial
++/// inset blur rect arrives (bounded by AERO_POPUP_BLUR_WAIT_TIMEOUT so non-blurred popups never stick).
++pub fn popup_awaiting_blur(
++    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
++) -> bool {
++    let now = Instant::now();
++    let mut st = STATE.lock().unwrap();
++    st.awaiting.retain(|_, (w, t)| {
++        w.upgrade().is_ok() && now.saturating_duration_since(*t) < Duration::from_secs(5)
++    });
++    let id = surface.id();
++    if st.seen_blur.contains(&id) {
++        return false;
++    }
++    let started = st
++        .awaiting
++        .entry(id)
++        .or_insert_with(|| (surface.downgrade(), now))
++        .1;
++    if now.saturating_duration_since(started) < AERO_POPUP_BLUR_WAIT_TIMEOUT {
++        st.animating = true;
++        ANY.store(true, Ordering::Release);
++        return true;
++    }
++    false
++}
 +
 +/// Returns (alpha, just_settled) for a glass popup on this frame.
 +/// Only starts the fade clock once the popup surface has an attached buffer (enabled),
@@ -220,6 +265,8 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +            && now.saturating_duration_since(e.started) < Duration::from_secs(30)
 +    });
 +    let id = surface.id();
++    st.awaiting.remove(&id);
++    st.seen_blur.insert(id.clone());
 +    let entry = st.entries.entry(id).or_insert_with(|| FadeEntry {
 +        weak: surface.downgrade(),
 +        started: now,
@@ -253,7 +300,11 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +        let still = st
 +            .entries
 +            .values()
-+            .any(|e| now.saturating_duration_since(e.started) < AERO_POPUP_FADE_IN_DURATION);
++            .any(|e| now.saturating_duration_since(e.started) < AERO_POPUP_FADE_IN_DURATION)
++            || st
++                .awaiting
++                .values()
++                .any(|(_, t)| now.saturating_duration_since(*t) < AERO_POPUP_BLUR_WAIT_TIMEOUT);
 +        if still {
 +            return true;
 +        }
