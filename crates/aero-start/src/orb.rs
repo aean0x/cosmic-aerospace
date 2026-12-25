@@ -60,6 +60,15 @@ impl OrbFrameRgba {
                     let alpha_fade = ((dist - r_fringe) / 1.3).clamp(0.0, 1.0) * t_a;
                     for ch in 0..3 { rgba[i + ch] = (rgba[i + ch] as f32 * scale_rgb).round().clamp(0.0, 255.0) as u8; }
                     rgba[i + 3] = (a as f32 * (1.0 - 0.85 * alpha_fade)).round().clamp(0.0, 255.0) as u8;
+                } else if y < 5 && topness > 0.45 {
+                    // Pressed-state inner specular sits just inside the rim and reads as a
+                    // white crescent across the open Start menu's bottom border.
+                    let lum = rgba[i] as f32 * 0.3 + rgba[i + 1] as f32 * 0.5 + rgba[i + 2] as f32 * 0.2;
+                    if lum > 165.0 {
+                        let t = ((lum - 165.0) / 70.0).clamp(0.0, 1.0) * (1.0 - y as f32 / 5.0);
+                        let scale = 1.0 - 0.42 * t;
+                        for ch in 0..3 { rgba[i + ch] = (rgba[i + ch] as f32 * scale).round().clamp(0.0, 255.0) as u8; }
+                    }
                 }
             }
         }
