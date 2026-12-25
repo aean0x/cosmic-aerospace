@@ -1,6 +1,6 @@
 diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/render/mod.rs
---- a/src/backend/render/mod.rs	2026-12-25 09:31:35.367049139 +0100
-+++ b/src/backend/render/mod.rs	2026-12-25 09:32:18.662584834 +0100
+--- a/src/backend/render/mod.rs	2026-12-25 10:16:17.541852043 +0100
++++ b/src/backend/render/mod.rs	2026-12-25 10:16:17.923814796 +0100
 @@ -1014,19 +1014,37 @@
                  let local_geo = geometry.to_local(output);
                  let surface_loc = location.to_local(output);
@@ -99,7 +99,7 @@ diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/
                      && let Some((shadow_geo, shadow_radii)) =
                          resolve_layer_popup_shadow(local_geo, surface_loc, inset_blur_rect, radii)
                  {
-@@ -1074,7 +1102,7 @@
+@@ -1074,13 +1102,53 @@
                          namespace,
                          shadow_geo,
                          shadow_radii,
@@ -108,9 +108,57 @@ diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/
                          scale,
                          theme.cosmic().is_dark,
                      );
++                    let mut shadow_clip = Rectangle::from_size(output_size);
++                    if (zoom_scale - 1.0).abs() < f64::EPSILON
++                        && let Some(layer_geo) =
++                            smithay::desktop::layer_map_for_output(output).layer_geometry(&layer)
++                    {
++                        let lg_phys: Rectangle<i32, Physical> = layer_geo.to_physical_precise_round(scale);
++                        let sg_phys: Rectangle<i32, Physical> = shadow_geo.as_logical().to_physical_precise_round(scale);
++                        if sg_phys.loc.y + sg_phys.size.h <= lg_phys.loc.y + 4 && lg_phys.loc.y > 0 {
++                            shadow_clip.size.h = lg_phys.loc.y.clamp(0, shadow_clip.size.h);
++                        } else if sg_phys.loc.y >= lg_phys.loc.y + lg_phys.size.h - 4
++                            && lg_phys.loc.y == 0
++                        {
++                            let top = (lg_phys.loc.y + lg_phys.size.h).clamp(0, shadow_clip.size.h);
++                            shadow_clip.loc.y = top;
++                            shadow_clip.size.h = shadow_clip.size.h.saturating_sub(top);
++                        } else if sg_phys.loc.x + sg_phys.size.w <= lg_phys.loc.x + 4
++                            && lg_phys.loc.x > 0
++                        {
++                            shadow_clip.size.w = lg_phys.loc.x.clamp(0, shadow_clip.size.w);
++                        } else if sg_phys.loc.x >= lg_phys.loc.x + lg_phys.size.w - 4
++                            && lg_phys.loc.x == 0
++                        {
++                            let left = (lg_phys.loc.x + lg_phys.size.w).clamp(0, shadow_clip.size.w);
++                            shadow_clip.loc.x = left;
++                            shadow_clip.size.w = shadow_clip.size.w.saturating_sub(left);
++                        }
++                    }
++                    let shadow_ws: WorkspaceRenderElement<R> =
++                        CosmicWindowRenderElement::<R>::Shadow(shadow_elem).into();
+                     elements.extend(
+-                        crop_to_output(CosmicWindowRenderElement::<R>::Shadow(shadow_elem).into())
+-                            .map(Into::into),
++                        CropRenderElement::from_element(
++                            RescaleRenderElement::from_element(
++                                shadow_ws,
++                                focal_point
++                                    .as_logical()
++                                    .to_physical(output.current_scale().fractional_scale())
++                                    .to_i32_round(),
++                                zoom_scale,
++                            ),
++                            scale,
++                            shadow_clip,
++                        )
++                        .map(Into::into),
+                     );
+                 }
+             }
 diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-comp-edit/src/backend/render/wayland/aero_popup_fade.rs
 --- a/src/backend/render/wayland/aero_popup_fade.rs	1970-01-01 01:00:00.000000000 +0100
-+++ b/src/backend/render/wayland/aero_popup_fade.rs	2026-12-25 09:32:18.656614595 +0100
++++ b/src/backend/render/wayland/aero_popup_fade.rs	2026-12-25 10:16:17.556385448 +0100
 @@ -0,0 +1,107 @@
 +//! Fast fade-in for Aero glass layer-shell popups (Start menu).
 +//!
@@ -220,8 +268,8 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +    false
 +}
 diff -ruN ang86-comp-base/src/backend/render/wayland/blur_effect.rs ang86-comp-edit/src/backend/render/wayland/blur_effect.rs
---- a/src/backend/render/wayland/blur_effect.rs	2026-12-25 09:31:35.356465317 +0100
-+++ b/src/backend/render/wayland/blur_effect.rs	2026-12-25 09:32:18.661807563 +0100
+--- a/src/backend/render/wayland/blur_effect.rs	2026-12-25 10:16:17.529264821 +0100
++++ b/src/backend/render/wayland/blur_effect.rs	2026-12-25 10:16:17.556450760 +0100
 @@ -371,6 +371,13 @@
  }
  
@@ -246,8 +294,8 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/blur_effect.rs ang86-comp-e
  
      fn kind(&self) -> Kind {
 diff -ruN ang86-comp-base/src/backend/render/wayland/mod.rs ang86-comp-edit/src/backend/render/wayland/mod.rs
---- a/src/backend/render/wayland/mod.rs	2026-12-25 09:31:35.364535215 +0100
-+++ b/src/backend/render/wayland/mod.rs	2026-12-25 09:32:18.660052526 +0100
+--- a/src/backend/render/wayland/mod.rs	2026-12-25 10:16:17.538432381 +0100
++++ b/src/backend/render/wayland/mod.rs	2026-12-25 10:16:17.556587625 +0100
 @@ -18,6 +18,7 @@
  
  pub mod aero_config;
@@ -257,8 +305,8 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/mod.rs ang86-comp-edit/src/
  pub mod clipped_surface;
  
 diff -ruN ang86-comp-base/src/shell/mod.rs ang86-comp-edit/src/shell/mod.rs
---- a/src/shell/mod.rs	2026-12-25 09:31:35.364853269 +0100
-+++ b/src/shell/mod.rs	2026-12-25 09:32:18.663836301 +0100
+--- a/src/shell/mod.rs	2026-12-25 10:16:17.538830634 +0100
++++ b/src/shell/mod.rs	2026-12-25 10:16:17.556818657 +0100
 @@ -2460,6 +2460,7 @@
                          })
              })
