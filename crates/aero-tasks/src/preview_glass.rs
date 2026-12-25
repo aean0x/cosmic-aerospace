@@ -7,7 +7,7 @@ use aero_common::color::SKY_GLASS_PRESET;
 use aero_common::dwm::{glass_overlay_stops, hsv_to_rgb};
 use aero_common::pins::xdg_config_dir;
 use aero_common::prelude::*;
-use image as image_crate;
+use ::image as image_crate;
 use cosmic::iced::ContentFit;
 
 /// Matches `AERO_CORNER_GLOW_INTENSITY` in the compositor shader and the Start menu.
