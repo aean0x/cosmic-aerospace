@@ -23,7 +23,6 @@ use cosmic::iced::platform_specific::runtime::wayland::popup::{SctkPopupSettings
 use cosmic::iced::platform_specific::shell::commands::{activation::request_token, blur as wayland_blur};
 use cosmic::iced::widget::{operation, scrollable::AbsoluteOffset};
 use cosmic::iced::{Point, Size, stream};
-use cosmic::widget::icon::IconFallback;
 use pop_launcher::{GpuPreference, Response, SearchResult};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UnixListener;
@@ -130,7 +129,7 @@ impl IconCache {
             CategoryId::Internet, CategoryId::Office, CategoryId::SoundVideo, CategoryId::Development, CategoryId::Other,
             CategoryId::Preferences, CategoryId::Administration, CategoryId::RecentApps, CategoryId::RecentFiles,
         ] {
-            categories.insert(id, widget::icon::from_name(id.icon_name()).size(16).handle());
+            categories.insert(id, aero_common::icons::icon_handle(id.icon_name(), 16, &[]));
         }
         let power = [
             widget::icon::from_name(PowerRailAction::Lock.icon_name()).size(15).handle(),
@@ -142,7 +141,7 @@ impl IconCache {
         ];
         Self {
             categories, power,
-            default_app: widget::icon::from_name("application-x-executable").size(32).handle(),
+            default_app: aero_common::icons::icon_handle("application-x-executable", 32, &[]),
             default_avatar: widget::icon::from_name("avatar-default-symbolic").size(48).handle(),
             clear_recent: widget::icon::from_name("edit-clear-all-symbolic").size(16).handle(),
             search_glass_light: widget::icon::from_svg_bytes(SEARCH_GLASS_LIGHT_SVG),
@@ -165,17 +164,7 @@ impl IconCache {
 }
 
 pub fn resolve_named_icon(name: &str, sz: u16, fallbacks: &[&str]) -> widget::icon::Handle {
-    let t = name.trim();
-    if t.contains('/') {
-        let p = Path::new(t);
-        if p.is_file() { return widget::icon::from_path(p.to_path_buf()); }
-    }
-    let primary = if t.is_empty() { fallbacks.first().copied().unwrap_or("application-x-executable") } else { t };
-    let mut n = widget::icon::from_name(primary).prefer_svg(true).size(sz);
-    if !fallbacks.is_empty() {
-        n = n.fallback(Some(IconFallback::Names(fallbacks.iter().map(|s| (*s).to_string().into()).collect())));
-    }
-    n.handle()
+    aero_common::icons::icon_handle(name, sz, fallbacks)
 }
 fn resolve_shortcut_icons(shortcuts: &[ResolvedShortcut], catalog: &Catalog, default_app: &widget::icon::Handle) -> Vec<widget::icon::Handle> {
     shortcuts.iter().map(|s| {

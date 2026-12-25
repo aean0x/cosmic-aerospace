@@ -102,8 +102,7 @@ pub fn view_task_button_parts<'a>(icon_name: &'a str, dominant_rgb: [u8; 3], spe
     let content_w = spec.content_width.map_or(mw, |cw| if use_sliver { (cw - sw).max(16.0) } else { cw }).max(mw);
     let is_clipped = spec.content_width.is_some() && mw + 0.25 < content_w;
 
-    let icon: Element<'a, Message> = widget::icon::from_name(icon_name).size(spec.icon_size)
-        .fallback(Some(widget::icon::IconFallback::Names(vec!["utilities-terminal".into(), "application-x-executable".into()]))).icon().into();
+    let icon: Element<'a, Message> = widget::icon::icon(aero_common::icons::icon_handle(icon_name, spec.icon_size, &["utilities-terminal", "application-x-executable"])).into();
     let inner_content: Element<'a, Message> = if let Some(title) = spec.label {
         let sz = spec.label_font_size;
         let halo = container(ui::txt1(title.clone(), sz, Color::from_rgba(0.0, 0.0, 0.0, 0.14), false, true)).padding(Padding::new(0.0).top(0.5).left(0.5)).width(Length::Fill);
