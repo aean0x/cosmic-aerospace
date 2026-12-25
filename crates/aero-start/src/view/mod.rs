@@ -55,10 +55,18 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
         let cols: Element<'_, Message> = if app.search_active() {
             results::view_results(app, pal)
         } else {
+            // When the 3rd column is fully collapsed, render an empty placeholder inside the
+            // same fixed-width container so iced's Tree::diff stays invariant (preserving search
+            // focus) without building, laying out, or CPU-rasterizing 20+ hidden app rows.
+            let third_col: Element<'_, Message> = if app.third_column_visible() {
+                results::view_results(app, pal)
+            } else {
+                widget::space::horizontal().width(Length::Fill).height(Length::Fill).into()
+            };
             let full_cols = row::with_children(vec![
                 categories::view_categories(app, pal, g.categories_w),
                 ui::vline(pal.divider),
-                container(results::view_results(app, pal)).width(Length::Fixed(g.results_w)).height(Length::Fill).into(),
+                container(third_col).width(Length::Fixed(g.results_w)).height(Length::Fill).into(),
             ]).spacing(0).width(Length::Fixed(g.categories_w + COLUMN_DIVIDER_W + g.results_w)).height(Length::Fill);
             container(full_cols).width(Length::Fill).height(Length::Fill).clip(true).align_x(Horizontal::Left).into()
         };
@@ -70,7 +78,8 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
         row::with_children(vec![sidebar::view_sidebar(app, pal, g.sidebar_w), sdiv.into(), rcard.into()]).spacing(0).width(Length::Fill).height(Length::Fill).into()
     };
 
-    let (ga, gw, gh) = (corner_glow_opacity(pal.is_dark), (mw * 0.48).min(app.corner_glow.tex_w).max(64.0), (mgh * 0.45).min(app.corner_glow.tex_h).max(48.0));
+    // Keep corner glow sprites at stable dimensions during sweep/resize so tiny_skia avoids per-frame CPU bilinear rescaling.
+    let (ga, gw, gh) = (corner_glow_opacity(pal.is_dark), app.corner_glow.tex_w.min(194.0), app.corner_glow.tex_h.min(175.0));
     let gimg = |h: &image::Handle| image(h.clone()).width(Length::Fixed(gw)).height(Length::Fixed(gh)).content_fit(ContentFit::Fill).opacity(ga).into();
     // Stable ancestor container across compact, sweeping, and expanded states so iced's Tree::diff
     // never resets text_input focus or scrollable state during animations.
@@ -80,7 +89,15 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
             .width(Length::Fill).height(Length::Fill).align_y(Vertical::Top).into(),
         body_el,
     ]).width(Length::Fill).height(Length::Fill);
-    let gbg = vgrad(&pal.glass_stops.map(|(o, c)| (o, Color::from_rgba(c[0], c[1], c[2], c[3]))));
+    let gbg = if app.resize_opaque {
+        // Average frosted Aero glass tone while live blur is paused during vertical resize.
+        let [ar, ag, ab] = pal.accent_rgb;
+        let base = if pal.is_dark { [0.11, 0.16, 0.22] } else { [0.24, 0.36, 0.48] };
+        let mix = |b: f32, a: f32| (b * 0.72 + a * 0.28).clamp(0.0, 1.0);
+        Background::Color(Color::from_rgb(mix(base[0], ar), mix(base[1], ag), mix(base[2], ab)))
+    } else {
+        vgrad(&pal.glass_stops.map(|(o, c)| (o, Color::from_rgba(c[0], c[1], c[2], c[3]))))
+    };
     let glass = container(container(gc).width(Length::Fill).height(Length::Fill).padding(0).class(box_class(Some(gbg), Color::from_rgba(1.0, 1.0, 1.0, 0.45), 1.0, [7.0, 7.0, 0.0, 0.0])))
         .width(Length::Fixed(mw)).height(Length::Fixed(mgh)).padding([1, 1, 0, 1]).class(box_class(None, Color::from_rgba(0.0, 0.0, 0.0, 0.62), 1.0, [8.0, 8.0, 0.0, 0.0]));
 
