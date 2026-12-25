@@ -44,10 +44,11 @@ pub const CATEGORY_EXPAND_HOVER_MS: u64 = 200;
 pub struct CategoryHoverExpand { pending: Option<CategoryId>, seq: u64 }
 impl CategoryHoverExpand {
     pub fn cancel(&mut self) { self.pending = None; self.seq = self.seq.wrapping_add(1); }
-    /// Pointer entered a category. Returns the timer seq to arm, or None when the drawer is already expanded.
-    pub fn on_enter(&mut self, cat: CategoryId, drawer_expanded: bool) -> Option<u64> {
+    /// Pointer entered a category. Returns the timer seq to arm, or None when the drawer is already expanded
+    /// or "Switch categories on hover" is off (the 200 ms auto-expand follows that setting).
+    pub fn on_enter(&mut self, cat: CategoryId, drawer_expanded: bool, hover_enabled: bool) -> Option<u64> {
         self.cancel();
-        if drawer_expanded { return None; }
+        if drawer_expanded || !hover_enabled { return None; }
         self.pending = Some(cat);
         Some(self.seq)
     }
@@ -86,26 +87,35 @@ mod tests {
     #[test] fn hover_expand_arms_200ms_and_fires_once_for_collapsed_drawer() {
         assert_eq!(CATEGORY_EXPAND_HOVER_MS, 200);
         let mut h = CategoryHoverExpand::default();
-        let seq = h.on_enter(CategoryId::Games, false).expect("armed");
+        let seq = h.on_enter(CategoryId::Games, false, true).expect("armed");
         assert_eq!(h.pending(), Some(CategoryId::Games));
         assert_eq!(h.on_timeout(seq), Some(CategoryId::Games));
         assert_eq!(h.on_timeout(seq), None);
     }
+    #[test] fn hover_expand_does_not_arm_when_switch_categories_on_hover_is_off() {
+        let mut h = CategoryHoverExpand::default();
+        assert_eq!(h.on_enter(CategoryId::Games, false, false), None);
+        assert_eq!(h.pending(), None);
+        // Turning the setting off while a timer is pending drops it, so the stale timer cannot expand.
+        let seq = h.on_enter(CategoryId::Games, false, true).unwrap();
+        assert_eq!(h.on_enter(CategoryId::Office, false, false), None);
+        assert_eq!((h.on_timeout(seq), h.pending()), (None, None));
+    }
     #[test] fn hover_expand_is_noop_when_drawer_already_expanded() {
         let mut h = CategoryHoverExpand::default();
-        assert_eq!(h.on_enter(CategoryId::Games, true), None);
+        assert_eq!(h.on_enter(CategoryId::Games, true, true), None);
         assert_eq!(h.pending(), None);
     }
     #[test] fn leaving_category_cancels_pending_hover_expand() {
         let mut h = CategoryHoverExpand::default();
-        let seq = h.on_enter(CategoryId::Games, false).unwrap();
+        let seq = h.on_enter(CategoryId::Games, false, true).unwrap();
         h.on_leave(CategoryId::Games);
         assert_eq!(h.on_timeout(seq), None);
     }
     #[test] fn moving_to_another_category_restarts_timer_and_stale_leave_is_ignored() {
         let mut h = CategoryHoverExpand::default();
-        let s1 = h.on_enter(CategoryId::Games, false).unwrap();
-        let s2 = h.on_enter(CategoryId::Office, false).unwrap();
+        let s1 = h.on_enter(CategoryId::Games, false, true).unwrap();
+        let s2 = h.on_enter(CategoryId::Office, false, true).unwrap();
         h.on_leave(CategoryId::Games);
         assert_ne!(s1, s2);
         assert_eq!(h.on_timeout(s1), None);
@@ -114,7 +124,7 @@ mod tests {
     }
     #[test] fn closing_menu_or_entering_search_cancels_pending_hover_expand() {
         let mut h = CategoryHoverExpand::default();
-        let seq = h.on_enter(CategoryId::Internet, false).unwrap();
+        let seq = h.on_enter(CategoryId::Internet, false, true).unwrap();
         h.cancel();
         assert_eq!((h.on_timeout(seq), h.pending()), (None, None));
     }

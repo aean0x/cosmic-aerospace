@@ -445,7 +445,7 @@ impl AeroStart {
         Task::batch([drag_task, blur_task])
     }
     fn arm_category_hover_expand(&mut self, c: CategoryId) -> app::Task<Message> {
-        match self.category_hover_expand.on_enter(c, self.drawer_open) {
+        match self.category_hover_expand.on_enter(c, self.drawer_open, self.config.category_hover) {
             Some(seq) => Task::perform(async move { tokio::time::sleep(Duration::from_millis(CATEGORY_EXPAND_HOVER_MS)).await }, move |_| cosmic::Action::App(Message::CategoryHoverExpand(seq))),
             None => Task::none(),
         }
@@ -816,7 +816,7 @@ impl AeroStart {
             SettingChange::CombineMode(m) => { self.tasks_config.combine_mode = m; let _ = save_tasks_config(&self.tasks_config); return Task::none(); }
             SettingChange::SizePreset(p) => { let h = p.height(); if self.config.popup_height == h { return Task::none(); } self.config.popup_height = h; rsz = true; }
             SettingChange::SearchPosition(sp) => { if self.config.search_position == sp { return Task::none(); } self.config.search_position = sp; }
-            SettingChange::CategoryHover => { self.config.category_hover = !self.config.category_hover; reset_tracked_hover_aim(); }
+            SettingChange::CategoryHover => { self.config.category_hover = !self.config.category_hover; self.category_hover_expand.cancel(); reset_tracked_hover_aim(); }
             SettingChange::ShowDescriptions => self.config.show_descriptions = !self.config.show_descriptions,
             SettingChange::CompactRightList => self.config.compact_right_list = !self.config.compact_right_list,
             SettingChange::HideSidebarIcons => self.config.hide_sidebar_icons = !self.config.hide_sidebar_icons,
@@ -1161,7 +1161,7 @@ impl Application for AeroStart {
             Message::CategoryHoverLeft(c) => self.category_hover_expand.on_leave(c),
             Message::CategoryHoverExpand(seq) => {
                 if let Some(c) = self.category_hover_expand.on_timeout(seq)
-                    && self.popup.is_some() && !self.drawer_open && !self.search_active()
+                    && self.config.category_hover && self.popup.is_some() && !self.drawer_open && !self.search_active()
                     && self.drag_mode.is_none() && self.action_menu.is_none() && !self.power_overflow_open && !self.customizer_open
                 {
                     self.drawer_open = true;
@@ -1177,9 +1177,6 @@ impl Application for AeroStart {
                     HoverDecision::Defer { seq, .. } => return Task::batch([expand, Task::perform(async { tokio::time::sleep(Duration::from_millis(DWELL_MS)).await }, move |_| cosmic::Action::App(Message::HoverAimDwell(seq)))]),
                     HoverDecision::Ignore => return expand,
                 }
-            }
-            Message::CategoryHovered(c) if self.popup.is_some() && self.drag_mode.is_none() && !self.search_active() && self.action_menu.is_none() && !self.power_overflow_open => {
-                return self.arm_category_hover_expand(c);
             }
             Message::CategoryHovered(_) => self.category_hover_expand.cancel(),
             Message::HoverAimDwell(seq) if self.popup.is_some() && self.drag_mode.is_none() && !self.search_active() && self.config.category_hover => {
