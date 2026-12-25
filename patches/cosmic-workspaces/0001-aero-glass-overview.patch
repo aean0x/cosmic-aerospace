@@ -1,0 +1,413 @@
+diff --git a/src/main.rs b/src/main.rs
+index 8f187e7..8f90a4c 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -484,16 +484,17 @@ impl App {
+                         return None;
+                     }
+ 
+-                    let rad = if id.toplevel_id.is_none() {
+-                        CornerRadius {
+-                            top_left: rad[0] as u32,
+-                            top_right: rad[1] as u32,
+-                            bottom_left: rad[3] as u32,
+-                            bottom_right: rad[2] as u32,
+-                        }
++                    // Sidebar and window glass cards are both rounded (7 px outer bevel).
++                    let card_rad = if id.toplevel_id.is_none() {
++                        rad[0].max(7.0)
+                     } else {
+-                        rects.push(*rect);
+-                        return None;
++                        7.0
++                    };
++                    let rad = CornerRadius {
++                        top_left: card_rad as u32,
++                        top_right: card_rad as u32,
++                        bottom_left: card_rad as u32,
++                        bottom_right: card_rad as u32,
+                     };
+ 
+                     Some(cosmic::surface::corner_radius::rounded_rect_strips(
+diff --git a/src/view/mod.rs b/src/view/mod.rs
+index ae2b727..ebe313b 100644
+--- a/src/view/mod.rs
++++ b/src/view/mod.rs
+@@ -160,13 +160,168 @@ pub(crate) fn layer_surface<'a>(
+         .into()
+ }
+ 
+-fn close_button(on_press: Msg) -> cosmic::Element<'static, Msg> {
+-    widget::button::custom(widget::icon::from_name("window-close-symbolic").size(16))
+-        .class(cosmic::theme::Button::Destructive)
+-        .on_press(on_press)
++
++// --- Aero glass styling (matches aero-tasks preview_glass_frame / card headers) ---
++const AERO_HEADER_H: f32 = 20.0;
++const AERO_CARD_PAD: f32 = 6.0;
++const AERO_CLOSE_BTN: f32 = 16.0;
++
++fn aero_vgrad(stops: &[(f32, iced::Color)]) -> iced::Background {
++    use cosmic::iced::gradient::{ColorStop, Linear};
++    iced::Background::Gradient(iced::Gradient::Linear(
++        Linear::new(cosmic::iced::Radians(std::f32::consts::PI)).add_stops(
++            stops
++                .iter()
++                .map(|&(offset, color)| ColorStop { offset, color }),
++        ),
++    ))
++}
++
++/// Default Aero glass tint (hue 210, saturation 54, brightness 98.8) at the
++/// translucent Start-menu / task-preview alphas so the compositor blur shows through.
++fn aero_glass_background() -> iced::Background {
++    aero_vgrad(&[
++        (0.00, iced::Color::from_rgba(0.727, 0.843, 0.960, 0.24)),
++        (0.12, iced::Color::from_rgba(0.255, 0.463, 0.672, 0.30)),
++        (1.00, iced::Color::from_rgba(0.180, 0.367, 0.553, 0.36)),
++    ])
++}
++
++fn aero_glass_style(background: iced::Background, border: iced::Color, radius: f32) -> cosmic::iced::widget::container::Style {
++    cosmic::iced::widget::container::Style {
++        background: Some(background),
++        border: Border {
++            color: border,
++            width: 1.0,
++            radius: radius.into(),
++        },
++        shadow: Shadow::default(),
++        ..Default::default()
++    }
++}
++
++/// 1 px white inner highlight inside a 1 px dark outer hairline bevel.
++fn aero_glass_frame<'a>(
++    content: impl Into<cosmic::Element<'a, Msg>>,
++    background: iced::Background,
++    padding: f32,
++) -> cosmic::Element<'a, Msg> {
++    let inner = widget::container(content)
++        .padding(padding)
++        .class(cosmic::theme::Container::custom(move |_| {
++            aero_glass_style(background, iced::Color::from_rgba(1.0, 1.0, 1.0, 0.58), 6.0)
++        }));
++    widget::container(inner)
++        .padding(1)
++        .class(cosmic::theme::Container::custom(|_| {
++            cosmic::iced::widget::container::Style {
++                border: Border {
++                    color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.62),
++                    width: 1.0,
++                    radius: 7.0.into(),
++                },
++                shadow: Shadow::default(),
++                ..Default::default()
++            }
++        }))
+         .into()
+ }
+ 
++fn aero_shadow_title(title: String) -> cosmic::Element<'static, Msg> {
++    let font = cosmic::iced::Font {
++        family: cosmic::iced::font::Family::Name("Segoe UI"),
++        ..cosmic::iced::Font::DEFAULT
++    };
++    let mk = |color: iced::Color| {
++        widget::text::text(title.clone())
++            .size(11.5)
++            .font(font)
++            .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
++            .class(cosmic::theme::Text::Color(color))
++            .width(Length::Fill)
++    };
++    let shadow = widget::container(mk(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.65)))
++        .padding([1, 0, 0, 1])
++        .width(Length::Fill);
++    cosmic::iced::widget::stack![shadow, mk(iced::Color::WHITE)]
++        .width(Length::Fill)
++        .into()
++}
++
++fn aero_close_style(hover: bool, pressed: bool) -> cosmic::widget::button::Style {
++    let (bg, border) = if pressed {
++        (
++            aero_vgrad(&[
++                (0.0, iced::Color::from_rgb8(204, 72, 46)),
++                (0.48, iced::Color::from_rgb8(168, 36, 18)),
++                (1.0, iced::Color::from_rgb8(186, 48, 24)),
++            ]),
++            iced::Color::from_rgb8(102, 22, 12),
++        )
++    } else if hover {
++        (
++            aero_vgrad(&[
++                (0.0, iced::Color::from_rgb8(251, 157, 139)),
++                (0.46, iced::Color::from_rgb8(238, 109, 86)),
++                (0.50, iced::Color::from_rgb8(212, 40, 9)),
++                (1.0, iced::Color::from_rgb8(232, 72, 34)),
++            ]),
++            iced::Color::from_rgba(1.0, 0.86, 0.78, 0.92),
++        )
++    } else {
++        (
++            aero_vgrad(&[
++                (0.0, iced::Color::from_rgba(0.88, 0.54, 0.48, 0.82)),
++                (0.48, iced::Color::from_rgba(0.81, 0.34, 0.25, 0.86)),
++                (1.0, iced::Color::from_rgba(0.76, 0.24, 0.16, 0.84)),
++            ]),
++            iced::Color::from_rgba(0.32, 0.06, 0.04, 0.72),
++        )
++    };
++    cosmic::widget::button::Style {
++        background: Some(bg),
++        border_color: border,
++        border_width: 1.0,
++        border_radius: 2.5.into(),
++        icon_color: Some(iced::Color::WHITE),
++        text_color: Some(iced::Color::WHITE),
++        ..cosmic::widget::button::Style::new()
++    }
++}
++
++fn aero_card_background(active: bool) -> iced::Background {
++    if active {
++        aero_vgrad(&[
++            (0.0, iced::Color::from_rgba(0.90, 0.96, 1.0, 0.34)),
++            (0.48, iced::Color::from_rgba(0.55, 0.80, 1.0, 0.18)),
++            (1.0, iced::Color::from_rgba(0.45, 0.74, 0.98, 0.26)),
++        ])
++    } else {
++        aero_glass_background()
++    }
++}
++
++fn close_button(on_press: Msg) -> cosmic::Element<'static, Msg> {
++    widget::button::custom(
++        widget::container(widget::icon::from_name("window-close-symbolic").size(9))
++            .width(Length::Fill)
++            .height(Length::Fill)
++            .align_x(Alignment::Center)
++            .align_y(Alignment::Center),
++    )
++    .width(Length::Fixed(AERO_CLOSE_BTN))
++    .height(Length::Fixed(AERO_CLOSE_BTN))
++    .padding(0)
++    .class(cosmic::theme::Button::Custom {
++        active: Box::new(|_, _| aero_close_style(false, false)),
++        disabled: Box::new(|_| aero_close_style(false, false)),
++        hovered: Box::new(|_, _| aero_close_style(true, false)),
++        pressed: Box::new(|_, _| aero_close_style(false, true)),
++    })
++    .on_press(on_press)
++    .into()
++}
++
+ fn pin_button_style(theme: &cosmic::Theme, is_pinned: bool) -> cosmic::widget::button::Style {
+     let bg_color = if is_pinned {
+         theme.cosmic().accent.base.into()
+@@ -499,29 +654,32 @@ fn workspaces_sidebar<'a>(
+                 widget_id: None,
+                 workspaces_id: None,
+             },
+-            widget::container(sidebar_entries_container)
++            widget::container(widget::container(sidebar_entries_container)
+                 .width(width)
+                 .height(height)
+                 .class(cosmic::theme::Container::custom(|theme| {
+-                    cosmic::iced::widget::container::Style {
+-                        text_color: Some(theme.cosmic().on_bg_color().into()),
+-                        icon_color: Some(theme.cosmic().on_bg_color().into()),
+-                        background: Some(
+-                            iced::Color::from(theme.cosmic().background(theme.transparent).base)
+-                                .into(),
+-                        ),
+-                        border: Border {
+-                            radius: theme
+-                                .cosmic()
+-                                .radius_s()
+-                                .map(|x| if x < 4.0 { x } else { x + 8.0 })
+-                                .into(),
+-                            ..Default::default()
+-                        },
+-                        shadow: Shadow::default(),
+-                        snap: true,
+-                    }
++                    let mut style = aero_glass_style(
++                        aero_glass_background(),
++                        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.58),
++                        6.0,
++                    );
++                    style.text_color = Some(theme.cosmic().on_bg_color().into());
++                    style.icon_color = Some(theme.cosmic().on_bg_color().into());
++                    style
+                 })),
++            )
++            .padding(1)
++            .class(cosmic::theme::Container::custom(|_| {
++                cosmic::iced::widget::container::Style {
++                    border: Border {
++                        color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.62),
++                        width: 1.0,
++                        radius: 7.0.into(),
++                    },
++                    shadow: Shadow::default(),
++                    ..Default::default()
++                }
++            })),
+         ),
+     )
+     .padding(8)
+@@ -534,83 +692,88 @@ fn toplevel_preview(
+     window_id: window::Id,
+     rectangle_track: &rectangle_tracker::RectangleTracker<RectId>,
+ ) -> cosmic::Element<'static, Msg> {
+-    let cosmic::cosmic_theme::Spacing {
+-        space_xxs, space_s, ..
+-    } = cosmic::theme::active().cosmic().spacing;
+-
+-    let label = widget::text::body(toplevel.info.title.clone())
+-        .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
+-    let label = if let Some(icon) = &toplevel.icon {
+-        row![
+-            widget::icon(widget::icon::from_path(icon.clone())).size(24),
+-            label
+-        ]
+-        .spacing(4)
+-    } else {
+-        row![label]
++    let mut label_items: Vec<cosmic::Element<'static, Msg>> = Vec::new();
++    if let Some(icon) = &toplevel.icon {
++        label_items.push(widget::icon(widget::icon::from_path(icon.clone())).size(16).into());
+     }
+-    .align_y(Alignment::Center);
++    label_items.push(aero_shadow_title(toplevel.info.title.clone()));
++    let label = row(label_items)
++        .spacing(5)
++        .align_y(Alignment::Center)
++        .width(Length::Fill);
+ 
+     let title = row![
+-        // TODO tracker for each of these buttons?
+-        // So that they can be blurred individually like the sidebar?
+         widget::button::custom(label)
+             .on_press(Msg::ActivateToplevel(toplevel.handle.clone()))
+-            .class(cosmic::theme::Button::Icon)
+-            .padding([space_xxs, space_s])
+-            .apply(widget::container)
+-            .class(cosmic::theme::Container::custom(|theme| {
+-                cosmic::iced::widget::container::Style {
+-                    background: Some(
+-                        iced::Color::from(theme.cosmic().background(false).component.base).into(),
+-                    ),
+-                    border: Border {
+-                        color: theme.cosmic().bg_divider().into(),
+-                        width: 1.0,
+-                        radius: theme.cosmic().radius_xl().into(),
+-                    },
+-                    ..Default::default()
+-                }
+-            }))
++            .padding(0)
++            .class(cosmic::theme::Button::Custom {
++                active: Box::new(|_, _| cosmic::widget::button::Style::new()),
++                disabled: Box::new(|_| cosmic::widget::button::Style::new()),
++                hovered: Box::new(|_, _| cosmic::widget::button::Style::new()),
++                pressed: Box::new(|_, _| cosmic::widget::button::Style::new()),
++            })
++            .width(Length::Fill)
+             .apply(widget::container)
+-            .width(Length::Fill),
++            .width(Length::Fill)
++            .align_y(Alignment::Center),
+         close_button(Msg::CloseToplevel(toplevel.handle.clone()))
+     ]
+-    .spacing(8)
+-    .padding([0, 0, 2, 0])
++    .spacing(6)
++    .align_y(Alignment::Center)
++    .apply(widget::container)
++    .height(Length::Fixed(AERO_HEADER_H))
+     .align_y(Alignment::Center);
+     let alpha = if is_being_dragged { 0.5 } else { 1.0 };
+     let content = capture_image(toplevel.img.as_ref(), alpha);
+ 
+-    let preview = widget::button::custom(if toplevel.pending_move.is_some() || is_being_dragged {
+-        Element::from(content)
+-    } else {
+-        Element::from(rectangle_track.container(
+-            RectId {
+-                id: window_id,
+-                toplevel_id: Some(toplevel.handle.id()),
+-                widget_id: None,
+-                workspaces_id: Some(toplevel.info.workspace.iter().map(|h| h.id()).collect()),
+-            },
+-            content,
+-        ))
+-    })
+-    .selected(
+-        toplevel
+-            .info
+-            .state
+-            .contains(&zcosmic_toplevel_handle_v1::State::Activated),
+-    )
+-    .class(cosmic::theme::Button::Image)
+-    .on_press(Msg::ActivateToplevel(toplevel.handle.clone()));
++    let preview = widget::button::custom(content)
++        .selected(
++            toplevel
++                .info
++                .state
++                .contains(&zcosmic_toplevel_handle_v1::State::Activated),
++        )
++        .class(cosmic::theme::Button::Image)
++        .on_press(Msg::ActivateToplevel(toplevel.handle.clone()));
+ 
+-    widget::mouse_area(crate::widgets::size_cross_nth(
+-        vec![title.into(), preview.into()],
+-        Axis::Vertical,
+-        1, // Allocate width to match capture image
+-    ))
+-    .on_middle_press(Msg::CloseToplevel(toplevel.handle.clone()))
+-    .into()
++    let active = toplevel
++        .info
++        .state
++        .contains(&zcosmic_toplevel_handle_v1::State::Activated);
++    let card = aero_glass_frame(
++        crate::widgets::size_cross_nth(
++            vec![title.into(), preview.into()],
++            Axis::Vertical,
++            1, // Allocate width to match capture image
++        ),
++        aero_card_background(active),
++        AERO_CARD_PAD,
++    );
++
++    // Track the outer glass card (not the opaque capture subsurface) so the
++    // compositor blurs the glass ring and header behind each window preview.
++    let card: cosmic::Element<'static, Msg> =
++        if toplevel.pending_move.is_some() || is_being_dragged {
++            card
++        } else {
++            rectangle_track
++                .container(
++                    RectId {
++                        id: window_id,
++                        toplevel_id: Some(toplevel.handle.id()),
++                        widget_id: None,
++                        workspaces_id: Some(
++                            toplevel.info.workspace.iter().map(|h| h.id()).collect(),
++                        ),
++                    },
++                    card,
++                )
++                .into()
++        };
++
++    widget::mouse_area(card)
++        .on_middle_press(Msg::CloseToplevel(toplevel.handle.clone()))
++        .into()
+ }
+ 
+ fn toplevel_previews_entry<'a>(
