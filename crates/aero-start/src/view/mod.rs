@@ -96,10 +96,17 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
         layers.push(container(hit).width(Length::Fixed(mw)).height(Length::Fixed(th)).align_x(Horizontal::Left).align_y(if ba == BleedAnchor::Top { Vertical::Top } else { Vertical::Bottom }).into());
     }
     let root = container(stack(layers).width(Length::Fixed(mw)).height(Length::Fixed(th))).width(Length::Fixed(mw)).height(Length::Fixed(th)).padding(0);
+    let (sw, sh) = app.surface_size();
+    if app.is_dragging_popup() || sw > g.width || sh > g.total_h {
+        let cw = (sw as f32).max(mw);
+        let ch = (sh as f32).max(th);
+        let align_y = if ba == BleedAnchor::Top { Vertical::Top } else { Vertical::Bottom };
+        let canvas = container(root).width(Length::Fixed(cw)).height(Length::Fixed(ch)).align_x(Horizontal::Left).align_y(align_y);
+        let ma = mouse_area(canvas);
+        return if app.is_dragging_popup() { ma.interaction(mouse::Interaction::ResizingDiagonallyUp).into() } else { ma.into() };
+    }
     let ma = mouse_area(root);
-    if app.is_dragging_sidebar() { ma.interaction(mouse::Interaction::ResizingHorizontally).into() }
-    else if app.is_dragging_popup() { ma.interaction(mouse::Interaction::ResizingDiagonallyUp).into() }
-    else { ma.into() }
+    if app.is_dragging_sidebar() { ma.interaction(mouse::Interaction::ResizingHorizontally).into() } else { ma.into() }
 }
 
 fn view_power_overflow<'a>(app: &AeroStart, acts: &[PowerRailAction], sel: usize, p: AeroPalette, mw: f32, th: f32) -> Element<'a, Message> {
