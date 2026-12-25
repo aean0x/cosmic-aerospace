@@ -1,0 +1,31 @@
+From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+Subject: [PATCH] server/ext_background_effect: forward changed blur regions on commit and hook unset_blur_region
+
+`blur_hook` runs as a Wayland pre-commit hook before Smithay moves pending
+state into current state, so `*blur_state.current() != pending` is true
+whenever a client updates its blur region for the incoming commit. The
+inverted condition dropped changed blur regions until two consecutive commits
+carried identical regions. Also hook commits in `unset_blur_region`.
+---
+diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/ext_background_effect.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/ext_background_effect.rs
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/ext_background_effect.rs
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/ext_background_effect.rs
+@@ -116,7 +116,8 @@
+             let mut blur_state = states.cached_state.get::<ComputedBlurRegionCachedState>();
+ 
+             blur_state.pending().blur_region.take();
+-        })
++        });
++        hook_commit::<GlobalState>(&surface);
+     }
+ }
+ 
+@@ -149,7 +150,7 @@
+     let region = with_states(surface, |states| {
+         let mut blur_state = states.cached_state.get::<ComputedBlurRegionCachedState>();
+         let pending = blur_state.pending().clone();
+-        if *blur_state.current() != pending {
++        if *blur_state.current() == pending {
+             return None;
+         } else {
+             return Some(pending);

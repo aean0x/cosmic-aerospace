@@ -40,6 +40,8 @@ in
     patches = (old.patches or [ ]) ++ map (mkPatch "cosmic-panel") [
       "0001-win7-superbar-gloss-background.patch"
       "0002-win7-tray-hover-framing.patch"
+      "0003-fix-inverted-blur-hook-and-unset.patch"
+      "0004-decouple-popup-dirty-and-render-order.patch"
     ];
   });
 
