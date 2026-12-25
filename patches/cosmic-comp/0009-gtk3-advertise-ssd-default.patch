@@ -1,0 +1,11 @@
+--- a/src/state.rs	2026-12-25 00:00:25.026524359 +0100
++++ b/src/state.rs	2026-12-25 00:00:18.503391262 +0100
+@@ -702,7 +702,7 @@
+         let seat_state = SeatState::<Self>::new();
+         let viewporter_state = ViewporterState::new::<Self>(dh);
+         let wl_drm_state = None;
+-        let kde_decoration_state = KdeDecorationState::new::<Self>(dh, Mode::Client);
++        let kde_decoration_state = KdeDecorationState::new::<Self>(dh, if crate::backend::render::wayland::aero_config::current_aero_config().0.enabled { Mode::Server } else { Mode::Client });
+         let xdg_decoration_state = XdgDecorationState::new::<Self>(dh);
+         let session_lock_manager_state =
+             SessionLockManagerState::new::<Self, _>(dh, client_not_sandboxed);
