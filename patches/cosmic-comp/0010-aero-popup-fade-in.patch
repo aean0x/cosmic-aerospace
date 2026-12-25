@@ -1,0 +1,161 @@
+diff -ruN a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+--- a/src/backend/render/mod.rs	2026-12-25 02:26:59.615006800 +0100
++++ b/src/backend/render/mod.rs	2026-12-25 02:27:19.854886153 +0100
+@@ -1035,6 +1035,11 @@
+                     .unwrap_or(workspace_idx);
+ 
+                 let mut pushed_surface = false;
++                let popup_alpha = crate::backend::render::wayland::aero_popup_fade::popup_fade_alpha(
++                    popup.wl_surface(),
++                    inset_blur_rect.is_some()
++                        && crate::shell::layout::floating::aero_animations_enabled(),
++                );
+                 push_render_elements_from_surface_tree(
+                     renderer,
+                     popup.wl_surface(),
+@@ -1043,14 +1048,19 @@
+                         .to_physical_precise_round(scale),
+                     local_geo.as_logical().to_f64(),
+                     Scale::from(scale),
+-                    1.0,
++                    popup_alpha,
+                     false,
+                     radii,
+                     None,
+                     blur_strength,
+                     FRAME_TIME_FILTER,
+-                    &mut |elem| {
++                    &mut |mut elem| {
+                         pushed_surface = true;
++                        if popup_alpha < 1.0
++                            && let wayland::SurfaceRenderElement::Blur(blur) = &mut elem
++                        {
++                            blur.set_window_alpha(popup_alpha);
++                        }
+                         elements.extend(
+                             crop_to_output(NamespacedElement::new(elem, namespace).into())
+                                 .map(Into::into),
+@@ -1074,7 +1084,7 @@
+                         namespace,
+                         shadow_geo,
+                         shadow_radii,
+-                        1.0,
++                        popup_alpha,
+                         scale,
+                         theme.cosmic().is_dark,
+                     );
+diff -ruN a/src/backend/render/wayland/aero_popup_fade.rs b/src/backend/render/wayland/aero_popup_fade.rs
+--- /dev/null
++++ b/src/backend/render/wayland/aero_popup_fade.rs	2026-12-25 02:26:59.628521496 +0100
+@@ -0,0 +1,75 @@
++//! Fast fade-in for Aero glass layer-shell popups (Start menu).
++//!
++//! The popup glass, its outline, the compositor blur and the popup drop shadow are
++//! separate render elements. Fading only the client pixels would leave blur and shadow
++//! at full strength, so the fade alpha is computed once per popup and applied to all of
++//! them on the same compositor frame.
++
++use std::{
++    collections::HashMap,
++    sync::{atomic::{AtomicBool, Ordering}, LazyLock, Mutex},
++    time::{Duration, Instant},
++};
++
++use smithay::reexports::wayland_server::{backend::ObjectId, Resource};
++
++pub const AERO_POPUP_FADE_IN_DURATION: Duration = Duration::from_millis(100);
++
++struct FadeState {
++    started: HashMap<ObjectId, (smithay::reexports::wayland_server::Weak<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>, Instant)>,
++    animating: bool,
++    final_frame_pending: bool,
++}
++
++static STATE: LazyLock<Mutex<FadeState>> = LazyLock::new(|| {
++    Mutex::new(FadeState { started: HashMap::new(), animating: false, final_frame_pending: false })
++});
++static ANY: AtomicBool = AtomicBool::new(false);
++
++/// Alpha for a glass popup on this frame. Starts the fade the first time the popup is
++/// rendered with its blur region, which is the frame its content first reaches the compositor.
++pub fn popup_fade_alpha(surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface, enabled: bool) -> f32 {
++    if !enabled {
++        return 1.0;
++    }
++    let now = Instant::now();
++    let mut st = STATE.lock().unwrap();
++    st.started.retain(|_, (w, t)| w.upgrade().is_ok() && now.saturating_duration_since(*t) < Duration::from_secs(30));
++    let id = surface.id();
++    let start = st.started.entry(id).or_insert_with(|| (surface.downgrade(), now)).1;
++    let elapsed = now.saturating_duration_since(start);
++    if elapsed >= AERO_POPUP_FADE_IN_DURATION {
++        if st.animating {
++            st.animating = false;
++            st.final_frame_pending = true;
++        }
++        return 1.0;
++    }
++    st.animating = true;
++    ANY.store(true, Ordering::Release);
++    let t = elapsed.as_secs_f64() / AERO_POPUP_FADE_IN_DURATION.as_secs_f64();
++    (crate::shell::layout::floating::aero_ease_out_cubic(t) as f32).clamp(0.0, 1.0)
++}
++
++/// True while a popup fade is running, plus one settled frame afterwards.
++pub fn is_popup_fade_animating() -> bool {
++    if !ANY.load(Ordering::Acquire) {
++        return false;
++    }
++    let mut st = STATE.lock().unwrap();
++    if st.animating {
++        let now = Instant::now();
++        let still = st.started.values().any(|(_, t)| now.saturating_duration_since(*t) < AERO_POPUP_FADE_IN_DURATION);
++        if still {
++            return true;
++        }
++        st.animating = false;
++        st.final_frame_pending = true;
++    }
++    if st.final_frame_pending {
++        st.final_frame_pending = false;
++        return true;
++    }
++    ANY.store(false, Ordering::Release);
++    false
++}
+diff -ruN a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
+--- a/src/backend/render/wayland/blur_effect.rs	2026-12-25 02:26:59.615560794 +0100
++++ b/src/backend/render/wayland/blur_effect.rs	2026-12-25 02:27:19.854664699 +0100
+@@ -371,6 +371,10 @@
+ }
+ 
+ impl BlurElement {
++    pub fn set_window_alpha(&mut self, alpha: f32) {
++        self.aero_ctx.window_alpha = alpha.clamp(0.0, 1.0);
++    }
++
+     pub fn from_state<R: ImportAll + AsGlowRenderer>(
+         renderer: &mut R,
+         state: &mut BlurState,
+diff -ruN a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
+--- a/src/backend/render/wayland/mod.rs	2026-12-25 02:26:59.615513894 +0100
++++ b/src/backend/render/wayland/mod.rs	2026-12-25 02:27:19.854475576 +0100
+@@ -18,6 +18,7 @@
+ 
+ pub mod aero_config;
+ pub mod aero_peek;
++pub mod aero_popup_fade;
+ pub mod blur_effect;
+ pub mod clipped_surface;
+ 
+diff -ruN a/src/shell/mod.rs b/src/shell/mod.rs
+--- a/src/shell/mod.rs	2026-12-25 02:26:59.617235590 +0100
++++ b/src/shell/mod.rs	2026-12-25 02:27:19.855421871 +0100
+@@ -2460,6 +2460,7 @@
+                         })
+             })
+             || crate::backend::render::wayland::aero_peek::is_peek_animating()
++            || crate::backend::render::wayland::aero_popup_fade::is_popup_fade_animating()
+     }
+     pub fn update_animations(&mut self) -> HashMap<ClientId, Client> {
+         let mut clients = HashMap::new();
