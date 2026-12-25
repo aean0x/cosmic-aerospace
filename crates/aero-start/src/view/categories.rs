@@ -27,7 +27,7 @@ pub fn view_categories(app: &AeroStart, p: AeroPalette, width: f32) -> Element<'
         let b = widget::button::custom(ui::vcentered(row::with_children(kids).spacing(8).align_y(Vertical::Center)))
             .width(Length::Fill).height(Length::Fixed(CATEGORY_ROW_H)).padding([4, 8])
             .class(category_item_style(p, act, kb, sa)).on_press_maybe((!sa).then_some(Message::CategorySelected(e.id)));
-        rows.push(if !sa && app.config.category_hover { mouse_area(b).on_enter(Message::CategoryHovered(e.id)).into() } else { b.into() });
+        rows.push(if !sa { mouse_area(b).on_enter(Message::CategoryHovered(e.id)).on_exit(Message::CategoryHoverLeft(e.id)).into() } else { b.into() });
     }
     let mut list = scrollable(column::with_children(rows).spacing(1).padding(5)).id(app.scroll_id(ScrollPane::Categories))
         .direction(Direction::Vertical(Scrollbar::hidden())).width(Length::Fill).height(Length::Fill);

@@ -232,7 +232,7 @@ pub enum Message {
     DragMotionKick, FrameTick(Instant),
     StartPopupResize, StartSidebarResize, EndResizeDrag, DividerHover(bool), CornerGripHover(bool),
     TogglePowerOverflow, ClosePowerOverflow, CategoryHovered(CategoryId), CategorySelected(CategoryId),
-    HoverAimDwell(u64), ScrollChanged(ScrollPane, f32, f32),
+    HoverAimDwell(u64), CategoryHoverLeft(CategoryId), CategoryHoverExpand(u64), ScrollChanged(ScrollPane, f32, f32),
     LaunchCatalogApp { id: String, gpu: GpuPreference, action: Option<String> },
     ActivateShortcut(usize), OpenShortcutContext(usize), OpenRecentFile(String), ClearRecentFiles, ActivateSearchResult(usize),
     OpenAppContext(String), OpenFavoriteContext(usize, String), OpenRecentFileContext(String),
@@ -290,6 +290,8 @@ pub struct AeroStart {
     drawer_open: bool,
     /// Unified width animation position: 0.0 = compact 2-col (405 px), ~0.499 = search (598 px), 1.0 = expanded 3-col (792 px).
     drawer_progress: f32, drawer_from: f32, drawer_to: f32, drawer_started: Option<Instant>,
+    /// Pending 200 ms category hover-over auto-expand.
+    category_hover_expand: CategoryHoverExpand,
 }
 
 impl AeroStart {
@@ -442,7 +444,14 @@ impl AeroStart {
         let blur_task = if blur_dirty { self.commit_blur_now(id) } else { Task::none() };
         Task::batch([drag_task, blur_task])
     }
+    fn arm_category_hover_expand(&mut self, c: CategoryId) -> app::Task<Message> {
+        match self.category_hover_expand.on_enter(c, self.drawer_open) {
+            Some(seq) => Task::perform(async move { tokio::time::sleep(Duration::from_millis(CATEGORY_EXPAND_HOVER_MS)).await }, move |_| cosmic::Action::App(Message::CategoryHoverExpand(seq))),
+            None => Task::none(),
+        }
+    }
     fn on_category_clicked(&mut self, c: CategoryId) -> app::Task<Message> {
+        self.category_hover_expand.cancel();
         let revealed = self.drawer_open && (self.drawer_to > 0.5 || !self.drawer_animating());
         match drawer_click(revealed, c == self.active_category) {
             DrawerClick::Collapse => { self.drawer_open = false; self.sync_drawer() }
@@ -688,6 +697,7 @@ impl AeroStart {
         self.search_pending = false; self.search_seq = self.search_seq.wrapping_add(1);
         self.pending_context_result = None; self.action_menu = None;
         self.drawer_open = false; self.drawer_started = None;
+        self.category_hover_expand.cancel();
         self.drawer_progress = 0.0; self.drawer_from = 0.0; self.drawer_to = 0.0;
         if self.active_category != CategoryId::All { self.active_category = CategoryId::All; self.rebuild_browse_cache(); }
         self.nav.reset_for_open(); reset_tracked_hover_aim(); self.sync_cursor_track(); self.send_launcher(LauncherRequest::Interrupt);
@@ -880,6 +890,7 @@ impl Application for AeroStart {
             tasks_config: load_tasks_config(), is_dark: sys.cosmic().is_dark, system_accent_rgb: system_accent_rgb(sys.cosmic()),
             follow_cosmic_accent: load_follow_cosmic_accent(),
             drawer_open: false, drawer_progress: 0.0, drawer_from: 0.0, drawer_to: 0.0, drawer_started: None,
+            category_hover_expand: CategoryHoverExpand::default(),
             last_settings_nonce: cosmic_config::Config::new(AERO_START_CONFIG_ID, 1).ok().and_then(|c| c.get::<u64>("open_settings_nonce").ok()).unwrap_or(0),
         };
         app.rebuild_favorites_cache();
@@ -1117,6 +1128,7 @@ impl Application for AeroStart {
                 let was_non_empty = !self.search_query.is_empty();
                 let cc = self.close_ctx(); self.power_overflow_open = false; self.pending_context_result = None; reset_tracked_hover_aim();
                 self.search_query = q; self.search_seq = self.search_seq.wrapping_add(1); self.nav.reset_for_search();
+                if self.search_active() { self.category_hover_expand.cancel(); }
                 self.rebuild_local_search_cache();
                 if self.search_query.trim().is_empty() {
                     self.search_results.clear(); self.search_icons.clear(); self.search_category_icons.clear(); self.search_pending = false; self.send_launcher(LauncherRequest::Interrupt);
@@ -1146,15 +1158,30 @@ impl Application for AeroStart {
                     return Task::batch([self.update(Message::SearchChanged(n)), self.focus_search()]);
                 }
             }
-            Message::CategoryHovered(c) if self.drag_mode.is_none() && !self.search_active() && self.config.category_hover && self.action_menu.is_none() && !self.power_overflow_open => {
-                let decision = cursor_track().lock().map_or(HoverDecision::SwitchNow(c), |mut g| g.hover_aim.on_category_entered(c, self.active_category));
-                match decision {
-                    HoverDecision::SwitchNow(c) => return self.select_cat(c),
-                    HoverDecision::Defer { seq, .. } => return Task::perform(async { tokio::time::sleep(Duration::from_millis(DWELL_MS)).await }, move |_| cosmic::Action::App(Message::HoverAimDwell(seq))),
-                    HoverDecision::Ignore => {}
+            Message::CategoryHoverLeft(c) => self.category_hover_expand.on_leave(c),
+            Message::CategoryHoverExpand(seq) => {
+                if let Some(c) = self.category_hover_expand.on_timeout(seq)
+                    && self.popup.is_some() && !self.drawer_open && !self.search_active()
+                    && self.drag_mode.is_none() && self.action_menu.is_none() && !self.power_overflow_open && !self.customizer_open
+                {
+                    self.drawer_open = true;
+                    let sc = self.select_cat(c);
+                    return Task::batch([sc, self.sync_drawer()]);
                 }
             }
-            Message::CategoryHovered(_) => {}
+            Message::CategoryHovered(c) if self.drag_mode.is_none() && !self.search_active() && self.config.category_hover && self.action_menu.is_none() && !self.power_overflow_open => {
+                let expand = self.arm_category_hover_expand(c);
+                let decision = cursor_track().lock().map_or(HoverDecision::SwitchNow(c), |mut g| g.hover_aim.on_category_entered(c, self.active_category));
+                match decision {
+                    HoverDecision::SwitchNow(c) => return Task::batch([expand, self.select_cat(c)]),
+                    HoverDecision::Defer { seq, .. } => return Task::batch([expand, Task::perform(async { tokio::time::sleep(Duration::from_millis(DWELL_MS)).await }, move |_| cosmic::Action::App(Message::HoverAimDwell(seq)))]),
+                    HoverDecision::Ignore => return expand,
+                }
+            }
+            Message::CategoryHovered(c) if self.popup.is_some() && self.drag_mode.is_none() && !self.search_active() && self.action_menu.is_none() && !self.power_overflow_open => {
+                return self.arm_category_hover_expand(c);
+            }
+            Message::CategoryHovered(_) => self.category_hover_expand.cancel(),
             Message::HoverAimDwell(seq) if self.popup.is_some() && self.drag_mode.is_none() && !self.search_active() && self.config.category_hover => {
                 let expired = cursor_track().lock().ok().and_then(|mut g| g.hover_aim.on_dwell_expired(seq));
                 if let Some(c) = expired { return self.select_cat(c); }

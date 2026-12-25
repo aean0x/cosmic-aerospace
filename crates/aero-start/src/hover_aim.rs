@@ -36,6 +36,32 @@ impl HoverAim {
     }
 }
 
+pub const CATEGORY_EXPAND_HOVER_MS: u64 = 200;
+
+/// Pending 200 ms hover-over auto-expand of a category row.
+/// Every cancel or restart bumps the sequence, so a timer started earlier can never fire late.
+#[derive(Debug, Default)]
+pub struct CategoryHoverExpand { pending: Option<CategoryId>, seq: u64 }
+impl CategoryHoverExpand {
+    pub fn cancel(&mut self) { self.pending = None; self.seq = self.seq.wrapping_add(1); }
+    /// Pointer entered a category. Returns the timer seq to arm, or None when the drawer is already expanded.
+    pub fn on_enter(&mut self, cat: CategoryId, drawer_expanded: bool) -> Option<u64> {
+        self.cancel();
+        if drawer_expanded { return None; }
+        self.pending = Some(cat);
+        Some(self.seq)
+    }
+    /// Pointer left a category. Ignored when another category has since been entered.
+    pub fn on_leave(&mut self, cat: CategoryId) { if self.pending == Some(cat) { self.cancel(); } }
+    /// Timer elapsed. Returns the category to expand only if it is still the pending one.
+    pub fn on_timeout(&mut self, seq: u64) -> Option<CategoryId> {
+        if seq != self.seq { return None; }
+        self.pending.take()
+    }
+    #[cfg(test)]
+    pub fn pending(&self) -> Option<CategoryId> { self.pending }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,6 +82,41 @@ mod tests {
         let HoverDecision::Defer { seq: s1, .. } = a.on_category_entered(CategoryId::Games, CategoryId::All) else { panic!() };
         let HoverDecision::Defer { seq: s2, .. } = a.on_category_entered(CategoryId::Office, CategoryId::All) else { panic!() };
         assert_eq!((a.on_dwell_expired(s1), a.on_dwell_expired(s2)), (None, Some(CategoryId::Office)));
+    }
+    #[test] fn hover_expand_arms_200ms_and_fires_once_for_collapsed_drawer() {
+        assert_eq!(CATEGORY_EXPAND_HOVER_MS, 200);
+        let mut h = CategoryHoverExpand::default();
+        let seq = h.on_enter(CategoryId::Games, false).expect("armed");
+        assert_eq!(h.pending(), Some(CategoryId::Games));
+        assert_eq!(h.on_timeout(seq), Some(CategoryId::Games));
+        assert_eq!(h.on_timeout(seq), None);
+    }
+    #[test] fn hover_expand_is_noop_when_drawer_already_expanded() {
+        let mut h = CategoryHoverExpand::default();
+        assert_eq!(h.on_enter(CategoryId::Games, true), None);
+        assert_eq!(h.pending(), None);
+    }
+    #[test] fn leaving_category_cancels_pending_hover_expand() {
+        let mut h = CategoryHoverExpand::default();
+        let seq = h.on_enter(CategoryId::Games, false).unwrap();
+        h.on_leave(CategoryId::Games);
+        assert_eq!(h.on_timeout(seq), None);
+    }
+    #[test] fn moving_to_another_category_restarts_timer_and_stale_leave_is_ignored() {
+        let mut h = CategoryHoverExpand::default();
+        let s1 = h.on_enter(CategoryId::Games, false).unwrap();
+        let s2 = h.on_enter(CategoryId::Office, false).unwrap();
+        h.on_leave(CategoryId::Games);
+        assert_ne!(s1, s2);
+        assert_eq!(h.on_timeout(s1), None);
+        assert_eq!(h.pending(), Some(CategoryId::Office));
+        assert_eq!(h.on_timeout(s2), Some(CategoryId::Office));
+    }
+    #[test] fn closing_menu_or_entering_search_cancels_pending_hover_expand() {
+        let mut h = CategoryHoverExpand::default();
+        let seq = h.on_enter(CategoryId::Internet, false).unwrap();
+        h.cancel();
+        assert_eq!((h.on_timeout(seq), h.pending()), (None, None));
     }
     #[test] fn entering_results_column_cancels_pending_switch() {
         let mut a = HoverAim::default();
