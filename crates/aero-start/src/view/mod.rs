@@ -11,7 +11,7 @@ use aero_common::ui::{bg_class, box_class, vgrad};
 use cosmic::iced::ContentFit;
 use crate::app::{ActionMenu, AeroStart, Message};
 use crate::avatar::{AVATAR_OVERHANG_PX, AVATAR_OVERHANG_SIZE_PX};
-use crate::config::{PowerRailAction, SIDEBAR_DIVIDER_W, SearchPosition};
+use crate::config::{COLUMN_DIVIDER_W, PowerRailAction, SIDEBAR_DIVIDER_W, SearchPosition};
 use crate::orb_bleed::BleedAnchor;
 use crate::power::PowerAction;
 use crate::theme::{AeroPalette, corner_glow_opacity, cosmic_menu_card_style, result_row_style, rgb8, theme_divider_hline};
@@ -45,7 +45,6 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
     // while the collapsible third column is hidden or sweeping. The layout itself never reflows.
     let (fw, mgh, th) = (g.width as f32, g.main_glass_h as f32, g.total_h as f32);
     let mw = (app.visible_menu_width() as f32).min(fw);
-    let sweeping = mw < fw - 0.5;
     let main_body: Element<'_, Message> = if app.customizer_open { settings::view_settings(app, pal, mgh) } else {
         let dhot = app.divider_hovered || app.is_dragging_sidebar();
         let sdiv = mouse_area(
@@ -56,7 +55,12 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
         let cols: Element<'_, Message> = if app.search_active() {
             results::view_results(app, pal)
         } else {
-            row::with_children(vec![categories::view_categories(app, pal, g.categories_w), ui::vline(pal.divider), results::view_results(app, pal)]).spacing(0).width(Length::Fill).height(Length::Fill).into()
+            let full_cols = row::with_children(vec![
+                categories::view_categories(app, pal, g.categories_w),
+                ui::vline(pal.divider),
+                container(results::view_results(app, pal)).width(Length::Fixed(g.results_w)).height(Length::Fill).into(),
+            ]).spacing(0).width(Length::Fixed(g.categories_w + COLUMN_DIVIDER_W + g.results_w)).height(Length::Fill);
+            container(full_cols).width(Length::Fill).height(Length::Fill).clip(true).align_x(Horizontal::Left).into()
         };
         let sw = search_bar::view_search_well(app, pal);
         let rkids = if app.config.search_position == SearchPosition::Top { vec![sw, cols] } else { vec![cols, sw] };
@@ -68,12 +72,9 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
 
     let (ga, gw, gh) = (corner_glow_opacity(pal.is_dark), (mw * 0.48).min(app.corner_glow.tex_w).max(64.0), (mgh * 0.45).min(app.corner_glow.tex_h).max(48.0));
     let gimg = |h: &image::Handle| image(h.clone()).width(Length::Fixed(gw)).height(Length::Fixed(gh)).content_fit(ContentFit::Fill).opacity(ga).into();
-    let body_el: Element<'_, Message> = if sweeping {
-        container(container(main_body).width(Length::Fixed((fw - 16.0).max(1.0))).height(Length::Fill))
-            .width(Length::Fill).height(Length::Fill).padding(7).clip(true).align_x(Horizontal::Left).into()
-    } else {
-        container(main_body).width(Length::Fill).height(Length::Fill).padding(7).into()
-    };
+    // Stable ancestor container across compact, sweeping, and expanded states so iced's Tree::diff
+    // never resets text_input focus or scrollable state during animations.
+    let body_el: Element<'_, Message> = container(main_body).width(Length::Fill).height(Length::Fill).padding(7).into();
     let gc = stack(vec![
         container(row::with_children(vec![gimg(&app.corner_glow.top_left), widget::space::horizontal().width(Length::Fill).into(), gimg(&app.corner_glow.top_right)]).width(Length::Fill).height(Length::Fixed(gh)))
             .width(Length::Fill).height(Length::Fill).align_y(Vertical::Top).into(),
@@ -92,12 +93,14 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
             .width(Length::Fixed(av_sz)).height(Length::Fixed(av_sz));
         layers.push(container(tile).width(Length::Fixed(mw)).height(Length::Fixed(th)).align_x(Horizontal::Left).align_y(Vertical::Top).padding(Padding { top: av_top, right: 0.0, bottom: 0.0, left: av_l }).into());
     }
-    let ghot = app.corner_grip_hovered || app.is_dragging_popup();
-    let grip = mouse_area(container(ui::txt(if ghot { "⤢" } else { "" }, 11.0, Color::from_rgba(1.0, 1.0, 1.0, 0.85), false))
-        .width(Length::Fixed(24.0)).height(Length::Fixed(24.0)).align_x(Horizontal::Right).align_y(Vertical::Top).padding([2, 4, 0, 0])
-        .class(box_class(Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, if ghot { 0.16 } else { 0.0 }))), if ghot { Color::from_rgba(1.0, 1.0, 1.0, 0.45) } else { Color::TRANSPARENT }, if ghot { 1.0 } else { 0.0 }, [0.0, 7.0, 0.0, 4.0])))
-        .interaction(mouse::Interaction::ResizingDiagonallyUp).on_press(Message::StartPopupResize).on_enter(Message::CornerGripHover(true)).on_exit(Message::CornerGripHover(false));
-    layers.push(container(grip).width(Length::Fixed(mw)).height(Length::Fixed(th)).align_x(Horizontal::Right).align_y(Vertical::Top).padding(Padding::new(0.0).top(g.overhang_px as f32)).into());
+    if app.can_resize_height() {
+        let ghot = app.corner_grip_hovered || app.is_dragging_popup();
+        let grip = mouse_area(container(ui::txt(if ghot { "↕" } else { "" }, 11.0, Color::from_rgba(1.0, 1.0, 1.0, 0.85), false))
+            .width(Length::Fixed(24.0)).height(Length::Fixed(24.0)).align_x(Horizontal::Right).align_y(Vertical::Top).padding([2, 4, 0, 0])
+            .class(box_class(Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, if ghot { 0.16 } else { 0.0 }))), if ghot { Color::from_rgba(1.0, 1.0, 1.0, 0.45) } else { Color::TRANSPARENT }, if ghot { 1.0 } else { 0.0 }, [0.0, 7.0, 0.0, 4.0])))
+            .interaction(mouse::Interaction::ResizingVertically).on_press(Message::StartPopupResize).on_enter(Message::CornerGripHover(true)).on_exit(Message::CornerGripHover(false));
+        layers.push(container(grip).width(Length::Fixed(mw)).height(Length::Fixed(th)).align_x(Horizontal::Right).align_y(Vertical::Top).padding(Padding::new(0.0).top(g.overhang_px as f32)).into());
+    }
 
     if app.power_overflow_open && !app.customizer_open {
         let l = app.config.power_rail_layout();
@@ -111,17 +114,26 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
     }
     let root: Element<'_, Message> = container(stack(layers).width(Length::Fixed(mw)).height(Length::Fixed(th)))
         .width(Length::Fixed(mw)).height(Length::Fixed(th)).padding(0).into();
-    let (sw, sh) = app.surface_size();
-    if app.is_dragging_popup() || sw as f32 > mw + 0.5 || sh > g.total_h {
-        let cw = (sw as f32).max(mw);
-        let ch = (sh as f32).max(th);
-        let align_y = if ba == BleedAnchor::Top { Vertical::Top } else { Vertical::Bottom };
-        let canvas = container(root).width(Length::Fixed(cw)).height(Length::Fixed(ch)).align_x(Horizontal::Left).align_y(align_y);
-        let ma = mouse_area(canvas);
-        return if app.is_dragging_popup() { ma.interaction(mouse::Interaction::ResizingDiagonallyUp).into() } else { ma.into() };
+    // Always fill the fixed-size popup surface with transparent click-to-dismiss backdrops above and
+    // to the right of the visible menu so we never need xdg_popup.reposition or swap root wrappers.
+    let v_backdrop: Element<'_, Message> = mouse_area(widget::space::horizontal().width(Length::Fill).height(Length::Fill))
+        .on_press(Message::ClosePopupOutside).into();
+    let r_backdrop: Element<'_, Message> = mouse_area(widget::space::horizontal().width(Length::Fill).height(Length::Fixed(th)))
+        .on_press(Message::ClosePopupOutside).into();
+    let menu_band: Element<'_, Message> = row::with_children(vec![root, r_backdrop]).spacing(0).width(Length::Fill).height(Length::Fixed(th)).into();
+    let canvas: Element<'_, Message> = if ba == BleedAnchor::Top {
+        column::with_children(vec![menu_band, v_backdrop]).spacing(0).width(Length::Fill).height(Length::Fill).into()
+    } else {
+        column::with_children(vec![v_backdrop, menu_band]).spacing(0).width(Length::Fill).height(Length::Fill).into()
+    };
+    let ma = mouse_area(canvas);
+    if app.is_dragging_popup() {
+        ma.interaction(mouse::Interaction::ResizingVertically).into()
+    } else if app.is_dragging_sidebar() {
+        ma.interaction(mouse::Interaction::ResizingHorizontally).into()
+    } else {
+        ma.into()
     }
-    let ma = mouse_area(root);
-    if app.is_dragging_sidebar() { ma.interaction(mouse::Interaction::ResizingHorizontally).into() } else { ma.into() }
 }
 
 fn view_power_overflow<'a>(app: &AeroStart, acts: &[PowerRailAction], sel: usize, p: AeroPalette, mw: f32, th: f32) -> Element<'a, Message> {

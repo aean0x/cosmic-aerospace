@@ -17,7 +17,7 @@ pub fn view_categories(app: &AeroStart, p: AeroPalette, width: f32) -> Element<'
             widget::icon::icon(app.icons.category(e.id)).size(16).into(),
             ui::txt1(e.id.label(), 12.0, if sa { p.text_disabled } else { p.text_primary }, act, false),
         ];
-        if app.drawer_enabled() {
+        {
             // Subdued chevron: this category sweeps the third column out to the right.
             let base = if sa { p.text_disabled } else { p.text_secondary };
             let chev = Color { a: base.a * if act && !app.drawer_compact_settled() { 0.85 } else { 0.55 }, ..base };

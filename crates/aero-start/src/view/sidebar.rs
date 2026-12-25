@@ -65,7 +65,7 @@ fn user_hdr(app: &AeroStart, sm: SidebarMetrics, p: AeroPalette, w: f32) -> Elem
             return container(widget::space::vertical().height(Length::Fixed(inner_h))).width(Length::Fill).into();
         }
         let nb = widget::button::custom(container(glass_shadow_label(app.user_display_name(), 13.0, true)).width(Length::Fill).height(Length::Fill).align_x(if w >= 136.0 { Horizontal::Left } else { Horizontal::Center }).align_y(Vertical::Center))
-            .width(Length::Fill).height(Length::Fixed(30.0)).padding([3, 8]).class(sidebar_item_style(p, false)).on_press(Message::OpenUserSettings);
+            .width(Length::Fill).height(Length::Fixed(26.0)).padding(Padding { top: 0.0, right: 8.0, bottom: 4.0, left: 8.0 }).class(sidebar_item_style(p, false)).on_press(Message::OpenUserSettings);
         let wr = if w >= 136.0 { container(nb).width(Length::Fill).height(Length::Fixed(34.0)).padding(Padding { top: 0.0, right: 2.0, bottom: 2.0, left: 68.0 }).align_y(Vertical::Top) }
             else { container(nb).width(Length::Fill).padding(Padding { top: 34.0, right: 2.0, bottom: 2.0, left: 2.0 }) };
         return aero_tooltip(wr, tip, widget::tooltip::Position::Right, p);
