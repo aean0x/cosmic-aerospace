@@ -22,7 +22,7 @@ done
 # Markdown allowlist and line caps.
 doc_allowed() {
   case "$1" in
-    README.md|CLAUDE.md|AGENTS.md|CONTRIBUTING.md) return 0 ;;
+    README.md|CLAUDE.md|AGENTS.md|CONTRIBUTING.md|reference/BENCHMARKS.md) return 0 ;;
     */AGENTS.md) return 0 ;;
     .agents/skills/*/SKILL.md) return 0 ;;
   esac
@@ -33,6 +33,7 @@ doc_cap() {
   case "$1" in
     CLAUDE.md) echo 40 ;;
     README.md) echo 130 ;;
+    reference/BENCHMARKS.md) echo 200 ;;
     AGENTS.md|CONTRIBUTING.md|*/AGENTS.md) echo 130 ;;
     .agents/skills/*/SKILL.md) echo 330 ;;
     *) echo 0 ;;

@@ -1,0 +1,406 @@
+From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+Subject: [PATCH] iced: skip no-op presents, send partial SHM damage, and deduplicate Wayland frame callbacks
+
+1. iced_tiny_skia: skip `on_pre_present()` and `buffer.present()` when
+   `damage.is_empty()` on an already-painted buffer, and call
+   `buffer.present_with_damage(&rects)` with scaled physical damage rects.
+2. iced_wgpu: snapshot pure quad/image windows (e.g. panel Start orb window)
+   and skip `get_current_texture()`/`frame.present()` when identical to the
+   last presented frame, preventing redundant Superbar commits during popup work.
+3. iced_winit (wayland): remove duplicate `wl_surface.frame()` before
+   `RedrawRequested` and handle `Action::PresentSkipped(id)` so skipping a
+   no-op present restores `FrameStatus::Received` without stalling redraws.
+---
+diff --git a/tiny_skia/src/window/compositor.rs b/tiny_skia/src/window/compositor.rs
+--- a/tiny_skia/src/window/compositor.rs
++++ b/tiny_skia/src/window/compositor.rs
+@@ -167,13 +167,14 @@
+         surface.layer_stack.truncate(surface.max_age as usize);
+
+         if age > 0 {
+-            surface.layer_stack.get(age as usize - 1)
++            surface.layer_stack.get(age as usize - 1).cloned()
+         } else {
+             None
+         }
+     };
+
+     let damage = last_layers
++        .as_deref()
+         .and_then(|last_layers| {
+             (surface.background_color == background_color).then(|| {
+                 damage::diff(
+@@ -186,10 +187,12 @@
+         })
+         .unwrap_or_else(|| vec![Rectangle::with_size(viewport.logical_size())]);
+
+-    if damage.is_empty() {
+-        if let Some(last_layers) = last_layers {
+-            surface.layer_stack.push_front(last_layers.clone());
+-        }
++    if damage.is_empty() && last_layers.is_some() {
++        return Ok(());
++    }
++
++    let physical_damage: Vec<softbuffer::Rect> = if damage.is_empty() {
++        Vec::new()
+     } else {
+         surface.layer_stack.push_front(renderer.layers().to_vec());
+         surface.background_color = background_color;
+@@ -213,10 +216,45 @@
+             &damage,
+             background_color,
+         );
++
++        let scale = viewport.scale_factor() as f32;
++        let max_w = physical_size.width;
++        let max_h = physical_size.height;
++        damage
++            .iter()
++            .filter_map(|rect| {
++                let x0 = (rect.x * scale).floor().max(0.0) as u32;
++                let y0 = (rect.y * scale).floor().max(0.0) as u32;
++                let x1 = ((rect.x + rect.width) * scale).ceil().max(0.0) as u32;
++                let y1 = ((rect.y + rect.height) * scale).ceil().max(0.0) as u32;
++                let x0 = x0.min(max_w);
++                let y0 = y0.min(max_h);
++                let x1 = x1.min(max_w);
++                let y1 = y1.min(max_h);
++                let width = NonZeroU32::new(x1.saturating_sub(x0))?;
++                let height = NonZeroU32::new(y1.saturating_sub(y0))?;
++                Some(softbuffer::Rect {
++                    x: x0,
++                    y: y0,
++                    width,
++                    height,
++                })
++            })
++            .collect()
++    };
++
++    if physical_damage.is_empty() && last_layers.is_some() {
++        return Ok(());
+     }
+
+     on_pre_present();
+-    buffer.present().map_err(|_| compositor::SurfaceError::Lost)
++    if physical_damage.is_empty() {
++        buffer.present().map_err(|_| compositor::SurfaceError::Lost)
++    } else {
++        buffer
++            .present_with_damage(&physical_damage)
++            .map_err(|_| compositor::SurfaceError::Lost)
++    }
+ }
+
+ pub fn screenshot(
+diff --git a/wgpu/src/layer.rs b/wgpu/src/layer.rs
+--- a/wgpu/src/layer.rs
++++ b/wgpu/src/layer.rs
+@@ -39,6 +39,14 @@
+             && self.pending_text.is_empty()
+     }
+
++    pub(crate) fn is_static_quad_image_only(&self) -> bool {
++        self.triangles.is_empty()
++            && self.primitives.is_empty()
++            && self.text.is_empty()
++            && self.pending_meshes.is_empty()
++            && self.pending_text.is_empty()
++    }
++
+     pub fn draw_quad(
+         &mut self,
+         quad: renderer::Quad,
+diff --git a/wgpu/src/lib.rs b/wgpu/src/lib.rs
+--- a/wgpu/src/lib.rs
++++ b/wgpu/src/lib.rs
+@@ -71,6 +71,23 @@
+ use crate::graphics::text::{Editor, Paragraph};
+ use crate::graphics::{Shell, Viewport};
+
++#[derive(PartialEq)]
++pub(crate) struct StaticSceneSnapshot {
++    physical_size: (u32, u32),
++    scale_bits: u32,
++    background: [u32; 4],
++    layers: Vec<StaticLayerSnapshot>,
++}
++
++#[derive(PartialEq)]
++struct StaticLayerSnapshot {
++    bounds: [u32; 4],
++    solids: Vec<u8>,
++    gradients: Vec<u8>,
++    #[cfg(any(feature = "svg", feature = "image"))]
++    images: Vec<crate::graphics::Image>,
++}
++
+ /// A [`wgpu`] graphics renderer for [`iced`].
+ ///
+ /// [`wgpu`]: https://github.com/gfx-rs/wgpu-rs
+@@ -95,6 +112,7 @@
+     image_cache: std::cell::RefCell<image::Cache>,
+
+     staging_belt: wgpu::util::StagingBelt,
++    pub(crate) last_static_scene: Option<StaticSceneSnapshot>,
+ }
+
+ impl Renderer {
+@@ -131,7 +149,47 @@
+             ),
+
+             engine,
++            last_static_scene: None,
++        }
++    }
++
++    pub(crate) fn static_scene_snapshot(
++        &mut self,
++        viewport: &Viewport,
++        background_color: Color,
++    ) -> Option<StaticSceneSnapshot> {
++        self.layers.merge();
++        let mut layers = Vec::new();
++        for layer in self.layers.iter() {
++            if !layer.is_static_quad_image_only() {
++                return None;
++            }
++            let (solids, gradients) = layer.quads.snapshot_bytes();
++            layers.push(StaticLayerSnapshot {
++                bounds: [
++                    layer.bounds.x.to_bits(),
++                    layer.bounds.y.to_bits(),
++                    layer.bounds.width.to_bits(),
++                    layer.bounds.height.to_bits(),
++                ],
++                solids,
++                gradients,
++                #[cfg(any(feature = "svg", feature = "image"))]
++                images: layer.images.clone(),
++            });
+         }
++        let phys = viewport.physical_size();
++        Some(StaticSceneSnapshot {
++            physical_size: (phys.width, phys.height),
++            scale_bits: (viewport.scale_factor() as f32).to_bits(),
++            background: [
++                background_color.r.to_bits(),
++                background_color.g.to_bits(),
++                background_color.b.to_bits(),
++                background_color.a.to_bits(),
++            ],
++            layers,
++        })
+     }
+
+     fn draw(
+diff --git a/wgpu/src/quad.rs b/wgpu/src/quad.rs
+--- a/wgpu/src/quad.rs
++++ b/wgpu/src/quad.rs
+@@ -263,6 +263,13 @@
+         self.solids.is_empty() && self.gradients.is_empty()
+     }
+
++    pub(crate) fn snapshot_bytes(&self) -> (Vec<u8>, Vec<u8>) {
++        (
++            bytemuck::cast_slice(&self.solids).to_vec(),
++            bytemuck::cast_slice(&self.gradients).to_vec(),
++        )
++    }
++
+     /// Adds a [`Quad`] with the provided `Background` type to the quad [`Layer`].
+     pub fn add(&mut self, quad: Quad, background: &Background) {
+         let kind = match background {
+diff --git a/wgpu/src/window/compositor.rs b/wgpu/src/window/compositor.rs
+--- a/wgpu/src/window/compositor.rs
++++ b/wgpu/src/window/compositor.rs
+@@ -345,6 +345,11 @@
+     background_color: Color,
+     on_pre_present: impl FnOnce(),
+ ) -> Result<(), compositor::SurfaceError> {
++    let static_snap = renderer.static_scene_snapshot(viewport, background_color);
++    if static_snap.is_some() && renderer.last_static_scene == static_snap {
++        return Ok(());
++    }
++
+     match surface.get_current_texture() {
+         Ok(frame) => {
+             // configure_surface clamps to this limit
+@@ -361,6 +366,7 @@
+             if frame.texture.width() != viewport.physical_width()
+                 || frame.texture.height() != viewport.physical_height()
+             {
++                renderer.last_static_scene = None;
+                 return Err(compositor::SurfaceError::Outdated);
+             }
+
+@@ -382,24 +388,31 @@
+             frame.present();
+
+             if suboptimal {
++                renderer.last_static_scene = None;
+                 return Err(compositor::SurfaceError::Outdated);
+             }
+
++            renderer.last_static_scene = static_snap;
+             Ok(())
+         }
+-        Err(error) => match error {
+-            wgpu::SurfaceError::Timeout => {
+-                Err(compositor::SurfaceError::Timeout)
+-            }
+-            wgpu::SurfaceError::Outdated => {
+-                Err(compositor::SurfaceError::Outdated)
++        Err(error) => {
++            renderer.last_static_scene = None;
++            match error {
++                wgpu::SurfaceError::Timeout => {
++                    Err(compositor::SurfaceError::Timeout)
++                }
++                wgpu::SurfaceError::Outdated => {
++                    Err(compositor::SurfaceError::Outdated)
++                }
++                wgpu::SurfaceError::Lost => Err(compositor::SurfaceError::Lost),
++                wgpu::SurfaceError::OutOfMemory => {
++                    Err(compositor::SurfaceError::OutOfMemory)
++                }
++                wgpu::SurfaceError::Other => {
++                    Err(compositor::SurfaceError::Other)
++                }
+             }
+-            wgpu::SurfaceError::Lost => Err(compositor::SurfaceError::Lost),
+-            wgpu::SurfaceError::OutOfMemory => {
+-                Err(compositor::SurfaceError::OutOfMemory)
+-            }
+-            wgpu::SurfaceError::Other => Err(compositor::SurfaceError::Other),
+-        },
++        }
+     }
+ }
+
+diff --git a/winit/src/lib.rs b/winit/src/lib.rs
+--- a/winit/src/lib.rs
++++ b/winit/src/lib.rs
+@@ -1254,17 +1254,34 @@
+                 window.draw_preedit();
+
+                 let present_span = debug::present(id);
++                let mut presented = false;
+                 match current_compositor.present(
+                     &mut window.renderer,
+                     &mut window.surface,
+                     window.state.viewport(),
+                     window.state.background_color(),
+-                    || window.raw.pre_present_notify(),
++                    || {
++                        presented = true;
++                        window.raw.pre_present_notify();
++                    },
+                 ) {
+                     Ok(()) => {
+                         present_span.finish();
++                        #[cfg(wayland_platform)]
++                        if !presented {
++                            platform_specific_handler.send_wayland(
++                                platform_specific::Action::PresentSkipped(id),
++                            );
++                        }
+                     }
+-                    Err(error) => match error {
++                    Err(error) => {
++                        #[cfg(wayland_platform)]
++                        if !presented {
++                            platform_specific_handler.send_wayland(
++                                platform_specific::Action::PresentSkipped(id),
++                            );
++                        }
++                        match error {
+                         compositor::SurfaceError::OutOfMemory => {
+                             // This is an unrecoverable error.
+                             panic!("{error:?}");
+@@ -1306,7 +1323,8 @@
+                                 window.raw.request_redraw();
+                             }
+                         }
+-                    },
++                        }
++                    }
+                 }
+             }
+             Event::Winit(window_id, event) => {
+diff --git a/winit/src/platform_specific/wayland/event_loop/mod.rs b/winit/src/platform_specific/wayland/event_loop/mod.rs
+--- a/winit/src/platform_specific/wayland/event_loop/mod.rs
++++ b/winit/src/platform_specific/wayland/event_loop/mod.rs
+@@ -225,6 +225,42 @@
+                                     *e = FrameStatus::Ready;
+                                 }
+                             }
++                            crate::platform_specific::Action::PresentSkipped(
++                                win_id,
++                            ) => {
++                                let obj_id = state
++                                    .popmgr
++                                    .popup_id(win_id)
++                                    .map(|p| p.popup.wl_surface().id())
++                                    .or_else(|| {
++                                        state
++                                            .layer_surfaces
++                                            .iter()
++                                            .find(|l| l.id == win_id)
++                                            .map(|l| l.surface.wl_surface().id())
++                                    })
++                                    .or_else(|| {
++                                        state
++                                            .lock_surfaces
++                                            .iter()
++                                            .find(|l| l.id == win_id)
++                                            .map(|l| {
++                                                l.session_lock_surface
++                                                    .wl_surface()
++                                                    .id()
++                                            })
++                                    });
++                                if let Some(obj_id) = obj_id {
++                                    let e = state
++                                        .frame_status
++                                        .entry(obj_id)
++                                        .or_insert(FrameStatus::Received);
++                                    if matches!(e, FrameStatus::RequestedRedraw)
++                                    {
++                                        *e = FrameStatus::Ready;
++                                    }
++                                }
++                            }
+                             crate::platform_specific::Action::Dropped(id) => {
+                                 _ = state.destroyed.remove(&id.inner());
+                             }
+@@ -570,7 +606,6 @@
+                         }
+                         wake_up = true;
+
+-                        _ = s.frame(&state.state.queue_handle, s.clone());
+                         _ = state.state.frame_status.remove(&id);
+                         _ = state.state.events_sender.unbounded_send(
+                             Control::Winit(
+diff --git a/winit/src/platform_specific/wayland/mod.rs b/winit/src/platform_specific/wayland/mod.rs
+--- a/winit/src/platform_specific/wayland/mod.rs
++++ b/winit/src/platform_specific/wayland/mod.rs
+@@ -35,6 +35,7 @@
+     SetCursor(ObjectId, CursorIcon),
+     SetCursorVisible(ObjectId, bool),
+     RequestRedraw(ObjectId),
++    PresentSkipped(window::Id),
+     TrackWindow(Arc<dyn winit::window::Window>, window::Id),
+     ResizeWindow(window::Id),
+     RemoveWindow(window::Id),
+@@ -60,6 +61,9 @@
+             Self::RequestRedraw(arg0) => {
+                 f.debug_tuple("RequestRedraw").field(arg0).finish()
+             }
++            Self::PresentSkipped(arg0) => {
++                f.debug_tuple("PresentSkipped").field(arg0).finish()
++            }
+             Self::TrackWindow(_arg0, arg1) => {
+                 f.debug_tuple("TrackWindow").field(arg1).finish()
+             }

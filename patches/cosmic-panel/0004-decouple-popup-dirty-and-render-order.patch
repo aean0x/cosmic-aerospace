@@ -1,0 +1,226 @@
+From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+Subject: [PATCH] panel: stop dirty_popup from dirtying Superbar and render popups ahead of bar
+
+1. `PanelSpace::dirty_popup` no longer sets `self.is_dirty` or
+   `self.needs_layout`, preventing popup content commits from forcing full
+   Superbar layout and 1920x40 EGL bar re-render/re-blur.
+2. Render dirty popups before the main Superbar surface inside
+   `PanelSpace::render` so popup swaps and embedded-client frame callbacks
+   do not wait behind a Superbar repaint when both are dirty on one tick.
+---
+diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/render.rs
+--- a/cosmic-panel-bin/src/space/render.rs
++++ b/cosmic-panel-bin/src/space/render.rs
+@@ -128,6 +128,108 @@
+             });
+ 
+         let clear_color = [0., 0., 0., 0.];
++        let popup_output = self.output.as_ref().map(|(_, output, _)| output.clone());
++        // Render active popups ahead of the main bar so popup swaps and frame
++        // callbacks are never head-of-line blocked behind a Superbar repaint.
++        for p in self.popups.iter_mut().filter(|p| {
++            p.popup.dirty
++                && p.popup.egl_surface.is_some()
++                && p.popup.state.is_none()
++                && p.s_surface.alive()
++                && p.popup.c_popup.wl_surface().is_alive()
++                && p.popup.has_frame
++                && !p.popup.pending_initial_commit
++        }) {
++            if let Err(err) = unsafe {
++                renderer
++                    .egl_context()
++                    .make_current_with_surface(p.popup.egl_surface.as_ref().unwrap())
++            } {
++                tracing::warn!("{:?}", err);
++            }
++            let age =
++                p.popup.egl_surface.as_ref().unwrap().buffer_age().unwrap_or_default() as usize;
++
++            let mut f = renderer.bind(p.popup.egl_surface.as_mut().unwrap())?;
++
++            let pad = p.popup.aero_frame_pad;
++            let inner_loc = if pad > 0 {
++                Point::<i32, Physical>::from((
++                    (pad as f64 * self.scale).round() as i32,
++                    (pad as f64 * self.scale).round() as i32,
++                ))
++            } else {
++                Point::from((0, 0))
++            };
++            let mut elements: Vec<PanelRenderElement> = render_elements_from_surface_tree(
++                renderer,
++                p.s_surface.wl_surface(),
++                inner_loc,
++                self.scale,
++                1.0,
++                smithay::backend::renderer::element::Kind::Unspecified,
++            )
++            .into_iter()
++            .map(PanelRenderElement::Wayland)
++            .collect();
++            if elements.is_empty() {
++                // The embedded client has not committed its first content buffer yet.
++                // Do not commit a blank c_popup frame: the compositor would display
++                // the blur/frame backdrop alone and start the open fade before content.
++                if let Some(output) = popup_output.as_ref() {
++                    let primary_output = output.clone();
++                    send_frames_surface_tree(
++                        p.s_surface.wl_surface(),
++                        output,
++                        Duration::from_millis(time as u64),
++                        throttle,
++                        move |_, _| Some(primary_output.clone()),
++                    );
++                }
++                continue;
++            }
++            if pad > 0
++                && let Some(frame_elem) = render_aero_popup_frame(
++                    renderer,
++                    &mut self.aero_popup_frame_cache,
++                    p.popup.rectangle.size,
++                    pad,
++                    self.scale,
++                    &self.colors.theme,
++                )
++            {
++                elements.push(frame_elem);
++            }
++            let res = p.popup.damage_tracked_renderer.render_output(
++                renderer,
++                &mut f,
++                age,
++                &elements,
++                clear_color,
++            )?;
++            drop(f);
++            let mut dmg = res.damage.cloned();
++
++            p.popup.egl_surface.as_ref().unwrap().swap_buffers(dmg.as_deref_mut())?;
++
++            if let Some(output) = popup_output.as_ref() {
++                let primary_output = output.clone();
++                send_frames_surface_tree(
++                    p.s_surface.wl_surface(),
++                    output,
++                    Duration::from_millis(time as u64),
++                    throttle,
++                    move |_, _| Some(primary_output.clone()),
++                );
++            }
++
++            let wl_surface = p.popup.c_popup.wl_surface().clone();
++            wl_surface.frame(qh, wl_surface.clone());
++            wl_surface.commit();
++            p.popup.dirty = false;
++            p.popup.has_frame = false;
++        }
++
+ 
+         if self.is_dirty && self.has_frame {
+             let hovered_clients: HashSet<_> = self
+@@ -360,91 +446,6 @@
+                 self.has_frame = false;
+             }
+         }
+-        let clear_color = [0.0, 0.0, 0.0, 0.0];
+-        let popup_output = self.output.as_ref().map(|(_, output, _)| output.clone());
+-        // TODO Popup rendering optimization
+-        for p in self.popups.iter_mut().filter(|p| {
+-            p.popup.dirty
+-                && p.popup.egl_surface.is_some()
+-                && p.popup.state.is_none()
+-                && p.s_surface.alive()
+-                && p.popup.c_popup.wl_surface().is_alive()
+-                && p.popup.has_frame
+-                && !p.popup.pending_initial_commit
+-        }) {
+-            if let Err(err) = unsafe {
+-                renderer
+-                    .egl_context()
+-                    .make_current_with_surface(p.popup.egl_surface.as_ref().unwrap())
+-            } {
+-                tracing::warn!("{:?}", err);
+-            }
+-            let age =
+-                p.popup.egl_surface.as_ref().unwrap().buffer_age().unwrap_or_default() as usize;
+-
+-            let mut f = renderer.bind(p.popup.egl_surface.as_mut().unwrap())?;
+-
+-            let pad = p.popup.aero_frame_pad;
+-            let inner_loc = if pad > 0 {
+-                Point::<i32, Physical>::from((
+-                    (pad as f64 * self.scale).round() as i32,
+-                    (pad as f64 * self.scale).round() as i32,
+-                ))
+-            } else {
+-                Point::from((0, 0))
+-            };
+-            let mut elements: Vec<PanelRenderElement> = render_elements_from_surface_tree(
+-                renderer,
+-                p.s_surface.wl_surface(),
+-                inner_loc,
+-                self.scale,
+-                1.0,
+-                smithay::backend::renderer::element::Kind::Unspecified,
+-            )
+-            .into_iter()
+-            .map(PanelRenderElement::Wayland)
+-            .collect();
+-            if pad > 0
+-                && let Some(frame_elem) = render_aero_popup_frame(
+-                    renderer,
+-                    &mut self.aero_popup_frame_cache,
+-                    p.popup.rectangle.size,
+-                    pad,
+-                    self.scale,
+-                    &self.colors.theme,
+-                )
+-            {
+-                elements.push(frame_elem);
+-            }
+-            let res = p.popup.damage_tracked_renderer.render_output(
+-                renderer,
+-                &mut f,
+-                age,
+-                &elements,
+-                clear_color,
+-            )?;
+-            drop(f);
+-            let mut dmg = res.damage.cloned();
+-
+-            p.popup.egl_surface.as_ref().unwrap().swap_buffers(dmg.as_deref_mut())?;
+-
+-            if let Some(output) = popup_output.as_ref() {
+-                let primary_output = output.clone();
+-                send_frames_surface_tree(
+-                    p.s_surface.wl_surface(),
+-                    output,
+-                    Duration::from_millis(time as u64),
+-                    throttle,
+-                    move |_, _| Some(primary_output.clone()),
+-                );
+-            }
+-
+-            let wl_surface = p.popup.c_popup.wl_surface().clone();
+-            wl_surface.frame(qh, wl_surface.clone());
+-            wl_surface.commit();
+-            p.popup.dirty = false;
+-            p.popup.has_frame = false;
+-        }
+ 
+         for subsurface in self.subsurfaces.iter_mut().filter(|subsurface| {
+             subsurface.subsurface.dirty
+diff --git a/cosmic-panel-bin/src/space/wrapper_space.rs b/cosmic-panel-bin/src/space/wrapper_space.rs
+--- a/cosmic-panel-bin/src/space/wrapper_space.rs
++++ b/cosmic-panel-bin/src/space/wrapper_space.rs
+@@ -995,8 +995,6 @@
+     }
+ 
+     fn dirty_popup(&mut self, _dh: &DisplayHandle, s: &s_WlSurface) {
+-        self.is_dirty = true;
+-        self.needs_layout = true;
+         self.space.refresh();
+ 
+         if let Some(p) = self.popups.iter_mut().find(|p| p.s_surface.wl_surface() == s) {
