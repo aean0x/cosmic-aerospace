@@ -1,13 +1,74 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Rasterised recessed Aero glass tiles for Superbar workspace buttons (Option A).
-//! Each (pixel size, state, hover step) is rendered once and cached by the caller, so
-//! steady-state frames only composite cached textures.
+//! Rasterised flat Aero glass label tiles for Superbar workspace buttons (Option A).
+//! Each tile is a flat sheet of glass laid on the taskbar: a 1 px dark hairline outer edge,
+//! a 1 px crisp inner bevel highlight, and a flat vertical glass sheen. No outer glow is drawn,
+//! so nothing is painted outside the tile. The click illumination is a radial bloom that expands
+//! from the tile centre and is clipped strictly inside the inner bevel.
+//! Each (pixel size, state, hover step, bloom step) is rendered once and cached by the caller.
 
 use crate::color::{SKY_GLASS_PRESET, aero_palette};
 use crate::dwm::{hsv_to_rgb, rgb_to_hsv};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GlassTileState { Inactive, Active, Urgent }
+
+/// Click illumination: snappy 150 ms centre-outward glow-in, then a smooth settle to active idle.
+pub const CLICK_GLOW_IN_MS: f32 = 150.0;
+pub const CLICK_SETTLE_MS: f32 = 260.0;
+/// Short hover glow-in (and identical reverse glow-out) duration.
+pub const HOVER_GLOW_MS: f32 = 140.0;
+/// Quantised glow steps cached per tile.
+pub const BLOOM_STEPS: u8 = 12;
+
+/// Glow levels on the jewel scale: inactive idle 0, hover a minor stage, settled active bright,
+/// click sparkle peaks at 1 and subsides only a little to the settled active level.
+pub const HOVER_MINOR_GLOW: f32 = 0.36;
+pub const ACTIVE_SETTLED_GLOW: f32 = 0.86;
+pub const CLICK_PEAK_GLOW: f32 = 1.0;
+/// Extra lift when hovering an already active tile (hover stays a little brighter than active idle).
+pub const ACTIVE_HOVER_LIFT: f32 = 0.08;
+
+/// Glow field of a tile: `outer` level outside the expanding sparkle front, `inner` level inside it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TileGlow { pub radius: f32, pub inner: f32, pub outer: f32 }
+
+impl TileGlow {
+    pub fn uniform(level: f32) -> Self { Self { radius: 1.0, inner: level, outer: level } }
+}
+
+/// Resting glow of a tile for its state and hover progress (0..=1).
+pub fn resting_glow(state: GlassTileState, hover: f32) -> f32 {
+    let hover = hover.clamp(0.0, 1.0);
+    match state {
+        GlassTileState::Active => (ACTIVE_SETTLED_GLOW + hover * ACTIVE_HOVER_LIFT).min(0.95),
+        _ => hover * HOVER_MINOR_GLOW,
+    }
+}
+
+/// Click sparkle at `elapsed_ms` after activation, starting from the glow level `start` the tile
+/// currently shows (e.g. the minor hover glow) with no dip: the front expands from the centre and
+/// the interior rises to the peak over 150 ms, then the whole tile settles slightly below the peak.
+pub fn click_sparkle_at(elapsed_ms: f32, start: f32) -> TileGlow {
+    let start = start.clamp(0.0, 1.0);
+    if elapsed_ms <= 0.0 { return TileGlow::uniform(start); }
+    if elapsed_ms < CLICK_GLOW_IN_MS {
+        let t = elapsed_ms / CLICK_GLOW_IN_MS;
+        let e = 1.0 - (1.0 - t).powi(3); // ease-out: snappy start, soft arrival at the edges
+        let inner = start + (CLICK_PEAK_GLOW - start).max(0.0) * e;
+        return TileGlow { radius: e, inner, outer: start };
+    }
+    let s = ((elapsed_ms - CLICK_GLOW_IN_MS) / CLICK_SETTLE_MS).clamp(0.0, 1.0);
+    TileGlow::uniform(CLICK_PEAK_GLOW + (ACTIVE_SETTLED_GLOW - CLICK_PEAK_GLOW) * smoothstep(s))
+}
+pub fn click_sparkle_done(elapsed_ms: f32) -> bool { elapsed_ms >= CLICK_GLOW_IN_MS + CLICK_SETTLE_MS }
+
+/// Advance a hover glow progress toward hovered (1) or idle (0) at a constant rate, so hover-out
+/// retraces the hover-in glow over the same `HOVER_GLOW_MS`.
+pub fn step_hover_glow(progress: f32, hovered: bool, dt_ms: f32) -> f32 {
+    let target = if hovered { 1.0 } else { 0.0 };
+    let step = (dt_ms.max(0.0) / HOVER_GLOW_MS).clamp(0.0, 1.0);
+    if progress < target { (progress + step).min(target) } else { (progress - step).max(target) }
+}
 
 type Rgba = [f32; 4];
 const WHITE: [u8; 3] = [255, 255, 255];
@@ -23,6 +84,7 @@ fn over(dst: &mut Rgba, src: Rgba) {
     dst[3] = oa;
 }
 fn with_a(mut c: Rgba, k: f32) -> Rgba { c[3] *= k; c }
+fn smoothstep(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 /// Piecewise-linear vertical gradient through `s` (offsets ascending).
 fn stops(s: &[(f32, Rgba)], t: f32) -> Rgba {
     let t = t.clamp(0.0, 1.0);
@@ -41,22 +103,11 @@ fn sd_rrect(px: f32, py: f32, b: [f32; 4], r: f32) -> f32 {
 }
 /// Coverage of the interior, antialiased over one device pixel (`scale` = device px per logical px).
 fn cov(d: f32, scale: f32) -> f32 { (0.5 - d * scale).clamp(0.0, 1.0) }
-/// Coverage of a one-device-pixel stroke centred on the edge.
-fn stroke(d: f32, scale: f32) -> f32 { (1.0 - d.abs() * scale).clamp(0.0, 1.0) }
-/// One-device-pixel horizontal line coverage at logical `ly`, spanning [x0, x1].
-fn hline(px: f32, py: f32, ly: f32, x0: f32, x1: f32, scale: f32) -> f32 {
-    if px < x0 || px > x1 { 0.0 } else { (1.0 - (py - ly).abs() * scale).clamp(0.0, 1.0) }
-}
-fn glow_falloff(d: f32, blur: f32) -> f32 { if d <= 0.0 { 1.0 } else { (-(d * d) / (blur * blur * 1.1)).exp() } }
-fn radial(px: f32, py: f32, cx: f32, cy: f32, rx: f32, ry: f32, power: f32) -> f32 {
-    let d = ((px - cx) / rx.max(0.01)).hypot((py - cy) / ry.max(0.01));
-    if d < 1.0 { (1.0 - d).powf(power) } else { 0.0 }
-}
+/// Coverage of a one-logical-pixel band occupying `d` in [-1, 0] (just inside an edge at d = 0).
+fn band_in(d: f32, scale: f32) -> f32 { cov(d, scale) * cov(-1.0 - d, scale) }
 fn inset(b: [f32; 4], d: f32) -> [f32; 4] { [b[0] + d, b[1] + d, b[2] - d, b[3] - d] }
 
-
 /// Re-hue a mockup colour (authored against the Win7 sky glass preset) onto the live glass tint.
-/// Near-neutral colours (whites, blacks) and the warm urgent amber are left untouched by callers.
 fn retint(rgb: [u8; 3], tint: [f32; 3]) -> [u8; 3] {
     let (h, s, v) = rgb_to_hsv(rgb.map(|c| c as f32 / 255.0));
     if s < 4.0 { return rgb; }
@@ -65,112 +116,112 @@ fn retint(rgb: [u8; 3], tint: [f32; 3]) -> [u8; 3] {
     let s2 = if ss > 1.0 { (s * (ts / ss)).clamp(0.0, 100.0) } else { s };
     hsv_to_rgb(h + (th - sh), s2, v).map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8)
 }
+
 fn tc(rgb: [u8; 3], a: f32, tint: [f32; 3]) -> Rgba { c8(retint(rgb, tint), a) }
 
-struct Lit { fill: Vec<(f32, Rgba)>, bloom: (f32, f32, Rgba, f32), outer: Rgba, bevel: Rgba, spec: f32, glows: Vec<(Rgba, f32, f32)> }
+struct Sheet { fill: Vec<(f32, Rgba)>, sheen: f32, hairline: Rgba, bevel_top: f32, bevel_side: f32, bloom: Rgba }
 
-fn lit_style(state: GlassTileState, tint: [f32; 3]) -> Lit {
+fn sheet_style(state: GlassTileState, tint: [f32; 3]) -> Sheet {
     match state {
-        GlassTileState::Urgent => {
-            let p = aero_palette::ATTENTION_PUMPKIN_RGB;
-            Lit {
-                fill: vec![(0.0, c8([255, 236, 190], a8(190.0))), (0.45, c8(p, a8(190.0))), (1.0, c8([255, 206, 110], a8(200.0)))],
-                bloom: (0.9, 0.45, c8([255, 220, 120], 0.45), 1.4),
-                outer: c8([120, 62, 0], a8(200.0)), bevel: c8([255, 226, 170], a8(220.0)), spec: a8(120.0),
-                glows: vec![(c8([255, 150, 0], 0.55), 3.0, 0.5), (c8([255, 176, 40], 0.35), 1.2, 0.0)],
-            }
-        }
-        GlassTileState::Active => Lit {
-            fill: vec![(0.0, tc([226, 244, 255], a8(150.0), tint)), (0.34, tc([150, 212, 250], a8(110.0), tint)), (0.60, tc([70, 170, 236], a8(110.0), tint)), (1.0, tc([110, 206, 252], a8(160.0), tint))],
-            bloom: (1.0, 0.42, tc([190, 235, 255], 0.55, tint), 1.4),
-            outer: c8([0, 0, 0], a8(150.0)), bevel: c8(WHITE, a8(205.0)), spec: a8(120.0),
-            glows: vec![(tc([150, 215, 255], 0.42, tint), 2.6, 0.5)],
+        // Subtle flat glass lying on the taskbar.
+        GlassTileState::Inactive => Sheet {
+            fill: vec![(0.0, c8(WHITE, a8(62.0))), (0.48, c8(WHITE, a8(30.0))), (0.52, tc([210, 232, 252], a8(26.0), tint)), (1.0, tc([200, 228, 252], a8(44.0), tint))],
+            sheen: a8(34.0), hairline: c8([0, 8, 20], a8(120.0)), bevel_top: a8(120.0), bevel_side: a8(70.0),
+            bloom: c8(WHITE, 0.0),
         },
-        // Hover lift: soft white glass.
-        GlassTileState::Inactive => Lit {
-            fill: vec![(0.0, c8(WHITE, a8(128.0))), (0.45, tc([214, 236, 253], a8(74.0), tint)), (1.0, tc([196, 228, 252], a8(90.0), tint))],
-            bloom: (0.62, 0.55, c8(WHITE, 0.30), 1.6),
-            outer: c8([0, 0, 0], a8(150.0)), bevel: c8(WHITE, a8(150.0)), spec: a8(90.0),
-            glows: vec![(tc([170, 220, 255], 0.28, tint), 2.2, 0.3)],
+        // Active idle: calm accent-tinted glow, brighter than inactive but calmer than hover.
+        GlassTileState::Active => Sheet {
+            fill: vec![(0.0, tc([236, 248, 255], a8(225.0), tint)), (0.48, tc([190, 228, 253], a8(190.0), tint)), (0.52, tc([120, 196, 244], a8(195.0), tint)), (1.0, tc([160, 220, 253], a8(220.0), tint))],
+            sheen: a8(80.0), hairline: c8([0, 10, 26], a8(150.0)), bevel_top: a8(225.0), bevel_side: a8(160.0),
+            bloom: lerp(c8(WHITE, 0.92), tc([200, 236, 255], 0.92, tint), 0.35),
         },
+        GlassTileState::Urgent => { let p = aero_palette::ATTENTION_PUMPKIN_RGB; Sheet {
+            fill: vec![(0.0, c8([255, 236, 190], a8(200.0))), (0.48, c8(p, a8(180.0))), (0.52, c8(p, a8(190.0))), (1.0, c8([255, 206, 110], a8(210.0)))],
+            sheen: a8(80.0), hairline: c8([90, 44, 0], a8(170.0)), bevel_top: a8(220.0), bevel_side: a8(160.0),
+            bloom: c8([255, 236, 190], 0.9),
+        } },
     }
 }
 
 /// Render one tile of `tile` logical px square into a `(tile + 2 * pad)` square straight-alpha
-/// RGBA buffer at `scale` device px per logical px. `pad` leaves room for the outer glow.
-/// `hover` (0..=1) blends toward the soft white glass lift.
-pub fn render_glass_tile_rgba(tile: u32, pad: u32, scale: f32, state: GlassTileState, hover: f32, tint: [f32; 3]) -> (u32, u32, Vec<u8>) {
+/// RGBA buffer at `scale` device px per logical px. `hover` (0..=1) brightens the sheet.
+/// `bloom` = (radius, intensity) from [`click_bloom_at`]; intensity 0 draws no bloom.
+pub fn render_glass_tile_rgba(tile: u32, pad: u32, scale: f32, state: GlassTileState, glow: TileGlow, tint: [f32; 3]) -> (u32, u32, Vec<u8>) {
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
     let side = (((tile + 2 * pad) as f32) * scale).round().max(1.0) as u32;
     let mut out = vec![0u8; (side * side * 4) as usize];
-    let hover = hover.clamp(0.0, 1.0);
+    let br = glow.radius.clamp(0.0, 1.0);
+    let (g_in, g_out) = (glow.inner.clamp(0.0, 1.0), glow.outer.clamp(0.0, 1.0));
     let (t, p) = (tile as f32, pad as f32);
     let g = [p, p, p + t, p + t];
-    let r = 2.0;
-    let recessed = state == GlassTileState::Inactive;
-    let base = lit_style(state, tint);
-    let lift = lit_style(GlassTileState::Inactive, tint);
-    // Weight of the recessed look versus the lit look.
-    let rec_w = if recessed { 1.0 - hover } else { 0.0 };
-    let lit_w = 1.0 - rec_w;
-    // Lit style: inactive+hover uses the lift style; active/urgent blend slightly toward it on hover.
-    let hover_mix = if recessed { 0.0 } else { hover * 0.4 };
+    let r = 1.5;
+    let urgent = state == GlassTileState::Urgent;
+    let st = sheet_style(state, tint);
+    let dim = sheet_style(GlassTileState::Inactive, tint);
+    let jewel = sheet_style(GlassTileState::Active, tint);
+    let lift = g_out;
+    let (cx, cy) = (p + t * 0.5, p + t * 0.5);
+    let corner = (t * 0.5) * std::f32::consts::SQRT_2;
+    // Front of the expanding bloom, in normalised centre distance; soft leading edge.
+    let front = br * 1.15;
 
     for y in 0..side {
         for x in 0..side {
             let (px, py) = ((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
             let d = sd_rrect(px, py, g, r);
             let inside = cov(d, scale);
+            if inside <= 0.0 { continue; } // nothing is painted outside the tile boundary
             let v = ((py - p) / t).clamp(0.0, 1.0);
             let mut o: Rgba = [0.0; 4];
 
-            if rec_w > 0.0 {
-                let od = sd_rrect(px, py, inset(g, -0.5), r + 0.5);
-                over(&mut o, [0.0, 0.0, 0.0, a8(120.0) * stroke(od, scale) * rec_w]);
-                if inside > 0.0 {
-                    let f = stops(&[(0.0, tc([0, 12, 32], a8(70.0), tint)), (0.45, tc([0, 16, 40], a8(40.0), tint)), (1.0, tc([200, 230, 255], a8(30.0), tint))], v);
-                    over(&mut o, with_a(f, inside * rec_w));
-                    let gi = inset(g, 1.0);
-                    let di = sd_rrect(px, py, gi, r - 0.5);
-                    let vi = ((py - gi[1]) / (t - 2.0)).clamp(0.0, 1.0);
-                    let sh = stops(&[(0.0, [0.0, 0.0, 0.0, a8(110.0)]), (0.18, [0.0, 0.0, 0.0, a8(30.0)]), (0.5, [0.0; 4]), (1.0, [0.0; 4])], vi);
-                    over(&mut o, [0.0, 0.0, 0.0, sh[3] * cov(di, scale) * rec_w]);
-                    over(&mut o, c8(WHITE, a8(46.0) * stroke(di, scale) * rec_w));
+            // Glow level at this pixel: the sparkle front expands from the centre; the glow itself is
+            // clipped inside the inner bevel (2 px in), fading to the outer level across the bevel.
+            let mut level = g_out;
+            if (g_in - g_out).abs() > 0.001 {
+                let clip = cov(sd_rrect(px, py, inset(g, 2.0), (r - 1.0).max(0.0)), scale);
+                let nd = (px - cx).hypot(py - cy) / corner;
+                let lead = if br >= 0.999 { 1.0 } else { 1.0 - smoothstep((nd - (front - 0.30)) / 0.30) };
+                level = g_out + (g_in - g_out) * lead * clip;
+            }
+            if urgent {
+                // Urgent stays amber; hover adds only a minor lift.
+                let mut f = stops(&st.fill, v);
+                if g_out > 0.0 { f = lerp(f, c8([255, 236, 190], (f[3] + 0.3).min(0.97)), g_out * 0.5); }
+                over(&mut o, with_a(f, inside));
+                if v < 0.5 { over(&mut o, c8(WHITE, st.sheen * (1.0 - v / 0.5) * 0.6 * inside)); }
+                if level > g_out {
+                    over(&mut o, with_a(st.bloom, (level - g_out) * inside));
                 }
-                over(&mut o, c8(WHITE, a8(70.0) * hline(px, py, g[3] + 0.5, g[0] + 2.0, g[2] - 2.0, scale) * rec_w));
+            } else {
+                // Flat glass fill with the classic Aero top/bottom sheen split, brightened by the glow level
+                // from subtle inactive glass toward the bright jewel peak.
+                let f = lerp(stops(&dim.fill, v), stops(&jewel.fill, v), level);
+                over(&mut o, with_a(f, inside));
+                if v < 0.5 {
+                    let sheen = dim.sheen + (jewel.sheen - dim.sheen) * level;
+                    over(&mut o, c8(WHITE, sheen * (1.0 - v / 0.5) * 0.6 * inside));
+                }
+                // Jewel core: soft white-hot centre that grows with the glow level.
+                if level > 0.0 {
+                    let clip = cov(sd_rrect(px, py, inset(g, 2.0), (r - 1.0).max(0.0)), scale);
+                    let nd = (px - cx).hypot(py - cy) / corner;
+                    let core = (1.0 - nd).max(0.0).powf(1.2);
+                    over(&mut o, with_a(jewel.bloom, level * level * core * 0.55 * clip));
+                }
             }
 
-            if lit_w > 0.0 {
-                let glow_w = if recessed { lit_w } else { 1.0 };
-                let mut glows: Vec<(Rgba, f32, f32)> = if recessed { lift.glows.clone() } else { base.glows.clone() };
-                if !recessed && hover > 0.0 { glows.push(with_glow(lift.glows[0], hover * 0.6)); }
-                for (col, blur, spread) in glows {
-                    let gd = sd_rrect(px, py, inset(g, -spread), r + spread);
-                    if gd > -0.5 { over(&mut o, with_a(col, glow_falloff(gd.max(0.0), blur) * glow_w * (1.0 - inside))); }
-                }
-                let outer = lerp(base.outer, lift.outer, hover_mix);
-                let od = sd_rrect(px, py, inset(g, -0.5), r + 0.5);
-                over(&mut o, with_a(outer, stroke(od, scale) * lit_w));
-                if inside > 0.0 {
-                    let f0 = if recessed { stops(&lift.fill, v) } else { stops(&base.fill, v) };
-                    let f = if hover_mix > 0.0 { lerp(f0, stops(&lift.fill, v), hover_mix) } else { f0 };
-                    over(&mut o, with_a(f, inside * lit_w));
-                    let (by, bh, bc, bp) = if recessed { lift.bloom } else { base.bloom };
-                    let bl = radial(px, py, p + t * 0.5, p + t * by, t * 0.62, t * bh, bp);
-                    let bc = if hover_mix > 0.0 { lerp(bc, lift.bloom.2, hover_mix) } else { bc };
-                    over(&mut o, with_a(bc, bl * inside * lit_w));
-                    let di = sd_rrect(px, py, inset(g, 1.0), r - 0.5);
-                    let bevel = if recessed { lift.bevel } else { lerp(base.bevel, lift.bevel, hover_mix) };
-                    over(&mut o, with_a(bevel, stroke(di, scale) * lit_w));
-                    let top = [g[0] + 2.0, g[1] + 1.5, g[2] - 2.0, g[1] + t * 0.46];
-                    let tv = ((py - top[1]) / (top[3] - top[1])).clamp(0.0, 1.0);
-                    let spec = if recessed { lift.spec } else { base.spec };
-                    over(&mut o, c8(WHITE, spec * (1.0 - tv) * cov(sd_rrect(px, py, top, 1.2), scale) * lit_w));
-                    if state == GlassTileState::Active {
-                        over(&mut o, c8(WHITE, a8(150.0) * hline(px, py, g[1] + 1.5, g[0] + 2.0, g[2] - 2.0, scale) * lit_w));
-                    }
-                }
+            // Crisp 1 px inner bevel highlight just inside the hairline, brighter along the top.
+            let di = d + 1.0;
+            let bev = band_in(di, scale);
+            if bev > 0.0 {
+                let topness = (1.0 - v).powf(0.7);
+                let a = st.bevel_side + (st.bevel_top - st.bevel_side) * topness;
+                over(&mut o, c8(WHITE, (a + (1.0 - a) * lift * 0.6) * bev));
             }
+            // 1 px dark hairline outer edge (the sheet's cut edge / separation from the taskbar).
+            let hair = band_in(d, scale);
+            if hair > 0.0 { over(&mut o, with_a(st.hairline, hair * inside.max(hair))); }
+
             let i = ((y * side + x) * 4) as usize;
             for k in 0..3 { out[i + k] = o[k].round().clamp(0.0, 255.0) as u8; }
             out[i + 3] = (o[3] * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -179,40 +230,120 @@ pub fn render_glass_tile_rgba(tile: u32, pad: u32, scale: f32, state: GlassTileS
     (side, side, out)
 }
 
-fn with_glow(g: (Rgba, f32, f32), k: f32) -> (Rgba, f32, f32) { (with_a(g.0, k), g.1, g.2) }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     const SKY: [f32; 3] = [0x74 as f32 / 255.0, 0xB8 as f32 / 255.0, 0xFC as f32 / 255.0];
+    fn rest(s: GlassTileState, hv: f32) -> TileGlow { TileGlow::uniform(resting_glow(s, hv)) }
     fn px(buf: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] { let i = ((y * w + x) * 4) as usize; [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]] }
-    fn weight(s: GlassTileState, hv: f32) -> u32 {
-        let (w, _, b) = render_glass_tile_rgba(28, 3, 2.0, s, hv, SKY);
-        let p = px(&b, w, w / 2, w / 2);
-        (p[0] as u32 + p[1] as u32 + p[2] as u32) * p[3] as u32
+    /// Mean luminance over the tile interior (composited over a dark taskbar).
+    fn lum_at(s: GlassTileState, glow: TileGlow, x0: u32, y0: u32, x1: u32, y1: u32) -> f32 {
+        let (w, _, b) = render_glass_tile_rgba(28, 0, 2.0, s, glow, SKY);
+        let (mut sum, mut n) = (0.0, 0.0);
+        for y in y0..y1 { for x in x0..x1 {
+            let p = px(&b, w, x, y);
+            let a = p[3] as f32 / 255.0;
+            sum += a * (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) + (1.0 - a) * 40.0;
+            n += 1.0;
+        } }
+        let _ = w;
+        sum / n
     }
+    fn lum(s: GlassTileState, glow: TileGlow) -> f32 { lum_at(s, glow, 8, 8, 48, 48) }
+
     #[test]
     fn tiles_render_at_scaled_size_with_transparent_corners() {
-        let (w, h, b) = render_glass_tile_rgba(28, 3, 2.0, GlassTileState::Inactive, 0.0, SKY);
-        assert_eq!((w, h, b.len()), (68, 68, 68 * 68 * 4));
+        let (w, h, b) = render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Inactive, rest(GlassTileState::Inactive, 0.0), SKY);
+        assert_eq!((w, h, b.len()), (56, 56, 56 * 56 * 4));
         assert_eq!(px(&b, w, 0, 0)[3], 0);
     }
     #[test]
-    fn inactive_tile_is_recessed_darker_and_hover_lifts_it() {
-        let (inactive, hovered, active) = (weight(GlassTileState::Inactive, 0.0), weight(GlassTileState::Inactive, 1.0), weight(GlassTileState::Active, 0.0));
-        assert!(hovered > inactive && active > inactive, "{inactive} {hovered} {active}");
+    fn nothing_is_painted_outside_the_tile_even_with_padding_and_peak_sparkle() {
+        let (w, _, b) = render_glass_tile_rgba(28, 3, 2.0, GlassTileState::Active, TileGlow::uniform(1.0), SKY);
+        for y in 0..w { for x in 0..w {
+            if x < 6 || y < 6 || x >= w - 6 || y >= w - 6 { assert_eq!(px(&b, w, x, y)[3], 0, "bleed at {x},{y}"); }
+        } }
+    }
+    #[test]
+    fn luminance_hierarchy_inactive_below_minor_hover_below_active_settled_below_peak() {
+        let inactive = lum(GlassTileState::Inactive, rest(GlassTileState::Inactive, 0.0));
+        let hover = lum(GlassTileState::Inactive, rest(GlassTileState::Inactive, 1.0));
+        let active = lum(GlassTileState::Active, rest(GlassTileState::Active, 0.0));
+        let active_hover = lum(GlassTileState::Active, rest(GlassTileState::Active, 1.0));
+        let peak = lum(GlassTileState::Active, TileGlow::uniform(CLICK_PEAK_GLOW));
+        assert!(inactive < hover, "{inactive} {hover}");
+        assert!(hover < active, "minor hover {hover} active {active}");
+        assert!(active < active_hover && active_hover < peak, "{active} {active_hover} {peak}");
+        // Settled active is only a little below the peak.
+        assert!(peak - active < (active - inactive) * 0.5, "settle drop {} vs range {}", peak - active, active - inactive);
+    }
+    #[test]
+    fn click_sparkle_starts_from_current_hover_glow_without_dip_peaks_at_150ms_and_settles_slightly_lower() {
+        let start = resting_glow(GlassTileState::Inactive, 1.0);
+        let g0 = click_sparkle_at(0.0, start);
+        assert!((g0.inner - start).abs() < 1e-6 && (g0.outer - start).abs() < 1e-6);
+        let mut prev = start;
+        for ms in [15.0, 40.0, 75.0, 110.0, 150.0] {
+            let g = click_sparkle_at(ms, start);
+            assert!(g.inner >= prev - 1e-6 && g.outer >= start - 1e-6, "dip at {ms}: {g:?}");
+            prev = g.inner;
+        }
+        let peak = click_sparkle_at(CLICK_GLOW_IN_MS, start);
+        assert!((peak.inner - CLICK_PEAK_GLOW).abs() < 1e-5 && (peak.radius - 1.0).abs() < 1e-5);
+        let mid = click_sparkle_at(60.0, start);
+        assert!(mid.radius > 0.5 && mid.radius < 1.0 && mid.inner > mid.outer, "{mid:?}");
+        let settled = click_sparkle_at(CLICK_GLOW_IN_MS + CLICK_SETTLE_MS, start);
+        assert!((settled.inner - ACTIVE_SETTLED_GLOW).abs() < 1e-5 && settled.inner < CLICK_PEAK_GLOW && settled.inner > start);
+        assert!(click_sparkle_done(CLICK_GLOW_IN_MS + CLICK_SETTLE_MS) && !click_sparkle_done(200.0));
+        // Clicking an already active tile also never dips below its settled glow.
+        let a = click_sparkle_at(20.0, ACTIVE_SETTLED_GLOW);
+        assert!(a.inner >= ACTIVE_SETTLED_GLOW && a.outer >= ACTIVE_SETTLED_GLOW);
+    }
+    #[test]
+    fn hover_glow_in_and_out_are_symmetric_and_take_the_same_short_time() {
+        let (mut p, mut q) = (0.0, 1.0);
+        for _ in 0..4 { p = step_hover_glow(p, true, HOVER_GLOW_MS / 8.0); q = step_hover_glow(q, false, HOVER_GLOW_MS / 8.0); }
+        assert!((p - 0.5).abs() < 1e-5 && (q - 0.5).abs() < 1e-5 && ((1.0 - p) - q).abs() < 1e-5, "{p} {q}");
+        for _ in 0..4 { p = step_hover_glow(p, true, HOVER_GLOW_MS / 8.0); q = step_hover_glow(q, false, HOVER_GLOW_MS / 8.0); }
+        assert_eq!((p, q), (1.0, 0.0));
+        // Reversing mid-way continues smoothly from the current level instead of snapping.
+        let mut r = step_hover_glow(0.0, true, HOVER_GLOW_MS * 0.5);
+        r = step_hover_glow(r, false, HOVER_GLOW_MS * 0.25);
+        assert!((r - 0.25).abs() < 1e-5, "{r}");
+    }
+    #[test]
+    fn click_sparkle_starts_at_the_centre_and_grows_outward_inside_the_bevel() {
+        let start = resting_glow(GlassTileState::Inactive, 1.0);
+        let base = render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Inactive, TileGlow::uniform(start), SKY).2;
+        let early = render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Inactive, click_sparkle_at(45.0, start), SKY).2;
+        let w = 56;
+        let diff = |b: &[u8], x: u32, y: u32| { let (p, q) = (px(b, w, x, y), px(&base, w, x, y)); (0..4).map(|k| (p[k] as i32 - q[k] as i32).max(0)).sum::<i32>() };
+        assert!(diff(&early, 28, 28) > diff(&early, 28, 8) + 20, "centre {} edge {}", diff(&early, 28, 28), diff(&early, 28, 8));
+        // The sparkle never reaches the outer hairline or inner bevel ring.
+        for k in 0..w { for (x, y) in [(k, 0), (k, 1), (k, 2), (k, 3), (k, w - 1), (k, w - 2), (0, k), (1, k), (2, k), (3, k), (w - 1, k), (w - 2, k)] {
+            assert_eq!(px(&early, w, x, y), px(&base, w, x, y), "border changed at {x},{y}");
+        } }
+        let peak = render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Inactive, click_sparkle_at(CLICK_GLOW_IN_MS, start), SKY).2;
+        assert!(diff(&peak, 28, 8) > 10);
+
+    }
+    #[test]
+    fn edges_are_a_thin_dark_hairline_with_a_light_inner_bevel() {
+        let (w, _, b) = render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Active, rest(GlassTileState::Active, 0.0), SKY);
+        let l = |x, y| { let p = px(&b, w, x, y); (p[0] as f32 + p[1] as f32 + p[2] as f32) / 3.0 * p[3] as f32 / 255.0 };
+        let (hair, bevel, fill) = (l(w / 2, 0), l(w / 2, 3), l(w / 2, 8));
+        assert!(bevel > hair + 40.0 && bevel > fill, "hair {hair} bevel {bevel} fill {fill}");
     }
     #[test]
     fn urgent_tile_is_warm_amber() {
-        let (w, _, b) = render_glass_tile_rgba(28, 3, 2.0, GlassTileState::Urgent, 0.0, SKY);
+        let (w, _, b) = render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Urgent, rest(GlassTileState::Urgent, 0.0), SKY);
         let p = px(&b, w, w / 2, w / 2 + 6);
         assert!(p[0] > p[2] + 40 && p[3] > 120, "{p:?}");
     }
-
     #[test]
     fn active_tile_hue_follows_the_glass_tint() {
         let hue = |tint| {
-            let (w, _, b) = render_glass_tile_rgba(28, 3, 2.0, GlassTileState::Active, 0.0, tint);
+            let (w, _, b) = render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Active, rest(GlassTileState::Active, 0.0), tint);
             let p = px(&b, w, w / 2, w / 2 + 8);
             rgb_to_hsv([p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0]).0
         };

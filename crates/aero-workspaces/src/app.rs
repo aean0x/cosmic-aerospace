@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use aero_common::glass_tile::{GlassTileState, render_glass_tile_rgba};
+use aero_common::glass_tile::{BLOOM_STEPS, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba, resting_glow, step_hover_glow};
 use aero_common::prelude::*;
 use aero_common::{define_config_watch, write_atomic};
 use cosmic::cosmic_config::ConfigGet;
@@ -16,13 +16,11 @@ pub const CONFIG_ID: &str = "com.aerospace.AeroWorkspaces";
 const COUNT_KEY: &str = "workspace_count";
 /// Logical tile geometry on the 40 px Superbar (mockup Option A: 28 px tiles, 3 px gaps).
 const GAP: f32 = 3.0;
-const GLOW_PAD: u32 = 3;
-const HOVER_STEPS: u8 = 6;
-const HOVER_ANIM: Duration = Duration::from_millis(140);
+const GLOW_PAD: u32 = 0;
 const MAX_COUNT: u32 = 16;
 const COUNT_CHOICES: [u32; 7] = [0, 2, 3, 4, 5, 6, 8];
 
-static TILE_CACHE: LazyLock<Mutex<HashMap<(u32, u32, GlassTileState, u8, [u8; 3]), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static TILE_CACHE: LazyLock<Mutex<HashMap<(u32, u32, GlassTileState, u8, u8, u8, [u8; 3]), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 define_config_watch!(WorkspaceCountWatch, "workspace_count", u32, |c| c.get::<u32>(COUNT_KEY).unwrap_or(0));
 
@@ -49,12 +47,16 @@ pub fn cycle_index(active: usize, len: usize, step: i32) -> Option<usize> {
     Some((active as i32 + step).rem_euclid(len as i32) as usize)
 }
 
-fn tile_handle(tile_px: u32, scale_q: u32, state: GlassTileState, hover_q: u8, tint: [f32; 3]) -> image::Handle {
+fn q(v: f32) -> u8 { (v.clamp(0.0, 1.0) * BLOOM_STEPS as f32).round() as u8 }
+
+fn tile_handle(tile_px: u32, scale_q: u32, state: GlassTileState, glow: TileGlow, tint: [f32; 3]) -> image::Handle {
     let tq = tint.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
     let scale = scale_q as f32 / 4.0;
-    ui::cached_rgba(&TILE_CACHE, (tile_px, scale_q, state, hover_q, tq), 96, {
+    let (rq, iq, oq) = (q(glow.radius), q(glow.inner), q(glow.outer));
+    let glow = TileGlow { radius: rq as f32 / BLOOM_STEPS as f32, inner: iq as f32 / BLOOM_STEPS as f32, outer: oq as f32 / BLOOM_STEPS as f32 };
+    ui::cached_rgba(&TILE_CACHE, (tile_px, scale_q, state, rq, iq, oq, tq), 256, {
         (((tile_px + 2 * GLOW_PAD) as f32) * scale).round() as u32
-    }, (((tile_px + 2 * GLOW_PAD) as f32) * scale).round() as u32, || render_glass_tile_rgba(tile_px, GLOW_PAD, scale, state, hover_q as f32 / HOVER_STEPS as f32, tint).2)
+    }, (((tile_px + 2 * GLOW_PAD) as f32) * scale).round() as u32, || render_glass_tile_rgba(tile_px, GLOW_PAD, scale, state, glow, tint).2)
 }
 
 #[derive(Debug, Clone)]
@@ -71,6 +73,10 @@ pub enum Message {
     Surface(surface::Action<Message>),
 }
 
+/// Click sparkle in flight: tile, start time, and the glow level it started from (no dip).
+#[derive(Debug, Clone, Copy)]
+struct Pulse { idx: usize, t0: Instant, start: f32 }
+
 pub struct AeroWorkspaces {
     core: app::Core,
     tx: Option<cctk::sctk::reexports::calloop::channel::Sender<WaylandRequest>>,
@@ -82,6 +88,9 @@ pub struct AeroWorkspaces {
     last_frame: Option<Instant>,
     last_scroll: Option<Instant>,
     pending_activate: Option<usize>,
+    /// Tile playing the click illumination, with the time it was activated.
+    pulse: Option<Pulse>,
+    last_active: Option<usize>,
     scale: f32,
     /// Live COSMIC theme accent, used as the glass tint of every tile.
     tint: [f32; 3],
@@ -124,8 +133,37 @@ impl AeroWorkspaces {
         }
     }
 
+    fn state_of(&self, idx: usize) -> GlassTileState {
+        match self.workspaces.get(idx) {
+            Some(w) if w.active => GlassTileState::Active,
+            Some(w) if w.urgent => GlassTileState::Urgent,
+            _ => GlassTileState::Inactive,
+        }
+    }
+
+    /// Glow the tile currently shows at rest (state + hover progress).
+    fn resting(&self, idx: usize) -> f32 { resting_glow(self.state_of(idx), self.hover_t.get(idx).copied().unwrap_or(0.0)) }
+
+    fn tile_glow(&self, idx: usize, now: Instant) -> TileGlow {
+        match self.pulse {
+            Some(p) if p.idx == idx => click_sparkle_at(now.duration_since(p.t0).as_secs_f32() * 1000.0, p.start),
+            _ => TileGlow::uniform(self.resting(idx)),
+        }
+    }
+
+    /// Begin the click sparkle from whatever glow the tile shows right now (minor hover glow included).
+    fn start_pulse(&mut self, idx: usize) {
+        let now = Instant::now();
+        let start = match self.tile_glow(idx, now) {
+            g if self.pulse.is_some_and(|p| p.idx == idx) => g.inner.max(g.outer),
+            _ => self.resting(idx),
+        };
+        self.pulse = Some(Pulse { idx, t0: now, start });
+        self.last_frame = None;
+    }
+
     fn animating(&self) -> bool {
-        (0..self.shown()).any(|i| {
+        self.pulse.is_some() || (0..self.shown()).any(|i| {
             let target = if self.hovered == Some(i) { 1.0 } else { 0.0 };
             (self.hover_t.get(i).copied().unwrap_or(0.0) - target).abs() > 0.001
         })
@@ -133,29 +171,16 @@ impl AeroWorkspaces {
 
     fn tile<'a>(&'a self, idx: usize, tile: f32) -> Element<'a, Message> {
         let ws = self.workspaces.get(idx);
-        let state = match ws {
-            Some(w) if w.active => GlassTileState::Active,
-            Some(w) if w.urgent => GlassTileState::Urgent,
-            _ => GlassTileState::Inactive,
-        };
-        let hq = (self.hover_t.get(idx).copied().unwrap_or(0.0).clamp(0.0, 1.0) * HOVER_STEPS as f32).round() as u8;
+        let _ = ws;
+        let mut state = self.state_of(idx);
+        // While the sparkle plays, draw the lit sheet even before the compositor reports the switch.
+        if state == GlassTileState::Inactive && self.pulse.is_some_and(|p| p.idx == idx) { state = GlassTileState::Active; }
         let scale_q = (self.scale * 4.0).round().clamp(4.0, 16.0) as u32;
         let img_side = tile + 2.0 * GLOW_PAD as f32;
-        let img = image(tile_handle(tile.round() as u32, scale_q, state, hq, self.tint))
+        let glow = self.tile_glow(idx, Instant::now());
+        let img = image(tile_handle(tile.round() as u32, scale_q, state, glow, self.tint))
             .width(Length::Fixed(img_side)).height(Length::Fixed(img_side)).filter_method(FilterMethod::Linear);
-        let label = ws.and_then(|w| w.name.trim().parse::<u32>().ok().map(|n| n.to_string())).unwrap_or_else(|| (idx + 1).to_string());
-        let font_px = (tile * 0.5).round();
-        let (fg, shadow) = match state {
-            GlassTileState::Inactive if hq < HOVER_STEPS / 2 => (Color::from_rgba(1.0, 1.0, 1.0, 0.80), Color::from_rgba(0.0, 0.0, 0.0, 0.55)),
-            GlassTileState::Urgent => (Color::from_rgba(1.0, 0.99, 0.94, 1.0), Color::from_rgba(0.47, 0.20, 0.0, 0.67)),
-            _ => (Color::from_rgba(1.0, 1.0, 1.0, 0.98), Color::from_rgba(0.0, 0.0, 0.0, 0.67)),
-        };
-        let text = stack(vec![
-            container(ui::txt(label.clone(), font_px, shadow, true)).padding(Padding { top: 1.0, right: 0.0, bottom: 0.0, left: 0.0 }).into(),
-            ui::txt(label, font_px, fg, true),
-        ]);
-        let face = stack(vec![img.into(), ui::centered(text)])
-            .width(Length::Fixed(img_side)).height(Length::Fixed(img_side));
+        let face = container(img).width(Length::Fixed(img_side)).height(Length::Fixed(img_side));
         // Keep layout footprint at the tile size while the glow spills into the gaps.
         let slot = container(face).width(Length::Fixed(tile)).height(Length::Fixed(tile)).align_x(Horizontal::Center).align_y(Vertical::Center).clip(false);
         mouse_area(slot)
@@ -180,7 +205,7 @@ impl cosmic::Application for AeroWorkspaces {
         let scale = 4.0; // tiles are rasterised at 4x and downsampled linearly, crisp at any output scale
         (Self {
             core, tx: None, workspaces: Vec::new(), count: load_count(), panel_height: panel_height_px(),
-            hovered: None, hover_t: Vec::new(), last_frame: None, last_scroll: None, pending_activate: None, scale,
+            hovered: None, hover_t: Vec::new(), last_frame: None, last_scroll: None, pending_activate: None, pulse: None, last_active: None, scale,
             tint: aero_common::dwm::system_accent_rgb(cosmic::theme::system_preference().cosmic()),
         }, app::Task::none())
     }
@@ -207,6 +232,12 @@ impl cosmic::Application for AeroWorkspaces {
             Message::Wayland(WaylandUpdate::Ready(tx)) => { self.tx = Some(tx); self.settle_pending(); }
             Message::Wayland(WaylandUpdate::Workspaces(list)) => {
                 self.workspaces = list;
+                let active = self.workspaces.iter().position(|w| w.active);
+                if active.is_some() && self.last_active.is_some() && active != self.last_active {
+                    // Activated from elsewhere (scroll, keyboard, another tile): play the same glow-in.
+                    if let Some(a) = active && self.pulse.is_none_or(|p| p.idx != a) { self.start_pulse(a); }
+                }
+                if active.is_some() { self.last_active = active; }
                 self.hover_t.resize(self.shown(), 0.0);
                 self.settle_pending();
             }
@@ -234,7 +265,10 @@ impl cosmic::Application for AeroWorkspaces {
                 let next = if on_tile && idx < self.shown() { Some(idx) } else { None };
                 if next != self.hovered { return self.update(Message::Hover(next)); }
             }
-            Message::Activate(i) => self.activate_index(i),
+            Message::Activate(i) => {
+                self.start_pulse(i);
+                self.activate_index(i);
+            }
             Message::Scroll(delta) => {
                 let y = match delta { mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. } => y };
                 let now = Instant::now();
@@ -247,16 +281,16 @@ impl cosmic::Application for AeroWorkspaces {
             Message::Frame(now) => {
                 let dt = self.last_frame.map_or(0.016, |p| now.duration_since(p).as_secs_f32()).min(0.1);
                 self.last_frame = Some(now);
-                let step = dt / HOVER_ANIM.as_secs_f32();
+                if let Some(p) = self.pulse && click_sparkle_done(now.duration_since(p.t0).as_secs_f32() * 1000.0) { self.pulse = None; }
                 let shown = self.shown();
                 self.hover_t.resize(shown, 0.0);
                 for i in 0..shown {
                     let target = if self.hovered == Some(i) { 1.0 } else { 0.0 };
                     let t = &mut self.hover_t[i];
-                    *t = if *t < target { (*t + step).min(target) } else { (*t - step).max(target) };
+                    *t = step_hover_glow(*t, target > 0.5, dt * 1000.0);
                 }
             }
-            Message::Surface(_) => {}
+            Message::Surface(a) => return surface::surface_task(a),
         }
         app::Task::none()
     }
