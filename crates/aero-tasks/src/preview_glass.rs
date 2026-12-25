@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Taskbar window-preview glass frame: the same translucent Aero glass tint as the
-//! Start menu plus the shared top-corner glow sprites (no flat top glow band).
+//! Start menu plus the shared top-left corner glow sprite (no flat top glow band).
 use std::sync::LazyLock;
 
 use aero_common::color::SKY_GLASS_PRESET;
@@ -14,9 +14,9 @@ use cosmic::iced::ContentFit;
 const AERO_CORNER_GLOW_INTENSITY: f32 = 0.62;
 const AERO_CORNER_GLOW_ACTIVE_ALPHA: f32 = 0.80;
 
-pub struct CornerGlowSprites { top_left: image::Handle, top_right: image::Handle, tex_w: f32, tex_h: f32 }
+pub struct CornerGlowSprite { top_left: image::Handle, tex_w: f32, tex_h: f32 }
 
-static CORNER_GLOW: LazyLock<CornerGlowSprites> = LazyLock::new(load_corner_glow_sprites);
+static CORNER_GLOW: LazyLock<CornerGlowSprite> = LazyLock::new(load_corner_glow_sprite);
 
 fn glass_key(key: &str) -> Option<String> {
     std::fs::read_to_string(xdg_config_dir().join("cosmic/com.aerospace.AeroGlass/v1").join(key)).ok().map(|s| s.trim().to_string())
@@ -48,22 +48,21 @@ fn preview_glass_background(accent: Option<[f32; 3]>) -> Background {
     ui::vgrad(&glass_overlay_stops(accent).map(|(o, c)| (o, Color::from_rgba(c[0], c[1], c[2], c[3]))))
 }
 
-fn mask_and_mirror_corner_rgba(src: &[u8], w: u32, h: u32, r: f32) -> (Vec<u8>, Vec<u8>) {
-    let (mut l, mut rt) = (vec![0u8; (w * h * 4) as usize], vec![0u8; (w * h * 4) as usize]);
+fn mask_top_left_corner_rgba(src: &[u8], w: u32, h: u32, r: f32) -> Vec<u8> {
+    let mut l = vec![0u8; (w * h * 4) as usize];
     for y in 0..h {
         let yf = y as f32 + 0.5;
         for x in 0..w {
             let xf = x as f32 + 0.5;
             let mask = if xf < r && yf < r { let t = ((xf - r).hypot(yf - r) - (r - 0.5)).clamp(0.0, 1.0); 1.0 - t * t * (3.0 - 2.0 * t) } else { 1.0 };
-            let (li, ri) = (((y * w + x) * 4) as usize, ((y * w + (w - 1 - x)) * 4) as usize);
-            let px = [src[li], src[li + 1], src[li + 2], (src[li + 3] as f32 * mask).round() as u8];
-            l[li..li + 4].copy_from_slice(&px); rt[ri..ri + 4].copy_from_slice(&px);
+            let li = ((y * w + x) * 4) as usize;
+            l[li..li + 4].copy_from_slice(&[src[li], src[li + 1], src[li + 2], (src[li + 3] as f32 * mask).round() as u8]);
         }
     }
-    (l, rt)
+    l
 }
 
-fn build_procedural_corner_glow_rgba(w: u32, h: u32, r: f32) -> (Vec<u8>, Vec<u8>) {
+fn build_procedural_corner_glow_rgba(w: u32, h: u32, r: f32) -> Vec<u8> {
     let (mut base, wf, hf) = (vec![0u8; (w * h * 4) as usize], w.max(1) as f32, h.max(1) as f32);
     for y in 0..h {
         let ny = (y as f32 + 0.5) / hf;
@@ -77,27 +76,27 @@ fn build_procedural_corner_glow_rgba(w: u32, h: u32, r: f32) -> (Vec<u8>, Vec<u8
             base[i..i + 4].copy_from_slice(&[(116.0 + 130.0 * m).round() as u8, (184.0 + 67.0 * m).round() as u8, 255, ((bloom * 0.85 + rib).clamp(0.0, 1.0) * fade * 255.0).round() as u8]);
         }
     }
-    mask_and_mirror_corner_rgba(&base, w, h, r)
+    mask_top_left_corner_rgba(&base, w, h, r)
 }
 
-fn load_corner_glow_sprites() -> CornerGlowSprites {
-    let (w, h, l, r) = aero_common::find_asset("framecornereffect.png").and_then(|p| image_crate::open(&p).ok())
+fn load_corner_glow_sprite() -> CornerGlowSprite {
+    let (w, h, l) = aero_common::find_asset("framecornereffect.png").and_then(|p| image_crate::open(&p).ok())
         .map(|im| im.to_rgba8()).filter(|im| im.width() > 0 && im.height() > 0)
-        .map(|im| { let (w, h) = im.dimensions(); let (l, r) = mask_and_mirror_corner_rgba(im.as_raw(), w, h, 7.0); (w, h, l, r) })
-        .unwrap_or_else(|| { let (l, r) = build_procedural_corner_glow_rgba(220, 96, 7.0); (220, 96, l, r) });
-    CornerGlowSprites { top_left: image::Handle::from_rgba(w, h, l), top_right: image::Handle::from_rgba(w, h, r), tex_w: w as f32, tex_h: h as f32 }
+        .map(|im| { let (w, h) = im.dimensions(); let l = mask_top_left_corner_rgba(im.as_raw(), w, h, 7.0); (w, h, l) })
+        .unwrap_or_else(|| { let l = build_procedural_corner_glow_rgba(220, 96, 7.0); (220, 96, l) });
+    CornerGlowSprite { top_left: image::Handle::from_rgba(w, h, l), tex_w: w as f32, tex_h: h as f32 }
 }
 
-/// Preview popup frame: translucent Start menu glass + shared top corner-glow sprites,
+/// Preview popup frame: translucent Start menu glass + shared top-left corner-glow sprite,
 /// wrapped in the same 1 px white inner / 1 px dark outer borders as before.
 pub fn preview_glass_frame<'a, M: 'a>(content: impl Into<Element<'a, M>>, accent: Option<[f32; 3]>, pad: Padding, width: f32, height: f32) -> Element<'a, M> {
     let body: Element<'a, M> = container(content).width(Length::Fill).height(Length::Fill).padding(pad).into();
     let inner: Element<'a, M> = if corner_glow_enabled() {
-        let sprites = &*CORNER_GLOW;
-        let (ga, gw, gh) = (corner_glow_opacity(cosmic::theme::active().cosmic().is_dark), (width * 0.48).min(sprites.tex_w).max(64.0), (height * 0.45).min(sprites.tex_h).max(48.0));
-        let gimg = |h: &image::Handle| image(h.clone()).width(Length::Fixed(gw)).height(Length::Fixed(gh)).content_fit(ContentFit::Fill).opacity(ga).into();
-        let glow: Element<'a, M> = container(row::with_children(vec![gimg(&sprites.top_left), widget::space::horizontal().width(Length::Fill).into(), gimg(&sprites.top_right)]).width(Length::Fill).height(Length::Fixed(gh)))
-            .width(Length::Fill).height(Length::Fill).align_y(Vertical::Top).into();
+        let sprite = &*CORNER_GLOW;
+        let (ga, gw, gh) = (corner_glow_opacity(cosmic::theme::active().cosmic().is_dark), (width * 0.48).min(sprite.tex_w).max(64.0), (height * 0.45).min(sprite.tex_h).max(48.0));
+        let glow: Element<'a, M> = container(
+            image(sprite.top_left.clone()).width(Length::Fixed(gw)).height(Length::Fixed(gh)).content_fit(ContentFit::Fill).opacity(ga),
+        ).width(Length::Fill).height(Length::Fill).align_x(Horizontal::Left).align_y(Vertical::Top).into();
         stack(vec![glow, body]).width(Length::Fill).height(Length::Fill).into()
     } else { body };
     let framed = container(inner).width(Length::Fill).height(Length::Fill)
@@ -121,5 +120,14 @@ mod tests {
     fn corner_glow_respects_62_percent_intensity() {
         assert!((corner_glow_opacity(false) - 0.62 * 0.80).abs() < 1e-6);
         assert!((corner_glow_opacity(true) - 0.62 * 0.70).abs() < 1e-6);
+    }
+    #[test]
+    fn top_left_mask_only_clips_top_left_corner() {
+        let (w, h) = (16u32, 16u32);
+        let src = vec![255u8; (w * h * 4) as usize];
+        let masked = mask_top_left_corner_rgba(&src, w, h, 7.0);
+        assert_eq!(masked[3], 0, "top-left corner pixel (0,0) should be clipped");
+        let tr_alpha = masked[((w - 1) * 4 + 3) as usize];
+        assert_eq!(tr_alpha, 255, "top-right pixel should remain unmasked");
     }
 }
