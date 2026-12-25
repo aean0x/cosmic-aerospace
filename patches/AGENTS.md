@@ -13,10 +13,14 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 | `patches/cosmic-comp/0005-win7-layer-scale-and-minimize-order.patch` | Wayland layer-shell fractional-scale namespace/popup fix and SSD minimize geometry ordering |
 | `patches/cosmic-comp/0006-win7-aero-peek-hook.patch` | Compositor IPC hook for Aero Peek preview |
 | `patches/cosmic-comp/0007-win7-x11-workarea-and-toast-clamp.patch` | XWayland `_NET_WORKAREA` publisher, maximized X11 workarea clamp, and override-redirect toast clamp |
-| `patches/cosmic-comp/0008-win7-popup-drop-shadows.patch` | Compositor-level Aero `ShadowShader` drop shadows behind layer-shell panel popups (previews, Jump Lists, Start Menu, and all COSMIC applet popovers) with inset-blur hugging and tooltip filtering |
+| `patches/cosmic-comp/0008-win7-popup-drop-shadows.patch` | Compositor-level Aero `ShadowShader` drop shadows behind layer-shell panel popups with inset-blur hugging, tooltip filtering, and cached element `Id` reuse |
+| `patches/cosmic-comp/0010-aero-popup-fade-in.patch` | Synchronized 140 ms popup glass/blur/shadow fade-in with weak `seen_blur` pruning and zero max-size shadow artifacts |
 | `patches/cosmic-panel/0001-win7-superbar-gloss-background.patch` | `40 px` glossy Superbar background surface |
-| `patches/cosmic-panel/0002-win7-tray-hover-framing.patch` | Unified Win7 tray hover framing (twin faded 1px vertical glass borders + bottom-anchored triangular glow spike, full panel height), ~25% narrower single-icon right-wing tray cells, and universal Win7 Aero glass framing (1px dark bevel + 7px translucent glass + 1px white highlight + 7px taskbar clearance + backdrop blur/corners) around stock COSMIC applet popups without double-framing `com.aerospace.*` flyouts |
+| `patches/cosmic-panel/0002-win7-tray-hover-framing.patch` | Unified Win7 tray hover framing (twin faded 1px vertical glass borders + bottom-anchored triangular glow spike, full panel height), ~25% narrower single-icon right-wing tray cells, and universal Win7 Aero glass framing around stock COSMIC applet popups without double-framing `com.aerospace.*` flyouts |
+| `patches/cosmic-panel/0003-fix-inverted-blur-hook-and-unset.patch` | Isolated fix for inverted `blur_hook` comparison and missing `unset_blur_region` commit hook in `ext_background_effect.rs` |
+| `patches/cosmic-panel/0004-decouple-popup-dirty-and-render-order.patch` | Stops `dirty_popup` from dirtying/relayouting the Superbar and renders dirty popups ahead of the bar |
 | `patches/cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd.patch` | Vendored `libcosmic` `header_bar.rs` in `cosmic-settings` and `cosmic-files`: skips the inner `×` when `show_minimize()` and `show_maximize()` are both `false` (our SSD `CosmicTk` config), so only the Aero SSD caption cluster remains |
+| `patches/cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch` | Vendored `libcosmic` `iced` in `aero-applets`: skips unchanged window presents (`wgpu` static scene snapshot + `tiny_skia` empty damage), sends partial `present_with_damage` rects, and deduplicates Wayland popup `wl_surface.frame()` callbacks |
 
 ## Non-negotiables for `patches/`
 

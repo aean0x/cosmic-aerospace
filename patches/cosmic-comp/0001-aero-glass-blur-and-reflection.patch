@@ -931,10 +931,9 @@ index 0000000..c16d390
 +
 +}
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
-index b8a7935..baf49c8 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
-@@ -8,8 +8,8 @@ use smithay::{
+@@ -8,8 +8,8 @@
      backend::{
          allocator::Fourcc,
          renderer::{
@@ -945,7 +944,7 @@ index b8a7935..baf49c8 100644
              element::{Element, Id, Kind, RenderElement},
              gles::{
                  GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
-@@ -27,12 +27,24 @@ use smithay::{
+@@ -27,12 +27,24 @@
  use tracing::trace;
  
  use crate::{
@@ -971,7 +970,50 @@ index b8a7935..baf49c8 100644
  
  const NOISE: f32 = 0.03;
  const MAX_STEPS: usize = 15;
-@@ -115,8 +127,191 @@ impl BlurShaders {
+@@ -83,6 +95,7 @@
+ pub struct BlurShaders {
+     down: GlesTexProgram,
+     up: GlesTexProgram,
++    pub is_software_gl: bool,
+ }
+ 
+ impl BlurShaders {
+@@ -101,8 +114,33 @@
+                 UniformName::new("offset", UniformType::_1f),
+             ],
+         )?;
++        let (gl_renderer, is_software_gl) = renderer
++            .with_context(|gl| unsafe {
++                let ptr = gl.GetString(ffi::RENDERER) as *const std::ffi::c_char;
++                if ptr.is_null() {
++                    (String::new(), false)
++                } else {
++                    let raw = std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
++                    let lower = raw.to_ascii_lowercase();
++                    let sw = lower.contains("llvmpipe")
++                        || lower.contains("softpipe")
++                        || lower.contains("swrast");
++                    (raw, sw)
++                }
++            })
++            .unwrap_or_else(|_| (String::new(), false));
++        if is_software_gl {
++            tracing::info!(
++                renderer = %gl_renderer,
++                "Software GL detected; capping Aero blur to passes=2, extended_radius=20"
++            );
++        }
+ 
+-        Ok(BlurShaders { up, down })
++        Ok(BlurShaders {
++            up,
++            down,
++            is_software_gl,
++        })
+     }
+ 
+     pub fn get<R: AsGlowRenderer>(renderer: &R) -> Self {
+@@ -115,8 +153,191 @@
      }
  }
  
@@ -1150,7 +1192,7 @@ index b8a7935..baf49c8 100644
 +    main: Option<T>,
 +    scratch: Option<T>,
 +}
- 
++
 +impl<T> Default for BlurTexturePair<T> {
 +    fn default() -> Self {
 +        Self {
@@ -1159,12 +1201,12 @@ index b8a7935..baf49c8 100644
 +        }
 +    }
 +}
-+
+ 
 +type BlurTexture<T> = Mutex<BlurTexturePair<T>>;
  #[derive(Debug)]
  pub struct BlurState {
      pub id: Id,
-@@ -126,6 +321,10 @@ pub struct BlurState {
+@@ -126,6 +347,10 @@
      pub passes: usize,
      pub region: Vec<Rectangle<i32, Logical>>,
      pub commit: CommitCounter,
@@ -1175,7 +1217,7 @@ index b8a7935..baf49c8 100644
  }
  
  unsafe impl Send for BlurState {}
-@@ -141,6 +340,10 @@ impl Default for BlurState {
+@@ -141,6 +366,10 @@
              passes: 0,
              region: Vec::new(),
              commit: CommitCounter::default(),
@@ -1186,7 +1228,7 @@ index b8a7935..baf49c8 100644
          }
      }
  }
-@@ -151,8 +354,16 @@ pub struct BlurElement {
+@@ -151,8 +380,16 @@
      src: Size<f64, Buffer>,
      extended_offset: Point<f64, Logical>,
      geometry: Rectangle<f64, Logical>,
@@ -1203,7 +1245,7 @@ index b8a7935..baf49c8 100644
      region: Vec<Rectangle<i32, Logical>>,
      offset: f64,
      passes: usize,
-@@ -174,13 +385,39 @@ impl BlurElement {
+@@ -174,13 +411,39 @@
              renderer,
              state,
              geometry,
@@ -1243,7 +1285,7 @@ index b8a7935..baf49c8 100644
      pub fn from_surface<R: ImportAll + AsGlowRenderer>(
          renderer: &mut R,
          states: &SurfaceData,
-@@ -198,37 +435,67 @@ impl BlurElement {
+@@ -198,37 +461,73 @@
              .data_map
              .get_or_insert_threadsafe::<Mutex<BlurState>, _>(Default::default);
  
@@ -1307,11 +1349,18 @@ index b8a7935..baf49c8 100644
 -        let geo = geometry.to_physical_precise_round(output_scale);
 +        let (aero_cfg, aero_generation) = current_aero_config();
 +        let aero_assets = AeroAssets::get(renderer);
++        let scaling_shaders = BlurShaders::get(renderer);
 +
 +        let geo = window_geometry.to_physical_precise_round(output_scale);
 +        let full_window_phys_geo = full_window_geometry.to_physical_precise_round(output_scale);
          let mut extended_geo = geo;
-         let radius = BLUR_PARAMS[(strength + 2).min(MAX_STEPS - 1)].extended_radius as f64;
+-        let radius = BLUR_PARAMS[(strength + 2).min(MAX_STEPS - 1)].extended_radius as f64;
++        let raw_radius = BLUR_PARAMS[(strength + 2).min(MAX_STEPS - 1)].extended_radius;
++        let radius = if scaling_shaders.is_software_gl {
++            raw_radius.min(20)
++        } else {
++            raw_radius
++        } as f64;
          extended_geo.loc -= Point::<f64, Physical>::new(radius, radius);
          extended_geo.size += Size::<f64, Physical>::new(radius, radius).upscale(2.);
 -
@@ -1319,7 +1368,7 @@ index b8a7935..baf49c8 100644
          let geo_scale = {
              let Scale { x, y } = geo.size / extended_geo.size;
              Affine2::from_scale(Vec2::new(x as f32, y as f32)).inverse()
-@@ -242,26 +509,121 @@ impl BlurElement {
+@@ -242,48 +541,142 @@
          };
          let input_to_geo = Mat3::from(geo_scale * geo_translation);
  
@@ -1372,13 +1421,6 @@ index b8a7935..baf49c8 100644
 +                            radii[2] as f32,
 +                            radii[3] as f32,
 +                        ],
-+                    ),
-+                    Uniform::new(
-+                        "input_to_geo",
-+                        UniformValue::Matrix3x3 {
-+                            matrices: vec![*AsRef::<[f32; 9]>::as_ref(&input_to_geo)],
-+                            transpose: false,
-+                        },
 +                    ),
 +                    Uniform::new("noise", UniformValue::_1f(aero_cfg.noise)),
 +                    Uniform::new(
@@ -1446,13 +1488,6 @@ index b8a7935..baf49c8 100644
 +                            radii[3] as f32,
 +                        ],
 +                    ),
-+                    Uniform::new(
-+                        "input_to_geo",
-+                        UniformValue::Matrix3x3 {
-+                            matrices: vec![*AsRef::<[f32; 9]>::as_ref(&input_to_geo)],
-+                            transpose: false,
-+                        },
-+                    ),
 +                    Uniform::new("noise", UniformValue::_1f(NOISE)),
 +                ],
 +            )
@@ -1460,12 +1495,27 @@ index b8a7935..baf49c8 100644
  
          let geometry = extended_geo.to_logical(output_scale);
          let extended_offset = Point::<f64, Physical>::new(radius, radius).to_logical(output_scale);
-@@ -276,14 +638,22 @@ impl BlurElement {
+ 
+         let renderer_id = renderer.glow_renderer().context_id();
+         let src = geometry.size.to_buffer(output_scale, Transform::Normal);
+-        let params = &BLUR_PARAMS[strength.min(MAX_STEPS - 1)];
++        let base_params = &BLUR_PARAMS[strength.min(MAX_STEPS - 1)];
++        let (blur_passes, blur_offset) = if scaling_shaders.is_software_gl {
++            (base_params.passes.min(2), base_params.offset.min(3.0))
++        } else {
++            (base_params.passes, base_params.offset)
++        };
+ 
+         let dirty = !(state
+             .renderer_id
+             .as_ref()
              .is_some_and(|id| id == &renderer_id)
-             && state.offset == params.offset
-             && state.passes == params.passes
+-            && state.offset == params.offset
+-            && state.passes == params.passes
 -            && &state.region == region
 -            && state.src == src);
++            && state.offset == blur_offset
++            && state.passes == blur_passes
 +            && state.region.as_slice() == region
 +            && state.src == src
 +            && state.aero_generation == aero_generation
@@ -1474,9 +1524,11 @@ index b8a7935..baf49c8 100644
 +            && state.aero_browser_frost_height.to_bits() == browser_lum.chrome_height.to_bits());
  
          state.renderer_id = Some(renderer_id);
-         state.offset = params.offset;
-         state.passes = params.passes;
+-        state.offset = params.offset;
+-        state.passes = params.passes;
 -        state.region = region.clone();
++        state.offset = blur_offset;
++        state.passes = blur_passes;
 +        state.region = region.to_vec();
          state.src = src;
 +        state.aero_generation = aero_generation;
@@ -1486,7 +1538,7 @@ index b8a7935..baf49c8 100644
          if dirty {
              state.commit.increment();
          }
-@@ -293,9 +663,17 @@ impl BlurElement {
+@@ -293,9 +686,17 @@
              commit: state.commit,
              src,
              geometry,
@@ -1496,8 +1548,9 @@ index b8a7935..baf49c8 100644
 +            radii,
 +            input_to_geo,
              extended_offset,
-             scaling_shaders: BlurShaders::get(renderer),
+-            scaling_shaders: BlurShaders::get(renderer),
 -            render_shader: ClippingShader::get(renderer),
++            scaling_shaders,
 +            render_shader,
 +            aero_assets,
 +            aero_cfg,
@@ -1505,7 +1558,15 @@ index b8a7935..baf49c8 100644
              offset: state.offset,
              passes: state.passes,
              region: region
-@@ -383,34 +761,35 @@ where
+@@ -377,44 +778,71 @@
+         cache: &UserDataMap,
+     ) -> Result<(), <R>::Error> {
+         let transform = frame.transformation();
+-        let tex_size = self.src.to_i32_round();
++        let raw_active = self.src.to_i32_round();
++        let active_size = Size::<i32, Buffer>::from((raw_active.w.max(1), raw_active.h.max(1)));
+         let glow_frame = <R as AsGlowRenderer>::glow_frame_mut(frame);
+         let gles_frame = BorrowMut::<GlesFrame<'_, '_>>::borrow_mut(glow_frame);
          let mut renderer = gles_frame.renderer();
  
          let texture_ref = cache.get_or_insert_threadsafe(BlurTexture::<R::TextureId>::default);
@@ -1521,30 +1582,47 @@ index b8a7935..baf49c8 100644
 -            texture_entry.take();
 +        let mut pair = texture_ref.lock().unwrap();
 +        let ctx_id = renderer.as_ref().context_id();
-+        let invalid = |slot: &Option<R::TextureId>| {
-+            slot.as_ref()
-+                .is_some_and(|tex| tex.size() != tex_size || R::tex_to_gl(&ctx_id, tex).is_none())
-+        };
-+        if invalid(&pair.main) {
-+            pair.main.take();
-+        }
-+        if invalid(&pair.scratch) {
-+            pair.scratch.take();
++        // Grow-only capacity: never shrink FBO textures during vertical resize or drawer sweeps,
++        // eliminating per-frame GL texture reallocation churn while rendering only `active_size`.
++        let mut cap_size = active_size;
++        let existing_main = pair
++            .main
++            .as_ref()
++            .filter(|tex| R::tex_to_gl(&ctx_id, tex).is_some())
++            .map(|tex| tex.size());
++        let existing_scratch = pair
++            .scratch
++            .as_ref()
++            .filter(|tex| R::tex_to_gl(&ctx_id, tex).is_some())
++            .map(|tex| tex.size());
++        if let Some(sz) = existing_main {
++            cap_size.w = cap_size.w.max(sz.w);
++            cap_size.h = cap_size.h.max(sz.h);
          }
 -        if texture_entry.is_none() {
-+        if pair.main.is_none() {
-             let gl_texture = renderer
-                 .as_mut()
-                 .create_buffer(Fourcc::Abgr8888, tex_size)
-                 .map_err(R::from_gles_error)?;
--            *texture_entry = Some(R::tex_from_gl(&renderer.as_ref().context_id(), gl_texture));
-+            pair.main = Some(R::tex_from_gl(&ctx_id, gl_texture));
++        if let Some(sz) = existing_scratch {
++            cap_size.w = cap_size.w.max(sz.w);
++            cap_size.h = cap_size.h.max(sz.h);
 +        }
-+        if pair.scratch.is_none() {
++        let needs_alloc = |existing: Option<Size<i32, Buffer>>| {
++            existing.is_none_or(|sz| sz != cap_size)
++        };
++        if needs_alloc(existing_main) {
++            pair.main.take();
 +            let gl_texture = renderer
 +                .as_mut()
-+                .create_buffer(Fourcc::Abgr8888, tex_size)
++                .create_buffer(Fourcc::Abgr8888, cap_size)
 +                .map_err(R::from_gles_error)?;
++            pair.main = Some(R::tex_from_gl(&ctx_id, gl_texture));
++        }
++        if needs_alloc(existing_scratch) {
++            pair.scratch.take();
+             let gl_texture = renderer
+                 .as_mut()
+-                .create_buffer(Fourcc::Abgr8888, tex_size)
++                .create_buffer(Fourcc::Abgr8888, cap_size)
+                 .map_err(R::from_gles_error)?;
+-            *texture_entry = Some(R::tex_from_gl(&renderer.as_ref().context_id(), gl_texture));
 +            pair.scratch = Some(R::tex_from_gl(&ctx_id, gl_texture));
          }
  
@@ -1561,8 +1639,31 @@ index b8a7935..baf49c8 100644
 +        let mut off_texture = R::tex_to_gl(&ctx_id, pair.scratch.as_ref().unwrap()).unwrap();
          std::mem::drop(renderer);
  
-         let sync = blit_from_active_fb(gles_frame, src, dst, transform, &mut texture)
-@@ -460,21 +839,177 @@ where
+-        let sync = blit_from_active_fb(gles_frame, src, dst, transform, &mut texture)
+-            .map_err(R::from_gles_error)?;
++        let guard_pad = (self.offset.ceil() as i32 * 2 + 4).max(8);
++        let sync = blit_from_active_fb(
++            gles_frame,
++            src,
++            dst,
++            transform,
++            &mut texture,
++            active_size,
++            guard_pad,
++        )
++        .map_err(R::from_gles_error)?;
+         gles_frame.wait(&sync).map_err(R::from_gles_error)?;
+ 
+         let mut textures = [&mut texture, &mut off_texture];
+@@ -422,6 +850,7 @@
+             gles_frame.renderer().as_mut(),
+             &self.scaling_shaders,
+             &mut textures,
++            active_size,
+             self.offset,
+             self.passes,
+         )
+@@ -460,51 +889,251 @@
              return Err(R::from_gles_error(GlesError::BlitError));
          };
          let texture_ref = texture.lock().unwrap();
@@ -1574,6 +1675,27 @@ index b8a7935..baf49c8 100644
 +        if let Some(tex) = texture_ref.main.as_ref() {
 +            let alpha = self.aero_ctx.window_alpha;
 +            let mut glass_uniforms = self.uniforms.clone();
++            let cap_size = tex.size();
++            let active_w = self.src.w.max(1.0) as f32;
++            let active_h = self.src.h.max(1.0) as f32;
++            let eff_input_to_geo = if (cap_size.w as f32 - active_w).abs() > 0.5
++                || (cap_size.h as f32 - active_h).abs() > 0.5
++            {
++                let tex_to_active = Mat3::from(Affine2::from_scale(Vec2::new(
++                    cap_size.w as f32 / active_w,
++                    cap_size.h as f32 / active_h,
++                )));
++                self.input_to_geo * tex_to_active
++            } else {
++                self.input_to_geo
++            };
++            glass_uniforms.push(Uniform::new(
++                "input_to_geo",
++                UniformValue::Matrix3x3 {
++                    matrices: vec![*AsRef::<[f32; 9]>::as_ref(&eff_input_to_geo)],
++                    transpose: false,
++                },
++            ));
 +            {
 +                let gles_frame =
 +                    BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame));
@@ -1747,18 +1869,87 @@ index b8a7935..baf49c8 100644
          }
          Ok(())
      }
-@@ -555,14 +1090,31 @@ fn blit_from_active_fb(
-     } else {
-         std::mem::drop(renderer);
+ }
+ 
++fn subrect_guard_rects(
++    active: Size<i32, Physical>,
++    cap: Size<i32, Physical>,
++    pad: i32,
++) -> [Option<Rectangle<i32, Physical>>; 2] {
++    let right = (active.w < cap.w).then(|| {
++        Rectangle::new(
++            Point::from((active.w, 0)),
++            Size::from(((cap.w - active.w).min(pad), (active.h + pad).min(cap.h))),
++        )
++    });
++    let bottom = (active.h < cap.h).then(|| {
++        Rectangle::new(
++            Point::from((0, active.h)),
++            Size::from(((active.w + pad).min(cap.w), (cap.h - active.h).min(pad))),
++        )
++    });
++    [right, bottom]
++}
++
+ fn blit_from_active_fb(
+     frame: &mut GlesFrame<'_, '_>,
+     src: Rectangle<f64, Buffer>,
+     dst: Rectangle<i32, Physical>,
+     transform: Transform,
+     to_texture: &mut GlesTexture,
++    active_size: Size<i32, Buffer>,
++    guard_pad: i32,
+ ) -> Result<SyncPoint, GlesError> {
+-    let tex_size = to_texture.size();
+-    let tex_size_phys = tex_size.to_logical(1, Transform::Normal).to_physical(1);
++    let cap_size = to_texture.size();
++    let cap_phys = cap_size.to_logical(1, Transform::Normal).to_physical(1);
++    let active_phys = active_size.to_logical(1, Transform::Normal).to_physical(1);
+     let fb_size = frame.output_size();
+ 
+-    let mut renderer = frame.renderer();
+-    let mut fb = renderer.as_mut().bind(to_texture)?;
+-    let sync = {
+-        let mut subframe = renderer
+-            .as_mut()
+-            .render(&mut fb, tex_size_phys, Transform::Normal)?;
+-        subframe.clear(
+-            Color32F::TRANSPARENT,
+-            &[Rectangle::from_size(tex_size_phys)],
+-        )?;
+-        subframe.finish()?
+-    };
+-
+     if transform != Transform::Normal {
++        let clear_size = Size::<i32, Physical>::from((
++            (active_phys.w + guard_pad).min(cap_phys.w),
++            (active_phys.h + guard_pad).min(cap_phys.h),
++        ));
++        let mut renderer = frame.renderer();
++        let mut fb = renderer.as_mut().bind(to_texture)?;
++        let sync = {
++            let mut subframe = renderer
++                .as_mut()
++                .render(&mut fb, cap_phys, Transform::Normal)?;
++            subframe.clear(Color32F::TRANSPARENT, &[Rectangle::from_size(clear_size)])?;
++            subframe.finish()?
++        };
+         // We need to copy to a temporary texture to do an actual
+         // render pass with `render_texture_from_to` to do the rotation.
+         // dst is in screen space, but we just want to do a 1:1 copy in
+@@ -536,7 +1165,7 @@
+         let mut renderer = frame.renderer();
+         let mut frame = renderer
+             .as_mut()
+-            .render(&mut fb, tex_size_phys, Transform::Normal)?;
++            .render(&mut fb, cap_phys, Transform::Normal)?;
          frame.wait(&sync)?;
--        frame.blit_to(
--            &mut fb,
--            dst,
--            src.to_logical(1., Transform::Normal, &Size::default())
--                .to_physical(1.)
--                .to_i32_round(),
--            TextureFilter::Linear,
--        )
+         Frame::render_texture_from_to(
+             &mut frame,
+@@ -553,16 +1182,64 @@
+         std::mem::drop(tmp_texture);
+         frame.finish()
+     } else {
 +        // Clamp source rect to the active framebuffer bounds so glBlitFramebuffer never
 +        // reads undefined/transparent out-of-bounds pixels at screen edges (e.g. Superbar).
 +        let fb_rect = Rectangle::from_size(fb_size);
@@ -1783,13 +1974,71 @@ index b8a7935..baf49c8 100644
 +                Size::from((dw, dh)),
 +            )
 +        };
++        let covers_active =
++            clamped_dst == dst && full_target == Rectangle::from_size(active_phys);
++        let mut renderer = frame.renderer();
++        let mut fb = renderer.as_mut().bind(to_texture)?;
++        if !covers_active {
++            // Edge-clamped or partial capture: clear only the active+guard subrect so
++            // out-of-bounds regions stay transparent without clearing the whole FBO.
++            let clear_size = Size::<i32, Physical>::from((
++                (active_phys.w + guard_pad).min(cap_phys.w),
++                (active_phys.h + guard_pad).min(cap_phys.h),
++            ));
++            let mut subframe = renderer
++                .as_mut()
++                .render(&mut fb, cap_phys, Transform::Normal)?;
++            subframe.clear(Color32F::TRANSPARENT, &[Rectangle::from_size(clear_size)])?;
++            let _ = subframe.finish()?;
++        } else if active_phys != cap_phys {
++            // Unclamped blit overwrites all of `active_phys`; clear only the narrow right/bottom
++            // guard border outside `active_phys` so Kawase never samples stale pixels.
++            let guard_list: Vec<Rectangle<i32, Physical>> =
++                subrect_guard_rects(active_phys, cap_phys, guard_pad)
++                    .into_iter()
++                    .flatten()
++                    .collect();
++            if !guard_list.is_empty() {
++                let mut subframe = renderer
++                    .as_mut()
++                    .render(&mut fb, cap_phys, Transform::Normal)?;
++                subframe.clear(Color32F::TRANSPARENT, &guard_list)?;
++                let _ = subframe.finish()?;
++            }
++        }
+         std::mem::drop(renderer);
+-        frame.wait(&sync)?;
+-        frame.blit_to(
+-            &mut fb,
+-            dst,
+-            src.to_logical(1., Transform::Normal, &Size::default())
+-                .to_physical(1.)
+-                .to_i32_round(),
+-            TextureFilter::Linear,
+-        )
 +        frame.blit_to(&mut fb, clamped_dst, clamped_target, TextureFilter::Linear)
      }
  }
  
-@@ -576,11 +1128,13 @@ fn render_blur(
+@@ -570,36 +1247,42 @@
+     renderer: &mut GlesRenderer,
+     shaders: &BlurShaders,
+     textures: &mut [&mut GlesTexture; 2],
++    active_size: Size<i32, Buffer>,
+     offset: f64,
+     passes: usize,
+ ) -> Result<(), GlesError> {
++    let cap_size = textures[0].size();
++    let cap_phys = cap_size.to_logical(1, Transform::Normal).to_physical(1);
++    let guard_pad = (offset.ceil() as i32 * 2 + 4).max(8);
++    let half_pixel = [
++        0.5 / (cap_size.w.max(1) as f32),
++        0.5 / (cap_size.h.max(1) as f32),
++    ];
++    let offset_f = offset as f32;
++
      for i in 0..passes {
-         let tex_size = textures[0].size();
+-        let tex_size = textures[0].size();
          let [src_tex, target_tex] = textures;
 +        let src_tex_id = src_tex.tex_id();
          let mut fb = renderer.bind(*target_tex)?;
@@ -1797,16 +2046,16 @@ index b8a7935..baf49c8 100644
 -        let adjusted_tex_size = tex_size.downscale(1 << i);
 -        let target_tex_size = tex_size
 -            .downscale(1 << (i + 1))
-+        let raw_adj = tex_size.downscale(1 << i);
++        let raw_adj = active_size.downscale(1 << i);
 +        let adjusted_tex_size = Size::<i32, Buffer>::from((raw_adj.w.max(1), raw_adj.h.max(1)));
-+        let raw_tgt = tex_size.downscale(1 << (i + 1));
++        let raw_tgt = active_size.downscale(1 << (i + 1));
 +        let target_tex_size = Size::<i32, Buffer>::from((raw_tgt.w.max(1), raw_tgt.h.max(1)))
              .to_logical(1, Transform::Normal)
              .to_physical(1);
-         let half_pixel = [
-@@ -588,18 +1142,11 @@ fn render_blur(
-             0.5 / (adjusted_tex_size.h as f32),
-         ];
+-        let half_pixel = [
+-            0.5 / (adjusted_tex_size.w as f32),
+-            0.5 / (adjusted_tex_size.h as f32),
+-        ];
  
 -        let mut frame = renderer.render(
 -            &mut fb,
@@ -1819,16 +2068,26 @@ index b8a7935..baf49c8 100644
 -                tex_size.to_logical(1, Transform::Normal).to_physical(1),
 -            )],
 -        )?;
-+        let full_phys = tex_size.to_logical(1, Transform::Normal).to_physical(1);
-+        let mut frame = renderer.render(&mut fb, full_phys, Transform::Normal)?;
-+        frame.clear(Color32F::new(0., 0., 0., 0.), &[Rectangle::from_size(full_phys)])?;
++        let mut frame = renderer.render(&mut fb, cap_phys, Transform::Normal)?;
++        let guards: Vec<Rectangle<i32, Physical>> =
++            subrect_guard_rects(target_tex_size, cap_phys, guard_pad)
++                .into_iter()
++                .flatten()
++                .collect();
++        if !guards.is_empty() {
++            frame.clear(Color32F::new(0., 0., 0., 0.), &guards)?;
++        }
          frame.with_context(|gl| unsafe {
 +            gl.BindTexture(ffi::TEXTURE_2D, src_tex_id);
              gl.TexParameteri(
                  ffi::TEXTURE_2D,
                  ffi::TEXTURE_WRAP_S,
-@@ -625,13 +1172,8 @@ fn render_blur(
-                 Uniform::new("offset", (offset / (1 << i) as f64) as f32),
+@@ -622,47 +1305,40 @@
+             Some(&shaders.down),
+             &[
+                 Uniform::new("half_pixel", half_pixel),
+-                Uniform::new("offset", (offset / (1 << i) as f64) as f32),
++                Uniform::new("offset", offset_f),
              ],
          )?;
 -        frame.with_context(|gl| unsafe {
@@ -1842,9 +2101,9 @@ index b8a7935..baf49c8 100644
  
          textures.swap(0, 1);
      }
-@@ -639,11 +1181,13 @@ fn render_blur(
+ 
      for i in 0..passes {
-         let tex_size = textures[0].size();
+-        let tex_size = textures[0].size();
          let [src_tex, target_tex] = textures;
 +        let src_tex_id = src_tex.tex_id();
          let mut fb = renderer.bind(*target_tex)?;
@@ -1852,16 +2111,16 @@ index b8a7935..baf49c8 100644
 -        let adjusted_tex_size = tex_size.downscale(1 << (passes - i));
 -        let target_tex_size = tex_size
 -            .downscale(1 << (passes - i - 1))
-+        let raw_adj = tex_size.downscale(1 << (passes - i));
++        let raw_adj = active_size.downscale(1 << (passes - i));
 +        let adjusted_tex_size = Size::<i32, Buffer>::from((raw_adj.w.max(1), raw_adj.h.max(1)));
-+        let raw_tgt = tex_size.downscale(1 << (passes - i - 1));
++        let raw_tgt = active_size.downscale(1 << (passes - i - 1));
 +        let target_tex_size = Size::<i32, Buffer>::from((raw_tgt.w.max(1), raw_tgt.h.max(1)))
              .to_logical(1, Transform::Normal)
              .to_physical(1);
-         let half_pixel = [
-@@ -651,18 +1195,11 @@ fn render_blur(
-             0.5 / (adjusted_tex_size.h as f32),
-         ];
+-        let half_pixel = [
+-            0.5 / (adjusted_tex_size.w as f32),
+-            0.5 / (adjusted_tex_size.h as f32),
+-        ];
  
 -        let mut frame = renderer.render(
 -            &mut fb,
@@ -1874,16 +2133,28 @@ index b8a7935..baf49c8 100644
 -                tex_size.to_logical(1, Transform::Normal).to_physical(1),
 -            )],
 -        )?;
-+        let full_phys = tex_size.to_logical(1, Transform::Normal).to_physical(1);
-+        let mut frame = renderer.render(&mut fb, full_phys, Transform::Normal)?;
-+        frame.clear(Color32F::new(0., 0., 0., 0.), &[Rectangle::from_size(full_phys)])?;
++        let mut frame = renderer.render(&mut fb, cap_phys, Transform::Normal)?;
++        if i + 1 < passes {
++            let guards: Vec<Rectangle<i32, Physical>> =
++                subrect_guard_rects(target_tex_size, cap_phys, guard_pad)
++                    .into_iter()
++                    .flatten()
++                    .collect();
++            if !guards.is_empty() {
++                frame.clear(Color32F::new(0., 0., 0., 0.), &guards)?;
++            }
++        }
          frame.with_context(|gl| unsafe {
 +            gl.BindTexture(ffi::TEXTURE_2D, src_tex_id);
              gl.TexParameteri(
                  ffi::TEXTURE_2D,
                  ffi::TEXTURE_WRAP_S,
-@@ -688,13 +1225,8 @@ fn render_blur(
-                 Uniform::new("offset", (offset / (1 << (passes - i)) as f64) as f32),
+@@ -685,16 +1361,11 @@
+             Some(&shaders.up),
+             &[
+                 Uniform::new("half_pixel", half_pixel),
+-                Uniform::new("offset", (offset / (1 << (passes - i)) as f64) as f32),
++                Uniform::new("offset", offset_f),
              ],
          )?;
 -        frame.with_context(|gl| unsafe {

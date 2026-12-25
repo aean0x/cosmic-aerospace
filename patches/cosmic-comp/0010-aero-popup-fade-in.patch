@@ -1,6 +1,6 @@
-diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/render/mod.rs
---- a/src/backend/render/mod.rs	2026-12-25 10:16:17.541852043 +0100
-+++ b/src/backend/render/mod.rs	2026-12-25 10:16:17.923814796 +0100
+diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+--- a/src/backend/render/mod.rs
++++ b/src/backend/render/mod.rs
 @@ -1014,19 +1014,37 @@
                  let local_geo = geometry.to_local(output);
                  let surface_loc = location.to_local(output);
@@ -52,7 +52,8 @@ diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/
  
                  let namespace = output
                      .user_data()
-@@ -1035,6 +1053,25 @@
+@@ -1034,7 +1052,26 @@
+                     .map(|id| id.namespace_for_workspace(workspace_idx))
                      .unwrap_or(workspace_idx);
  
 +                if aero_enabled
@@ -78,7 +79,7 @@ diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/
                  push_render_elements_from_surface_tree(
                      renderer,
                      popup.wl_surface(),
-@@ -1043,14 +1079,19 @@
+@@ -1043,14 +1080,19 @@
                          .to_physical_precise_round(scale),
                      local_geo.as_logical().to_f64(),
                      Scale::from(scale),
@@ -100,7 +101,9 @@ diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/
                          elements.extend(
                              crop_to_output(NamespacedElement::new(elem, namespace).into())
                                  .map(Into::into),
-@@ -1062,9 +1103,8 @@
+@@ -1060,11 +1102,13 @@
+                 );
+ 
                  if pushed_surface
 +                    && popup_alpha > 0.001
                      && matches!(popup, PopupKind::Xdg(_))
@@ -109,10 +112,13 @@ diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/
 -                        .0
 -                        .enabled
 +                    && aero_enabled
++                    && (inset_blur_rect.is_some()
++                        || local_geo.size.w < 700
++                        || local_geo.size.h < 700)
                      && let Some((shadow_geo, shadow_radii)) =
                          resolve_layer_popup_shadow(local_geo, surface_loc, inset_blur_rect, radii)
                  {
-@@ -1074,13 +1114,53 @@
+@@ -1074,13 +1118,53 @@
                          namespace,
                          shadow_geo,
                          shadow_radii,
@@ -169,10 +175,10 @@ diff -ruN ang86-comp-base/src/backend/render/mod.rs ang86-comp-edit/src/backend/
                      );
                  }
              }
-diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-comp-edit/src/backend/render/wayland/aero_popup_fade.rs
---- a/src/backend/render/wayland/aero_popup_fade.rs	1970-01-01 01:00:00.000000000 +0100
-+++ b/src/backend/render/wayland/aero_popup_fade.rs	2026-12-25 10:16:17.556385448 +0100
-@@ -0,0 +1,145 @@
+diff --git a/src/backend/render/wayland/aero_popup_fade.rs b/src/backend/render/wayland/aero_popup_fade.rs
+--- /dev/null
++++ b/src/backend/render/wayland/aero_popup_fade.rs
+@@ -0,0 +1,149 @@
 +//! Fast fade-in for Aero glass layer-shell popups (Start menu).
 +//!
 +//! The popup glass, its outline, the compositor blur and the popup drop shadow are
@@ -181,7 +187,7 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +//! rendered buffer arrives and applied to all of them together on the same compositor frame.
 +
 +use std::{
-+    collections::{HashMap, HashSet},
++    collections::HashMap,
 +    sync::{
 +        LazyLock, Mutex,
 +        atomic::{AtomicBool, Ordering},
@@ -189,7 +195,9 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +    time::{Duration, Instant},
 +};
 +
-+use smithay::reexports::wayland_server::{Resource, backend::ObjectId};
++use smithay::reexports::wayland_server::{
++    Resource, Weak, backend::ObjectId, protocol::wl_surface::WlSurface,
++};
 +
 +pub const AERO_POPUP_FADE_IN_DURATION: Duration = Duration::from_millis(140);
 +pub const AERO_POPUP_BLUR_WAIT_TIMEOUT: Duration = Duration::from_millis(150);
@@ -204,8 +212,8 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +
 +struct FadeState {
 +    entries: HashMap<ObjectId, FadeEntry>,
-+    awaiting: HashMap<ObjectId, (smithay::reexports::wayland_server::Weak<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>, Instant)>,
-+    seen_blur: HashSet<ObjectId>,
++    awaiting: HashMap<ObjectId, (Weak<WlSurface>, Instant)>,
++    seen_blur: HashMap<ObjectId, Weak<WlSurface>>,
 +    animating: bool,
 +    final_frame_pending: bool,
 +}
@@ -214,7 +222,7 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +    Mutex::new(FadeState {
 +        entries: HashMap::new(),
 +        awaiting: HashMap::new(),
-+        seen_blur: HashSet::new(),
++        seen_blur: HashMap::new(),
 +        animating: false,
 +        final_frame_pending: false,
 +    })
@@ -231,8 +239,9 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +    st.awaiting.retain(|_, (w, t)| {
 +        w.upgrade().is_ok() && now.saturating_duration_since(*t) < Duration::from_secs(5)
 +    });
++    st.seen_blur.retain(|_, w| w.upgrade().is_ok());
 +    let id = surface.id();
-+    if st.seen_blur.contains(&id) {
++    if st.seen_blur.contains_key(&id) {
 +        return false;
 +    }
 +    let started = st
@@ -264,9 +273,10 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +        e.weak.upgrade().is_ok()
 +            && now.saturating_duration_since(e.started) < Duration::from_secs(30)
 +    });
++    st.seen_blur.retain(|_, w| w.upgrade().is_ok());
 +    let id = surface.id();
 +    st.awaiting.remove(&id);
-+    st.seen_blur.insert(id.clone());
++    st.seen_blur.insert(id.clone(), surface.downgrade());
 +    let entry = st.entries.entry(id).or_insert_with(|| FadeEntry {
 +        weak: surface.downgrade(),
 +        started: now,
@@ -318,10 +328,10 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/aero_popup_fade.rs ang86-co
 +    ANY.store(false, Ordering::Release);
 +    false
 +}
-diff -ruN ang86-comp-base/src/backend/render/wayland/blur_effect.rs ang86-comp-edit/src/backend/render/wayland/blur_effect.rs
---- a/src/backend/render/wayland/blur_effect.rs	2026-12-25 10:16:17.529264821 +0100
-+++ b/src/backend/render/wayland/blur_effect.rs	2026-12-25 10:16:17.556450760 +0100
-@@ -371,6 +371,13 @@
+diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
+--- a/src/backend/render/wayland/blur_effect.rs
++++ b/src/backend/render/wayland/blur_effect.rs
+@@ -397,6 +397,13 @@
  }
  
  impl BlurElement {
@@ -335,7 +345,7 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/blur_effect.rs ang86-comp-e
      pub fn from_state<R: ImportAll + AsGlowRenderer>(
          renderer: &mut R,
          state: &mut BlurState,
-@@ -731,7 +738,7 @@
+@@ -754,7 +761,7 @@
      }
  
      fn alpha(&self) -> f32 {
@@ -344,9 +354,9 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/blur_effect.rs ang86-comp-e
      }
  
      fn kind(&self) -> Kind {
-diff -ruN ang86-comp-base/src/backend/render/wayland/mod.rs ang86-comp-edit/src/backend/render/wayland/mod.rs
---- a/src/backend/render/wayland/mod.rs	2026-12-25 10:16:17.538432381 +0100
-+++ b/src/backend/render/wayland/mod.rs	2026-12-25 10:16:17.556587625 +0100
+diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
+--- a/src/backend/render/wayland/mod.rs
++++ b/src/backend/render/wayland/mod.rs
 @@ -18,6 +18,7 @@
  
  pub mod aero_config;
@@ -355,9 +365,9 @@ diff -ruN ang86-comp-base/src/backend/render/wayland/mod.rs ang86-comp-edit/src/
  pub mod blur_effect;
  pub mod clipped_surface;
  
-diff -ruN ang86-comp-base/src/shell/mod.rs ang86-comp-edit/src/shell/mod.rs
---- a/src/shell/mod.rs	2026-12-25 10:16:17.538830634 +0100
-+++ b/src/shell/mod.rs	2026-12-25 10:16:17.556818657 +0100
+diff --git a/src/shell/mod.rs b/src/shell/mod.rs
+--- a/src/shell/mod.rs
++++ b/src/shell/mod.rs
 @@ -2460,6 +2460,7 @@
                          })
              })
