@@ -20,7 +20,7 @@ use cosmic::iced::futures::SinkExt;
 use cosmic::iced::keyboard::{self, Key, key::Named};
 use cosmic::iced::platform_specific::runtime::wayland::CornerRadius;
 use cosmic::iced::platform_specific::runtime::wayland::popup::{SctkPopupSettings, SctkPositioner};
-use cosmic::iced::platform_specific::shell::commands::{activation::request_token, blur as wayland_blur, popup as wayland_popup};
+use cosmic::iced::platform_specific::shell::commands::{activation::request_token, blur as wayland_blur};
 use cosmic::iced::widget::{operation, scrollable::AbsoluteOffset};
 use cosmic::iced::{Point, Size, stream};
 use cosmic::widget::icon::IconFallback;
@@ -92,8 +92,8 @@ pub enum ShortcutAction {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum SettingChange { SmallIcons(bool), CombineMode(CombineMode), SizePreset(MenuSizePreset), SearchPosition(SearchPosition), CategoryHover, ShowDescriptions, ShowRecentFiles, AvatarOverhang, CompactRightList, HideSidebarIcons, CollapsibleThirdColumn, ResetDefaults }
-#[derive(Debug, Clone, Copy)] enum DragMode { PopupTopRight { right_inset: f32, top_inset: f32 }, SidebarDivider { start_x: f32, start_sidebar_w: u32 } }
+pub enum SettingChange { SmallIcons(bool), CombineMode(CombineMode), SizePreset(MenuSizePreset), SearchPosition(SearchPosition), CategoryHover, ShowDescriptions, ShowRecentFiles, AvatarOverhang, CompactRightList, HideSidebarIcons, ResetDefaults }
+#[derive(Debug, Clone, Copy)] enum DragMode { PopupHeight { start_y: f32, start_h: u32 }, SidebarDivider { start_x: f32, start_sidebar_w: u32 } }
 
 #[derive(Debug, Clone)]
 pub enum ActionMenuAction {
@@ -229,7 +229,7 @@ pub enum Message {
     OpenAppContext(String), OpenFavoriteContext(usize, String), OpenRecentFileContext(String),
     RequestSearchContext(usize), ExecuteActionMenuItem(usize), CloseActionMenu, OpenUserSettings,
     RemoteOpenSettings(u64), OpenSettingsMenu, OpenSettingsMenuNow, LaunchCosmicSettings, Power(PowerAction),
-    ToggleCustomizer, Setting(SettingChange), DrawerTick, DrawerSurfaceFallback(u64), BlurSyncTick,
+    ToggleCustomizer, Setting(SettingChange), DrawerTick, ClosePopupOutside, BlurSyncTick,
     Shortcut(ShortcutAction), PanelHeightChanged(u32), AvatarLoaded(Option<StampedAvatar>),
     BackgroundRefreshDone(Box<BackgroundRefreshSnapshot>), LaunchEnvReady(LaunchEnv),
     LaunchWithToken { req: LaunchRequest, token: Option<String> }, LauncherEvent(LauncherEvent), Surface(surface::Action<Message>),
@@ -265,12 +265,12 @@ pub struct AeroStart {
     pub config: StartConfig, pub taskbar_pins: Vec<String>, pub orb: OrbState, orb_bleed_tx: Option<calloop::channel::Sender<OrbBleedCommand>>,
     pub avatar: AvatarState, pub corner_glow: CornerGlowSprites, pub popup: Option<window::Id>, pub context_popup: Option<window::Id>,
     surface_width: u32, surface_total_h: u32, drag_mode: Option<DragMode>,
-    resize_in_flight: Option<Instant>, last_drag_cursor: Option<Point>, last_sent_popup_size: Option<(u32, u32)>, last_blur_key: Option<(u32, u32, u32)>,
+    last_blur_key: Option<(u32, u32, u32)>,
     pub divider_hovered: bool, pub corner_grip_hovered: bool, pub power_overflow_open: bool, pub power_overflow_selected: usize,
     pub search_query: String, pub search_input_id: widget::Id, scroll_ids: [widget::Id; 3], scroll_y: [f32; 3], viewport_h: [f32; 3],
     pub nav: NavState, launcher_tx: Option<mpsc::UnboundedSender<LauncherRequest>>,
     pub launcher_unavailable: bool, pub search_pending: bool, search_seq: u64,
-    last_resize_sent: Option<Instant>, last_refresh_at: Option<Instant>, refresh_in_flight: bool,
+    last_refresh_at: Option<Instant>, refresh_in_flight: bool,
     pub search_results: Vec<SearchResult>, pub search_icons: Vec<Option<widget::icon::Handle>>,
     pub search_category_icons: Vec<Option<widget::icon::Handle>>, pending_context_result: Option<SearchResult>,
     pub action_menu: Option<ActionMenu>, launch_env: LaunchEnv, pub customizer_open: bool, pub shortcut_editor: Option<ShortcutEditorState>,
@@ -280,8 +280,7 @@ pub struct AeroStart {
     drawer_open: bool,
     /// Sweep position: 0 = compact 2-column, 1 = expanded 3-column.
     drawer_progress: f32, drawer_from: f32, drawer_to: f32, drawer_started: Option<Instant>,
-    /// Expand requested; waiting for the one-time surface pre-expand configure before sweeping.
-    drawer_wait_surface: bool, drawer_wait_since: Option<Instant>, drawer_seq: u64,
+
 }
 
 impl AeroStart {
@@ -290,46 +289,52 @@ impl AeroStart {
     pub fn scroll_id(&self, p: ScrollPane) -> widget::Id { self.scroll_ids[p as usize].clone() }
     pub fn scroll_y(&self, p: ScrollPane) -> f32 { self.scroll_y[p as usize] }
     pub fn viewport_h(&self, p: ScrollPane) -> f32 { self.viewport_h[p as usize] }
-    pub fn is_dragging_popup(&self) -> bool { matches!(self.drag_mode, Some(DragMode::PopupTopRight { .. })) }
-    pub fn is_surface_resizing(&self) -> bool { self.is_dragging_popup() || self.drawer_animating() || self.resize_in_flight.is_some() }
+    pub fn is_dragging_popup(&self) -> bool { matches!(self.drag_mode, Some(DragMode::PopupHeight { .. })) }
+    pub fn is_surface_resizing(&self) -> bool { self.is_dragging_popup() || self.drawer_animating() }
     pub fn is_dragging_sidebar(&self) -> bool { matches!(self.drag_mode, Some(DragMode::SidebarDivider { .. })) }
-    pub fn surface_size(&self) -> (u32, u32) { (self.surface_width, self.surface_total_h) }
     pub fn bleed_anchor(&self) -> BleedAnchor { match self.core.applet.anchor { PanelAnchor::Bottom => BleedAnchor::Bottom, PanelAnchor::Top => BleedAnchor::Top, _ => BleedAnchor::None } }
     pub fn result_row_height(&self) -> f32 { if self.config.compact_right_list { RESULT_ROW_H_COMPACT_LIST } else if self.config.show_descriptions { RESULT_ROW_H_DESC } else { RESULT_ROW_H_COMPACT } }
-    pub fn view_geometry(&self) -> PopupGeometry {
-        // Draw the size the drag requested. libcosmic applies that size to the
-        // popup window geometry immediately, while the xdg_popup configure that
-        // updates surface_width/surface_total_h lags. Laying the menu out at the
-        // lagged surface size leaves a transparent padding rectangle.
-        self.config.geometry()
+    pub fn max_usable_glass_h(&self) -> u32 {
+        let ov = if self.config.avatar_overhang { AVATAR_OVERHANG_PX } else { 0 };
+        let cap = if self.surface_total_h > ov { self.surface_total_h - ov } else { MAX_POPUP_HEIGHT_PX };
+        cap.clamp(MIN_POPUP_HEIGHT_PX, MAX_POPUP_HEIGHT_PX)
     }
-    pub fn drawer_enabled(&self) -> bool { self.config.collapsible_third_column }
+    pub fn view_geometry(&self) -> PopupGeometry {
+        let mut g = self.config.geometry();
+        let cap = self.max_usable_glass_h();
+        if g.main_glass_h > cap {
+            g.main_glass_h = cap;
+            g.total_h = cap + g.overhang_px;
+            g.list_viewport_h = ((g.main_glass_h as f32 - 19.0).max(200.0) - SEARCH_WELL_H).max(160.0);
+            g.categories_rect.height = g.list_viewport_h;
+        }
+        g
+    }
     /// Whether the third column should be revealed (category click, active search, or the customizer).
-    fn drawer_revealed_target(&self) -> bool { !self.drawer_enabled() || self.customizer_open || self.drawer_open || self.search_active() }
-    fn drawer_animating(&self) -> bool { self.drawer_started.is_some() || self.drawer_wait_surface }
+    fn drawer_revealed_target(&self) -> bool { self.customizer_open || self.drawer_open || self.search_active() }
+    fn drawer_animating(&self) -> bool { self.drawer_started.is_some() }
     /// Sweep position evaluated from the clock so every redraw lands on the exact eased frame.
     pub fn drawer_progress_now(&self) -> f32 {
         let Some(st) = self.drawer_started else { return self.drawer_progress };
         let t = st.elapsed().as_secs_f32() * 1000.0 / DRAWER_SWEEP_MS as f32;
         if t >= 1.0 { self.drawer_to } else { self.drawer_from + (self.drawer_to - self.drawer_from) * ease_out_cubic(t) }
     }
-    /// Width of the visible glass. Equals the configured width unless the collapsible third column is partly hidden.
+    /// Width of the visible glass. Starts at compact 2-column width and sweeps smoothly to full 3-column width.
     pub fn visible_menu_width(&self) -> u32 {
-        let g = self.config.geometry();
-        if !self.drawer_enabled() || self.customizer_open { return g.width; }
+        let g = self.view_geometry();
+        if self.customizer_open { return g.width; }
         sweep_width(compact_width_for(&g), g.width, self.drawer_progress_now())
     }
-    /// True while the collapsible menu is settled in its compact 2-column state.
+    /// True while the menu is settled in its compact 2-column state.
     pub fn drawer_compact_settled(&self) -> bool {
-        self.drawer_enabled() && !self.customizer_open && !self.drawer_animating() && !self.drawer_revealed_target() && self.drawer_progress <= 0.001
+        !self.customizer_open && !self.drawer_animating() && !self.drawer_revealed_target() && self.drawer_progress <= 0.001
     }
-    /// Popup surface width the menu rests at: compact while the third column is hidden, otherwise the full width.
-    fn resting_surface_width(&self) -> u32 {
-        let g = self.config.geometry();
-        if self.drawer_compact_settled() { compact_width_for(&g) } else { g.width }
+    /// Top-right vertical height resize handle is only available when the 3rd column is collapsed.
+    pub fn can_resize_height(&self) -> bool {
+        self.drawer_compact_settled() || self.is_dragging_popup()
     }
     fn sync_visible_blur(&mut self, id: window::Id) -> app::Task<Message> {
-        let g = self.config.geometry();
+        let g = self.view_geometry();
         let w = self.visible_menu_width();
         let y_off = if self.bleed_anchor() == BleedAnchor::Top {
             g.overhang_px
@@ -340,77 +345,42 @@ impl AeroStart {
         if self.last_blur_key == Some(key) { return Task::none(); }
         self.last_blur_key = Some(key);
         let blur = wayland_blur::blur(id, Some(vec![Rectangle::new(Point::new(0.0, y_off as f32), Size::new(w as f32, g.main_glass_h as f32))])).discard();
-        if self.is_dragging_popup() {
+        // libcosmic's apply_blur sets the blur region without calling wl_surface.commit().
+        // When not already ticking at 60 Hz, schedule one 16 ms commit flush so the new blur rect lands immediately.
+        if !self.drawer_animating() {
             let flush = Task::perform(async { tokio::time::sleep(Duration::from_millis(16)).await }, |_| cosmic::Action::App(Message::BlurSyncTick));
             Task::batch([blur, flush])
         } else { blur }
     }
-    /// Resize the popup surface to its resting width (one request; deduplicated) and match the blur region.
-    fn settle_surface(&mut self) -> app::Task<Message> {
-        let Some(id) = self.popup else { return Task::none() };
-        if self.drag_mode.is_some() { return Task::none(); }
-        let g = self.config.geometry();
-        let sz = self.request_popup_surface_size(id, self.resting_surface_width(), g.total_h);
-        Task::batch([sz, self.sync_visible_blur(id)])
-    }
     fn begin_drawer_sweep(&mut self) {
-        self.drawer_wait_surface = false; self.drawer_wait_since = None;
         self.drawer_from = self.drawer_progress;
         self.drawer_started = Some(Instant::now());
     }
-    /// Drive the sweep toward the current reveal target. Expanding pre-grows the transparent popup
-    /// surface once (no per-frame xdg_popup.reposition); collapsing shrinks it once the sweep ends.
+    /// Drive the sweep toward the current reveal target. Because the popup surface opens once at
+    /// full bounds, expanding/collapsing never calls xdg_popup.reposition or reallocates buffers.
     fn sync_drawer(&mut self) -> app::Task<Message> {
         let want = if self.drawer_revealed_target() { 1.0 } else { 0.0 };
-        if !self.drawer_enabled() {
-            let changed = self.drawer_progress != 1.0 || self.drawer_animating();
-            self.drawer_progress = 1.0; self.drawer_from = 1.0; self.drawer_to = 1.0;
-            self.drawer_started = None; self.drawer_wait_surface = false; self.drawer_wait_since = None;
-            return if changed || self.popup.is_some() { self.settle_surface() } else { Task::none() };
-        }
         if self.drawer_animating() {
             if (self.drawer_to - want).abs() < 0.001 { return Task::none(); }
-            // Reverse mid-sweep from the currently displayed position.
-            let cur = self.drawer_progress_now();
-            self.drawer_progress = cur;
+            self.drawer_progress = self.drawer_progress_now();
             self.drawer_to = want;
-            if want < 0.5 { self.begin_drawer_sweep(); return self.popup.map_or(Task::none(), |id| self.sync_visible_blur(id)); }
         } else if (self.drawer_progress - want).abs() < 0.001 {
             self.drawer_to = want;
             return Task::none();
         } else {
             self.drawer_to = want;
         }
-        if want > 0.5 {
-            let g = self.config.geometry();
-            if let Some(id) = self.popup && self.surface_width + 1 < g.width && self.drag_mode.is_none() {
-                self.drawer_wait_surface = true; self.drawer_wait_since = Some(Instant::now()); self.drawer_started = None;
-                self.drawer_seq = self.drawer_seq.wrapping_add(1);
-                let seq = self.drawer_seq;
-                let bl = self.sync_visible_blur(id);
-                let grow = self.request_popup_surface_size(id, g.width, g.total_h);
-                let fallback = Task::perform(async move { tokio::time::sleep(Duration::from_millis(90)).await }, move |_| cosmic::Action::App(Message::DrawerSurfaceFallback(seq)));
-                return Task::batch([bl, grow, fallback]);
-            }
-        }
         self.begin_drawer_sweep();
-        Task::none()
+        self.popup.map_or(Task::none(), |id| self.sync_visible_blur(id))
     }
     fn on_drawer_tick(&mut self) -> app::Task<Message> {
-        if self.drawer_wait_surface {
-            if self.drawer_wait_since.is_some_and(|t| t.elapsed() >= Duration::from_millis(90)) { self.begin_drawer_sweep(); }
-            return Task::none();
-        }
         let Some(st) = self.drawer_started else { return Task::none() };
         let done = st.elapsed() >= Duration::from_millis(DRAWER_SWEEP_MS);
         self.drawer_progress = if done { self.drawer_to } else { self.drawer_progress_now() };
         if done { self.drawer_started = None; }
-        let Some(id) = self.popup else { return Task::none() };
-        if done && self.drawer_to < 0.5 { return self.settle_surface(); }
-        self.sync_visible_blur(id)
+        self.popup.map_or(Task::none(), |id| self.sync_visible_blur(id))
     }
     fn on_category_clicked(&mut self, c: CategoryId) -> app::Task<Message> {
-        if !self.drawer_enabled() { return self.select_cat(c); }
         let revealed = self.drawer_open && (self.drawer_to > 0.5 || !self.drawer_animating());
         match drawer_click(revealed, c == self.active_category) {
             DrawerClick::Collapse => { self.drawer_open = false; self.sync_drawer() }
@@ -595,53 +565,33 @@ impl AeroStart {
             }).await.ok()
         }, |s| cosmic::Action::App(s.map_or(Message::Noop, Message::BackgroundRefreshDone)))
     }
-    fn sync_popup_blur(&mut self, id: window::Id, w: u32, total_h: u32) -> app::Task<Message> {
-        let ov = if self.config.avatar_overhang { AVATAR_OVERHANG_PX } else { 0 };
-        let mgh = total_h.saturating_sub(ov).max(1);
-        let key = (w, ov, mgh);
-        if self.last_blur_key == Some(key) { return Task::none(); }
-        self.last_blur_key = Some(key);
-        wayland_blur::blur(id, Some(vec![Rectangle::new(Point::new(0.0, ov as f32), Size::new(w as f32, mgh as f32))])).discard()
-    }
-    fn request_popup_surface_size(&mut self, id: window::Id, w: u32, h: u32) -> app::Task<Message> {
-        let target = (w, h);
-        if self.last_sent_popup_size == Some(target) { return Task::none(); }
-        let now = Instant::now();
-        self.last_sent_popup_size = Some(target);
-        self.resize_in_flight = Some(now);
-        self.last_resize_sent = Some(now);
-        wayland_popup::set_size(id, w, h)
-    }
-    fn request_popup_size(&mut self, id: window::Id) -> app::Task<Message> {
-        let g = self.config.geometry();
-        self.request_popup_surface_size(id, g.width, g.total_h)
-    }
-    fn resize_live(&mut self, id: window::Id) -> app::Task<Message> {
-        let g = self.config.geometry();
-        let sz = self.request_popup_size(id);
-        let bl = self.sync_popup_blur(id, g.width, g.total_h);
-        Task::batch([sz, bl])
-    }
     fn open_popup(&mut self, grab: bool) -> app::Task<Message> {
         let Some(parent_id) = self.core.main_window_id() else { return Task::none() };
-        let g = self.config.geometry();
-        let open_w = self.resting_surface_width();
-        self.surface_width = open_w; self.surface_total_h = g.total_h;
-        self.last_sent_popup_size = Some((open_w, g.total_h));
-        self.resize_in_flight = None;
-        self.last_blur_key = Some((open_w, g.overhang_px, g.main_glass_h));
+        // Allocate the popup surface once at full expanded bounds so category expand/collapse,
+        // vertical height drag, and drag release never call xdg_popup.reposition or reallocate buffers.
+        let open_w = MAX_EXPANDED_WIDTH_PX;
+        let open_h = MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX;
+        self.surface_width = open_w;
+        self.surface_total_h = open_h;
+        let g = self.view_geometry();
+        let vis_w = self.visible_menu_width();
+        let y_off = if self.bleed_anchor() == BleedAnchor::Top {
+            g.overhang_px
+        } else {
+            open_h.saturating_sub(g.total_h) + g.overhang_px
+        };
+        self.last_blur_key = Some((vis_w, y_off, g.main_glass_h));
         let (sid, foc, id) = (self.search_input_id.clone(), !self.customizer_open, window::Id::unique());
         self.popup = Some(id);
         self.sync_cursor_track();
-        let br = Rectangle::new(Point::new(0.0, g.overhang_px as f32), Size::new(open_w as f32, g.main_glass_h as f32));
+        let br = Rectangle::new(Point::new(0.0, y_off as f32), Size::new(vis_w as f32, g.main_glass_h as f32));
         let open = surface::surface_task(surface::action::app_popup(
             |_| surface::action::LiveSettings { blur: Some(false), corners: Some(CornerRadius { top_left: 8, top_right: 8, bottom_right: 0, bottom_left: 0 }), padding: None },
             move |app: &mut Self| {
                 app.popup = Some(id);
                 let (pm, pl) = (PanelMetrics::for_height(app.panel_height), if matches!(app.core.applet.anchor, PanelAnchor::Top) { (Anchor::BottomLeft, Gravity::BottomRight) } else { (Anchor::TopLeft, Gravity::TopRight) });
-                let s = app.core.applet.get_popup_settings(parent_id, id, Some((open_w, g.total_h)), None, None);
-                let min_w = if app.drawer_enabled() { MIN_COMPACT_WIDTH_PX } else { MIN_POPUP_WIDTH_PX }; let mut s = ui::configure_taskbar_popup(s, Limits::NONE.min_width(min_w as f32).max_width(MAX_POPUP_WIDTH_PX as f32).min_height(MIN_POPUP_HEIGHT_PX as f32).max_height((MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX) as f32), grab, Rectangle { x: 0, y: 0, width: pm.start_slot_w.round() as i32, height: pm.bar_h.round() as i32 }, 0, pl);
-                s.positioner.constraint_adjustment = (ConstraintAdjustment::ResizeX | ConstraintAdjustment::ResizeY).bits();
+                let s = app.core.applet.get_popup_settings(parent_id, id, Some((open_w, open_h)), None, None);
+                let mut s = ui::configure_taskbar_popup(s, Limits::NONE.min_width(MIN_COMPACT_WIDTH_PX as f32).max_width(open_w as f32).min_height(MIN_POPUP_HEIGHT_PX as f32).max_height(open_h as f32), grab, Rectangle { x: 0, y: 0, width: pm.start_slot_w.round() as i32, height: pm.bar_h.round() as i32 }, 0, pl);
                 s.positioner.constraint_adjustment = (ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY | ConstraintAdjustment::ResizeX | ConstraintAdjustment::ResizeY).bits();
                 s
             },
@@ -651,14 +601,14 @@ impl AeroStart {
     }
     fn reset_state(&mut self) {
         if self.drag_mode.take().is_some() { let _ = save_config(&self.config); }
-        self.resize_in_flight = None; self.last_sent_popup_size = None; self.last_blur_key = None;
+        self.last_blur_key = None;
         self.divider_hovered = false; self.corner_grip_hovered = false; self.power_overflow_open = false; self.power_overflow_selected = 0;
         self.customizer_open = false; self.shortcut_editor = None;
         self.search_query.clear(); self.cached_local_search_indices.clear();
         self.search_results.clear(); self.search_icons.clear(); self.search_category_icons.clear();
-        self.search_pending = false; self.search_seq = self.search_seq.wrapping_add(1); self.last_resize_sent = None;
+        self.search_pending = false; self.search_seq = self.search_seq.wrapping_add(1);
         self.pending_context_result = None; self.action_menu = None;
-        self.drawer_open = false; self.drawer_started = None; self.drawer_wait_surface = false; self.drawer_wait_since = None;
+        self.drawer_open = false; self.drawer_started = None;
         self.drawer_progress = 0.0; self.drawer_from = 0.0; self.drawer_to = 0.0;
         if self.active_category != CategoryId::All { self.active_category = CategoryId::All; self.rebuild_browse_cache(); }
         self.nav.reset_for_open(); reset_tracked_hover_aim(); self.sync_cursor_track(); self.send_launcher(LauncherRequest::Interrupt);
@@ -775,13 +725,12 @@ impl AeroStart {
         match c {
             SettingChange::SmallIcons(s) => { self.panel_height = if s { SMALL_PANEL_HEIGHT } else { STANDARD_PANEL_HEIGHT }; let _ = set_small_icons_mode(s); return Task::none(); }
             SettingChange::CombineMode(m) => { self.tasks_config.combine_mode = m; let _ = save_tasks_config(&self.tasks_config); return Task::none(); }
-            SettingChange::SizePreset(p) => { let (w, h) = p.dimensions(); if (self.config.popup_width, self.config.popup_height) == (w, h) { return Task::none(); } self.config.popup_width = w; self.config.popup_height = h; self.config.sidebar_width = self.config.clamped_sidebar_width(); rsz = true; }
+            SettingChange::SizePreset(p) => { let h = p.height(); if self.config.popup_height == h { return Task::none(); } self.config.popup_height = h; rsz = true; }
             SettingChange::SearchPosition(sp) => { if self.config.search_position == sp { return Task::none(); } self.config.search_position = sp; }
             SettingChange::CategoryHover => { self.config.category_hover = !self.config.category_hover; reset_tracked_hover_aim(); }
             SettingChange::ShowDescriptions => self.config.show_descriptions = !self.config.show_descriptions,
             SettingChange::CompactRightList => self.config.compact_right_list = !self.config.compact_right_list,
             SettingChange::HideSidebarIcons => self.config.hide_sidebar_icons = !self.config.hide_sidebar_icons,
-            SettingChange::CollapsibleThirdColumn => { self.config.collapsible_third_column = !self.config.collapsible_third_column; self.drawer_open = false; }
             SettingChange::AvatarOverhang => { self.config.avatar_overhang = !self.config.avatar_overhang; rsz = true; }
             SettingChange::ShowRecentFiles => {
                 self.config.show_recent_files = !self.config.show_recent_files;
@@ -792,7 +741,7 @@ impl AeroStart {
                 self.nav.clamp(self.nav_counts());
             }
             SettingChange::ResetDefaults => {
-                let (prev, rec) = ((self.config.popup_width, self.config.popup_height, self.config.avatar_overhang), std::mem::take(&mut self.config.recent_ids));
+                let (prev, rec) = ((self.config.sidebar_width, self.config.popup_height, self.config.avatar_overhang), std::mem::take(&mut self.config.recent_ids));
                 self.config = StartConfig { recent_ids: rec, ..StartConfig::default() };
                 self.shortcut_editor = None; self.shortcuts_gen = self.shortcuts_gen.wrapping_add(1);
                 self.rebuild_shortcuts(); self.rebuild_favorites_cache(); self.rebuild_browse_cache();
@@ -800,18 +749,13 @@ impl AeroStart {
                 self.recent_files = if self.config.show_recent_files { load_recent_files() } else { Vec::new() };
                 self.recent_file_icons = resolve_recent_file_icons(&self.recent_files);
                 self.power_overflow_open = false; self.nav.clamp(self.nav_counts());
-                rsz = (self.config.popup_width, self.config.popup_height, self.config.avatar_overhang) != prev;
+                rsz = (self.config.sidebar_width, self.config.popup_height, self.config.avatar_overhang) != prev;
             }
         }
         self.sync_cursor_track();
         let _ = save_config(&self.config);
         if rsz && let Some(id) = self.popup {
-            if !self.drawer_enabled() { return self.resize_live(id); }
-            let r = self.resize_live(id); return Task::batch([r, self.sync_drawer(), self.settle_surface()]);
-        }
-        if matches!(c, SettingChange::CollapsibleThirdColumn | SettingChange::ResetDefaults) {
-            let d = self.sync_drawer();
-            return Task::batch([d, self.settle_surface()]);
+            return self.sync_visible_blur(id);
         }
         Task::none()
     }
@@ -831,7 +775,7 @@ impl Application for AeroStart {
 
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
         let (loc, cfg, mut known, sys) = (fde::get_languages_from_env(), load_config(), HashSet::new(), cosmic::theme::system_preference());
-        let (g, cat, icons) = (cfg.geometry(), Catalog::scan(&loc, &mut known, false), IconCache::new());
+        let (cat, icons) = (Catalog::scan(&loc, &mut known, false), IconCache::new());
         let cats = cat.categories(cfg.show_recent_files);
         let resolved_shortcuts = load_sidebar_shortcuts(cfg.shortcuts(), cfg.gtk_bookmarks_enabled());
         let shortcut_icons = resolve_shortcut_icons(&resolved_shortcuts, &cat, &icons.default_app);
@@ -844,20 +788,19 @@ impl Application for AeroStart {
             resolved_shortcuts, shortcut_icons, recent_files: rec, recent_file_icons,
             cached_browse_indices, cached_local_search_indices: Vec::new(), cached_favorite_indices: Vec::new(),
             config: cfg, taskbar_pins: load_pinned_tasks(), orb: OrbState::load(), orb_bleed_tx: None, avatar: AvatarState::load(),
-            corner_glow: load_corner_glow_sprites(), popup: None, context_popup: None, surface_width: g.width, surface_total_h: g.total_h,
-            drag_mode: None, resize_in_flight: None, last_drag_cursor: None, last_sent_popup_size: None, last_blur_key: None,
+            corner_glow: load_corner_glow_sprites(), popup: None, context_popup: None, surface_width: MAX_EXPANDED_WIDTH_PX, surface_total_h: MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX,
+            drag_mode: None, last_blur_key: None,
             divider_hovered: false, corner_grip_hovered: false, power_overflow_open: false, power_overflow_selected: 0,
             search_query: String::new(), search_input_id: widget::Id::new("aero-start-search"),
             scroll_ids: [widget::Id::new("aero-start-sidebar-scroll"), widget::Id::new("aero-start-categories-scroll"), widget::Id::new("aero-start-results-scroll")],
             scroll_y: [0.0; 3], viewport_h: [0.0; 3], nav: NavState::default(),
             launcher_tx: None, launcher_unavailable: false, search_pending: false, search_seq: 0,
-            last_resize_sent: None, last_refresh_at: Some(Instant::now()), refresh_in_flight: false, search_results: Vec::new(),
+            last_refresh_at: Some(Instant::now()), refresh_in_flight: false, search_results: Vec::new(),
             search_icons: Vec::new(), search_category_icons: Vec::new(), pending_context_result: None, action_menu: None,
             launch_env: LaunchEnv::default(), customizer_open: false, shortcut_editor: None, shortcuts_gen: 0, panel_height: panel_height_px(),
             tasks_config: load_tasks_config(), is_dark: sys.cosmic().is_dark, system_accent_rgb: system_accent_rgb(sys.cosmic()),
             follow_cosmic_accent: load_follow_cosmic_accent(),
             drawer_open: false, drawer_progress: 0.0, drawer_from: 0.0, drawer_to: 0.0, drawer_started: None,
-            drawer_wait_surface: false, drawer_wait_since: None, drawer_seq: 0,
             last_settings_nonce: cosmic_config::Config::new(AERO_START_CONFIG_ID, 1).ok().and_then(|c| c.get::<u64>("open_settings_nonce").ok()).unwrap_or(0),
         };
         app.rebuild_favorites_cache();
@@ -883,14 +826,15 @@ impl Application for AeroStart {
         let was_customizer = self.customizer_open;
         if std::mem::take(&mut self.power_overflow_open) || std::mem::take(&mut self.customizer_open) {
             self.sync_cursor_track();
-            if was_customizer && self.drawer_enabled() {
+            if was_customizer {
                 self.drawer_progress = if self.drawer_revealed_target() { 1.0 } else { 0.0 };
-                self.drawer_to = self.drawer_progress; self.drawer_started = None; self.drawer_wait_surface = false;
-                return Task::batch([self.settle_surface(), self.focus_search()]);
+                self.drawer_to = self.drawer_progress; self.drawer_started = None;
+                let bl = self.popup.map_or(Task::none(), |id| self.sync_visible_blur(id));
+                return Task::batch([bl, self.focus_search()]);
             }
             return self.focus_search();
         }
-        if self.drawer_enabled() && self.drawer_open && !self.search_active() && self.popup.is_some() {
+        if self.drawer_open && !self.search_active() && self.popup.is_some() {
             // Escape first folds the revealed third column back into the compact 2-column menu.
             self.drawer_open = false; self.nav.column = FocusColumn::Categories;
             return self.sync_drawer();
@@ -984,12 +928,8 @@ impl Application for AeroStart {
             Message::PopupFocused(_) => {}
             Message::PopupResized(id, s) if self.popup == Some(id) => {
                 if s.width.is_finite() && s.height.is_finite() && s.width >= 100.0 && s.height >= 100.0 {
-                    let min_w = if self.drawer_enabled() { MIN_COMPACT_WIDTH_PX } else { MIN_POPUP_WIDTH_PX };
-                    self.surface_width = (s.width.round() as u32).clamp(min_w, MAX_POPUP_WIDTH_PX);
+                    self.surface_width = (s.width.round() as u32).clamp(MIN_COMPACT_WIDTH_PX, MAX_EXPANDED_WIDTH_PX);
                     self.surface_total_h = (s.height.round() as u32).clamp(MIN_POPUP_HEIGHT_PX, MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX);
-                    self.resize_in_flight = None;
-                    self.last_drag_cursor = None;
-                    if self.drawer_wait_surface && self.surface_width + 1 >= self.config.geometry().width { self.begin_drawer_sweep(); }
                     return self.sync_visible_blur(id);
                 }
             }
@@ -1018,22 +958,12 @@ impl Application for AeroStart {
             Message::LaunchCosmicSettings => { ui::spawn_settings(None); if self.popup.is_some() { return self.close_popup(); } }
             Message::OpenUserSettings => { ui::spawn_settings(Some("system")); return self.close_popup(); }
             Message::StartPopupResize => {
-                let g = self.config.geometry(); let cw = if self.surface_width > 0 { self.surface_width } else { g.width } as f32;
+                if !self.drawer_compact_settled() { return Task::none(); }
                 let pos = last_tracked_cursor_pos();
-                let ri = if pos.x.is_finite() { (cw - pos.x).clamp(0.0, 24.0) } else { 8.0 };
-                let local_y = pos.y;
-                let ti = if local_y.is_finite() { local_y.clamp(0.0, g.overhang_px as f32 + 24.0) } else { g.overhang_px as f32 + 6.0 };
                 self.action_menu = None; self.power_overflow_open = false;
-                self.last_drag_cursor = Some(pos);
-                self.drag_mode = Some(DragMode::PopupTopRight { right_inset: ri, top_inset: ti });
+                let start_h = self.view_geometry().main_glass_h;
+                self.drag_mode = Some(DragMode::PopupHeight { start_y: pos.y, start_h });
                 self.sync_cursor_track();
-                if let Some(id) = self.popup {
-                    // Expand transparent pointer-capture headroom once while keeping blur + shadow
-                    // tightly locked to the exact live menu rectangle (zero glass overhang).
-                    let cw = (g.width + 120).min(MAX_POPUP_WIDTH_PX).max(self.surface_width);
-                    let ch = (g.total_h + 120).min(MAX_POPUP_HEIGHT_PX + g.overhang_px).max(self.surface_total_h);
-                    return Task::batch([self.sync_visible_blur(id), self.request_popup_surface_size(id, cw, ch)]);
-                }
             }
             Message::StartSidebarResize => {
                 let pos = last_tracked_cursor_pos();
@@ -1042,20 +972,16 @@ impl Application for AeroStart {
                 self.sync_cursor_track();
             }
             Message::EndResizeDrag => {
-                let wp = self.is_dragging_popup();
                 if self.drag_mode.take().is_some() {
-                    self.last_drag_cursor = None; self.last_resize_sent = None; self.resize_in_flight = None; self.sync_cursor_track();
+                    self.sync_cursor_track();
                     let _ = save_config(&self.config);
-                    if wp && let Some(id) = self.popup {
-                        if self.drawer_enabled() { return self.settle_surface(); }
-                        return self.resize_live(id);
-                    }
+                    if let Some(id) = self.popup { return self.sync_visible_blur(id); }
                 }
             }
             Message::DrawerTick => return self.on_drawer_tick(),
             Message::BlurSyncTick => {}
-            Message::DrawerSurfaceFallback(seq) => {
-                if self.drawer_wait_surface && seq == self.drawer_seq { self.begin_drawer_sweep(); }
+            Message::ClosePopupOutside => {
+                if self.drag_mode.is_none() && self.popup.is_some() { return self.close_popup(); }
             }
             Message::DividerHover(h) => self.divider_hovered = h,
             Message::CornerGripHover(h) => self.corner_grip_hovered = h,
@@ -1070,9 +996,11 @@ impl Application for AeroStart {
                     self.search_results.clear(); self.search_icons.clear(); self.search_category_icons.clear(); self.search_pending = false; self.send_launcher(LauncherRequest::Interrupt);
                 } else if !self.launcher_unavailable { self.search_pending = true; self.send_launcher(LauncherRequest::Search { seq: self.search_seq, query: self.search_query.clone() }); }
                 self.sync_cursor_track();
-                let dr = if self.drawer_enabled() { self.sync_drawer() } else { Task::none() };
-                let sc = if self.scroll_y[2] > 0.0 && !self.drawer_wait_surface { self.scroll_results_top() } else { Task::none() };
-                return Task::batch([cc, sc, dr]);
+                let dr = self.sync_drawer();
+                let sc = if self.scroll_y[2] > 0.0 { self.scroll_results_top() } else { Task::none() };
+                // Preserve keyboard focus in the search input when clearing via Ctrl+A + Backspace.
+                let foc = if self.search_query.is_empty() && !self.customizer_open { self.focus_search() } else { Task::none() };
+                return Task::batch([cc, sc, dr, foc]);
             }
             Message::SelectAllSearch => if self.popup.is_some() && !self.customizer_open && !self.search_query.is_empty() { let id = self.search_input_id.clone(); return Task::batch([widget::text_input::focus(id.clone()), widget::text_input::select_all(id)]); }
             Message::ClearSearch => {
@@ -1081,7 +1009,7 @@ impl Application for AeroStart {
                 self.search_results.clear(); self.search_icons.clear(); self.search_category_icons.clear();
                 self.search_pending = false; self.send_launcher(LauncherRequest::Interrupt); self.nav.reset_for_search();
                 self.sync_cursor_track();
-                let dr = if self.drawer_enabled() { self.sync_drawer() } else { Task::none() };
+                let dr = self.sync_drawer();
                 return Task::batch([self.scroll_results_top(), self.focus_search(), dr]);
             }
             Message::KeyCharFallback(ch) => { self.action_menu = None; self.power_overflow_open = false; let n = format!("{}{ch}", self.search_query); return Task::batch([self.update(Message::SearchChanged(n)), self.focus_search()]); }
@@ -1096,58 +1024,32 @@ impl Application for AeroStart {
             Message::CursorMoved(id, pos) if self.popup == Some(id) => {
                 if !pos.x.is_finite() || !pos.y.is_finite() { return Task::none(); }
                 // cosmic-panel turns a popup pointer-leave into a synthetic motion at (0, ~surface bottom).
-                // Feeding that into the corner math snaps the menu to its minimum size.
-                // Outward expand drags legitimately move past surf_w or above y=0, so only reject
-                // the synthetic bottom-left leave and impossible cursor teleports.
                 if self.is_dragging_popup() {
-                    let surf_h = if self.surface_total_h > 0 { self.surface_total_h } else { self.config.geometry().total_h };
+                    let surf_h = if self.surface_total_h > 0 { self.surface_total_h } else { MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX };
                     let synthetic_leave = pos.x <= 1.0 && pos.y >= surf_h.saturating_sub(8) as f32;
-                    let jumped = self.last_drag_cursor.is_some_and(|prev| (pos.x - prev.x).abs() > 280.0 || (pos.y - prev.y).abs() > 280.0);
-                    if synthetic_leave || jumped { return Task::none(); }
-                    self.last_drag_cursor = Some(pos);
+                    if synthetic_leave { return Task::none(); }
                 }
                 match self.drag_mode {
-                    Some(DragMode::PopupTopRight { right_inset, top_inset }) => {
-                        let g = self.config.geometry(); let rh = if self.surface_total_h > 0 { self.surface_total_h } else { g.total_h };
-                        let (raw_w, raw_h) = compute_top_right_resize(pos, rh, right_inset, top_inset, g.overhang_px, self.config.clamped_sidebar_width());
-                        let max_w = if self.surface_width >= MIN_POPUP_WIDTH_PX { self.surface_width } else { MAX_POPUP_WIDTH_PX };
-                        let max_h = rh.saturating_sub(g.overhang_px).max(MIN_POPUP_HEIGHT_PX);
-                        let raw_w = if self.drawer_enabled() && !self.customizer_open && self.drawer_progress_now() < 0.999 {
-                            let full = g.width;
-                            let compact = compact_width_for(&g);
-                            let shown = sweep_width(compact, full, self.drawer_progress_now());
-                            raw_w.saturating_add(full.saturating_sub(shown))
-                        } else { raw_w };
-                        let min_w = min_popup_width_for_sidebar(self.config.clamped_sidebar_width());
-                        let row_step = self.result_row_height().round().max(16.0) as u32;
-                        let snap_w = (min_w + ((raw_w.saturating_sub(min_w) + 8) / 16) * 16).clamp(min_w, max_w.min(MAX_POPUP_WIDTH_PX));
-                        let snap_h = (MIN_POPUP_HEIGHT_PX + ((raw_h.saturating_sub(MIN_POPUP_HEIGHT_PX) + row_step / 2) / row_step) * row_step).clamp(MIN_POPUP_HEIGHT_PX, max_h.min(MAX_POPUP_HEIGHT_PX));
-                        let (nw, nh) = (snap_w, snap_h);
-                        if (nw, nh) != (self.config.popup_width, self.config.popup_height) {
-                            self.config.popup_width = nw; self.config.popup_height = nh;
+                    Some(DragMode::PopupHeight { start_y, start_h }) => {
+                        let max_h = self.max_usable_glass_h();
+                        let nh = compute_height_resize(start_h, start_y, pos.y, max_h, self.bleed_anchor() == BleedAnchor::Top);
+                        if nh != self.config.popup_height {
+                            self.config.popup_height = nh;
                             self.sync_cursor_track();
-                            let ng = self.config.geometry();
-                            let bl = self.sync_visible_blur(id);
-                            let near_edge = (ng.width + 40 > self.surface_width && self.surface_width < MAX_POPUP_WIDTH_PX)
-                                || (ng.total_h + 40 > self.surface_total_h && self.surface_total_h < MAX_POPUP_HEIGHT_PX + ng.overhang_px);
-                            let in_flight = self.resize_in_flight.is_some_and(|t| t.elapsed() < Duration::from_millis(120));
-                            if near_edge && !in_flight {
-                                let cw = (ng.width + 120).min(MAX_POPUP_WIDTH_PX).max(self.surface_width);
-                                let ch = (ng.total_h + 120).min(MAX_POPUP_HEIGHT_PX + ng.overhang_px).max(self.surface_total_h);
-                                return Task::batch([bl, self.request_popup_surface_size(id, cw, ch)]);
-                            }
-                            return bl;
+                            return self.sync_visible_blur(id);
                         }
                     }
                     Some(DragMode::SidebarDivider { start_x, start_sidebar_w }) => {
-                        let nsw = compute_sidebar_resize(start_sidebar_w, start_x, pos.x, self.config.geometry().width);
+                        let nsw = compute_sidebar_resize(start_sidebar_w, start_x, pos.x);
                         if nsw != self.config.sidebar_width {
                             let prev_slots = self.config.power_rail_layout().focus_slot_count();
                             self.config.sidebar_width = nsw;
+                            self.config.popup_width = expanded_width_for_sidebar(nsw);
                             let layout = self.config.power_rail_layout();
                             if !layout.has_overflow() { self.power_overflow_open = false; }
                             if layout.focus_slot_count() != prev_slots { self.nav.clamp(self.nav_counts()); }
                             self.sync_cursor_track();
+                            return self.sync_visible_blur(id);
                         }
                     }
                     None => {}
@@ -1203,7 +1105,7 @@ impl Application for AeroStart {
                     KeyNavDir::Left | KeyNavDir::TabPrev => { self.nav.move_horizontal(-1, c, sa); }
                 }
                 let mut tasks = Vec::new();
-                if !sa && self.drawer_enabled() {
+                if !sa {
                     let toward_results = matches!(dir, KeyNavDir::Right | KeyNavDir::TabNext);
                     let away_from_results = matches!(dir, KeyNavDir::Left | KeyNavDir::TabPrev);
                     if toward_results && !self.drawer_open && self.nav.column == FocusColumn::Results {
@@ -1250,7 +1152,7 @@ impl Application for AeroStart {
                         }
                     }
                     FocusColumn::Categories => if let Some(id) = self.categories.get(self.nav.category_idx).map(|e| e.id) {
-                        let sc = if self.drawer_enabled() && !self.drawer_open { self.drawer_open = true; let s = self.select_cat(id); Task::batch([s, self.sync_drawer()]) } else { self.select_cat(id) };
+                        let sc = if !self.drawer_open { self.drawer_open = true; let s = self.select_cat(id); Task::batch([s, self.sync_drawer()]) } else { self.select_cat(id) };
                         if self.nav_counts().results > 0 { self.nav.column = FocusColumn::Results; }
                         return sc;
                     }
@@ -1291,17 +1193,11 @@ impl Application for AeroStart {
                 self.action_menu = None; self.power_overflow_open = false; self.shortcut_editor = None;
                 self.customizer_open = !self.customizer_open; self.sync_cursor_track();
                 if self.customizer_open { self.tasks_config = load_tasks_config(); self.panel_height = panel_height_px(); }
-                if self.drawer_enabled() {
-                    // Settings always use the full width; grow the surface once before showing them.
-                    let g = self.config.geometry();
-                    let grow = if self.customizer_open && let Some(id) = self.popup { self.request_popup_surface_size(id, g.width, g.total_h) } else { Task::none() };
-                    self.drawer_progress = if self.drawer_revealed_target() { 1.0 } else { 0.0 };
-                    self.drawer_to = self.drawer_progress; self.drawer_started = None; self.drawer_wait_surface = false;
-                    let st = self.settle_surface();
-                    let f = if self.customizer_open { Task::none() } else { self.focus_search() };
-                    return Task::batch([grow, st, f]);
-                }
-                if !self.customizer_open { return self.focus_search(); }
+                self.drawer_progress = if self.drawer_revealed_target() { 1.0 } else { 0.0 };
+                self.drawer_to = self.drawer_progress; self.drawer_started = None;
+                let bl = self.popup.map_or(Task::none(), |id| self.sync_visible_blur(id));
+                let f = if self.customizer_open { Task::none() } else { self.focus_search() };
+                return Task::batch([bl, f]);
             }
             Message::Setting(sc) => return self.apply_setting(sc),
             Message::Shortcut(sa) => return self.apply_shortcut_action(sa),

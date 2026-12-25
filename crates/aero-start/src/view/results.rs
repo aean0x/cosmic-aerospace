@@ -12,7 +12,7 @@ use crate::theme::{AeroPalette, aero_tooltip, result_row_style};
 
 const NORMAL_ICON_PX: u16 = 32;
 const COMPACT_ICON_PX: u16 = 18;
-const RIGHT_INSET: f32 = 18.0;
+const HORIZ_INSET: f32 = 6.0;
 
 struct RowSpec<'a> {
     icon: Element<'a, Message>, title: &'a str, bold: bool, sec: Option<&'a str>, cat_icon: Option<widget::icon::Handle>,
@@ -70,7 +70,7 @@ where
     if let Some(tr) = trailing {
         kids.push(container(tr).width(Length::Fill).padding(Padding::new(0.0).top(1.0)).into());
     }
-    column::with_children(kids).spacing(0).padding(Padding { top: 5.0, right: RIGHT_INSET, bottom: 5.0, left: 6.0 }).into()
+    column::with_children(kids).spacing(0).padding(Padding { top: 5.0, right: HORIZ_INSET, bottom: 5.0, left: HORIZ_INSET }).into()
 }
 
 pub fn view_results(app: &AeroStart, p: AeroPalette) -> Element<'_, Message> {
@@ -133,7 +133,7 @@ pub fn view_results(app: &AeroStart, p: AeroPalette) -> Element<'_, Message> {
     };
 
     let mut list = scrollable(content)
-        .id(app.scroll_id(ScrollPane::Results)).direction(Direction::Vertical(Scrollbar::new().width(6).scroller_width(6).margin(2)))
+        .id(app.scroll_id(ScrollPane::Results)).direction(Direction::Vertical(Scrollbar::new().width(4).scroller_width(4).margin(1)))
         .width(Length::Fill).height(Length::Fill);
     if !app.is_surface_resizing() { list = list.on_scroll(|v: Viewport| Message::ScrollChanged(ScrollPane::Results, v.absolute_offset().y, v.bounds().height)); }
     container(list).width(Length::Fill).height(Length::Fill).class(bg_class(p.col3_bg)).into()
