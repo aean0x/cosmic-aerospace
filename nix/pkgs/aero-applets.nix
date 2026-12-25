@@ -9,6 +9,30 @@ rustPlatform.buildRustPackage {
   };
   cargoHash = "sha256-t+fUXIGqvegIKg8/knYQPfftaKBQ1W4bK+2HasKnLKo=";
   nativeBuildInputs = [ pkg-config libcosmicAppHook ];
+  postConfigure = ''
+    iced_file=$(find "$NIX_BUILD_TOP" -path '*/iced-0.14.0/tiny_skia/src/window/compositor.rs' | head -n 1)
+    [ -n "$iced_file" ] || { echo "ERROR: could not locate vendored iced workspace under $NIX_BUILD_TOP" >&2; exit 1; }
+    iced_root="''${iced_file%/tiny_skia/src/window/compositor.rs}"
+    iced_vendor=$(dirname "$iced_root")
+    chmod -R u+w "$iced_root"
+    patch -d "$iced_root" -p1 < ${../../patches/cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch}
+    # Cargo builds iced from the per-crate vendor directories (iced_*-0.14.0), so copy the
+    # patched subcrate sources there as well.
+    for pair in tiny_skia:iced_tiny_skia wgpu:iced_wgpu winit:iced_winit; do
+      sub="''${pair%%:*}"
+      crate="''${pair#*:}"
+      crate_dir=$(find "$iced_vendor" -maxdepth 1 -type d -name "$crate-*" | head -n 1)
+      if [ -n "$crate_dir" ]; then
+        chmod -R u+w "$crate_dir/src"
+        cp -a "$iced_root/$sub/src/." "$crate_dir/src/"
+      fi
+    done
+    for f in "$iced_vendor"/iced*-0.14.0/.cargo-checksum.json; do
+      [ -f "$f" ] || continue
+      chmod u+w "$f"
+      printf '%s' '{"files":{}}' > "$f"
+    done
+  '';
   postInstall = ''
     for p in aero-start:AeroStart aero-tasks:AeroTasks aero-show-desktop:AeroShowDesktop aero-clock:AeroClock; do
       install -Dm644 "crates/''${p%%:*}/data/com.aerospace.''${p#*:}.desktop" "$out/share/applications/com.aerospace.''${p#*:}.desktop"

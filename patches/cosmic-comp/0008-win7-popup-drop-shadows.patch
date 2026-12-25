@@ -143,10 +143,9 @@ index 9d9be4a..0e66945 100644
              Stage::LayerSurface {
                  layer,
 diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
-index 532d701..77c173c 100644
 --- a/src/backend/render/shadow.rs
 +++ b/src/backend/render/shadow.rs
-@@ -8,15 +8,26 @@ use smithay::{
+@@ -8,15 +8,26 @@
              GlesPixelProgram, GlesRenderer, Uniform, UniformValue, element::PixelShaderElement,
          },
      },
@@ -175,7 +174,7 @@ index 532d701..77c173c 100644
  pub static SHADOW_SHADER: &str = include_str!("./shaders/shadow.frag");
  pub struct ShadowShader(pub GlesPixelProgram);
  
-@@ -30,6 +41,68 @@ pub struct ShadowParameters {
+@@ -30,6 +41,68 @@
  }
  type ShadowCache = RefCell<HashMap<CosmicMappedKey, (ShadowParameters, PixelShaderElement)>>;
  
@@ -244,14 +243,13 @@ index 532d701..77c173c 100644
  impl ShadowShader {
      pub fn get<R: AsGlowRenderer>(renderer: &R) -> GlesPixelProgram {
          Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
-@@ -41,6 +114,119 @@ impl ShadowShader {
+@@ -41,6 +114,130 @@
              .clone()
      }
  
-+    fn build_element<R: AsGlowRenderer>(
-+        renderer: &R,
++    fn compute_area_and_uniforms(
 +        params: &ShadowParameters,
-+    ) -> PixelShaderElement {
++    ) -> (Rectangle<i32, Logical>, Vec<Uniform<'static>>) {
 +        let scale = params.scale;
 +        let ceil = |logical: f64| (logical * scale).ceil() / scale;
 +
@@ -262,12 +260,13 @@ index 532d701..77c173c 100644
 +        geo.size.w -= fractional_pixel * 2.;
 +        geo.size.h -= fractional_pixel * 2.;
 +
-+        let shader = Self::get(renderer);
-+
 +        let softness = 22.;
 +        let spread = 3.;
 +        let offset = [0., 3.];
-+        let color = [0., 0., 0., if params.dark_mode { 0.52 } else { 0.48 }];
++        let base_alpha = if params.dark_mode { 0.52 } else { 0.48 };
++        // Bake `params.alpha` into `shadow_color.a` so the cached PixelShaderElement can update
++        // geometry, fade alpha, and uniforms in place while preserving a stable element Id.
++        let color = [0., 0., 0., base_alpha * params.alpha];
 +        let radius = params.radius.map(|r| ceil(r as f64));
 +
 +        let width = softness;
@@ -311,11 +310,8 @@ index 532d701..77c173c 100644
 +                )),
 +        );
 +
-+        PixelShaderElement::new(
-+            shader,
++        (
 +            shader_geo.to_i32_up().as_logical(),
-+            None,
-+            params.alpha,
 +            vec![
 +                Uniform::new("shadow_color", color),
 +                Uniform::new("sigma", sigma as f32),
@@ -357,6 +353,20 @@ index 532d701..77c173c 100644
 +                    ],
 +                ),
 +            ],
++        )
++    }
++
++    fn build_element<R: AsGlowRenderer>(
++        renderer: &R,
++        params: &ShadowParameters,
++    ) -> PixelShaderElement {
++        let (area, uniforms) = Self::compute_area_and_uniforms(params);
++        PixelShaderElement::new(
++            Self::get(renderer),
++            area,
++            None,
++            1.0,
++            uniforms,
 +            Kind::Unspecified,
 +        )
 +    }
@@ -364,7 +374,7 @@ index 532d701..77c173c 100644
      pub fn element<R: AsGlowRenderer>(
          renderer: &R,
          key: CosmicMappedKey,
-@@ -57,14 +243,6 @@ impl ShadowShader {
+@@ -57,14 +254,6 @@
              radius,
              dark_mode,
          };
@@ -379,10 +389,15 @@ index 532d701..77c173c 100644
  
          let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
              .egl_context()
-@@ -79,107 +257,92 @@ impl ShadowShader {
-             .filter(|(old_params, _)| &params == old_params)
-             .is_none()
-         {
+@@ -74,112 +263,103 @@
+         let mut cache = user_data.get::<ShadowCache>().unwrap().borrow_mut();
+         cache.retain(|k, _| k.alive());
+ 
+-        if cache
+-            .get(&key)
+-            .filter(|(old_params, _)| &params == old_params)
+-            .is_none()
+-        {
 -            let shader = Self::get(renderer);
 -
 -            let softness = 22.;
@@ -422,8 +437,14 @@ index 532d701..77c173c 100644
 -                        -geo_loc.y / area_size.y,
 -                    )),
 -            );
-+            let element = Self::build_element(renderer, &params);
-+            cache.insert(key.clone(), (params, element));
++        if let Some((old_params, element)) = cache.get_mut(&key) {
++            if *old_params != params {
++                let (area, uniforms) = Self::compute_area_and_uniforms(&params);
++                element.resize(area, None);
++                element.update_uniforms(uniforms);
++                *old_params = params;
++            }
++            return element.clone();
 +        }
  
 -            let window_geo_loc = Vec2::new(window_geo.loc.x as f32, window_geo.loc.y as f32);
@@ -434,6 +455,8 @@ index 532d701..77c173c 100644
 -                        -window_geo_loc.y / area_size.y,
 -                    )),
 -            );
++        let element = Self::build_element(renderer, &params);
++        cache.insert(key.clone(), (params, element));
 +        cache.get(&key).unwrap().1.clone()
 +    }
  
@@ -507,24 +530,28 @@ index 532d701..77c173c 100644
 +            weak: surface.downgrade(),
 +            namespace,
 +        };
- 
++
 +        let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
 +            .egl_context()
 +            .user_data();
-+
+ 
+-            cache.insert(key.clone(), (params, element));
 +        user_data.insert_if_missing(|| PopupShadowCache::new(HashMap::new()));
 +        let mut cache = user_data.get::<PopupShadowCache>().unwrap().borrow_mut();
 +        cache.retain(|k, _| k.weak.upgrade().is_ok());
 +
-+        if cache
-+            .get(&key)
-+            .filter(|(old_params, _)| &params == old_params)
-+            .is_none()
-+        {
-+            let element = Self::build_element(renderer, &params);
-             cache.insert(key.clone(), (params, element));
++        if let Some((old_params, element)) = cache.get_mut(&key) {
++            if *old_params != params {
++                let (area, uniforms) = Self::compute_area_and_uniforms(&params);
++                element.resize(area, None);
++                element.update_uniforms(uniforms);
++                *old_params = params;
++            }
++            return element.clone();
          }
  
++        let element = Self::build_element(renderer, &params);
++        cache.insert(key.clone(), (params, element));
          cache.get(&key).unwrap().1.clone()
      }
  }
