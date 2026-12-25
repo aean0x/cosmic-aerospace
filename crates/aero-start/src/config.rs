@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::io;
 use std::path::{Path, PathBuf};
-use cosmic::iced::{Point, Rectangle};
+use cosmic::iced::Rectangle;
 use serde::{Deserialize, Serialize};
 use crate::avatar::AVATAR_OVERHANG_PX;
 
 pub const MAX_RECENT_IDS: usize = 20;
 pub const SEARCH_WELL_H: f32 = 44.0;
 pub const SIDEBAR_DIVIDER_W: f32 = 10.0;
-pub const MIN_POPUP_WIDTH_PX: u32 = 480;
-pub const MAX_POPUP_WIDTH_PX: u32 = 1100;
-pub const DEFAULT_POPUP_WIDTH_PX: u32 = 700;
+/// Category column width (+15% over the previous 168 px default: 168 * 1.15 = 193.2 -> 193 px).
+pub const CATEGORY_COL_W: u32 = 193;
+/// Third (results) column width: fixed at exactly 2x the category column width.
+pub const RESULTS_COL_W: u32 = CATEGORY_COL_W * 2;
+/// Horizontal chrome outside the three columns: 16 px glass/body padding + 10 px sidebar divider + 4 px card borders.
+pub const MENU_CHROME_W: u32 = 30;
 pub const MIN_POPUP_HEIGHT_PX: u32 = 420;
 pub const MAX_POPUP_HEIGHT_PX: u32 = 920;
 pub const DEFAULT_POPUP_HEIGHT_PX: u32 = 490;
@@ -18,17 +21,21 @@ pub const SIDEBAR_MIN_W: u32 = 48;
 pub const SIDEBAR_MAX_W: u32 = 182;
 pub const SIDEBAR_DEFAULT_W: u32 = 182;
 pub const SIDEBAR_ICON_ONLY_THRESHOLD: u32 = 76;
-const MIN_CATEGORIES_W: u32 = 132;
-const MIN_RESULTS_W: u32 = 184;
-const NON_SIDEBAR_MIN_W: u32 = MIN_CATEGORIES_W + MIN_RESULTS_W + 31;
+pub const MAX_EXPANDED_WIDTH_PX: u32 = SIDEBAR_MAX_W + MENU_CHROME_W + CATEGORY_COL_W + 1 + RESULTS_COL_W;
+pub const DEFAULT_POPUP_WIDTH_PX: u32 = MAX_EXPANDED_WIDTH_PX;
+
+pub const fn expanded_width_for_sidebar(sw: u32) -> u32 {
+    let clamped = if sw < SIDEBAR_MIN_W { SIDEBAR_MIN_W } else if sw > SIDEBAR_MAX_W { SIDEBAR_MAX_W } else { sw };
+    clamped + MENU_CHROME_W + CATEGORY_COL_W + 1 + RESULTS_COL_W
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuSizePreset { Compact, Standard, Large }
 impl MenuSizePreset {
     pub const ALL: [Self; 3] = [Self::Compact, Self::Standard, Self::Large];
     pub const fn label(self) -> &'static str { match self { Self::Compact => "Compact", Self::Standard => "Standard", Self::Large => "Large" } }
-    pub const fn dimensions(self) -> (u32, u32) { match self { Self::Compact => (620, 430), Self::Standard => (DEFAULT_POPUP_WIDTH_PX, DEFAULT_POPUP_HEIGHT_PX), Self::Large => (780, 560) } }
-    pub const fn matches(self, w: u32, h: u32) -> bool { let (pw, ph) = self.dimensions(); pw == w && ph == h }
+    pub const fn height(self) -> u32 { match self { Self::Compact => 430, Self::Standard => DEFAULT_POPUP_HEIGHT_PX, Self::Large => 560 } }
+    pub const fn matches(self, h: u32) -> bool { self.height() == h }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -177,17 +184,17 @@ impl SidebarMetrics {
     }
 }
 
-pub fn min_popup_width_for_sidebar(sw: u32) -> u32 { MIN_POPUP_WIDTH_PX.max(sw.clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W) + NON_SIDEBAR_MIN_W) }
-pub fn compute_top_right_resize(c: Point, th: u32, ri: f32, ti: f32, ov: u32, sw: u32) -> (u32, u32) {
-    let (min_w, safe_th) = (min_popup_width_for_sidebar(sw), th.clamp(MIN_POPUP_HEIGHT_PX, MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX));
-    let raw_w = if c.x.is_finite() && ri.is_finite() { (c.x + ri).round() } else { min_w as f32 };
-    let raw_h = if c.y.is_finite() && ti.is_finite() { (safe_th as f32 - c.y + ti).round() - ov as f32 } else { MIN_POPUP_HEIGHT_PX as f32 };
-    (raw_w.clamp(min_w as f32, MAX_POPUP_WIDTH_PX as f32) as u32, raw_h.clamp(MIN_POPUP_HEIGHT_PX as f32, MAX_POPUP_HEIGHT_PX as f32) as u32)
+pub fn compute_height_resize(start_h: u32, start_y: f32, cur_y: f32, max_h: u32, anchor_top: bool) -> u32 {
+    let hi = max_h.clamp(MIN_POPUP_HEIGHT_PX, MAX_POPUP_HEIGHT_PX);
+    if !start_y.is_finite() || !cur_y.is_finite() {
+        return start_h.clamp(MIN_POPUP_HEIGHT_PX, hi);
+    }
+    let delta = if anchor_top { cur_y - start_y } else { start_y - cur_y };
+    (start_h as f32 + delta).round().clamp(MIN_POPUP_HEIGHT_PX as f32, hi as f32) as u32
 }
-pub fn compute_sidebar_resize(sw: u32, sx: f32, cx: f32, pw: u32) -> u32 {
-    let max_sw = pw.saturating_sub(NON_SIDEBAR_MIN_W).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
+pub fn compute_sidebar_resize(sw: u32, sx: f32, cx: f32) -> u32 {
     let raw = if sx.is_finite() && cx.is_finite() { (sw as f32 + (cx - sx)).round() } else { sw as f32 };
-    raw.clamp(SIDEBAR_MIN_W as f32, max_sw as f32) as u32
+    raw.clamp(SIDEBAR_MIN_W as f32, SIDEBAR_MAX_W as f32) as u32
 }
 pub fn compute_virtual_window(total: usize, scroll_y: f32, viewport_h: f32, stride: f32, overscan: usize) -> (usize, usize) {
     if total == 0 || !stride.is_finite() || stride <= 0.0 { return (0, 0); }
@@ -217,7 +224,6 @@ pub struct StartConfig {
     pub hide_sidebar_icons: bool, pub places: PlacesConfig,
     #[serde(default = "serde_none")] pub sidebar_shortcuts: Option<Vec<SidebarShortcut>>,
     #[serde(default = "serde_none")] pub show_gtk_bookmarks: Option<bool>,
-    pub collapsible_third_column: bool,
 }
 impl Default for StartConfig {
     fn default() -> Self {
@@ -226,28 +232,23 @@ impl Default for StartConfig {
             sidebar_width: SIDEBAR_DEFAULT_W, search_position: SearchPosition::Bottom, category_hover: true, show_descriptions: true,
             show_recent_files: true, avatar_overhang: true, compact_right_list: false, hide_sidebar_icons: false, places: PlacesConfig::default(),
             sidebar_shortcuts: Some(default_sidebar_shortcuts()), show_gtk_bookmarks: Some(true),
-            collapsible_third_column: false,
         }
     }
 }
 impl StartConfig {
-    pub fn clamped_sidebar_width(&self) -> u32 {
-        let max_sw = self.popup_width.clamp(MIN_POPUP_WIDTH_PX, MAX_POPUP_WIDTH_PX).saturating_sub(NON_SIDEBAR_MIN_W).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
-        self.sidebar_width.clamp(SIDEBAR_MIN_W, max_sw)
-    }
+    pub fn clamped_sidebar_width(&self) -> u32 { self.sidebar_width.clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W) }
     pub fn sidebar_metrics(&self) -> SidebarMetrics { SidebarMetrics::for_width(self.clamped_sidebar_width()) }
     pub fn sidebar_row_height(&self) -> f32 { let sm = self.sidebar_metrics(); if self.hide_sidebar_icons && !sm.icon_only { 28.0 } else { sm.row_height_px } }
     pub fn power_rail_layout(&self) -> PowerRailLayout { power_rail_layout(self.clamped_sidebar_width()) }
     pub fn geometry(&self) -> PopupGeometry {
         let sw = self.clamped_sidebar_width();
-        let (width, main_glass_h, overhang_px) = (self.popup_width.clamp(min_popup_width_for_sidebar(sw), MAX_POPUP_WIDTH_PX), self.popup_height.clamp(MIN_POPUP_HEIGHT_PX, MAX_POPUP_HEIGHT_PX), if self.avatar_overhang { AVATAR_OVERHANG_PX } else { 0 });
+        let (width, main_glass_h, overhang_px) = (expanded_width_for_sidebar(sw), self.popup_height.clamp(MIN_POPUP_HEIGHT_PX, MAX_POPUP_HEIGHT_PX), if self.avatar_overhang { AVATAR_OVERHANG_PX } else { 0 });
         let (sidebar_w, cx) = (sw as f32, 8.0 + sw as f32 + SIDEBAR_DIVIDER_W + 2.0);
-        let iw = (width as f32 - cx - 11.0).max(316.0);
-        let pref: f32 = if width <= 560 { 136.0 } else if width <= 640 { 152.0 } else if width >= 780 { 176.0 } else { 168.0 };
-        let cw = pref.min((iw - MIN_RESULTS_W as f32).max(MIN_CATEGORIES_W as f32));
+        let cw = CATEGORY_COL_W as f32;
+        let rw = RESULTS_COL_W as f32;
         let vh = ((main_glass_h as f32 - 19.0).max(200.0) - SEARCH_WELL_H).max(160.0);
         let cy = overhang_px as f32 + 10.0 + if self.search_position == SearchPosition::Top { SEARCH_WELL_H } else { 0.0 };
-        PopupGeometry { width, main_glass_h, total_h: main_glass_h + overhang_px, overhang_px, sidebar_w, categories_w: cw, results_w: (iw - cw).max(MIN_RESULTS_W as f32), list_viewport_h: vh, categories_rect: Rectangle { x: cx, y: cy, width: cw, height: vh } }
+        PopupGeometry { width, main_glass_h, total_h: main_glass_h + overhang_px, overhang_px, sidebar_w, categories_w: cw, results_w: rw, list_viewport_h: vh, categories_rect: Rectangle { x: cx, y: cy, width: cw, height: vh } }
     }
     pub fn is_favorite(&self, id: &str) -> bool { self.favorite_apps.iter().any(|p| p.eq_ignore_ascii_case(id)) }
     pub fn toggle_favorite(&mut self, id: &str) -> bool {
@@ -295,7 +296,7 @@ impl StartConfig {
 /// Width of the hairline divider between the categories column and the results column.
 pub const COLUMN_DIVIDER_W: f32 = 1.0;
 /// Smallest compact (2-column) width; keeps the categories column and search well usable.
-pub const MIN_COMPACT_WIDTH_PX: u32 = 280;
+pub const MIN_COMPACT_WIDTH_PX: u32 = SIDEBAR_MIN_W + MENU_CHROME_W + CATEGORY_COL_W;
 /// Sweep duration for the collapsible third column (~140-180 ms window).
 pub const DRAWER_SWEEP_MS: u64 = 160;
 
@@ -304,6 +305,20 @@ pub const DRAWER_SWEEP_MS: u64 = 160;
 pub fn compact_width_for(g: &PopupGeometry) -> u32 {
     let cut = (g.results_w + COLUMN_DIVIDER_W).round().max(0.0) as u32;
     g.width.saturating_sub(cut).max(MIN_COMPACT_WIDTH_PX).min(g.width)
+}
+
+/// Search-mode width: sidebar + exact 2x category column (results width) + chrome.
+pub fn search_width_for(g: &PopupGeometry) -> u32 {
+    let cut = (g.categories_w + COLUMN_DIVIDER_W).round().max(0.0) as u32;
+    g.width.saturating_sub(cut).max(compact_width_for(g)).min(g.width)
+}
+
+/// Normalized drawer sweep position for search mode (between 0.0 compact and 1.0 full 3-column).
+pub fn search_progress_for(g: &PopupGeometry) -> f32 {
+    let compact = compact_width_for(g);
+    let span = g.width.saturating_sub(compact);
+    if span == 0 { return 1.0; }
+    (search_width_for(g).saturating_sub(compact) as f32 / span as f32).clamp(0.0, 1.0)
 }
 
 /// Ease-out cubic: fast start, gentle landing.
@@ -337,7 +352,7 @@ pub fn load_config_from(path: &Path) -> StartConfig {
     if c.sidebar_shortcuts.is_none() { c.sidebar_shortcuts = Some(shortcuts_from_places(&c.places)); }
     if c.show_gtk_bookmarks.is_none() { c.show_gtk_bookmarks = Some(c.places.bookmarks); }
     c.sidebar_width = c.clamped_sidebar_width();
-    c.popup_width = c.popup_width.clamp(min_popup_width_for_sidebar(c.sidebar_width), MAX_POPUP_WIDTH_PX);
+    c.popup_width = expanded_width_for_sidebar(c.sidebar_width);
     c.popup_height = c.popup_height.clamp(MIN_POPUP_HEIGHT_PX, MAX_POPUP_HEIGHT_PX);
     c
 }
@@ -350,30 +365,31 @@ mod tests {
     use std::fs;
     use super::*;
     #[test] fn v1_ron_migrates_pinned_ids_and_recent_ids_ignoring_obsolete_fields() {
-        let m: StartConfig = ron::from_str(r#"(pinned_ids: ["org.mozilla.firefox", "com.system76.CosmicTerm"], recent_ids: ["com.system76.CosmicEdit"], visible_rows: 11, quick_links: [(id: "home", label: "$USER", target: "home", enabled: true, separator_before: false)], show_status_bar: true, size_preset: Large)"#).unwrap();
-        assert_eq!((m.favorite_apps.as_slice(), m.recent_ids.as_slice(), m.popup_width, m.popup_height, m.sidebar_width, m.search_position), (&["org.mozilla.firefox".to_string(), "com.system76.CosmicTerm".to_string()][..], &["com.system76.CosmicEdit".to_string()][..], DEFAULT_POPUP_WIDTH_PX, DEFAULT_POPUP_HEIGHT_PX, SIDEBAR_DEFAULT_W, SearchPosition::Bottom));
+        let m: StartConfig = ron::from_str(r#"(pinned_ids: ["org.mozilla.firefox", "com.system76.CosmicTerm"], recent_ids: ["com.system76.CosmicEdit"], visible_rows: 11, quick_links: [(id: "home", label: "$USER", target: "home", enabled: true, separator_before: false)], show_status_bar: true, size_preset: Large, collapsible_third_column: true)"#).unwrap();
+        assert_eq!((m.favorite_apps.as_slice(), m.recent_ids.as_slice(), m.popup_height, m.sidebar_width, m.search_position), (&["org.mozilla.firefox".to_string(), "com.system76.CosmicTerm".to_string()][..], &["com.system76.CosmicEdit".to_string()][..], DEFAULT_POPUP_HEIGHT_PX, SIDEBAR_DEFAULT_W, SearchPosition::Bottom));
         assert!(m.category_hover && m.show_descriptions && m.show_recent_files && m.avatar_overhang && !m.compact_right_list);
-        assert!(!m.collapsible_third_column);
     }
-    #[test] fn collapsible_third_column_defaults_off_and_roundtrips_through_ron() {
-        assert!(!StartConfig::default().collapsible_third_column);
-        assert!(!ron::from_str::<StartConfig>("(popup_width: 640)").unwrap().collapsible_third_column);
-        let dir = std::env::temp_dir().join(format!("aero-start-drawer-cfg-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let (path, cfg) = (dir.join("aero-start.ron"), StartConfig { collapsible_third_column: true, ..Default::default() });
-        save_config_to(&cfg, &path).unwrap();
-        assert!(load_config_from(&path).collapsible_third_column);
-        let _ = fs::remove_dir_all(&dir);
+    #[test] fn legacy_collapsible_third_column_field_deserializes_cleanly() {
+        for flag in ["true", "false"] {
+            let cfg: StartConfig = ron::from_str(&format!("(popup_height: 510, collapsible_third_column: {flag})")).unwrap();
+            assert_eq!(cfg.popup_height, 510);
+        }
     }
-    #[test] fn compact_width_hides_exactly_results_column_and_divider() {
-        for (w, sw) in [(700, 182), (526, 179), (620, 182), (780, 120), (529, 182)] {
-            let cfg = StartConfig { popup_width: w, sidebar_width: sw, ..Default::default() };
-            let g = cfg.geometry();
+    #[test] fn fixed_column_widths_have_15pct_larger_categories_and_exact_2x_results() {
+        assert_eq!(CATEGORY_COL_W, 193);
+        assert_eq!(RESULTS_COL_W, CATEGORY_COL_W * 2);
+        for sw in [SIDEBAR_MIN_W, 120, SIDEBAR_DEFAULT_W] {
+            let g = StartConfig { sidebar_width: sw, ..Default::default() }.geometry();
+            assert_eq!(g.categories_w, 193.0);
+            assert_eq!(g.results_w, 386.0);
+            assert_eq!(g.width, sw + MENU_CHROME_W + CATEGORY_COL_W + 1 + RESULTS_COL_W);
             let c = compact_width_for(&g);
-            assert!(c < g.width, "{w}/{sw}: compact {c} full {}", g.width);
-            assert_eq!(g.width - c, (g.results_w + COLUMN_DIVIDER_W).round() as u32);
-            // Categories column keeps its expanded width inside the compact menu.
+            assert_eq!(g.width - c, RESULTS_COL_W + 1);
+            assert_eq!(c, sw + MENU_CHROME_W + CATEGORY_COL_W);
             assert!(c as f32 > g.categories_rect.x + g.categories_w);
+            let sw_search = search_width_for(&g);
+            assert_eq!(sw_search, sw + MENU_CHROME_W + RESULTS_COL_W);
+            assert_eq!(sweep_width(c, g.width, search_progress_for(&g)), sw_search);
         }
     }
     #[test] fn sweep_eases_out_and_spans_compact_to_full() {
@@ -381,10 +397,10 @@ mod tests {
         assert!((ease_out_cubic(1.0) - 1.0).abs() < 1e-6);
         assert!(ease_out_cubic(0.5) > 0.5);
         assert!(ease_out_cubic(0.25) - ease_out_cubic(0.0) > ease_out_cubic(1.0) - ease_out_cubic(0.75));
-        assert_eq!(sweep_width(380, 700, 0.0), 380);
-        assert_eq!(sweep_width(380, 700, 1.0), 700);
-        let mid = sweep_width(380, 700, ease_out_cubic(0.5));
-        assert!(mid > 540 && mid < 700);
+        assert_eq!(sweep_width(405, 792, 0.0), 405);
+        assert_eq!(sweep_width(405, 792, 1.0), 792);
+        let mid = sweep_width(405, 792, ease_out_cubic(0.5));
+        assert!(mid > 600 && mid < 792);
         assert_eq!(sweep_width(500, 500, 0.3), 500);
     }
     #[test] fn drawer_click_expands_collapses_same_and_switches_other() {
@@ -401,10 +417,10 @@ mod tests {
         assert!(fs::read_to_string(&path).unwrap().contains("compact_right_list: true") && load_config_from(&path) == cfg);
         let _ = fs::remove_dir_all(&dir);
     }
-    #[test] fn v2_roundtrip_persists_popup_and_sidebar_dimensions_and_clamps_on_load() {
+    #[test] fn v2_roundtrip_persists_popup_height_and_sidebar_width_and_clamps_on_load() {
         let dir = std::env::temp_dir().join(format!("aero-start-v2-cfg-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir); let path = dir.join("aero-start.ron");
-        let mut cfg = StartConfig { popup_width: 840, popup_height: 610, sidebar_width: 64, search_position: SearchPosition::Top, category_hover: false, ..Default::default() };
+        let mut cfg = StartConfig { popup_width: expanded_width_for_sidebar(64), popup_height: 610, sidebar_width: 64, search_position: SearchPosition::Top, category_hover: false, ..Default::default() };
         cfg.places.toggle(PlaceToggle::Home);
         assert!(cfg.places.home && cfg.toggle_favorite("com.system76.CosmicStore") && cfg.is_favorite("COM.SYSTEM76.COSMICSTORE"));
         let last = cfg.favorite_apps.len() - 1;
@@ -415,25 +431,20 @@ mod tests {
         save_config_to(&cfg, &path).unwrap(); let loaded = load_config_from(&path); assert_eq!(loaded, cfg);
         save_config_to(&StartConfig { popup_width: 9999, popup_height: 50, sidebar_width: 10, ..loaded }, &path).unwrap();
         let cl = load_config_from(&path);
-        assert_eq!((cl.popup_width, cl.popup_height, cl.sidebar_width), (MAX_POPUP_WIDTH_PX, MIN_POPUP_HEIGHT_PX, SIDEBAR_MIN_W));
+        assert_eq!((cl.popup_width, cl.popup_height, cl.sidebar_width), (expanded_width_for_sidebar(SIDEBAR_MIN_W), MIN_POPUP_HEIGHT_PX, SIDEBAR_MIN_W));
         let _ = fs::remove_dir_all(&dir);
     }
-    #[test] fn popup_resize_clamps_to_safe_bounds_and_respects_sidebar_width() {
-        assert_eq!((min_popup_width_for_sidebar(SIDEBAR_MIN_W), min_popup_width_for_sidebar(SIDEBAR_ICON_ONLY_THRESHOLD), min_popup_width_for_sidebar(SIDEBAR_MAX_W)), (480, 480, 529));
-        for (w, h, sw) in [(400, 300, 48), (480, 420, 48), (500, 420, 182), (700, 490, 182), (1400, 1200, 182)] {
-            let g = StartConfig { popup_width: w, popup_height: h, sidebar_width: sw, ..Default::default() }.geometry();
-            assert!((MIN_POPUP_WIDTH_PX..=MAX_POPUP_WIDTH_PX).contains(&g.width) && (MIN_POPUP_HEIGHT_PX..=MAX_POPUP_HEIGHT_PX).contains(&g.main_glass_h) && g.results_w >= MIN_RESULTS_W as f32 && g.categories_w >= MIN_CATEGORIES_W as f32 && g.categories_rect.x > g.sidebar_w);
-        }
-    }
-    #[test] fn top_right_resize_keeps_cursor_locked_without_feedback_drift() {
-        for (pt, th, exp) in [(Point::new(692.0, 6.0), 490, (700, 490)), (Point::new(732.0, -24.0), 490, (740, 520)), (Point::new(732.0, 6.0), 520, (740, 520)), (Point::new(2000.0, -900.0), 520, (MAX_POPUP_WIDTH_PX, MAX_POPUP_HEIGHT_PX)), (Point::new(100.0, 400.0), 520, (529, MIN_POPUP_HEIGHT_PX))] {
-            assert_eq!(compute_top_right_resize(pt, th, 8.0, 6.0, 0, 182), exp);
-        }
-        assert_eq!(compute_top_right_resize(Point::new(f32::NAN, f32::INFINITY), 0, f32::NAN, 0.0, 22, 182), (529, MIN_POPUP_HEIGHT_PX));
+    #[test] fn height_resize_tracks_vertical_delta_without_width_drift() {
+        assert_eq!(compute_height_resize(490, 400.0, 350.0, MAX_POPUP_HEIGHT_PX, false), 540);
+        assert_eq!(compute_height_resize(490, 400.0, 460.0, MAX_POPUP_HEIGHT_PX, false), 430);
+        assert_eq!(compute_height_resize(490, 400.0, -900.0, 760, false), 760);
+        assert_eq!(compute_height_resize(490, 400.0, 900.0, 760, false), MIN_POPUP_HEIGHT_PX);
+        assert_eq!(compute_height_resize(490, 100.0, 160.0, MAX_POPUP_HEIGHT_PX, true), 550);
+        assert_eq!(compute_height_resize(490, f32::NAN, 100.0, MAX_POPUP_HEIGHT_PX, false), 490);
     }
     #[test] fn sidebar_resize_clamps_between_single_icon_rail_and_max() {
-        assert_eq!((compute_sidebar_resize(182, 190.0, 10.0, 700), compute_sidebar_resize(48, 56.0, 400.0, 700), compute_sidebar_resize(182, 190.0, 130.0, 700), compute_sidebar_resize(60, 68.0, 300.0, 480)), (SIDEBAR_MIN_W, SIDEBAR_MAX_W, 122, 133));
-        assert_eq!(compute_sidebar_resize(120, f32::NAN, 10.0, 700), 120);
+        assert_eq!((compute_sidebar_resize(182, 190.0, 10.0), compute_sidebar_resize(48, 56.0, 400.0), compute_sidebar_resize(182, 190.0, 130.0)), (SIDEBAR_MIN_W, SIDEBAR_MAX_W, 122));
+        assert_eq!(compute_sidebar_resize(120, f32::NAN, 10.0), 120);
     }
     #[test] fn power_rail_collapses_progressively_from_182px_down_to_48px() {
         use PowerRailAction::*;
