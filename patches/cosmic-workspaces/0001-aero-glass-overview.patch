@@ -30,10 +30,10 @@ index 8f187e7..8f90a4c 100644
  
                      Some(cosmic::surface::corner_radius::rounded_rect_strips(
 diff --git a/src/view/mod.rs b/src/view/mod.rs
-index ae2b727..ebe313b 100644
+index ae2b727..556aff2 100644
 --- a/src/view/mod.rs
 +++ b/src/view/mod.rs
-@@ -160,13 +160,168 @@ pub(crate) fn layer_surface<'a>(
+@@ -160,13 +160,252 @@ pub(crate) fn layer_surface<'a>(
          .into()
  }
  
@@ -58,14 +58,74 @@ index ae2b727..ebe313b 100644
 +    ))
 +}
 +
-+/// Default Aero glass tint (hue 210, saturation 54, brightness 98.8) at the
-+/// translucent Start-menu / task-preview alphas so the compositor blur shows through.
++/// Glass tint derived from the live COSMIC theme accent, using the same
++/// stop curve as the Start menu and taskbar previews (aero-common dwm.rs).
++/// Never a hardcoded hue.
++fn aero_theme_accent_rgb() -> [f32; 3] {
++    let c = cosmic::theme::active().cosmic().accent_color();
++    [c.red, c.green, c.blue]
++}
++
++fn aero_rgb_to_hsv([r, g, b]: [f32; 3]) -> (f32, f32, f32) {
++    let (r, g, b) = (r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0));
++    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
++    let d = max - min;
++    let h = if d <= 1e-6 {
++        0.0
++    } else if (max - r).abs() <= 1e-6 {
++        60.0 * (((g - b) / d).rem_euclid(6.0))
++    } else if (max - g).abs() <= 1e-6 {
++        60.0 * (((b - r) / d) + 2.0)
++    } else {
++        60.0 * (((r - g) / d) + 4.0)
++    };
++    let sat = if max <= 1e-6 { 0.0 } else { (d / max) * 100.0 };
++    (
++        h.rem_euclid(360.0),
++        sat.clamp(0.0, 100.0),
++        (max * 100.0).clamp(0.0, 100.0),
++    )
++}
++
++fn aero_hsv_to_rgb(h_deg: f32, s_pct: f32, v_pct: f32) -> [f32; 3] {
++    let (sat, v) = ((s_pct / 100.0).clamp(0.0, 1.0), (v_pct / 100.0).clamp(0.0, 1.0));
++    let (c, hp) = (v * sat, h_deg.rem_euclid(360.0) / 60.0);
++    let (x, m) = (c * (1.0 - ((hp % 2.0) - 1.0).abs()), v - c);
++    let (r, g, b) = match hp as u32 {
++        0 => (c, x, 0.0),
++        1 => (x, c, 0.0),
++        2 => (0.0, c, x),
++        3 => (0.0, x, c),
++        4 => (x, 0.0, c),
++        _ => (c, 0.0, x),
++    };
++    [r + m, g + m, b + m]
++}
++
++/// Same stops and translucent alphas as glass_overlay_stops(Some(accent)).
++fn aero_glass_stops(accent: [f32; 3]) -> [(f32, [f32; 4]); 3] {
++    let (h, sat, v) = aero_rgb_to_hsv(accent);
++    let sat = if sat < 8.0 {
++        sat.clamp(0.0, 12.0)
++    } else {
++        sat.clamp(22.0, 58.0)
++    };
++    let v = v.clamp(62.0, 90.0);
++    let top = aero_hsv_to_rgb(h, (sat * 0.45).clamp(0.0, 32.0), 96.0);
++    let mid = aero_hsv_to_rgb(h, (sat * 1.15).clamp(10.0, 68.0), (v * 0.68).clamp(32.0, 68.0));
++    let bot = aero_hsv_to_rgb(h, (sat * 1.25).clamp(10.0, 74.0), (v * 0.56).clamp(24.0, 58.0));
++    [
++        (0.00, [top[0], top[1], top[2], 0.24]),
++        (0.12, [mid[0], mid[1], mid[2], 0.30]),
++        (1.00, [bot[0], bot[1], bot[2], 0.36]),
++    ]
++}
++
 +fn aero_glass_background() -> iced::Background {
-+    aero_vgrad(&[
-+        (0.00, iced::Color::from_rgba(0.727, 0.843, 0.960, 0.24)),
-+        (0.12, iced::Color::from_rgba(0.255, 0.463, 0.672, 0.30)),
-+        (1.00, iced::Color::from_rgba(0.180, 0.367, 0.553, 0.36)),
-+    ])
++    aero_vgrad(
++        &aero_glass_stops(aero_theme_accent_rgb())
++            .map(|(o, c)| (o, iced::Color::from_rgba(c[0], c[1], c[2], c[3]))),
++    )
 +}
 +
 +fn aero_glass_style(background: iced::Background, border: iced::Color, radius: f32) -> cosmic::iced::widget::container::Style {
@@ -105,9 +165,9 @@ index ae2b727..ebe313b 100644
 +                ..Default::default()
 +            }
 +        }))
-         .into()
- }
- 
++        .into()
++}
++
 +fn aero_shadow_title(title: String) -> cosmic::Element<'static, Msg> {
 +    let font = cosmic::iced::Font {
 +        family: cosmic::iced::font::Family::Name("Segoe UI"),
@@ -126,7 +186,23 @@ index ae2b727..ebe313b 100644
 +        .width(Length::Fill);
 +    cosmic::iced::widget::stack![shadow, mk(iced::Color::WHITE)]
 +        .width(Length::Fill)
-+        .into()
+         .into()
+ }
+ 
++fn aero_shadow_label(label: String) -> cosmic::Element<'static, Msg> {
++    let font = cosmic::iced::Font {
++        family: cosmic::iced::font::Family::Name("Segoe UI"),
++        ..cosmic::iced::Font::DEFAULT
++    };
++    let mk = |color: iced::Color| {
++        widget::text::text(label.clone())
++            .size(14.0)
++            .font(font)
++            .ellipsize(Ellipsize::Middle(EllipsizeHeightLimit::Lines(1)))
++            .class(cosmic::theme::Text::Color(color))
++    };
++    let shadow = widget::container(mk(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.70))).padding([1, 0, 0, 1]);
++    cosmic::iced::widget::stack![shadow, mk(iced::Color::WHITE)].into()
 +}
 +
 +fn aero_close_style(hover: bool, pressed: bool) -> cosmic::widget::button::Style {
@@ -171,15 +247,23 @@ index ae2b727..ebe313b 100644
 +}
 +
 +fn aero_card_background(active: bool) -> iced::Background {
-+    if active {
-+        aero_vgrad(&[
-+            (0.0, iced::Color::from_rgba(0.90, 0.96, 1.0, 0.34)),
-+            (0.48, iced::Color::from_rgba(0.55, 0.80, 1.0, 0.18)),
-+            (1.0, iced::Color::from_rgba(0.45, 0.74, 0.98, 0.26)),
-+        ])
-+    } else {
-+        aero_glass_background()
++    if !active {
++        return aero_glass_background();
 +    }
++    // Active card: same accent-derived tint, lifted toward white so it reads as selected.
++    let stops = aero_glass_stops(aero_theme_accent_rgb());
++    aero_vgrad(&stops.map(|(o, c)| {
++        let lift = 0.35;
++        (
++            o,
++            iced::Color::from_rgba(
++                c[0] + (1.0 - c[0]) * lift,
++                c[1] + (1.0 - c[1]) * lift,
++                c[2] + (1.0 - c[2]) * lift,
++                (c[3] + 0.06).min(0.42),
++            ),
++        )
++    }))
 +}
 +
 +fn close_button(on_press: Msg) -> cosmic::Element<'static, Msg> {
@@ -206,7 +290,17 @@ index ae2b727..ebe313b 100644
  fn pin_button_style(theme: &cosmic::Theme, is_pinned: bool) -> cosmic::widget::button::Style {
      let bg_color = if is_pinned {
          theme.cosmic().accent.base.into()
-@@ -499,29 +654,32 @@ fn workspaces_sidebar<'a>(
+@@ -287,8 +526,7 @@ fn workspace_item(
+ 
+     let workspace_footer = row![
+         widget::space::horizontal().width(Length::Fixed(32.0)),
+-        widget::text::body(fl!("workspace", number = workspace.info.name.as_str()))
+-            .ellipsize(Ellipsize::Middle(EllipsizeHeightLimit::Lines(1)))
++        aero_shadow_label(fl!("workspace", number = workspace.info.name.as_str()))
+             .apply(widget::container)
+             .center_x(Length::Fill),
+         pin_button(workspace),
+@@ -499,29 +737,32 @@ fn workspaces_sidebar<'a>(
                  widget_id: None,
                  workspaces_id: None,
              },
@@ -214,7 +308,7 @@ index ae2b727..ebe313b 100644
 +            widget::container(widget::container(sidebar_entries_container)
                  .width(width)
                  .height(height)
-                 .class(cosmic::theme::Container::custom(|theme| {
+-                .class(cosmic::theme::Container::custom(|theme| {
 -                    cosmic::iced::widget::container::Style {
 -                        text_color: Some(theme.cosmic().on_bg_color().into()),
 -                        icon_color: Some(theme.cosmic().on_bg_color().into()),
@@ -233,13 +327,14 @@ index ae2b727..ebe313b 100644
 -                        shadow: Shadow::default(),
 -                        snap: true,
 -                    }
++                .class(cosmic::theme::Container::custom(|_| {
 +                    let mut style = aero_glass_style(
 +                        aero_glass_background(),
 +                        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.58),
 +                        6.0,
 +                    );
-+                    style.text_color = Some(theme.cosmic().on_bg_color().into());
-+                    style.icon_color = Some(theme.cosmic().on_bg_color().into());
++                    style.text_color = Some(iced::Color::WHITE);
++                    style.icon_color = Some(iced::Color::WHITE);
 +                    style
                  })),
 +            )
@@ -258,7 +353,7 @@ index ae2b727..ebe313b 100644
          ),
      )
      .padding(8)
-@@ -534,83 +692,88 @@ fn toplevel_preview(
+@@ -534,83 +775,88 @@ fn toplevel_preview(
      window_id: window::Id,
      rectangle_track: &rectangle_tracker::RectangleTracker<RectId>,
  ) -> cosmic::Element<'static, Msg> {

@@ -29,6 +29,7 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 2. **Preserve DWM glass physics:** Keep the exact Win7 3-term additive colorization equation, screen-space reflection anchoring (so titlebar and `8 px` side borders never seam), and `0.40` inactive scaling documented in `.agents/skills/aero-design-reference/SKILL.md`.
 3. **Preserve locked CSD browser geometry:** Do not regress the `8 px` hollow `ShadowShader` cutout or break seamless titlebar-to-side-border luminance parity on Chromium/Brave. Keep dark-wallpaper tab legibility via subtle frosted `colorBalance` / shimmer floor without turning bright-wallpaper glass opaque.
 4. **Update hunk counts & tests cleanly:** When editing unified diffs by hand, verify `@@` hunk line counts and matching unit tests in `aero_config.rs` before building on `nix-pc`.
+5. **Glass tint follows the live COSMIC theme accent:** Derive every client-side glass overlay from `theme.cosmic().accent_color()` with the shared `glass_overlay_stops` curve (`aero-common` `dwm.rs`). Never bake Sky, slate, or any other fixed blue RGB into a new glass surface.
 
 ## Verify
 
