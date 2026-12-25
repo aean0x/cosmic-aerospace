@@ -184,7 +184,7 @@ body {
   margin: 0 !important;
   /* Healthy gap between the tab-strip buttons (list-all-tabs) and the caption cluster. */
   margin-inline-start: 12px !important;
-  padding: 0 2px 0 0 !important;
+  padding: 0 !important;
 }
 
 .titlebar-buttonbox {
@@ -287,5 +287,21 @@ body {
 
 .titlebar-close:hover:active {
   background-image: url("file://@AERO_CAPTIONS_DIR@/close_pressed_2x.png") !important;
+}
+
+/* Firefox hides minimize/maximize when GTK reports no CSD min/max buttons
+ * (gtk-4.0 decoration layout is intentionally empty). Restore the Win7 cluster. */
+.titlebar-min,
+.titlebar-max {
+  display: flex !important;
+}
+
+:root[sizemode="maximized"] .titlebar-max,
+:root:not([sizemode="maximized"]) .titlebar-restore {
+  display: none !important;
+}
+
+:root[sizemode="maximized"] .titlebar-restore {
+  display: flex !important;
 }
 /* END AERO-WIN7-FIREFOX */
