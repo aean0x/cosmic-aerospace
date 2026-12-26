@@ -1,4 +1,4 @@
-{ lib, rustPlatform, pkg-config, libcosmicAppHook, pop-launcher }:
+{ lib, rustPlatform, pkg-config, libcosmicAppHook, pop-launcher, wl-clipboard, coreutils }:
 
 rustPlatform.buildRustPackage {
   pname = "aerospace-applets";
@@ -7,7 +7,7 @@ rustPlatform.buildRustPackage {
     root = ../..;
     fileset = lib.fileset.difference (lib.fileset.unions [ ../../Cargo.toml ../../Cargo.lock ../../crates ]) ../../crates/AGENTS.md;
   };
-  cargoHash = "sha256-ZERhpGV+Vpa8Mby6leo/QRNooEGPSPEM23aQo/Pzf7w=";
+  cargoHash = "sha256-Aon8ieFi29T3ncnHLVAxptH2BuND/IurXGnCRGdsbTQ=";
   nativeBuildInputs = [ pkg-config libcosmicAppHook ];
   postConfigure = ''
     iced_file=$(find "$NIX_BUILD_TOP" -path '*/iced-0.14.0/tiny_skia/src/window/compositor.rs' | head -n 1)
@@ -44,13 +44,13 @@ rustPlatform.buildRustPackage {
     done
   '';
   postInstall = ''
-    for p in aero-start:AeroStart aero-tasks:AeroTasks aero-show-desktop:AeroShowDesktop aero-clock:AeroClock aero-workspaces:AeroWorkspaces; do
+    for p in aero-start:AeroStart aero-tasks:AeroTasks aero-show-desktop:AeroShowDesktop aero-clock:AeroClock aero-workspaces:AeroWorkspaces aero-clipboard:AeroClipboard; do
       install -Dm644 "crates/''${p%%:*}/data/com.aerospace.''${p#*:}.desktop" "$out/share/applications/com.aerospace.''${p#*:}.desktop"
     done
   '';
-  preFixup = ''libcosmicAppWrapperArgs+=(--suffix PATH : "${lib.makeBinPath [ pop-launcher ]}")'';
+  preFixup = ''libcosmicAppWrapperArgs+=(--suffix PATH : "${lib.makeBinPath [ pop-launcher wl-clipboard coreutils ]}")'';
   meta = {
-    description = "Out-of-tree Windows 7 Aero COSMIC applets (aero-start, aero-tasks, aero-clock, aero-show-desktop, aero-workspaces)";
+    description = "Out-of-tree Windows 7 Aero COSMIC applets (aero-start, aero-tasks, aero-clock, aero-show-desktop, aero-workspaces, aero-clipboard)";
     license = lib.licenses.gpl3Only;
     platforms = lib.platforms.linux;
   };

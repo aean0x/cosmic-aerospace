@@ -1,0 +1,12 @@
+[package]
+name = "aero-clipboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aero-common.workspace = true
+libcosmic = { workspace = true, features = ["wgpu"] }
+serde.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

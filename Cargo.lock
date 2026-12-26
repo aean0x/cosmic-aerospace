@@ -121,6 +121,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "aero-clipboard"
+version = "0.1.0"
+dependencies = [
+ "aero-common",
+ "libcosmic",
+ "serde",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "aero-clock"
 version = "0.1.0"
 dependencies = [
