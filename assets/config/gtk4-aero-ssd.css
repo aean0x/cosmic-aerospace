@@ -423,6 +423,104 @@ window.ox.ox-dialog, window.ox.ox-dialog:backdrop { background-color: @ox_bg; }
   }
 }
 
+/* ---- OpenXplorer splitters, selection ring and glass titlebar handle ----
+ * Root cause of both blue bars: GtkPaned draws its divider as a GtkSeparator.
+ * The global user-priority (800) rule `separator { background-color: accent }`
+ * above beats OpenXplorer's application-priority (600) rules whatever their
+ * specificity, so it filled paned.workspace > separator (the 5px sidebar /
+ * file-pane resizer, native: sidebar colour + 1px right hairline) and
+ * paned.address-search > separator (the 8px address/search drag gap, native:
+ * transparent) with the accent divider colour. Restore the native look,
+ * accent-derived, scoped to window.ox. */
+window.ox paned.workspace > separator,
+window.ox paned.workspace > separator:backdrop {
+  background-color: mix(#f8fafb, @accent_color, 0.09);
+  background-image: none;
+  border-right: 1px solid alpha(mix(@accent_color, #ffffff, 0.55), 0.45);
+  box-shadow: none;
+}
+window.ox paned.workspace > separator:hover,
+window.ox paned.workspace > separator.keyboard-focus {
+  background-color: alpha(@accent_color, 0.14);
+  box-shadow: inset -2px 0 alpha(@accent_color, 0.55);
+}
+window.ox paned.address-search > separator,
+window.ox paned.address-search > separator:hover,
+window.ox paned.address-search > separator:backdrop {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+}
+window.ox paned.pane-split > separator { background-color: alpha(mix(@accent_color, #ffffff, 0.55), 0.55); background-image: none; }
+window.ox paned.pane-split > separator:hover { background-color: alpha(@accent_color, 0.55); }
+window.ox .sidebar .side-separator,
+window.ox .sidebar paned > separator,
+window.ox .commandbar separator.vertical {
+  background-color: alpha(mix(@accent_color, #ffffff, 0.55), 0.45);
+}
+
+/* Selected / focused file rows: OpenXplorer draws its keyboard focus ring as a
+ * 1px (2px when :focus-visible) outline in @ox_item_focus_outer = alpha(black,.89),
+ * which reads as a harsh black rectangle around Documents. Recolour that ring to
+ * the same accent highlight as the sidebar selection pill and keep the pill's
+ * 1px accent border + top gloss. */
+window.ox columnview.files > listview > row:selected,
+window.ox columnview.files > listview > row:focus,
+window.ox columnview.files > listview > row.keyboard-in:focus,
+window.ox columnview.files > listview > row:focus-visible,
+window.ox gridview.files > child:selected,
+window.ox gridview.files > child:focus,
+window.ox gridview.files > child.keyboard-in:focus,
+window.ox gridview.files > child:focus-visible {
+  outline-color: alpha(@accent_color, 0.45);
+}
+window.ox columnview.files > listview > row:selected,
+window.ox columnview.files > listview > row:selected:focus,
+window.ox gridview.files > child:selected,
+window.ox gridview.files > child:selected:focus {
+  box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.45), inset 0 1px alpha(#ffffff, 0.72);
+}
+
+/* Glass titlebar: OpenXplorer's titlebar widget is a GtkWindowHandle, which GTK
+ * gives the .titlebar class; the .ox-titlebar box is its child. The GTK 3 palette
+ * (also appended to the GTK 4 stylesheet) paints
+ * `.titlebar:not(.header-bar):not(decoration)` with the accent mist, and that
+ * showed through the transparent .ox-titlebar as a pale #eef3f8 strip. Clear the
+ * handle too so the compositor's Aero glass shows, as on Brave and Firefox. */
+window.ox:not(.ox-dialog) .titlebar,
+window.ox:not(.ox-dialog) .titlebar:backdrop,
+window.ox:not(.ox-dialog) windowhandle.titlebar,
+window.ox:not(.ox-dialog) headerbar.titlebar,
+window.ox:not(.ox-dialog) .ox-titlebar,
+window.ox:not(.ox-dialog):backdrop .ox-titlebar,
+window.ox:not(.ox-dialog) .ox-titlebar:backdrop {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  border-color: transparent;
+  border-bottom-color: transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  window.ox paned.workspace > separator,
+  window.ox paned.workspace > separator:backdrop {
+    background-color: mix(#191919, @accent_color, 0.10);
+    border-right-color: alpha(mix(@accent_color, #000000, 0.30), 0.60);
+  }
+  window.ox paned.workspace > separator:hover,
+  window.ox paned.workspace > separator.keyboard-focus {
+    background-color: alpha(@accent_color, 0.18);
+    box-shadow: inset -2px 0 alpha(@accent_color, 0.60);
+  }
+  window.ox columnview.files > listview > row:selected,
+  window.ox columnview.files > listview > row:selected:focus,
+  window.ox gridview.files > child:selected,
+  window.ox gridview.files > child:selected:focus {
+    box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.50), inset 0 1px alpha(#ffffff, 0.16);
+  }
+}
+
 /* ---- OpenXplorer: Windows 7 Aero glossy caption buttons (29x20 / 27x20 / 48x20).
  * Same @AERO_CAPTIONS_DIR@ sprites as the Chromium CSD rules in gtk-aero-csd-glass.css.
  * The flat Win11 wireframe glyphs are hidden and the Aero PNG is the button face. ---- */
