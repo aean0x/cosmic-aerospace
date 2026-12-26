@@ -1,0 +1,397 @@
+From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+Subject: [PATCH] aero: unify glass gradient across window frames and the Superbar
+
+ src/backend/render/shaders/aero_glass.frag | 17 +++++++
+ src/backend/render/shadow.rs               |  9 +++-
+ src/backend/render/wayland/aero_config.rs  | 80 +++++++++++++++++++++++++++---
+ src/backend/render/wayland/blur_effect.rs  | 37 +++++++++++++-
+ src/shell/element/aero_decorations.rs      | 35 +++----------
+ src/shell/element/window.rs                |  5 +-
+ src/wayland/handlers/layer_shell.rs        | 14 +++++-
+ 7 files changed, 157 insertions(+), 40 deletions(-)
+
+diff --git a/src/backend/render/shaders/aero_glass.frag b/src/backend/render/shaders/aero_glass.frag
+index c6964e7..8f653b8 100644
+--- a/src/backend/render/shaders/aero_glass.frag
++++ b/src/backend/render/shaders/aero_glass.frag
+@@ -35,6 +35,10 @@ uniform vec2 window_phys_size;
+ uniform float translate;
+ uniform vec4 browser_frost_params;
+ uniform float browser_tab_halo_peak;
++uniform float glass_gradient;
++uniform vec4 glass_grad_top;
++uniform vec4 glass_grad_mid;
++uniform vec4 glass_grad_bot;
+ 
+ float rounding_alpha(vec2 coords, vec2 size) {
+     vec2 center;
+@@ -173,6 +177,19 @@ void main() {
+         out_rgb = mix(out_rgb, vec3(1.0), halo);
+     }
+ 
++    // Shared Aero glass accent gradient. The Superbar maps it over its own height.
++    // Window frames map the same curve over the Superbar height (40 logical px) from
++    // the top of the frame, then hold the bottom stop, so titlebars match the taskbar
++    // instead of sampling only the light top stop of a tall window.
++    if (glass_gradient > 0.5) {
++        float grad_h = glass_gradient > 1.5 ? 40.0 : max(strip_to_win.w, 1.0);
++        float t = clamp((coords_geo.y * geo_size.y + strip_to_win.y) / grad_h, 0.0, 1.0);
++        vec4 g = t < 0.12
++            ? mix(glass_grad_top, glass_grad_mid, t / 0.12)
++            : mix(glass_grad_mid, glass_grad_bot, (t - 0.12) / 0.88);
++        out_rgb = mix(out_rgb, g.rgb, clamp(g.a, 0.0, 1.0));
++    }
++
+     if (noise > 0.0) {
+         float noise_hash = hash(v_coords);
+         float noise_amount = mod(noise_hash, 1.0) - 0.5;
+diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
+index 772aa8f..cf43d00 100644
+--- a/src/backend/render/shadow.rs
++++ b/src/backend/render/shadow.rs
+@@ -155,7 +155,14 @@ impl ShadowShader {
+         let shader_size = box_size + Size::from((width, width)).upscale(2.);
+         let mut shader_geo = Rectangle::new(Point::from((-width, -width)), shader_size);
+ 
+-        let window_geo = Rectangle::new(Point::new(0., 0.) - offset - shader_geo.loc, geo.size);
++        // The shadow box is inset by one logical pixel above, which left the 1 px Aero
++        // outer border inside the drop shadow and made window borders darker than the
++        // Superbar hairline. Expand the cutout back to the frame edge so the border
++        // keeps the same black 0.62 stroke as the taskbar.
++        let window_geo = Rectangle::new(
++            Point::new(0., 0.) - offset - shader_geo.loc - Point::new(fractional_pixel, fractional_pixel),
++            geo.size + Size::new(fractional_pixel, fractional_pixel).upscale(2.),
++        );
+         let area_size = Vec2::new(shader_geo.size.w as f32, shader_geo.size.h as f32);
+         let geo_loc = Vec2::new(-shader_geo.loc.x as f32, -shader_geo.loc.y as f32);
+         shader_geo.loc += offset + geo.loc;
+diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
+index 8152463..1197c70 100644
+--- a/src/backend/render/wayland/aero_config.rs
++++ b/src/backend/render/wayland/aero_config.rs
+@@ -34,6 +34,10 @@ pub struct AeroGlassConfig {
+     pub reflection_path: String,
+     pub corner_glow_active_path: String,
+     pub corner_glow_inactive_path: String,
++    /// App ids (case-insensitive, optional .desktop suffix) that keep client-side
++    /// decorations and get the compositor 8 px Aero glass rim with tabs in the titlebar.
++    #[serde(default = "default_csd_glass_app_ids")]
++    pub csd_glass_app_ids: Vec<String>,
+ }
+ 
+ impl Default for AeroGlassConfig {
+@@ -57,10 +61,72 @@ impl Default for AeroGlassConfig {
+             reflection_path: format!("{base_dir}/reflection.png"),
+             corner_glow_active_path: format!("{base_dir}/framecornereffect.png"),
+             corner_glow_inactive_path: format!("{base_dir}/framecornereffect-unfocus.png"),
++            csd_glass_app_ids: default_csd_glass_app_ids(),
+         }
+     }
+ }
+ 
++/// Default CSD glass app ids: Chromium-family browsers, Firefox-family browsers, OpenXplorer.
++pub fn default_csd_glass_app_ids() -> Vec<String> {
++    [
++        "brave-browser",
++        "brave-browser-beta",
++        "brave-browser-nightly",
++        "com.brave.browser",
++        "vivaldi",
++        "vivaldi-stable",
++        "microsoft-edge",
++        "microsoft-edge-beta",
++        "microsoft-edge-dev",
++        "chromium",
++        "chromium-browser",
++        "google-chrome",
++        "google-chrome-beta",
++        "google-chrome-unstable",
++        "firefox",
++        "firefox-esr",
++        "firefox-beta",
++        "firefox-nightly",
++        "firefox-devedition",
++        "org.mozilla.firefox",
++        "librewolf",
++        "floorp",
++        "zen",
++        "zen-browser",
++        "io.winspace.development",
++        "io.winspace.development.native",
++    ]
++    .into_iter()
++    .map(str::to_string)
++    .collect()
++}
++
++/// Shared Aero glass accent gradient, derived from the resolved glass hue/saturation/brightness
++/// so it follows the live accent. Returns [(rgb, alpha); 3] for stops at 0.00, 0.12 and 1.00
++/// of the surface height.
++pub fn aero_glass_gradient_stops(cfg: &AeroGlassConfig) -> [([f32; 3], f32); 3] {
++    let (h, s, v) = (cfg.hue, cfg.saturation, cfg.brightness);
++    [
++        (hsv_to_rgb(h, (s * 0.45).clamp(0.0, 32.0), 96.0), 0.24),
++        (
++            hsv_to_rgb(
++                h,
++                (s * 1.15).clamp(10.0, 68.0),
++                (v * 0.68).clamp(32.0, 68.0),
++            ),
++            0.30,
++        ),
++        (
++            hsv_to_rgb(
++                h,
++                (s * 1.25).clamp(10.0, 74.0),
++                (v * 0.56).clamp(24.0, 58.0),
++            ),
++            0.36,
++        ),
++    ]
++}
++
+ impl AeroGlassConfig {
+     pub fn config() -> Result<Config, cosmic_config::Error> {
+         Config::new(AERO_GLASS_CONFIG_ID, AERO_GLASS_CONFIG_VERSION)
+@@ -348,17 +414,17 @@ pub fn resolve_balances(
+ /// Vertical feathered fade tail (logical px) past `top_h` for CSD browser frost & reflection boost.
+ pub const BROWSER_FROST_TAIL_PX: f32 = 64.0;
+ /// Upper-chrome frost peak lift over dark wallpapers (tuned with tighter shimmer band to lift troughs).
+-pub const BROWSER_FROST_PEAK: f32 = 0.29;
++pub const BROWSER_FROST_PEAK: f32 = 0.0;
+ /// Minimum frost lift floor at tab-text height over dark wallpapers so dark inactive tab text stays legible.
+-pub const BROWSER_FROST_TAB_TEXT_FLOOR: f32 = 0.30;
++pub const BROWSER_FROST_TAB_TEXT_FLOOR: f32 = 0.0;
+ /// Gentler glass rim lift on side and bottom strips of CSD browsers for continuous corner blending.
+-pub const BROWSER_FROST_RIM_LIFT: f32 = 0.15;
++pub const BROWSER_FROST_RIM_LIFT: f32 = 0.0;
+ /// Reflection streak brightness/strength multiplier over CSD browser upper chrome (~1.25x, softened peaks).
+-pub const BROWSER_REFLECT_BOOST: f32 = 1.25;
++pub const BROWSER_REFLECT_BOOST: f32 = 1.0;
+ /// White Gaussian halo peak alpha behind CSD browser tab labels on focused windows.
+-pub const BROWSER_TAB_HALO_PEAK_FOCUSED: f32 = 0.28;
++pub const BROWSER_TAB_HALO_PEAK_FOCUSED: f32 = 0.0;
+ /// White Gaussian halo peak alpha behind CSD browser tab labels on unfocused windows.
+-pub const BROWSER_TAB_HALO_PEAK_UNFOCUSED: f32 = 0.18;
++pub const BROWSER_TAB_HALO_PEAK_UNFOCUSED: f32 = 0.0;
+ 
+ /// Peak alpha of the browser tab-label halo (`0.0` when the window is not a CSD browser).
+ pub fn browser_tab_halo_peak(chrome_height: f32, active: bool) -> f32 {
+@@ -504,7 +570,7 @@ mod tests {
+         let u = resolve_browser_luminescence(44.0);
+         assert_eq!(u.chrome_height, 44.0);
+         assert!((56.0..=72.0).contains(&u.fade_distance));
+-        assert!((1.2..=1.4).contains(&u.reflect_boost));
++        assert_eq!(u.reflect_boost, 1.0);
+         assert_eq!(
+             u.frost_params,
+             [
+diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
+index 385795f..a2eac52 100644
+--- a/src/backend/render/wayland/blur_effect.rs
++++ b/src/backend/render/wayland/blur_effect.rs
+@@ -32,7 +32,7 @@ use crate::{
+         wayland::{
+             aero_config::{
+                 AeroGlassConfig, current_aero_config, resolve_balances,
+-                resolve_browser_luminescence, browser_tab_halo_peak,
++                aero_glass_gradient_stops, browser_tab_halo_peak, resolve_browser_luminescence,
+             },
+             clipped_surface::ClippingShader,
+         },
+@@ -40,6 +40,10 @@ use crate::{
+     wayland::handlers::background_effect::ComputedBlurRegionCachedState,
+ };
+ 
++fn grad_uniform(stop: ([f32; 3], f32)) -> [f32; 4] {
++    [stop.0[0], stop.0[1], stop.0[2], stop.1]
++}
++
+ pub static BLUR_DOWNSAMPLE_SHADER: &str = include_str!("../shaders/blur_downsample.frag");
+ pub static BLUR_UPSAMPLE_SHADER: &str = include_str!("../shaders/blur_upsample.frag");
+ pub static AERO_GLASS_SHADER: &str = include_str!("../shaders/aero_glass.frag");
+@@ -246,6 +250,10 @@ impl AeroAssets {
+                 UniformName::new("browser_tab_frost_height", UniformType::_1f),
+                 UniformName::new("browser_frost_params", UniformType::_4f),
+                 UniformName::new("browser_tab_halo_peak", UniformType::_1f),
++                UniformName::new("glass_gradient", UniformType::_1f),
++                UniformName::new("glass_grad_top", UniformType::_4f),
++                UniformName::new("glass_grad_mid", UniformType::_4f),
++                UniformName::new("glass_grad_bot", UniformType::_4f),
+             ],
+         )?;
+         let aero_reflect = renderer.compile_custom_texture_shader(
+@@ -308,6 +316,8 @@ pub struct AeroContext {
+     pub enable_corner_glow: bool,
+     pub window_alpha: f32,
+     pub browser_tab_frost_height: f32,
++    /// Apply the shared Aero glass accent gradient (window frames and the Superbar).
++    pub glass_gradient: bool,
+ }
+ 
+ impl Default for AeroContext {
+@@ -319,10 +329,15 @@ impl Default for AeroContext {
+             enable_corner_glow: false,
+             window_alpha: 1.0,
+             browser_tab_frost_height: 0.0,
++            glass_gradient: false,
+         }
+     }
+ }
+ 
++/// Marker inserted on the Superbar layer surface so its blur uses the shared glass gradient.
++#[derive(Debug, Default)]
++pub struct AeroPanelSurface;
++
+ #[derive(Debug)]
+ struct BlurTexturePair<T> {
+     main: Option<T>,
+@@ -468,6 +483,7 @@ impl BlurElement {
+         let state = states
+             .data_map
+             .get_or_insert_threadsafe::<Mutex<BlurState>, _>(Default::default);
++        let is_panel = states.data_map.get::<AeroPanelSurface>().is_some();
+ 
+         // Honor inset `ext-background-effect-v1` blur regions (e.g. Start Menu popups with an
+         // overhanging top avatar): shift blur geometry and rounded corners onto the exact inset
+@@ -501,7 +517,10 @@ impl BlurElement {
+             output_scale,
+             radii,
+             strength,
+-            AeroContext::default(),
++            AeroContext {
++                glass_gradient: is_panel,
++                ..AeroContext::default()
++            },
+         )
+     }
+ 
+@@ -550,6 +569,7 @@ impl BlurElement {
+         let input_to_geo = Mat3::from(geo_scale * geo_translation);
+ 
+         let browser_lum = resolve_browser_luminescence(aero_ctx.browser_tab_frost_height);
++        let grad_stops = aero_glass_gradient_stops(&aero_cfg);
+         let strip_to_win = [
+             (window_geometry.loc.x - full_window_geometry.loc.x) as f32,
+             (window_geometry.loc.y - full_window_geometry.loc.y) as f32,
+@@ -634,6 +654,19 @@ impl BlurElement {
+                             aero_ctx.active,
+                         )),
+                     ),
++                    Uniform::new(
++                        "glass_gradient",
++                        UniformValue::_1f(if !aero_ctx.glass_gradient {
++                            0.0
++                        } else if aero_ctx.is_panel_or_popup {
++                            1.0
++                        } else {
++                            2.0
++                        }),
++                    ),
++                    Uniform::new("glass_grad_top", grad_uniform(grad_stops[0])),
++                    Uniform::new("glass_grad_mid", grad_uniform(grad_stops[1])),
++                    Uniform::new("glass_grad_bot", grad_uniform(grad_stops[2])),
+                 ],
+             )
+         } else {
+diff --git a/src/shell/element/aero_decorations.rs b/src/shell/element/aero_decorations.rs
+index 533aa55..6e330a2 100644
+--- a/src/shell/element/aero_decorations.rs
++++ b/src/shell/element/aero_decorations.rs
+@@ -18,33 +18,14 @@ use super::window::{CosmicWindowInternal, Message, SSD_HEIGHT, SSD_HEIGHT_MAXIMI
+ pub fn is_aero_csd_browser_app_id(app_id: &str) -> bool {
+     let norm = app_id.trim().to_ascii_lowercase();
+     let base = norm.strip_suffix(".desktop").unwrap_or(&norm);
+-    if matches!(
+-        base,
+-        "brave-browser"
+-            | "brave-browser-beta"
+-            | "brave-browser-nightly"
+-            | "com.brave.browser"
+-            | "vivaldi"
+-            | "vivaldi-stable"
+-            | "microsoft-edge"
+-            | "microsoft-edge-beta"
+-            | "microsoft-edge-dev"
+-            | "chromium"
+-            | "chromium-browser"
+-            | "google-chrome"
+-            | "google-chrome-beta"
+-            | "google-chrome-unstable"
+-            | "firefox"
+-            | "firefox-esr"
+-            | "firefox-beta"
+-            | "firefox-nightly"
+-            | "firefox-devedition"
+-            | "org.mozilla.firefox"
+-            | "librewolf"
+-            | "floorp"
+-            | "zen"
+-            | "zen-browser"
+-    ) {
++    let configured = crate::backend::render::wayland::aero_config::current_aero_config()
++        .0
++        .csd_glass_app_ids;
++    if configured.iter().any(|id| {
++        let id = id.trim().to_ascii_lowercase();
++        let id = id.strip_suffix(".desktop").unwrap_or(&id);
++        !id.is_empty() && id == base
++    }) {
+         return true;
+     }
+     for prefix in [
+diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
+index ca5d1d6..521dcee 100644
+--- a/src/shell/element/window.rs
++++ b/src/shell/element/window.rs
+@@ -867,6 +867,7 @@ impl CosmicWindow {
+                             is_panel_or_popup: false,
+                             enable_corner_glow,
+                             window_alpha: alpha,
++                            glass_gradient: true,
+                             browser_tab_frost_height: if is_aero_csd_browser {
+                                 browser_tab_frost_height
+                             } else {
+@@ -888,7 +889,7 @@ impl CosmicWindow {
+             let window_key =
+                 CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
+             let outer_geo = geo.to_i32_round().as_local();
+-            let dark_a = if activated { 0.58 } else { 0.38 } * alpha;
++            let dark_a = if activated { 0.62 } else { 0.38 } * alpha;
+             let white_a = if activated { 0.55 } else { 0.35 } * alpha;
+ 
+             push_above(CosmicWindowRenderElement::Border(IndicatorShader::element(
+@@ -963,7 +964,7 @@ impl CosmicWindow {
+                 CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
+             let outer_geo = frame_geo.to_i32_round().as_local();
+             let csd_radii = [7u8, 7u8, 6u8, 6u8];
+-            let dark_a = if activated { 0.58 } else { 0.38 } * alpha;
++            let dark_a = if activated { 0.62 } else { 0.38 } * alpha;
+             let white_a = if activated { 0.55 } else { 0.35 } * alpha;
+ 
+             push_above(CosmicWindowRenderElement::Border(IndicatorShader::element(
+diff --git a/src/wayland/handlers/layer_shell.rs b/src/wayland/handlers/layer_shell.rs
+index 0cfd92d..f5d1dfc 100644
+--- a/src/wayland/handlers/layer_shell.rs
++++ b/src/wayland/handlers/layer_shell.rs
+@@ -36,7 +36,19 @@ impl WlrLayerShellHandler for State {
+             .and_then(Output::from_resource)
+             .unwrap_or_else(|| seat.active_output());
+         shell.pending_layers.push(PendingLayer {
+-            surface: LayerSurface::new(surface, namespace),
++            surface: {
++                // Tag the Superbar layer so its blur uses the shared Aero glass gradient.
++                if namespace == "Panel" {
++                    with_states(surface.wl_surface(), |states| {
++                        states
++                            .data_map
++                            .insert_if_missing(|| {
++                                crate::backend::render::wayland::blur_effect::AeroPanelSurface
++                            });
++                    });
++                }
++                LayerSurface::new(surface, namespace)
++            },
+             output,
+             seat,
+         });
