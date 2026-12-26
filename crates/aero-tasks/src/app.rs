@@ -591,10 +591,10 @@ impl AeroTasks {
         let cards: Vec<_> = vis.into_iter().take(l.visible_count).map(|(_, w)| {
             let title = if w.title.is_empty() { g.display_name.clone() } else { w.title.clone() };
             let (bg, bc, tc) = preview_card_colors(preview_card_visual(TaskGroup::window_is_active(w), self.hovered_preview_win.as_ref() == Some(&w.foreign_toplevel)));
-            let hdr = container(row::with_children(vec![widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), 16, &["application-x-executable"])).into(), ui::shadow_txt1(title, 11.5, false, (1.0, 1.0), 0.65, true)]).spacing(5).align_y(Vertical::Center))
+            let hdr = container(row::with_children(vec![widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), 16, &["application-x-executable"])).size(16).into(), ui::shadow_txt1(title, 11.5, false, (1.0, 1.0), 0.65, true)]).spacing(5).align_y(Vertical::Center))
                 .width(Length::Fill).height(Length::Fixed(PREVIEW_HEADER_H)).align_y(Vertical::Center);
             let media: Element<'_, Message> = if let Some(h) = self.thumbnails.get(&w.foreign_toplevel) { image(h.clone()).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).into() }
-                else { container(widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), fb_sz, &["application-x-executable"]))).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).align_x(Horizontal::Center).align_y(Vertical::Center).into() };
+                else { container(widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), fb_sz, &["application-x-executable"])).size(fb_sz)).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).align_x(Horizontal::Center).align_y(Vertical::Center).into() };
             let cov = preview_corner_overlay(preview_close_button(Message::CloseWindow(w.foreign_toplevel.clone())), l.thumb_w, l.thumb_h, true);
             let tf = container(stack(vec![media, cov.into()]).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)))
                 .padding(1).class(ui::box_class(Some(Background::Color(Color::from_rgba(0.03, 0.08, 0.14, 0.45))), tc, 1.0, 2.0));
@@ -634,7 +634,7 @@ impl AeroTasks {
             rows.push(widget::divider::horizontal::default().into());
             items.push(MENU_DIVIDER_H);
         }
-        rows.push(menu_row(widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), 16, &["application-x-executable"])).into(), &g.display_name, true, Message::LaunchNewInstance(jl.group_idx)));
+        rows.push(menu_row(widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), 16, &["application-x-executable"])).size(16).into(), &g.display_name, true, Message::LaunchNewInstance(jl.group_idx)));
         let (ps, pl) = if g.pinned { (JL_UNPIN_SVG, "Unpin this program from taskbar") } else { (JL_PIN_SVG, "Pin this program to taskbar") };
         rows.push(menu_row(ui::svg_icon(ps, 16), pl, true, Message::TogglePinApp(g.app_id.clone())));
         items.extend([MENU_ROW_H, MENU_ROW_H]);

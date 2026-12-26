@@ -32,7 +32,7 @@ in
 
     services.desktopManager.cosmic.enable = true;
     environment.pathsToLink = [ "/share/aerospace" "/share/sounds" "/share/themes" ];
-    environment.systemPackages = with pkgs; [ aero-applets aero-glass-assets atp-assets ]
+    environment.systemPackages = with pkgs; [ aero-applets aero-glass-assets atp-assets openxplorer ]
       ++ lib.optionals cfg.clients.gtk.enable [ adw-gtk3 ]
       ++ lib.optionals cfg.clients.qt.enable [ kdePackages.qt6ct libsForQt5.qt5ct ]
       ++ lib.optionals cfg.sounds.enable [ libcanberra-gtk3 pipewire ];

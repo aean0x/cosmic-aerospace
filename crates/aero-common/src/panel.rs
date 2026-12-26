@@ -58,7 +58,7 @@ impl PanelMetrics {
         let start_slot_w = if orb_size > STANDARD_ORB_H { (orb_size * (116.0 / 76.0)).round() + 2.0 } else { STANDARD_START_SLOT_W };
         Self {
             bar_h, small_icons: small, start_slot_w, orb_size,
-            task_icon_size: if small { 20 } else { 32 },
+            task_icon_size: if small { 16 } else { 24 },
             task_compact_w: if small { 38.0 } else { 60.0 },
             task_expanded_w: if small { 144.0 } else { 160.0 },
             task_label_font_size: 12.5,
@@ -93,10 +93,10 @@ mod tests {
         let (std, sm, lg) = (PanelMetrics::for_height(40), PanelMetrics::for_height(30), PanelMetrics::for_height(48));
         assert!(!std.small_icons && std.bar_h == 40.0 && std.orb_size == 36.0 && std.start_slot_w == 57.0 && std.orb_sprite_w() == 55.0);
         assert_eq!((std.orb_bleed_px(), std.orb_overflow_px(), std.orb_screen_edge_clip_px()), (0.0, 0.0, 0.0));
-        assert_eq!((std.task_icon_size, std.task_compact_w, std.task_expanded_w, std.task_label_font_size, std.clock_font_size, std.clock_single_line), (32, 60.0, 160.0, 12.5, 12.0, false));
+        assert_eq!((std.task_icon_size, std.task_compact_w, std.task_expanded_w, std.task_label_font_size, std.clock_font_size, std.clock_single_line), (24, 60.0, 160.0, 12.5, 12.0, false));
         assert!(sm.small_icons && sm.bar_h == 30.0 && sm.orb_size == 35.0 && sm.start_slot_w == 57.0 && sm.orb_sprite_w() == 55.0);
         assert_eq!((sm.orb_overflow_px(), sm.orb_bleed_px(), sm.orb_screen_edge_clip_px()), (5.0, 5.0, 0.0));
-        assert_eq!((sm.task_icon_size, sm.task_compact_w, sm.task_expanded_w, sm.clock_font_size, sm.clock_single_line), (20, 38.0, 144.0, 11.5, true));
+        assert_eq!((sm.task_icon_size, sm.task_compact_w, sm.task_expanded_w, sm.clock_font_size, sm.clock_single_line), (16, 38.0, 144.0, 11.5, true));
         assert!(!lg.small_icons && lg.orb_size == 44.0 && lg.start_slot_w > STANDARD_START_SLOT_W && lg.orb_bleed_px() == 0.0);
     }
     #[test]
