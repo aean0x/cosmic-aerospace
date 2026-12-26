@@ -529,9 +529,13 @@ window.ox:not(.ox-dialog) .ox-titlebar button.caption:hover,
 window.ox:not(.ox-dialog) .ox-titlebar button.caption:active,
 window.ox:not(.ox-dialog) .ox-titlebar button.caption:backdrop {
   min-height: 20px;
+  /* OpenXplorer's caption buttons are as tall as the titlebar (min-height 42px),
+   * while the Aero sprite is only the top 20px. An outer box-shadow follows the
+   * widget box, so the halo ran down the full button. GTK 4 has no max-height,
+   * so a bottom margin shrinks the allocated box back to the 20px sprite. */
   padding: 0;
   margin-top: 0;
-  margin-bottom: 0;
+  margin-bottom: 22px;
   border: none;
   border-radius: 0;
   box-shadow: none;
@@ -592,6 +596,48 @@ window.ox:not(.ox-dialog) .ox-titlebar button.caption.close:hover,
 window.ox:not(.ox-dialog) .ox-titlebar button.caption.close:backdrop:hover { background-image: url("file://@AERO_CAPTIONS_DIR@/close_hover_2x.png"); }
 window.ox:not(.ox-dialog) .ox-titlebar button.caption.close:active,
 window.ox:not(.ox-dialog) .ox-titlebar button.caption.close:backdrop:active { background-image: url("file://@AERO_CAPTIONS_DIR@/close_pressed_2x.png"); }
+
+
+/* ---- AeroThemePlasma smodglow caption-button hover glow (GTK) ----
+ * smodglow paints a nine-slice halo from caption-glow-{minimize,maximize,close}.png
+ * around the hovered caption button: 9px left/right (10px right for min/max) and 8px
+ * top/bottom beyond the button, fading with OutQuad over
+ * (int)(0.75 + qRound(100 * |progress - end|)) ms (100ms for a full hover).
+ * GTK CSS has no pseudo-elements, and border-image cannot be faded independently of
+ * the button face, so the halo is reproduced with layered outer box-shadows in the
+ * texture colours (blue rgb(97,206,251) for minimize/maximize, warm rgb(251,128,99)
+ * for close), spread to the same ~8-9px reach. box-shadow does not affect layout.
+ * Timing: 100ms cubic-bezier(0.333, 0.667, 0.667, 1) == quadratic OutQuad. */
+window.ox:not(.ox-dialog) .ox-titlebar button.caption {
+  transition: box-shadow 100ms cubic-bezier(0.333, 0.667, 0.667, 1);
+}
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.minimize:hover,
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.maximize:hover {
+  box-shadow:
+    0 0 3px 1px rgba(97, 206, 251, 0.85),
+    0 0 7px 3px rgba(97, 206, 251, 0.45),
+    0 0 10px 5px rgba(93, 202, 254, 0.18);
+}
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.close:hover {
+  box-shadow:
+    0 0 3px 1px rgba(251, 128, 99, 0.80),
+    0 0 7px 3px rgba(252, 129, 97, 0.42),
+    0 0 10px 5px rgba(254, 130, 98, 0.16);
+}
+
+/* OpenXplorer's 1px window edge is the outer box-shadow of window.ox
+ * (`0 0 0 1px @ox_window_edge`, alpha(black, .23)). It is painted on the
+ * innermost pixel of the compositor's 8px glass rim, immediately outside the
+ * window surface, so on the transparent glass titlebar it reads as a dark line
+ * between the titlebar and the left, right and bottom borders.
+ * A selector that also requires .ox-edge-resize and .csd did not match the
+ * running window, so this is scoped only to window.ox:not(.ox-dialog).
+ * A transparent 16px ring stays so edge-resize hit testing still has a shadow
+ * to grab. Other GTK 4 apps are untouched. */
+window.ox:not(.ox-dialog),
+window.ox:not(.ox-dialog):backdrop {
+  box-shadow: 0 0 0 16px transparent;
+}
 
 /* END AERO-WIN7-GTK4-PALETTE */
 /* END AERO-WIN7-GTK4-SSD */
