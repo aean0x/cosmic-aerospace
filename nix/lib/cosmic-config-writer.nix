@@ -8,7 +8,7 @@ let
   resolveCaptions = name: src: pkgs.writeText name (builtins.replaceStrings [ "@AERO_CAPTIONS_DIR@" ] [ "${assetsDir}/captions" ] (builtins.readFile src));
   gtkCsdGlassCss = resolveCaptions "aerospace-gtk-csd-glass-resolved.css" common.cssAssets.gtkCsdGlass;
   firefoxUserChromeCss = resolveCaptions "aerospace-firefox-userChrome-resolved.css" common.cssAssets.firefoxUserChrome;
-  gtk4AeroSsdCss = common.cssAssets.gtk4AeroSsd;
+  gtk4AeroSsdCss = resolveCaptions "aerospace-gtk4-aero-ssd-resolved.css" common.cssAssets.gtk4AeroSsd;
 
   mkPalette = name: sw: pkgs.writeText name ("[\n" + lib.concatMapStrings (s: "    (red: ${builtins.elemAt s 0}, green: ${builtins.elemAt s 1}, blue: ${builtins.elemAt s 2}, alpha: 1.0),\n") sw + "]\n");
   accentPaletteLightRon = mkPalette "aerospace-accent-palette-light.ron" [
