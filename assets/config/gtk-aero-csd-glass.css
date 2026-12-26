@@ -25,7 +25,7 @@ window.csd decoration {
   border-radius: 7px 7px 6px 6px;
   border-style: solid;
   border-width: 0 8px 8px 8px;
-  border-color: rgba(116, 184, 252, 0.06);
+  border-color: transparent;
   padding: 0;
   background-color: transparent;
   background-image: none;
@@ -36,7 +36,7 @@ window.background.csd:backdrop decoration,
 window.csd:backdrop decoration {
   border-style: solid;
   border-width: 0 8px 8px 8px;
-  border-color: rgba(180, 212, 240, 0.05);
+  border-color: transparent;
   padding: 0;
   background-color: transparent;
   background-image: none;

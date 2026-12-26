@@ -40,6 +40,7 @@ in
     { k = "reflection_path"; v = ''"${assetsDir}/reflection.png"''; }
     { k = "corner_glow_active_path"; v = ''"${assetsDir}/framecornereffect.png"''; }
     { k = "corner_glow_inactive_path"; v = ''"${assetsDir}/framecornereffect-unfocus.png"''; }
+    { k = "csd_glass_app_ids"; v = ''["brave-browser", "brave-browser-beta", "brave-browser-nightly", "com.brave.browser", "vivaldi", "vivaldi-stable", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "chromium", "chromium-browser", "google-chrome", "google-chrome-beta", "google-chrome-unstable", "firefox", "firefox-esr", "firefox-beta", "firefox-nightly", "firefox-devedition", "org.mozilla.firefox", "librewolf", "floorp", "zen", "zen-browser", "io.winspace.development", "io.winspace.development.native"]''; }
   ];
 
   mkOptions = { lib, cfg, isNixos }:

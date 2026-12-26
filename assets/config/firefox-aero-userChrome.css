@@ -44,16 +44,11 @@ body {
   border-color: transparent !important;
 }
 
-/* Translucent Win7 Aero glass tint on the tabstrip (active & inactive): light enough for
- * the live cosmic-comp Aero blur behind the window to read through cleanly. */
+/* Transparent tabstrip (active & inactive): the live cosmic-comp Aero glass behind the
+ * window shows through directly, matching the 8 px side rims and the Superbar. */
 #TabsToolbar {
-  background-color: rgba(158, 200, 240, 0.30) !important;
-  background-image: linear-gradient(
-    to bottom,
-    rgba(222, 238, 253, 0.40) 0%,
-    rgba(170, 208, 244, 0.30) 48%,
-    rgba(146, 194, 237, 0.34) 100%
-  ) !important;
+  background-color: transparent !important;
+  background-image: none !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72) !important;
   border-color: transparent !important;
 }
@@ -67,13 +62,8 @@ body {
 }
 
 #TabsToolbar:-moz-window-inactive {
-  background-color: rgba(212, 227, 241, 0.34) !important;
-  background-image: linear-gradient(
-    to bottom,
-    rgba(240, 246, 252, 0.42) 0%,
-    rgba(222, 233, 245, 0.34) 50%,
-    rgba(204, 220, 237, 0.38) 100%
-  ) !important;
+  background-color: transparent !important;
+  background-image: none !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55) !important;
 }
 
