@@ -9,6 +9,7 @@ let
   };
   atpSrc = common.aerothemeplasmaSrc fetchFromGitLab;
   captionsSrc = common.assetPath "captions" "aerospace-captions-v2";
+  captionGlowSrc = common.assetPath "caption-glow" "aerospace-caption-glow";
   orbsSrc = common.assetPath "orbs" "aerospace-orbs";
   userFrameSrc = common.assetPath "start-user-frame.png" "aerospace-start-user-frame.png";
   css = common.cssAssets;
@@ -22,6 +23,7 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     mkdir -p "$out/share/aerospace"/{captions,orbs} "$out/share/themes/Win7Aero"/gtk-{3,4}.0
     cp "${captionsSrc}"/*.png "$out/share/aerospace/captions/"
+    cp "${captionGlowSrc}"/*.png "$out/share/aerospace/"
     cp "${orbsSrc}"/*.png "$out/share/aerospace/orbs/"
     for f in reflection.png framecornereffect.png framecornereffect-unfocus.png; do
       cp "${kwinSrc}/effects_cpp/kde-effects-aeroglassblur/src/$f" "$out/share/aerospace/$f"
