@@ -19,6 +19,7 @@ let
     touch "$XDG/aerospace-seeded-v25"
   '';
   greeterActive = cfg.greeter.enable && config.services.displayManager.cosmic-greeter.enable;
+  userUnits = common.mkUserSystemd { inherit lib cfg writer; isNixos = true; };
 in
 {
   options.programs.aerospace = common.mkOptions { inherit lib cfg; isNixos = true; };
@@ -94,36 +95,12 @@ in
       wantedBy = [ "greetd.service" ]; before = [ "greetd.service" ];
       serviceConfig = { Type = "oneshot"; User = "cosmic-greeter"; Group = "cosmic-greeter"; ExecStart = writer.writeGreeterConfigScript; };
     };
-    systemd.user.paths.aero-accent-sync = lib.mkIf (cfg.clients.qt.enable || cfg.clients.gtk.enable) {
-      description = "Watch the COSMIC accent and light/dark mode for Aero Qt/GTK re-sync";
-      wantedBy = [ "cosmic-session.target" ];
-      pathConfig = {
-        PathChanged = [
-          "%h/.config/cosmic/com.system76.CosmicTheme.Light/v2/accent"
-          "%h/.config/cosmic/com.system76.CosmicTheme.Dark/v2/accent"
-          "%h/.config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"
-        ];
-      };
-    };
-    systemd.user.services = {
+    systemd.user.paths = userUnits.paths;
+    systemd.user.services = userUnits.services // {
       aerospace-seed-config = {
         description = "Seed initial COSMIC Aerospace COSMIC v2 RON and Qt configs on first login";
         wantedBy = [ "cosmic-session.target" ]; before = [ "cosmic-comp.service" ];
         serviceConfig = { Type = "oneshot"; ExecStart = seedScript; };
-      };
-      aero-qt-icon-theme = lib.mkIf cfg.clients.qt.enable {
-        description = "Restore Windows 7 Aero icon_theme in qt{5,6}ct.conf after cosmic-settings-daemon login export";
-        wantedBy = [ "cosmic-session.target" ]; after = [ "cosmic-session.target" ];
-        serviceConfig = { Type = "oneshot"; ExecStart = writer.qtIconRestoreScript; };
-      };
-      aero-accent-sync = lib.mkIf (cfg.clients.qt.enable || cfg.clients.gtk.enable) {
-        description = "Re-render the accent-derived Qt palette/QSS and re-apply the GTK Aero CSS when the COSMIC accent or light/dark mode changes";
-        serviceConfig = { Type = "oneshot"; ExecStart = writer.qtIconRestoreScript; };
-      };
-      aero-session-sounds = lib.mkIf cfg.sounds.enable {
-        description = "Play Windows 7 desktop-login and desktop-logout sounds for COSMIC session lifecycle";
-        wantedBy = [ "cosmic-session.target" ]; after = [ "pipewire-pulse.service" ];
-        serviceConfig = { Type = "oneshot"; RemainAfterExit = true; ExecStart = "${writer.playSessionSoundScript} desktop-login"; ExecStop = "${writer.playSessionSoundScript} desktop-logout"; };
       };
     };
   };

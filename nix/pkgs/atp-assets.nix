@@ -3,7 +3,9 @@
 let
   renderIconPngs = ./render-icon-pngs.py;
   iconAliases = import ../lib/icon-aliases.nix;
-  iconAliasLines = lib.concatStringsSep "\n" (lib.concatLists (lib.mapAttrsToList (ctx: m: lib.mapAttrsToList (n: t: "${ctx} ${n} ${t}") m) iconAliases.aliases));
+  iconAliasLines = lib.concatStringsSep "\n" (lib.concatLists (lib.mapAttrsToList (ctx: m:
+    map (p: "${ctx} ${p.n} ${p.t}") (lib.sort (a: b: a.n < b.n) (lib.concatLists (lib.mapAttrsToList (t: names: map (n: { inherit n t; }) names) m)))
+  ) iconAliases.aliases));
   cursorsRepo = fetchFromGitHub { owner = "yeyushengfan258"; repo = "Win7OS-cursors"; rev = "69a53654b8ad2a33b0c7e7f837b86a72684dbe0f"; hash = "sha256-2KGiV/mc94ejgylTIqMaE2qAIh+zYgh8Y9LnFF0sp10="; };
   win7SvgRepo = fetchFromGitLab { owner = "blackcrack"; repo = "windows-7-svg-with-extras"; rev = "ec62dfd5a8d12a5e2f36e5ce0f6cccffcee7cd2f"; hash = "sha256-JgJWSv2cIMRHZy2kL9ZfurDh3CUTOnkxzw7plPUje2g="; };
   soundsRepo = fetchFromGitLab { domain = "gitgud.io"; owner = "aeroshell"; repo = "atp/aerothemeplasma-sounds"; rev = "55d2f5fd15f53cccbbb13388941b930442db1159"; hash = "sha256-z73owMl2+mAQJKGgjuJAmPIYOYuoVug0nWZ3WqWY0DY="; forceFetchGit = true; };
@@ -50,13 +52,11 @@ let
   pngSizes = [ [ 16 8 18 ] [ 22 19 22 ] [ 24 23 28 ] [ 32 29 40 ] [ 48 41 64 ] ];
   existingDirs = [ "preferences/32" "devices/32" "mimetypes/32" "status/16" "status/22" "status/24" "status/32" "status/48" ];
   pngDirs = lib.filter (d: !(builtins.elem (builtins.elemAt d 0) existingDirs)) (lib.concatMap (c: map (z: [ "${c}/${toString (builtins.elemAt z 0)}" (builtins.elemAt z 0) pngContexts.${c} (builtins.elemAt z 1) (builtins.elemAt z 2) "Fixed" ]) pngSizes) (builtins.attrNames pngContexts));
-  indexDirs = [
-    [ "status/16" 16 "Status" 8 18 "Fixed" ] [ "status/22" 22 "Status" 19 22 "Fixed" ] [ "status/24" 24 "Status" 23 28 "Fixed" ] [ "status/32" 32 "Status" 29 40 "Fixed" ] [ "status/48" 48 "Status" 41 64 "Fixed" ]
-    [ "preferences/32" 32 "Categories" 16 64 "Scalable" ] [ "devices/32" 32 "Devices" 16 64 "Scalable" ] [ "mimetypes/32" 32 "MimeTypes" 16 64 "Scalable" ]
-    [ "scalable/apps" 128 "Applications" 8 256 "Scalable" ] [ "scalable/places" 128 "Places" 8 256 "Scalable" ] [ "scalable/categories" 128 "Categories" 8 256 "Scalable" ]
-    [ "scalable/preferences" 128 "Categories" 8 256 "Scalable" ] [ "scalable/devices" 128 "Devices" 8 256 "Scalable" ] [ "scalable/mimetypes" 128 "MimeTypes" 8 256 "Scalable" ]
-    [ "scalable/emblems" 128 "Emblems" 8 256 "Scalable" ] [ "scalable/emotes" 128 "Emotes" 8 256 "Scalable" ] [ "scalable/status" 128 "Status" 8 256 "Scalable" ] [ "scalable/actions" 128 "Actions" 8 256 "Scalable" ]
-  ] ++ pngDirs;
+  scalableContexts = [ "apps" "places" "categories" "preferences" "devices" "mimetypes" "emblems" "emotes" "status" "actions" ];
+  indexDirs = map (z: [ "status/${toString (builtins.elemAt z 0)}" (builtins.elemAt z 0) "Status" (builtins.elemAt z 1) (builtins.elemAt z 2) "Fixed" ]) pngSizes
+    ++ [ [ "preferences/32" 32 "Categories" 16 64 "Scalable" ] [ "devices/32" 32 "Devices" 16 64 "Scalable" ] [ "mimetypes/32" 32 "MimeTypes" 16 64 "Scalable" ] ]
+    ++ map (c: [ "scalable/${c}" 128 pngContexts.${c} 8 256 "Scalable" ]) scalableContexts
+    ++ pngDirs;
   indexThemeText = "[Icon Theme]\nName=Windows 7 Aero\nComment=Windows 7 SVG with extras (blackcrack / blackysgate.de) curated for COSMIC Aerospace\nInherits=Cosmic,Adwaita,breeze,hicolor\nExample=folder\nDirectories=${lib.concatMapStringsSep "," (d: builtins.elemAt d 0) indexDirs}\n"
     + lib.concatMapStrings (d: "\n[${builtins.elemAt d 0}]\nSize=${toString (builtins.elemAt d 1)}\nContext=${builtins.elemAt d 2}\nMinSize=${toString (builtins.elemAt d 3)}\nMaxSize=${toString (builtins.elemAt d 4)}\nType=${builtins.elemAt d 5}\n") indexDirs;
 in
@@ -160,47 +160,43 @@ OUT, SIZES = sys.argv[1], (16, 22, 24, 32, 48)
 def svg_wrap(body):
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">{body}</svg>'
 
+def halo(d, w1, w2, fill_none=True, join=False):
+    fn = ' fill="none"' if fill_none else ""
+    jn = ' stroke-linejoin="round"' if join else ""
+    return f'<path d="{d}"{fn} stroke="#2a3138" stroke-width="{w1}" stroke-linecap="round"{jn}/><path d="{d}"{fn} stroke="#ffffff" stroke-width="{w2}" stroke-linecap="round"{jn}/>'
+
+def slash(body, op="0.68", d="M3.2 3.2 L20.8 20.8", w1="3.8", w2="2.1"):
+    return f'<g opacity="{op}">{body}</g><path d="{d}" stroke="#ffffff" stroke-width="{w1}" stroke-linecap="round"/><path d="{d}" stroke="#d23b2a" stroke-width="{w2}" stroke-linecap="round"/>'
+
 def red_x_badge(cx=18.0, cy=17.4, r=4.0):
     d = r * 0.46
-    return (
-        f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#d23b2a" stroke="#4a1510" stroke-width="0.9"/>'
-        f'<path d="M{cx-d:.2f} {cy-d:.2f} L{cx+d:.2f} {cy+d:.2f} M{cx+d:.2f} {cy-d:.2f} L{cx-d:.2f} {cy+d:.2f}" '
-        f'stroke="#ffffff" stroke-width="1.75" stroke-linecap="round"/>'
-    )
+    return f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#d23b2a" stroke="#4a1510" stroke-width="0.9"/><path d="M{cx-d:.2f} {cy-d:.2f} L{cx+d:.2f} {cy+d:.2f} M{cx+d:.2f} {cy-d:.2f} L{cx-d:.2f} {cy+d:.2f}" stroke="#ffffff" stroke-width="1.75" stroke-linecap="round"/>'
 
 def blue_dot_badge(cx=18.8, cy=5.2, r=3.3):
     return f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#2e8ce6" stroke="#ffffff" stroke-width="1.2"/>'
 
 def wifi_svg(active_bars, disconnected=False, acquiring=False):
-    parts = []
-    for i, (x, h) in enumerate(((1.4, 6.2), (5.8, 9.6), (10.2, 13.0), (14.6, 16.4), (19.0, 20.6))):
-        y = 22.6 - h
-        op = "" if i < active_bars else ' fill-opacity="0.28"'
-        parts.append(
-            f'<rect x="{x:.1f}" y="{y:.1f}" width="3.6" height="{h:.1f}" rx="0.55" fill="#2a3138"/>'
-            f'<rect x="{x+0.85:.2f}" y="{y+0.85:.2f}" width="1.9" height="{h-1.7:.2f}" fill="#ffffff"{op}/>'
-        )
-    if disconnected:
-        parts.append(red_x_badge(18.0, 17.6, 3.9))
-    elif acquiring:
-        parts.append(blue_dot_badge(5.6, 5.6, 3.0))
+    parts = [
+        f'<rect x="{x:.1f}" y="{22.6-h:.1f}" width="3.6" height="{h:.1f}" rx="0.55" fill="#2a3138"/>'
+        f'<rect x="{x+0.85:.2f}" y="{22.6-h+0.85:.2f}" width="1.9" height="{h-1.7:.2f}" fill="#ffffff"{"" if i < active_bars else " fill-opacity=\"0.28\""}/>'
+        for i, (x, h) in enumerate(((1.4, 6.2), (5.8, 9.6), (10.2, 13.0), (14.6, 16.4), (19.0, 20.6)))
+    ]
+    if disconnected: parts.append(red_x_badge(18.0, 17.6, 3.9))
+    elif acquiring: parts.append(blue_dot_badge(5.6, 5.6, 3.0))
     return svg_wrap("".join(parts))
 
 def wired_svg(disconnected=False, acquiring=False):
     body = (
-        '<path d="M4.6 14.0 L4.6 10.2 C4.6 8.0 5.8 6.8 7.6 6.8 L8.4 6.8" fill="none" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
-        '<path d="M4.6 14.0 L4.6 10.2 C4.6 8.0 5.8 6.8 7.6 6.8 L8.4 6.8" fill="none" stroke="#ffffff" stroke-width="1.35" stroke-linecap="round"/>'
-        '<rect x="2.0" y="13.8" width="5.2" height="8.0" rx="1.0" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
-        '<rect x="3.6" y="15.6" width="2.0" height="2.8" fill="#2a3138"/>'
-        '<rect x="7.6" y="2.0" width="14.4" height="11.8" rx="1.5" fill="#ffffff" stroke="#2a3138" stroke-width="1.4"/>'
-        '<rect x="9.4" y="3.8" width="10.8" height="8.2" rx="0.6" fill="#4f8cc9" stroke="#2a3138" stroke-width="0.75"/>'
-        '<rect x="13.4" y="13.8" width="2.8" height="4.4" fill="#ffffff" stroke="#2a3138" stroke-width="1.2"/>'
-        '<rect x="10.0" y="18.0" width="9.6" height="3.8" rx="1.0" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
+        halo("M4.6 14.0 L4.6 10.2 C4.6 8.0 5.8 6.8 7.6 6.8 L8.4 6.8", "2.8", "1.35")
+        + '<rect x="2.0" y="13.8" width="5.2" height="8.0" rx="1.0" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
+        + '<rect x="3.6" y="15.6" width="2.0" height="2.8" fill="#2a3138"/>'
+        + '<rect x="7.6" y="2.0" width="14.4" height="11.8" rx="1.5" fill="#ffffff" stroke="#2a3138" stroke-width="1.4"/>'
+        + '<rect x="9.4" y="3.8" width="10.8" height="8.2" rx="0.6" fill="#4f8cc9" stroke="#2a3138" stroke-width="0.75"/>'
+        + '<rect x="13.4" y="13.8" width="2.8" height="4.4" fill="#ffffff" stroke="#2a3138" stroke-width="1.2"/>'
+        + '<rect x="10.0" y="18.0" width="9.6" height="3.8" rx="1.0" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
     )
-    if disconnected:
-        body += red_x_badge(18.0, 17.6, 3.9)
-    elif acquiring:
-        body += blue_dot_badge(18.8, 5.2, 3.0)
+    if disconnected: body += red_x_badge(18.0, 17.6, 3.9)
+    elif acquiring: body += blue_dot_badge(18.8, 5.2, 3.0)
     return svg_wrap(body)
 
 def vpn_svg():
@@ -209,225 +205,109 @@ def vpn_svg():
         '<rect x="3.8" y="4.0" width="10.2" height="7.8" rx="0.6" fill="#4f8cc9" stroke="#2a3138" stroke-width="0.75"/>'
         '<rect x="7.5" y="13.6" width="2.8" height="4.4" fill="#ffffff" stroke="#2a3138" stroke-width="1.2"/>'
         '<rect x="4.2" y="17.8" width="9.4" height="3.8" rx="1.0" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
-        '<path d="M14.6 12.6 L14.6 10.2 A2.6 2.6 0 0 1 19.8 10.2 L19.8 12.6" fill="none" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
-        '<path d="M14.6 12.6 L14.6 10.2 A2.6 2.6 0 0 1 19.8 10.2 L19.8 12.6" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>'
-        '<rect x="13.0" y="12.4" width="8.6" height="9.4" rx="1.3" fill="#f7d147" stroke="#2a3138" stroke-width="1.3"/>'
-        '<circle cx="17.3" cy="17.0" r="1.2" fill="#2a3138"/>'
+        + halo("M14.6 12.6 L14.6 10.2 A2.6 2.6 0 0 1 19.8 10.2 L19.8 12.6", "2.8", "1.4")
+        + '<rect x="13.0" y="12.4" width="8.6" height="9.4" rx="1.3" fill="#f7d147" stroke="#2a3138" stroke-width="1.3"/>'
+        + '<circle cx="17.3" cy="17.0" r="1.2" fill="#2a3138"/>'
     )
 
 def airplane_svg():
-    return svg_wrap(
-        '<path d="M12.0 1.8 C13.0 1.8 13.7 2.5 13.7 3.5 L13.7 8.4 L21.8 13.2 L21.8 15.4 L13.7 13.0 L13.7 18.2 L16.7 20.3 L16.7 21.8 L12.0 20.5 L7.3 21.8 L7.3 20.3 L10.3 18.2 L10.3 13.0 L2.2 15.4 L2.2 13.2 L10.3 8.4 L10.3 3.5 C10.3 2.5 11.0 1.8 12.0 1.8 Z" '
-        'fill="#ffffff" stroke="#2a3138" stroke-width="1.5" stroke-linejoin="round"/>'
-    )
+    return svg_wrap('<path d="M12.0 1.8 C13.0 1.8 13.7 2.5 13.7 3.5 L13.7 8.4 L21.8 13.2 L21.8 15.4 L13.7 13.0 L13.7 18.2 L16.7 20.3 L16.7 21.8 L12.0 20.5 L7.3 21.8 L7.3 20.3 L10.3 18.2 L10.3 13.0 L2.2 15.4 L2.2 13.2 L10.3 8.4 L10.3 3.5 C10.3 2.5 11.0 1.8 12.0 1.8 Z" fill="#ffffff" stroke="#2a3138" stroke-width="1.5" stroke-linejoin="round"/>')
 
 def speaker_svg(waves, muted=False):
+    arcs = ((1, "M13.81 9.32 A3.6 3.6 0 0 1 13.81 14.68"), (2, "M15.88 7.02 A6.7 6.7 0 0 1 15.88 16.98"), (3, "M17.96 4.72 A9.8 9.8 0 0 1 17.96 19.28"))
     body = '<path d="M1.9 7.8 L6.2 7.8 L11.4 2.4 L11.4 21.6 L6.2 16.2 L1.9 16.2 Z" fill="#ffffff" stroke="#2a3138" stroke-width="1.6" stroke-linejoin="round"/>'
-    if muted:
-        body += red_x_badge(17.8, 17.4, 4.1)
-    else:
-        # Concentric circular arcs centered at speaker mouth (11.4, 12.0), -48..+48 deg,
-        # apex x = 11.4 + r <= 21.2 (+ 1.4 half-stroke = 22.6 <= 23.0).
-        arcs = (
-            (1, "M13.81 9.32 A3.6 3.6 0 0 1 13.81 14.68"),
-            (2, "M15.88 7.02 A6.7 6.7 0 0 1 15.88 16.98"),
-            (3, "M17.96 4.72 A9.8 9.8 0 0 1 17.96 19.28"),
-        )
-        for lvl, d in arcs:
-            if waves >= lvl:
-                body += (
-                    f'<path d="{d}" fill="none" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
-                    f'<path d="{d}" fill="none" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round"/>'
-                )
+    body += red_x_badge(17.8, 17.4, 4.1) if muted else "".join(halo(d, "2.8", "1.55") for lvl, d in arcs if waves >= lvl)
     return svg_wrap(body)
 
 def mic_svg(muted=False):
     body = (
         '<rect x="8.4" y="2.0" width="7.2" height="11.6" rx="3.6" fill="#ffffff" stroke="#2a3138" stroke-width="1.5"/>'
-        '<path d="M5.4 10.6 A6.6 6.6 0 0 0 18.6 10.6" fill="none" stroke="#2a3138" stroke-width="3.0" stroke-linecap="round"/>'
-        '<path d="M5.4 10.6 A6.6 6.6 0 0 0 18.6 10.6" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/>'
-        '<path d="M12.0 17.2 L12.0 21.1 M7.8 21.1 L16.2 21.1" fill="none" stroke="#2a3138" stroke-width="3.0" stroke-linecap="round"/>'
-        '<path d="M12.0 17.2 L12.0 21.1 M7.8 21.1 L16.2 21.1" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/>'
+        + halo("M5.4 10.6 A6.6 6.6 0 0 0 18.6 10.6", "3.0", "1.6")
+        + halo("M12.0 17.2 L12.0 21.1 M7.8 21.1 L16.2 21.1", "3.0", "1.6")
     )
-    if muted:
-        body = (
-            f'<g opacity="0.68">{body}</g>'
-            '<path d="M3.2 3.2 L20.8 20.8" stroke="#ffffff" stroke-width="3.8" stroke-linecap="round"/>'
-            '<path d="M3.2 3.2 L20.8 20.8" stroke="#d23b2a" stroke-width="2.1" stroke-linecap="round"/>'
-        )
-    return svg_wrap(body)
+    return svg_wrap(slash(body) if muted else body)
 
 def notif_svg(state):
-    bell = (
-        "M12.0 1.8 C13.1 1.8 13.9 2.5 13.9 3.5 L13.9 4.2 "
-        "C17.4 5.0 19.4 7.7 19.4 11.4 L19.4 15.0 L21.6 17.7 "
-        "C22.0 18.2 21.6 18.9 21.0 18.9 L3.0 18.9 C2.4 18.9 2.0 18.2 2.4 17.7 "
-        "L4.6 15.0 L4.6 11.4 C4.6 7.7 6.6 5.0 10.1 4.2 L10.1 3.5 "
-        "C10.1 2.5 10.9 1.8 12.0 1.8 Z"
-    )
+    bell = "M12.0 1.8 C13.1 1.8 13.9 2.5 13.9 3.5 L13.9 4.2 C17.4 5.0 19.4 7.7 19.4 11.4 L19.4 15.0 L21.6 17.7 C22.0 18.2 21.6 18.9 21.0 18.9 L3.0 18.9 C2.4 18.9 2.0 18.2 2.4 17.7 L4.6 15.0 L4.6 11.4 C4.6 7.7 6.6 5.0 10.1 4.2 L10.1 3.5 C10.1 2.5 10.9 1.8 12.0 1.8 Z"
     body = (
         f'<circle cx="12.0" cy="19.8" r="2.15" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>'
         f'<path d="{bell}" fill="#ffffff" stroke="#2a3138" stroke-width="1.5" stroke-linejoin="round"/>'
         '<path d="M7.3 11.4 C7.3 8.6 8.5 6.8 10.4 5.9" fill="none" stroke="#c8dff5" stroke-width="1.3" stroke-linecap="round"/>'
     )
-    if state == "disabled":
-        body = (
-            f'<g opacity="0.68">{body}</g>'
-            '<path d="M3.2 3.2 L20.8 20.8" stroke="#ffffff" stroke-width="3.8" stroke-linecap="round"/>'
-            '<path d="M3.2 3.2 L20.8 20.8" stroke="#d23b2a" stroke-width="2.1" stroke-linecap="round"/>'
-        )
-    elif state == "new":
-        body += blue_dot_badge(18.8, 5.2, 3.3)
+    if state == "disabled": body = slash(body)
+    elif state == "new": body += blue_dot_badge(18.8, 5.2, 3.3)
     return svg_wrap(body)
 
 def bluetooth_svg(active=True):
-    rune = "M11.5 3.1 L11.5 20.7 L18.4 15.8 L5.8 7.8 M5.8 16.0 L18.4 8.0 L11.5 3.1"
-    body = (
-        f'<path d="{rune}" fill="none" stroke="#2a3138" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>'
-        f'<path d="{rune}" fill="none" stroke="#ffffff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>'
-    )
-    if not active:
-        body = (
-            f'<g opacity="0.60">{body}</g>'
-            '<path d="M3.4 3.4 L20.6 20.6" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/>'
-            '<path d="M3.4 3.4 L20.6 20.6" stroke="#d23b2a" stroke-width="2.0" stroke-linecap="round"/>'
-        )
-    return svg_wrap(body)
+    body = halo("M11.5 3.1 L11.5 20.7 L18.4 15.8 L5.8 7.8 M5.8 16.0 L18.4 8.0 L11.5 3.1", "3.8", "2.0", join=True)
+    return svg_wrap(body if active else slash(body, "0.60", "M3.4 3.4 L20.6 20.6", "3.6", "2.0"))
 
 def battery_svg(level, charging=False, limited=False):
     fill_h = round(13.6 * max(0, min(100, level)) / 100.0, 2)
-    fill_y = round(19.8 - fill_h, 2)
     fill_col = "#e04333" if (level <= 10 and not charging) else "#ffffff"
     parts = [
         '<rect x="8.8" y="1.8" width="6.4" height="2.6" rx="0.8" fill="#ffffff" stroke="#2a3138" stroke-width="1.3"/>',
         '<rect x="5.4" y="4.2" width="13.2" height="17.6" rx="1.6" fill="#2a3138" fill-opacity="0.55" stroke="#2a3138" stroke-width="1.5"/>',
         '<rect x="6.2" y="5.0" width="11.6" height="16.0" rx="1.0" fill="none" stroke="#ffffff" stroke-width="1.3"/>',
     ]
-    if fill_h >= 0.8:
-        parts.append(f'<rect x="7.7" y="{fill_y}" width="8.6" height="{fill_h}" rx="0.5" fill="{fill_col}"/>')
-    if charging:
-        parts.append(
-            '<path d="M13.4 6.8 L8.6 13.6 L11.8 13.6 L10.6 19.6 L15.6 12.4 L12.3 12.4 Z" '
-            'fill="#f7d147" stroke="#2a3138" stroke-width="1.15" stroke-linejoin="round"/>'
-        )
-    if limited:
-        parts.append(blue_dot_badge(18.6, 5.8, 2.9))
+    if fill_h >= 0.8: parts.append(f'<rect x="7.7" y="{round(19.8 - fill_h, 2)}" width="8.6" height="{fill_h}" rx="0.5" fill="{fill_col}"/>')
+    if charging: parts.append('<path d="M13.4 6.8 L8.6 13.6 L11.8 13.6 L10.6 19.6 L15.6 12.4 L12.3 12.4 Z" fill="#f7d147" stroke="#2a3138" stroke-width="1.15" stroke-linejoin="round"/>')
+    if limited: parts.append(blue_dot_badge(18.6, 5.8, 2.9))
     return svg_wrap("".join(parts))
 
 def plugged_svg():
     return svg_wrap(
-        '<path d="M8.6 2.6 L8.6 7.0 M15.4 2.6 L15.4 7.0" stroke="#2a3138" stroke-width="3.0" stroke-linecap="round"/>'
-        '<path d="M8.6 2.6 L8.6 7.0 M15.4 2.6 L15.4 7.0" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round"/>'
-        '<path d="M5.6 7.0 L18.4 7.0 L18.4 11.4 C18.4 14.8 15.6 17.2 12.0 17.2 C8.4 17.2 5.6 14.8 5.6 11.4 Z" fill="#ffffff" stroke="#2a3138" stroke-width="1.5" stroke-linejoin="round"/>'
-        '<path d="M12.0 17.2 L12.0 21.1" stroke="#2a3138" stroke-width="3.0" stroke-linecap="round"/>'
-        '<path d="M12.0 17.2 L12.0 21.1" stroke="#ffffff" stroke-width="1.55" stroke-linecap="round"/>'
+        halo("M8.6 2.6 L8.6 7.0 M15.4 2.6 L15.4 7.0", "3.0", "1.55", fill_none=False)
+        + '<path d="M5.6 7.0 L18.4 7.0 L18.4 11.4 C18.4 14.8 15.6 17.2 12.0 17.2 C8.4 17.2 5.6 14.8 5.6 11.4 Z" fill="#ffffff" stroke="#2a3138" stroke-width="1.5" stroke-linejoin="round"/>'
+        + halo("M12.0 17.2 L12.0 21.1", "3.0", "1.55", fill_none=False)
     )
 
 def brightness_svg(mode):
     op = {"off": "0.35", "low": "0.58", "medium": "0.82", "high": "1.0"}[mode]
-    rays = (
-        "M12 2.6 L12 5.1 M12 18.9 L12 21.4 M2.6 12 L5.1 12 M18.9 12 L21.4 12 "
-        "M5.35 5.35 L7.12 7.12 M16.88 16.88 L18.65 18.65 M18.65 5.35 L16.88 7.12 M7.12 16.88 L5.35 18.65"
-    )
+    rays = "M12 2.6 L12 5.1 M12 18.9 L12 21.4 M2.6 12 L5.1 12 M18.9 12 L21.4 12 M5.35 5.35 L7.12 7.12 M16.88 16.88 L18.65 18.65 M18.65 5.35 L16.88 7.12 M7.12 16.88 L5.35 18.65"
     fill = "#ffffff" if mode in ("medium", "high") else "#2a3138"
-    return svg_wrap(
-        f'<g opacity="{op}">'
-        f'<path d="{rays}" stroke="#2a3138" stroke-width="2.8" stroke-linecap="round"/>'
-        f'<path d="{rays}" stroke="#ffffff" stroke-width="1.45" stroke-linecap="round"/>'
-        '</g>'
-        f'<circle cx="12.0" cy="12.0" r="4.5" fill="{fill}" stroke="#2a3138" stroke-width="1.5"/>'
-        '<circle cx="12.0" cy="12.0" r="3.5" fill="none" stroke="#ffffff" stroke-width="1.2"/>'
-    )
+    return svg_wrap(f'<g opacity="{op}">{halo(rays, "2.8", "1.45", fill_none=False)}</g><circle cx="12.0" cy="12.0" r="4.5" fill="{fill}" stroke="#2a3138" stroke-width="1.5"/><circle cx="12.0" cy="12.0" r="3.5" fill="none" stroke="#ffffff" stroke-width="1.2"/>')
 
 def kbd_brightness_svg():
     return svg_wrap(
-        '<path d="M12 3.6 L12 6.8 M6.0 6.0 L8.0 8.2 M18.0 6.0 L16.0 8.2 M2.8 11.2 L5.4 11.6 M21.2 11.2 L18.6 11.6" stroke="#2a3138" stroke-width="3.0" stroke-linecap="round"/>'
-        '<path d="M12 3.6 L12 6.8 M6.0 6.0 L8.0 8.2 M18.0 6.0 L16.0 8.2 M2.8 11.2 L5.4 11.6 M21.2 11.2 L18.6 11.6" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round"/>'
-        '<rect x="2.2" y="15.0" width="19.6" height="6.4" rx="1.3" fill="#ffffff" stroke="#2a3138" stroke-width="1.4"/>'
-        '<rect x="5.8" y="17.3" width="12.4" height="1.7" rx="0.55" fill="#2a3138"/>'
+        halo("M12 3.6 L12 6.8 M6.0 6.0 L8.0 8.2 M18.0 6.0 L16.0 8.2 M2.8 11.2 L5.4 11.6 M21.2 11.2 L18.6 11.6", "3.0", "1.5", fill_none=False)
+        + '<rect x="2.2" y="15.0" width="19.6" height="6.4" rx="1.3" fill="#ffffff" stroke="#2a3138" stroke-width="1.4"/>'
+        + '<rect x="5.8" y="17.3" width="12.4" height="1.7" rx="0.55" fill="#2a3138"/>'
     )
 
-def chevron_svg(direction):
-    paths = {
-        "up": "M4.6 15.6 L12.0 8.2 L19.4 15.6",
-        "down": "M4.6 8.4 L12.0 15.8 L19.4 8.4",
-        "previous": "M15.6 4.6 L8.2 12.0 L15.6 19.4",
-        "next": "M8.4 4.6 L15.8 12.0 L8.4 19.4",
-    }
-    d = paths[direction]
-    return svg_wrap(
-        f'<path d="{d}" fill="none" stroke="#2a3138" stroke-width="4.0" stroke-linecap="round" stroke-linejoin="round"/>'
-        f'<path d="{d}" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>'
-    )
+CHEVRONS = {"up": "M4.6 15.6 L12.0 8.2 L19.4 15.6", "down": "M4.6 8.4 L12.0 15.8 L19.4 8.4", "previous": "M15.6 4.6 L8.2 12.0 L15.6 19.4", "next": "M8.4 4.6 L15.8 12.0 L8.4 19.4"}
 
 icons = {
-    "network-wireless-signal-excellent-symbolic": wifi_svg(5),
-    "network-wireless-signal-good-symbolic": wifi_svg(4),
-    "network-wireless-signal-ok-symbolic": wifi_svg(3),
-    "network-wireless-signal-weak-symbolic": wifi_svg(2),
-    "network-wireless-signal-none-symbolic": wifi_svg(0, disconnected=True),
+    **{f"network-wireless-signal-{n}-symbolic": wifi_svg(b, disconnected=(b == 0)) for n, b in (("excellent", 5), ("good", 4), ("ok", 3), ("weak", 2), ("none", 0))},
     "network-wireless-acquiring-symbolic": wifi_svg(2, acquiring=True),
-    "network-wired-symbolic": wired_svg(),
-    "network-wired-acquiring-symbolic": wired_svg(acquiring=True),
-    "network-wired-disconnected-symbolic": wired_svg(disconnected=True),
-    "network-vpn-symbolic": vpn_svg(),
-    "airplane-mode-symbolic": airplane_svg(),
-    "audio-volume-high-symbolic": speaker_svg(3),
-    "audio-volume-medium-symbolic": speaker_svg(2),
-    "audio-volume-low-symbolic": speaker_svg(1),
-    "audio-volume-muted-symbolic": speaker_svg(0, muted=True),
-    "microphone-sensitivity-high-symbolic": mic_svg(False),
-    "microphone-sensitivity-muted-symbolic": mic_svg(True),
-    "cosmic-applet-notification-symbolic": notif_svg("normal"),
-    "cosmic-applet-notification-new-symbolic": notif_svg("new"),
-    "cosmic-applet-notification-disabled-symbolic": notif_svg("disabled"),
-    "cosmic-applet-bluetooth-active-symbolic": bluetooth_svg(True),
-    "cosmic-applet-bluetooth-disabled-symbolic": bluetooth_svg(False),
+    "network-wired-symbolic": wired_svg(), "network-wired-acquiring-symbolic": wired_svg(acquiring=True), "network-wired-disconnected-symbolic": wired_svg(disconnected=True),
+    "network-vpn-symbolic": vpn_svg(), "airplane-mode-symbolic": airplane_svg(),
+    **{f"audio-volume-{n}-symbolic": speaker_svg(w, muted=(w == 0)) for n, w in (("high", 3), ("medium", 2), ("low", 1), ("muted", 0))},
+    "microphone-sensitivity-high-symbolic": mic_svg(False), "microphone-sensitivity-muted-symbolic": mic_svg(True),
+    **{f'cosmic-applet-notification{"" if s == "normal" else "-" + s}-symbolic': notif_svg(s) for s in ("normal", "new", "disabled")},
+    "cosmic-applet-bluetooth-active-symbolic": bluetooth_svg(True), "cosmic-applet-bluetooth-disabled-symbolic": bluetooth_svg(False),
     "plugged-into-power-symbolic": plugged_svg(),
-    "cosmic-applet-battery-display-brightness-high-symbolic": brightness_svg("high"),
-    "cosmic-applet-battery-display-brightness-medium-symbolic": brightness_svg("medium"),
-    "cosmic-applet-battery-display-brightness-low-symbolic": brightness_svg("low"),
-    "cosmic-applet-battery-display-brightness-off-symbolic": brightness_svg("off"),
+    **{f"cosmic-applet-battery-display-brightness-{m}-symbolic": brightness_svg(m) for m in ("high", "medium", "low", "off")},
     "keyboard-brightness-symbolic": kbd_brightness_svg(),
-    "go-up-symbolic": chevron_svg("up"),
-    "go-down-symbolic": chevron_svg("down"),
-    "go-previous-symbolic": chevron_svg("previous"),
-    "go-next-symbolic": chevron_svg("next"),
+    **{f"go-{d}-symbolic": svg_wrap(halo(p, "4.0", "2.1", join=True)) for d, p in CHEVRONS.items()},
 }
-
-aliases = {
-    "network-offline-symbolic": "network-wireless-signal-none-symbolic",
-    "network-wireless-error-symbolic": "network-wireless-signal-none-symbolic",
-    "network-wireless-disconnected-symbolic": "network-wireless-signal-none-symbolic",
-    "network-wireless-offline-symbolic": "network-wireless-signal-none-symbolic",
-    "audio-volume-overamplified-symbolic": "audio-volume-high-symbolic",
-    "microphone-sensitivity-medium-symbolic": "microphone-sensitivity-high-symbolic",
-    "microphone-sensitivity-low-symbolic": "microphone-sensitivity-high-symbolic",
-    "notification-symbolic": "cosmic-applet-notification-symbolic",
-    "notification-new-symbolic": "cosmic-applet-notification-new-symbolic",
-    "notification-disabled-symbolic": "cosmic-applet-notification-disabled-symbolic",
-    "bluetooth-active-symbolic": "cosmic-applet-bluetooth-active-symbolic",
-    "bluetooth-disabled-symbolic": "cosmic-applet-bluetooth-disabled-symbolic",
-    "bluetooth-symbolic": "cosmic-applet-bluetooth-active-symbolic",
-    "display-brightness-symbolic": "cosmic-applet-battery-display-brightness-high-symbolic",
-}
-
+aliases = {a: t for t, names in {
+    "network-wireless-signal-none-symbolic": ("network-offline-symbolic", "network-wireless-error-symbolic", "network-wireless-disconnected-symbolic", "network-wireless-offline-symbolic"),
+    "audio-volume-high-symbolic": ("audio-volume-overamplified-symbolic",),
+    "microphone-sensitivity-high-symbolic": ("microphone-sensitivity-medium-symbolic", "microphone-sensitivity-low-symbolic"),
+    "cosmic-applet-notification-symbolic": ("notification-symbolic",), "cosmic-applet-notification-new-symbolic": ("notification-new-symbolic",), "cosmic-applet-notification-disabled-symbolic": ("notification-disabled-symbolic",),
+    "cosmic-applet-bluetooth-active-symbolic": ("bluetooth-active-symbolic", "bluetooth-symbolic"), "cosmic-applet-bluetooth-disabled-symbolic": ("bluetooth-disabled-symbolic",),
+    "cosmic-applet-battery-display-brightness-high-symbolic": ("display-brightness-symbolic",),
+    "cosmic-applet-battery-level-80-symbolic": ("battery-symbolic",),
+    "cosmic-applet-battery-level-20-symbolic": ("battery-low", "battery-low-symbolic"),
+    "cosmic-applet-battery-level-10-symbolic": ("battery-caution", "battery-caution-symbolic"),
+}.items() for a in names}
 for lvl in (0, 5, 10, 20, 30, 35, 40, 50, 60, 65, 70, 80, 90, 100):
     for limited in (False, True):
         for charging in (False, True):
-            lim_s = "limited-" if limited else ""
-            chg_s = "charging-" if charging else ""
-            icons[f"cosmic-applet-battery-level-{lvl}-{lim_s}{chg_s}symbolic"] = battery_svg(lvl, charging=charging, limited=limited)
-    pad = f"{lvl:03d}"
-    aliases[f"battery-{pad}"] = f"cosmic-applet-battery-level-{lvl}-symbolic"
-    aliases[f"battery-{pad}-charging"] = f"cosmic-applet-battery-level-{lvl}-charging-symbolic"
-aliases.update({
-    "battery-symbolic": "cosmic-applet-battery-level-80-symbolic",
-    "battery-low": "cosmic-applet-battery-level-20-symbolic",
-    "battery-low-symbolic": "cosmic-applet-battery-level-20-symbolic",
-    "battery-caution": "cosmic-applet-battery-level-10-symbolic",
-    "battery-caution-symbolic": "cosmic-applet-battery-level-10-symbolic",
-})
+            icons[f'cosmic-applet-battery-level-{lvl}-{"limited-" if limited else ""}{"charging-" if charging else ""}symbolic'] = battery_svg(lvl, charging=charging, limited=limited)
+    aliases[f"battery-{lvl:03d}"] = f"cosmic-applet-battery-level-{lvl}-symbolic"
+    aliases[f"battery-{lvl:03d}-charging"] = f"cosmic-applet-battery-level-{lvl}-charging-symbolic"
 
 with tempfile.TemporaryDirectory() as tmp:
     for name, svg in icons.items():
@@ -460,56 +340,38 @@ PYEOF
     ox_link() { # ox_link <context> <ox-name> <relative target>
       if [ -e "$THEME/scalable/$1/$3" ]; then ln -sfn "$3" "$THEME/scalable/$1/$2.svg"; else echo "missing Aero icon $1/$3 for $2" >&2; exit 1; fi
     }
-    ox_link places ox-file-folder-flat folder.svg
-    ox_link places ox-home-20-color user-home.svg
-    ox_link places ox-desktop-20-color user-desktop.svg
-    ox_link places ox-downloads-20-color folder-downloads.svg
-    ox_link places ox-music-20-color folder-music.svg
-    ox_link places ox-network-20-color network-workgroup.svg
-    ox_link places ox-laptop-20-color ../devices/computer.svg
-    ox_link actions ox-mail-20-color ../apps/mail.svg
-    for z in 20 32 48; do
-      ox_link mimetypes "ox-document-$z-color" text-x-generic.svg
-      ox_link mimetypes "ox-document-text-$z-color" text-plain.svg
-      ox_link mimetypes "ox-headphones-$z-color" audio-x-generic.svg
-      ox_link mimetypes "ox-image-$z-color" image-x-generic.svg
-      ox_link mimetypes "ox-table-$z-color" libreoffice-oasis-spreadsheet.svg
-      ox_link mimetypes "ox-video-$z-color" video-x-generic.svg
+    for p in places:ox-file-folder-flat:folder.svg places:ox-home-20-color:user-home.svg places:ox-desktop-20-color:user-desktop.svg places:ox-downloads-20-color:folder-downloads.svg places:ox-music-20-color:folder-music.svg places:ox-network-20-color:network-workgroup.svg places:ox-laptop-20-color:../devices/computer.svg actions:ox-mail-20-color:../apps/mail.svg; do
+      IFS=: read -r c n t <<< "$p"; ox_link "$c" "$n" "$t"
     done
+    for z in 20 32 48; do for p in document:text-x-generic document-text:text-plain headphones:audio-x-generic image:image-x-generic table:libreoffice-oasis-spreadsheet video:video-x-generic; do ox_link mimetypes "ox-''${p%%:*}-$z-color" "''${p#*:}.svg"; done; done
     for z in 20 24; do ox_link mimetypes "ox-code-$z-color" text-x-script.svg; done
-    # Cross-framework aliases (nix/lib/icon-aliases.nix): Freedesktop standard names,
-    # GNOME 2 / MATE / KDE / Xfce legacy names and toolkit-specific names -> Windows 7 Aero art.
-    # Linked in scalable/ and in every fixed-size PNG directory so GTK 3, GTK 4, Qt 5/6 and COSMIC
-    # resolve them inside this theme instead of falling through Inherits to Adwaita/Breeze/hicolor.
+    mirror_pngs() { # mirror_pngs <ctx> <name> <tctx> <tb>
+      for z in 16 22 24 32 48; do
+        if [ -e "$THEME/$3/$z/$4.png" ] && [ ! -e "$THEME/$1/$z/$2.png" ]; then
+          mkdir -p "$THEME/$1/$z"
+          if [ "$1" = "$3" ]; then ln -s "$4.png" "$THEME/$1/$z/$2.png"; else ln -s "../../$3/$z/$4.png" "$THEME/$1/$z/$2.png"; fi
+        fi
+      done
+    }
+    # Cross-framework aliases (nix/lib/icon-aliases.nix) in scalable/ and fixed-size PNG dirs.
     aero_alias() { # aero_alias <context> <alias> <target context/file.svg>
       local ctx="$1" name="$2" tctx="''${3%%/*}" tfile="''${3#*/}" tb="''${3#*/}"
       case "$name" in *-symbolic*) echo "refusing symbolic alias $name" >&2; exit 1 ;; esac
       tb="''${tb%.svg}"
-      # A dangling source symlink (e.g. inode-symlink) does not count as present; replace it.
       if [ -e "$THEME/scalable/$ctx/$name.svg" ]; then return 0; fi
       if [ -L "$THEME/scalable/$ctx/$name.svg" ]; then rm "$THEME/scalable/$ctx/$name.svg"; fi
       if [ ! -e "$THEME/scalable/$tctx/$tfile" ]; then echo "missing Aero icon $3 for $name" >&2; exit 1; fi
       mkdir -p "$THEME/scalable/$ctx"
       if [ "$ctx" = "$tctx" ]; then ln -s "$tfile" "$THEME/scalable/$ctx/$name.svg"; else ln -s "../../scalable/$tctx/$tfile" "$THEME/scalable/$ctx/$name.svg"; fi
-      for z in 16 22 24 32 48; do
-        if [ -e "$THEME/$tctx/$z/$tb.png" ] && [ ! -e "$THEME/$ctx/$z/$name.png" ]; then
-          mkdir -p "$THEME/$ctx/$z"
-          if [ "$ctx" = "$tctx" ]; then ln -s "$tb.png" "$THEME/$ctx/$z/$name.png"; else ln -s "../../$tctx/$z/$tb.png" "$THEME/$ctx/$z/$name.png"; fi
-        fi
-      done
+      mirror_pngs "$ctx" "$name" "$tctx" "$tb"
     }
     while read -r ctx name target; do aero_alias "$ctx" "$name" "$target"; done <<'ALIASES'
 ${iconAliasLines}
 ALIASES
-    # OpenXplorer aliases also get fixed-size PNG links (ox_link above only writes scalable/).
     for f in "$THEME"/scalable/{places,actions,mimetypes}/ox-*.svg; do
       n="$(basename "$f" .svg)"; ctx="$(basename "$(dirname "$f")")"; t="$(readlink "$f")"
       tctx="$ctx"; case "$t" in ../*) tctx="$(basename "$(dirname "$t")")" ;; esac; tb="$(basename "$t" .svg)"
-      for z in 16 22 24 32 48; do
-        if [ -e "$THEME/$tctx/$z/$tb.png" ] && [ ! -e "$THEME/$ctx/$z/$n.png" ]; then
-          if [ "$ctx" = "$tctx" ]; then ln -s "$tb.png" "$THEME/$ctx/$z/$n.png"; else ln -s "../../$tctx/$z/$tb.png" "$THEME/$ctx/$z/$n.png"; fi
-        fi
-      done
+      mirror_pngs "$ctx" "$n" "$tctx" "$tb"
     done
     printf '%s' ${lib.escapeShellArg indexThemeText} > "$THEME/index.theme"; find -L "$THEME" -type l -delete; gtk-update-icon-cache --force "$THEME"
     runHook postInstall

@@ -33,32 +33,13 @@
           inherit nixpkgs system;
           aerospace = self;
         };
+      pkgNames = [ "cosmic-comp" "cosmic-panel" "cosmic-settings" "cosmic-files" "cosmic-workspaces-epoch" "aero-applets" "atp-assets" "aero-glass-assets" ];
+      checkPkgNames = [ "aero-glass-assets" "atp-assets" "aero-applets" "cosmic-panel" "cosmic-settings" "cosmic-files" "cosmic-comp" ];
       in
       {
-        packages = {
-          cosmic-comp = pkgs.cosmic-comp;
-          cosmic-panel = pkgs.cosmic-panel;
-          cosmic-settings = pkgs.cosmic-settings;
-          cosmic-files = pkgs.cosmic-files;
-          cosmic-workspaces-epoch = pkgs.cosmic-workspaces-epoch;
-          aero-applets = pkgs.aero-applets;
-          atp-assets = pkgs.atp-assets;
-          aero-glass-assets = pkgs.aero-glass-assets;
-          default = pkgs.aero-applets;
-        };
-
+        packages = pkgs.lib.genAttrs pkgNames (n: pkgs.${n}) // { default = pkgs.aero-applets; };
         devShells.default = import ./nix/devshell.nix { inherit pkgs; };
-
-        checks = {
-          inherit (multiHostChecks) laptop-eval desktop-pc-eval;
-          aero-glass-assets = pkgs.aero-glass-assets;
-          atp-assets = pkgs.atp-assets;
-          aero-applets = pkgs.aero-applets;
-          cosmic-panel = pkgs.cosmic-panel;
-          cosmic-settings = pkgs.cosmic-settings;
-          cosmic-files = pkgs.cosmic-files;
-          cosmic-comp = pkgs.cosmic-comp;
-        };
+        checks = pkgs.lib.genAttrs checkPkgNames (n: pkgs.${n}) // { inherit (multiHostChecks) laptop-eval desktop-pc-eval; };
       }
     );
 }

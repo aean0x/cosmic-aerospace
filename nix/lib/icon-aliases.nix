@@ -1,990 +1,467 @@
-# Cross-framework icon-name aliases -> Windows 7 Aero art.
-# Sources: Freedesktop Icon Naming Specification 0.8.90 standard names,
-# icon-naming-utils legacy-icon-mapping.xml (GNOME 2 / KDE / Xfce legacy names),
-# and the non-symbolic names shipped by Adwaita, GNOME, MATE, Breeze, Cosmic and hicolor.
-# Each value is "<context>/<file>.svg" relative to the theme's scalable/ directory and must
-# resolve to an icon that exists in "Windows 7 Aero" (checked at build time).
+# Cross-framework icon-name aliases -> Windows 7 Aero art (grouped by target).
+# Sources: Freedesktop Icon Naming Spec 0.8.90, icon-naming-utils legacy-icon-mapping.xml,
+# and non-symbolic names shipped by Adwaita, GNOME, MATE, Breeze, Cosmic and hicolor.
 # Monochrome *-symbolic function/menu icons are deliberately never aliased.
-# Pairing: each standard or legacy name is matched by the Freedesktop description
-# (or the legacy-icon-mapping.xml target) to the Windows 7 filename with the same meaning.
-# Legacy document-open names are left alone so monochrome function buttons stay unchanged.
+let
+  startDistros = [ "antergos" "archlinux" "debian" "elementary" "fedora" "kubuntu" "linux-mint" "lubuntu" "mageia" "manjaro" "opensuse" "pop-os" "slackware" "solus" "ubuntu" "ubuntu-gnome" "ubuntu-mate" "xubuntu" ];
+  prefix = p: map (s: "${p}${s}");
+in
 {
-  # Windows 7 SVG source icons that the curation step drops (media-* device art and
-  # archive actions) and that are copied back so device and archive names resolve.
+  # Windows 7 SVG source icons dropped by curation and copied back for devices/archives.
   restore = [
-    "devices/media-flash-memory-stick"
-    "devices/media-flash-sd-mmc"
-    "devices/media-flash-smart-media"
-    "devices/media-flash"
-    "devices/media-floppy"
-    "devices/media-optical-audio"
-    "devices/media-optical-blue-ray"
-    "devices/media-optical-blueray-audio"
-    "devices/media-optical-blueray-video"
-    "devices/media-optical-blueray"
-    "devices/media-optical-data"
-    "devices/media-optical-dvd-audio"
-    "devices/media-optical-dvd-video"
-    "devices/media-optical-dvd"
-    "devices/media-optical-mixed-cd"
-    "devices/media-optical-recordable"
-    "devices/media-optical-umount"
-    "devices/media-optical-video"
-    "devices/media-optical"
-    "devices/media-removable-usb-wlan"
-    "devices/media-write-cd"
-    "devices/media-write-dvd"
-    "actions/archive-extract"
-    "actions/archive-insert"
-    "actions/archive-insert-directory"
-    "actions/archive-remove"
-    "actions/document-open-folder"
+    "devices/media-flash-memory-stick" "devices/media-flash-sd-mmc" "devices/media-flash-smart-media"
+    "devices/media-flash" "devices/media-floppy" "devices/media-optical-audio"
+    "devices/media-optical-blue-ray" "devices/media-optical-blueray-audio" "devices/media-optical-blueray-video"
+    "devices/media-optical-blueray" "devices/media-optical-data" "devices/media-optical-dvd-audio"
+    "devices/media-optical-dvd-video" "devices/media-optical-dvd" "devices/media-optical-mixed-cd"
+    "devices/media-optical-recordable" "devices/media-optical-umount" "devices/media-optical-video"
+    "devices/media-optical" "devices/media-removable-usb-wlan" "devices/media-write-cd"
+    "devices/media-write-dvd" "actions/archive-extract" "actions/archive-insert"
+    "actions/archive-insert-directory" "actions/archive-remove" "actions/document-open-folder"
   ];
   aliases = {
-    # places (94)
     places = {
-      "application-x-gnome-saved-search" = "places/folder-search.svg";
-      "cs-desktop" = "places/user-desktop.svg";
-      "desktop-panel" = "places/user-desktop.svg";
-      "distributor-logo" = "places/start-here.svg";
-      "distributor-logo-antergos" = "places/start-here.svg";
-      "distributor-logo-archlinux" = "places/start-here.svg";
-      "distributor-logo-debian" = "places/start-here.svg";
-      "distributor-logo-elementary" = "places/start-here.svg";
-      "distributor-logo-elementaryos" = "places/start-here.svg";
-      "distributor-logo-fedora" = "places/start-here.svg";
-      "distributor-logo-kubuntu" = "places/start-here.svg";
-      "distributor-logo-linux-mint" = "places/start-here.svg";
-      "distributor-logo-lubuntu" = "places/start-here.svg";
-      "distributor-logo-mageia" = "places/start-here.svg";
-      "distributor-logo-manjaro" = "places/start-here.svg";
-      "distributor-logo-opensuse" = "places/start-here.svg";
-      "distributor-logo-pop-os" = "places/start-here.svg";
-      "distributor-logo-slackware" = "places/start-here.svg";
-      "distributor-logo-solus" = "places/start-here.svg";
-      "distributor-logo-ubuntu" = "places/start-here.svg";
-      "distributor-logo-ubuntu-gnome" = "places/start-here.svg";
-      "distributor-logo-ubuntu-mate" = "places/start-here.svg";
-      "distributor-logo-xubuntu" = "places/start-here.svg";
-      "emptytrash" = "places/user-trash.svg";
-      "folder-drag-accept" = "places/folder-open.svg";
-      "folder-saved-search" = "places/folder-search.svg";
-      "folder-trash" = "places/user-trash.svg";
-      "folder-visiting" = "places/folder-open.svg";
-      "folder_color_black" = "places/folder-black.svg";
-      "folder_color_blue" = "places/folder-blue.svg";
-      "folder_color_brown" = "places/folder-brown.svg";
-      "folder_color_green" = "places/folder-green.svg";
-      "folder_color_grey" = "places/folder-grey.svg";
-      "folder_color_orange" = "places/folder-orange.svg";
-      "folder_color_pink" = "places/folder-magenta.svg";
-      "folder_color_purple" = "places/folder-violet.svg";
-      "folder_color_red" = "places/folder-red.svg";
-      "folder_color_yellow" = "places/folder-yellow.svg";
-      "folder_home" = "places/user-home.svg";
-      "gnome-fs-desktop" = "places/user-desktop.svg";
-      "gnome-fs-directory" = "places/folder.svg";
-      "gnome-fs-ftp" = "places/folder-remote.svg";
-      "gnome-fs-home" = "places/user-home.svg";
-      "gnome-fs-network" = "places/network-workgroup.svg";
-      "gnome-fs-nfs" = "places/folder-remote.svg";
-      "gnome-fs-server" = "places/network-server.svg";
-      "gnome-fs-share" = "places/folder-remote.svg";
-      "gnome-fs-smb" = "places/folder-remote.svg";
-      "gnome-fs-ssh" = "places/folder-remote.svg";
-      "gnome-fs-trash-empty" = "places/user-trash.svg";
-      "gnome-main-menu" = "places/start-here.svg";
-      "gnome-mime-x-directory-nfs-server" = "places/network-server.svg";
-      "gnome-mime-x-directory-smb-server" = "places/network-server.svg";
-      "gnome-mime-x-directory-smb-share" = "places/folder-remote.svg";
-      "gnome-mime-x-directory-smb-workgroup" = "places/network-workgroup.svg";
-      "gnome-stock-trash" = "places/user-trash.svg";
-      "gtk-directory" = "places/folder.svg";
-      "gtk-network" = "places/network-workgroup.svg";
-      "mail-folder-inbox" = "places/folder-mail.svg";
-      "mail-folder-outbox" = "places/folder-mail.svg";
-      "mail-folder-sent" = "places/folder-mail.svg";
-      "mail-inbox" = "places/folder-mail.svg";
-      "mail-mailbox" = "places/folder-mail.svg";
-      "mail-outbox" = "places/folder-mail.svg";
-      "mail-sent" = "places/folder-mail.svg";
-      "network" = "places/folder-remote.svg";
-      "network_local" = "places/network-workgroup.svg";
-      "novell-button" = "places/start-here.svg";
-      "redhat-network-server" = "places/network-server.svg";
-      "server" = "places/network-server.svg";
-      "show-desktop" = "places/user-desktop.svg";
-      "start-here-antergos" = "places/start-here.svg";
-      "start-here-archlinux" = "places/start-here.svg";
-      "start-here-debian" = "places/start-here.svg";
-      "start-here-elementary" = "places/start-here.svg";
-      "start-here-fedora" = "places/start-here.svg";
-      "start-here-kubuntu" = "places/start-here.svg";
-      "start-here-linux-mint" = "places/start-here.svg";
-      "start-here-lubuntu" = "places/start-here.svg";
-      "start-here-mageia" = "places/start-here.svg";
-      "start-here-manjaro" = "places/start-here.svg";
-      "start-here-opensuse" = "places/start-here.svg";
-      "start-here-pop-os" = "places/start-here.svg";
-      "start-here-slackware" = "places/start-here.svg";
-      "start-here-solus" = "places/start-here.svg";
-      "start-here-ubuntu" = "places/start-here.svg";
-      "start-here-ubuntu-gnome" = "places/start-here.svg";
-      "start-here-ubuntu-mate" = "places/start-here.svg";
-      "start-here-xubuntu" = "places/start-here.svg";
-      "stock_inbox" = "places/folder-mail.svg";
-      "stock_outbox" = "places/folder-mail.svg";
-      "stock_sent-mail" = "places/folder-mail.svg";
-      "user-bookmarks" = "places/folder-bookmark.svg";
-      "xfce-trash_empty" = "places/user-trash.svg";
+      "places/folder-black.svg" = [ "folder_color_black" ];
+      "places/folder-blue.svg" = [ "folder_color_blue" ];
+      "places/folder-bookmark.svg" = [ "user-bookmarks" ];
+      "places/folder-brown.svg" = [ "folder_color_brown" ];
+      "places/folder-green.svg" = [ "folder_color_green" ];
+      "places/folder-grey.svg" = [ "folder_color_grey" ];
+      "places/folder-magenta.svg" = [ "folder_color_pink" ];
+      "places/folder-mail.svg" = [
+        "mail-folder-inbox" "mail-folder-outbox" "mail-folder-sent" "mail-inbox" "mail-mailbox" "mail-outbox" "mail-sent"
+        "stock_inbox" "stock_outbox" "stock_sent-mail"
+      ];
+      "places/folder-open.svg" = [ "folder-drag-accept" "folder-visiting" ];
+      "places/folder-orange.svg" = [ "folder_color_orange" ];
+      "places/folder-red.svg" = [ "folder_color_red" ];
+      "places/folder-remote.svg" = [
+        "gnome-fs-ftp" "gnome-fs-nfs" "gnome-fs-share" "gnome-fs-smb" "gnome-fs-ssh" "gnome-mime-x-directory-smb-share"
+        "network"
+      ];
+      "places/folder-search.svg" = [ "application-x-gnome-saved-search" "folder-saved-search" ];
+      "places/folder-violet.svg" = [ "folder_color_purple" ];
+      "places/folder-yellow.svg" = [ "folder_color_yellow" ];
+      "places/folder.svg" = [ "gnome-fs-directory" "gtk-directory" ];
+      "places/network-server.svg" = [
+        "gnome-fs-server" "gnome-mime-x-directory-nfs-server" "gnome-mime-x-directory-smb-server" "redhat-network-server"
+        "server"
+      ];
+      "places/network-workgroup.svg" = [
+        "gnome-fs-network" "gnome-mime-x-directory-smb-workgroup" "gtk-network" "network_local"
+      ];
+      "places/start-here.svg" = [ "distributor-logo" "distributor-logo-elementaryos" "gnome-main-menu" "novell-button" ] ++ prefix "distributor-logo-" startDistros ++ prefix "start-here-" startDistros;
+      "places/user-desktop.svg" = [ "cs-desktop" "desktop-panel" "gnome-fs-desktop" "show-desktop" ];
+      "places/user-home.svg" = [ "folder_home" "gnome-fs-home" ];
+      "places/user-trash.svg" = [ "emptytrash" "folder-trash" "gnome-fs-trash-empty" "gnome-stock-trash" "xfce-trash_empty" ];
     };
-    # devices (106)
     devices = {
-      "3floppy_unmount" = "devices/media-floppy.svg";
-      "ac-adapter" = "devices/battery.svg";
-      "accessories-camera" = "devices/camera-photo.svg";
-      "blueman-device" = "devices/network-bluetooth.svg";
-      "bluetooth" = "devices/network-bluetooth.svg";
-      "camera_unmount" = "devices/camera-photo.svg";
-      "cdrom_unmount" = "devices/media-optical.svg";
-      "cdwriter_unmount" = "devices/media-optical.svg";
-      "cs-mouse" = "devices/input-mouse.svg";
-      "cs-printer" = "devices/printer.svg";
-      "cs-screen" = "devices/video-display.svg";
-      "cs-tablet" = "devices/input-tablet.svg";
-      "display" = "devices/video-display.svg";
-      "document-printer" = "devices/printer.svg";
-      "drive-cdrom" = "devices/drive-optical.svg";
-      "drive-harddisk-firewire" = "devices/drive-harddisk-ieee1394.svg";
-      "drive-multipartition" = "devices/drive-multidisk.svg";
-      "drive-partition" = "devices/drive-harddisk.svg";
-      "drive-removable-media-firewire" = "devices/drive-removable-media.svg";
-      "dvd_unmount" = "devices/media-optical.svg";
-      "gnome-dev-battery" = "devices/battery.svg";
-      "gnome-dev-cdrom" = "devices/drive-optical.svg";
-      "gnome-dev-cdrom-audio" = "devices/media-optical.svg";
-      "gnome-dev-computer" = "devices/computer.svg";
-      "gnome-dev-disc-cdr" = "devices/media-optical.svg";
-      "gnome-dev-disc-cdrw" = "devices/media-optical.svg";
-      "gnome-dev-disc-dvdr" = "devices/media-optical.svg";
-      "gnome-dev-disc-dvdr-plus" = "devices/media-optical.svg";
-      "gnome-dev-disc-dvdram" = "devices/media-optical.svg";
-      "gnome-dev-disc-dvdrom" = "devices/media-optical.svg";
-      "gnome-dev-disc-dvdrw" = "devices/media-optical.svg";
-      "gnome-dev-dvd" = "devices/drive-optical.svg";
-      "gnome-dev-ethernet" = "devices/network-wired.svg";
-      "gnome-dev-floppy" = "devices/media-floppy.svg";
-      "gnome-dev-jazdisk" = "devices/drive-removable-media.svg";
-      "gnome-dev-zipdisk" = "devices/drive-removable-media.svg";
-      "gnome-dev-harddisk" = "devices/drive-harddisk.svg";
-      "gnome-dev-harddisk-1394" = "devices/drive-harddisk.svg";
-      "gnome-dev-harddisk-usb" = "devices/drive-harddisk.svg";
-      "gnome-dev-ipod" = "devices/multimedia-player.svg";
-      "gnome-dev-keyboard" = "devices/input-keyboard.svg";
-      "gnome-dev-media-cf" = "devices/media-flash.svg";
-      "gnome-dev-media-ms" = "devices/media-flash.svg";
-      "gnome-dev-media-sdmmc" = "devices/media-flash.svg";
-      "gnome-dev-media-sm" = "devices/media-flash.svg";
-      "gnome-dev-mouse-ball" = "devices/input-mouse.svg";
-      "gnome-dev-mouse-optical" = "devices/input-mouse.svg";
-      "gnome-dev-printer" = "devices/printer.svg";
-      "gnome-dev-printer-new" = "devices/printer.svg";
-      "gnome-dev-removable" = "devices/drive-removable-media.svg";
-      "gnome-dev-removable-1394" = "devices/drive-removable-media.svg";
-      "gnome-dev-removable-usb" = "devices/drive-removable-media.svg";
-      "gnome-dev-wavelan" = "devices/network-wireless.svg";
-      "gnome-fs-client" = "devices/computer.svg";
-      "gnome-modem" = "devices/network-modem.svg";
-      "gnome-stock-mic" = "devices/audio-input-microphone.svg";
-      "gtk-cdrom" = "devices/media-optical.svg";
-      "gtk-floppy" = "devices/media-floppy.svg";
-      "gtk-harddisk" = "devices/drive-harddisk.svg";
-      "hdd_unmount" = "devices/drive-harddisk.svg";
-      "ipod_mount" = "devices/multimedia-player.svg";
-      "joystick" = "devices/input-gaming.svg";
-      "keyboard" = "devices/input-keyboard.svg";
-      "kxkb" = "devices/input-keyboard.svg";
-      "media-cdr" = "devices/media-optical-recordable.svg";
-      "media-cdrom" = "devices/media-optical.svg";
-      "media-cdrom-audio" = "devices/media-optical-audio.svg";
-      "media-cdrw" = "devices/media-optical-recordable.svg";
-      "media-dvd" = "devices/media-optical-dvd.svg";
-      "media-dvdrw" = "devices/media-optical-recordable.svg";
-      "media-jaz" = "devices/drive-removable-media.svg";
-      "media-zip" = "devices/drive-removable-media.svg";
-      "media-optical-blu-ray" = "devices/media-optical-blueray.svg";
-      "media-optical-cd-video" = "devices/media-optical-video.svg";
-      "media-optical-copy" = "devices/media-optical-recordable.svg";
-      "media-removable" = "devices/drive-removable-media.svg";
-      "media-tape" = "devices/drive-removable-media.svg";
-      "modem" = "devices/network-modem.svg";
-      "mouse" = "devices/input-mouse.svg";
-      "music-player" = "devices/multimedia-player.svg";
-      "network-cellular" = "devices/phone.svg";
-      "nm-device-wireless" = "devices/network-wireless.svg";
-      "org.gnome.SimpleScan" = "devices/scanner.svg";
-      "pda" = "devices/pda1.svg";
-      "preferences-desktop-printer" = "devices/printer.svg";
-      "printer-laser" = "devices/printer.svg";
-      "printer-remote" = "devices/printer.svg";
-      "printer1" = "devices/printer.svg";
-      "printmgr" = "devices/printer.svg";
-      "removable-media" = "devices/drive-removable-media.svg";
-      "stock_cell-phone" = "devices/phone.svg";
-      "stock_mic" = "devices/audio-input-microphone.svg";
-      "stock_printers" = "devices/printer.svg";
-      "system" = "devices/computer.svg";
-      "system-floppy" = "devices/media-floppy.svg";
-      "usbpendrive_unmount" = "devices/drive-removable-media.svg";
-      "xfce-printer" = "devices/printer.svg";
-      "xfce4-display" = "devices/video-display.svg";
-      "xfce4-keyboard" = "devices/input-keyboard.svg";
-      "xfce4-mouse" = "devices/input-mouse.svg";
-      "yast_HD" = "devices/drive-harddisk.svg";
-      "yast_idetude" = "devices/drive-harddisk.svg";
-      "yast_joystick" = "devices/input-gaming.svg";
-      "yast_mouse" = "devices/input-mouse.svg";
-      "yast_printer" = "devices/printer.svg";
-      "yast_soundcard" = "devices/audio-card.svg";
+      "devices/audio-card.svg" = [ "yast_soundcard" ];
+      "devices/audio-input-microphone.svg" = [ "gnome-stock-mic" "stock_mic" ];
+      "devices/battery.svg" = [ "ac-adapter" "gnome-dev-battery" ];
+      "devices/camera-photo.svg" = [ "accessories-camera" "camera_unmount" ];
+      "devices/computer.svg" = [ "gnome-dev-computer" "gnome-fs-client" "system" ];
+      "devices/drive-harddisk-ieee1394.svg" = [ "drive-harddisk-firewire" ];
+      "devices/drive-harddisk.svg" = [
+        "drive-partition" "gnome-dev-harddisk" "gnome-dev-harddisk-1394" "gnome-dev-harddisk-usb" "gtk-harddisk"
+        "hdd_unmount" "yast_HD" "yast_idetude"
+      ];
+      "devices/drive-multidisk.svg" = [ "drive-multipartition" ];
+      "devices/drive-optical.svg" = [ "drive-cdrom" "gnome-dev-cdrom" "gnome-dev-dvd" ];
+      "devices/drive-removable-media.svg" = [
+        "drive-removable-media-firewire" "gnome-dev-jazdisk" "gnome-dev-removable" "gnome-dev-removable-1394"
+        "gnome-dev-removable-usb" "gnome-dev-zipdisk" "media-jaz" "media-removable" "media-tape" "media-zip"
+        "removable-media" "usbpendrive_unmount"
+      ];
+      "devices/input-gaming.svg" = [ "joystick" "yast_joystick" ];
+      "devices/input-keyboard.svg" = [ "gnome-dev-keyboard" "keyboard" "kxkb" "xfce4-keyboard" ];
+      "devices/input-mouse.svg" = [
+        "cs-mouse" "gnome-dev-mouse-ball" "gnome-dev-mouse-optical" "mouse" "xfce4-mouse" "yast_mouse"
+      ];
+      "devices/input-tablet.svg" = [ "cs-tablet" ];
+      "devices/media-flash.svg" = [ "gnome-dev-media-cf" "gnome-dev-media-ms" "gnome-dev-media-sdmmc" "gnome-dev-media-sm" ];
+      "devices/media-floppy.svg" = [ "3floppy_unmount" "gnome-dev-floppy" "gtk-floppy" "system-floppy" ];
+      "devices/media-optical-audio.svg" = [ "media-cdrom-audio" ];
+      "devices/media-optical-blueray.svg" = [ "media-optical-blu-ray" ];
+      "devices/media-optical-dvd.svg" = [ "media-dvd" ];
+      "devices/media-optical-recordable.svg" = [ "media-cdr" "media-cdrw" "media-dvdrw" "media-optical-copy" ];
+      "devices/media-optical-video.svg" = [ "media-optical-cd-video" ];
+      "devices/media-optical.svg" = [
+        "cdrom_unmount" "cdwriter_unmount" "dvd_unmount" "gnome-dev-cdrom-audio" "gnome-dev-disc-cdr" "gnome-dev-disc-cdrw"
+        "gnome-dev-disc-dvdr" "gnome-dev-disc-dvdr-plus" "gnome-dev-disc-dvdram" "gnome-dev-disc-dvdrom"
+        "gnome-dev-disc-dvdrw" "gtk-cdrom" "media-cdrom"
+      ];
+      "devices/multimedia-player.svg" = [ "gnome-dev-ipod" "ipod_mount" "music-player" ];
+      "devices/network-bluetooth.svg" = [ "blueman-device" "bluetooth" ];
+      "devices/network-modem.svg" = [ "gnome-modem" "modem" ];
+      "devices/network-wired.svg" = [ "gnome-dev-ethernet" ];
+      "devices/network-wireless.svg" = [ "gnome-dev-wavelan" "nm-device-wireless" ];
+      "devices/pda1.svg" = [ "pda" ];
+      "devices/phone.svg" = [ "network-cellular" "stock_cell-phone" ];
+      "devices/printer.svg" = [
+        "cs-printer" "document-printer" "gnome-dev-printer" "gnome-dev-printer-new" "preferences-desktop-printer"
+        "printer-laser" "printer-remote" "printer1" "printmgr" "stock_printers" "xfce-printer" "yast_printer"
+      ];
+      "devices/scanner.svg" = [ "org.gnome.SimpleScan" ];
+      "devices/video-display.svg" = [ "cs-screen" "display" "xfce4-display" ];
     };
-    # mimetypes (416)
     mimetypes = {
-      "accessories-ebook-reader" = "mimetypes/application-epub+zip.svg";
-      "apk" = "mimetypes/application-vnd.android.package-archive.svg";
-      "apple-vnd.apple.pkpasses" = "mimetypes/application-vnd.apple.pkpass.svg";
-      "application-7z" = "mimetypes/application-x-7z-compressed.svg";
-      "application-archive" = "mimetypes/application-zip.svg";
-      "application-archive-zip" = "mimetypes/application-zip.svg";
-      "application-dicom" = "mimetypes/image-x-generic.svg";
-      "application-illustrator" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "application-javascript" = "mimetypes/text-javascript.svg";
-      "application-mathml+xml" = "mimetypes/application-vnd.oasis.opendocument.formula.svg";
-      "application-ms-access" = "mimetypes/application-vnd.oasis.opendocument.database.svg";
-      "application-msonenote" = "mimetypes/libreoffice-oasis-text.svg";
-      "application-msoutlook" = "apps/mail.svg";
-      "application-msword-template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "application-pgp" = "mimetypes/application-pgp-keys.svg";
-      "application-photoshop" = "mimetypes/image-vnd.adobe.photoshop.svg";
-      "application-pkix-cerl" = "mimetypes/application-pkix-cert.svg";
-      "application-sxw" = "mimetypes/application-msword.svg";
-      "application-vnd.apple.pkpasses" = "mimetypes/application-vnd.apple.pkpass.svg";
-      "application-vnd.ms-access" = "mimetypes/application-vnd.oasis.opendocument.database.svg";
-      "application-vnd.ms-excel.addin.macroenabled.12" = "mimetypes/application-vnd.ms-excel.svg";
-      "application-vnd.ms-excel.sheet.binary.macroenabled.12" = "mimetypes/application-vnd.ms-excel.svg";
-      "application-vnd.ms-excel.sheet.macroEnabled.12" = "mimetypes/application-vnd.ms-excel.svg";
-      "application-vnd.ms-excel.sheet.macroenabled.12" = "mimetypes/application-vnd.ms-excel.svg";
-      "application-vnd.ms-excel.template.macroenabled.12" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "application-vnd.ms-infopath" = "mimetypes/text-x-generic.svg";
-      "application-vnd.ms-powerpoint" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "application-vnd.ms-powerpoint.addin.macroenabled.12" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "application-vnd.ms-powerpoint.presentation.macroEnabled.12" = "mimetypes/application-vnd.ms-powerpoint.svg";
-      "application-vnd.ms-powerpoint.presentation.macroenabled.12" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "application-vnd.ms-powerpoint.slide.macroenabled.12" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "application-vnd.ms-powerpoint.slideshow.macroenabled.12" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "application-vnd.ms-powerpoint.template.macroenabled.12" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "application-vnd.ms-publisher" = "mimetypes/libreoffice-oasis-text.svg";
-      "application-vnd.ms-word" = "mimetypes/application-msword.svg";
-      "application-vnd.ms-word.document.macroEnabled.12" = "mimetypes/application-msword.svg";
-      "application-vnd.ms-word.document.macroenabled.12" = "mimetypes/application-msword.svg";
-      "application-vnd.ms-word.template.macroenabled.12" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "application-vnd.nokia.xml.qt.resource" = "mimetypes/text-x-generic.svg";
-      "application-vnd.oasis.opendocument.draw.template" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "application-vnd.oasis.opendocument.drawing" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "application-vnd.oasis.opendocument.drawing.template" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "application-vnd.oasis.opendocument.web-template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "application-vnd.openofficeorg.extension" = "mimetypes/application-x-wine-extension-unknown.svg";
-      "application-vnd.openxmlformats-officedocument.presentationml.presentation" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "application-vnd.openxmlformats-officedocument.presentationml.template" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "application-vnd.openxmlformats-officedocument.spreadsheetml.sheet" = "mimetypes/libreoffice-oasis-spreadsheet.svg";
-      "application-vnd.openxmlformats-officedocument.spreadsheetml.template" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "application-vnd.openxmlformats-officedocument.wordprocessingml.document" = "mimetypes/libreoffice-oasis-text.svg";
-      "application-vnd.openxmlformats-officedocument.wordprocessingml.template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "application-vnd.sun.xml.calc" = "mimetypes/application-vnd.ms-excel.svg";
-      "application-vnd.sun.xml.calc.template" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "application-vnd.sun.xml.draw" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "application-vnd.sun.xml.draw.template" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "application-vnd.sun.xml.impress" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "application-vnd.sun.xml.impress.template" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "application-vnd.sun.xml.math" = "mimetypes/application-vnd.oasis.opendocument.formula.svg";
-      "application-vnd.sun.xml.writer" = "mimetypes/application-msword.svg";
-      "application-vnd.sun.xml.writer.global" = "mimetypes/application-vnd.oasis.opendocument.text-master.svg";
-      "application-vnd.sun.xml.writer.template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "application-vnd.visio" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "application-vnd.wordperfect" = "mimetypes/application-msword.svg";
-      "application-wps-office.doc" = "mimetypes/application-msword.svg";
-      "application-wps-office.docx" = "mimetypes/application-msword.svg";
-      "application-wps-office.dot" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "application-wps-office.dotx" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "application-wps-office.pot" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "application-wps-office.potx" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "application-wps-office.ppt" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "application-wps-office.pptx" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "application-wps-office.xls" = "mimetypes/application-vnd.ms-excel.svg";
-      "application-wps-office.xlsx" = "mimetypes/application-vnd.ms-excel.svg";
-      "application-wps-office.xlt" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "application-wps-office.xltx" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "application-x-7z" = "mimetypes/application-x-7z-compressed.svg";
-      "application-x-7zip" = "mimetypes/application-x-7z-compressed.svg";
-      "application-x-abiword" = "mimetypes/application-msword.svg";
-      "application-x-addon" = "mimetypes/application-x-wine-extension-unknown.svg";
-      "application-x-applix-spreadsheet" = "mimetypes/application-vnd.ms-excel.svg";
-      "application-x-applix-word" = "mimetypes/application-msword.svg";
-      "application-x-audacity-project" = "mimetypes/text-x-generic.svg";
-      "application-x-deb" = "mimetypes/application-vnd.debian.binary-package.svg";
-      "application-x-ebook" = "mimetypes/application-epub+zip.svg";
-      "application-x-epub" = "mimetypes/application-epub+zip.svg";
-      "application-x-fictionbook" = "mimetypes/application-epub+zip.svg";
-      "application-x-firmware" = "mimetypes/application-x-ipod-firmware.svg";
-      "application-x-generic" = "mimetypes/text-x-generic.svg";
-      "application-x-gnumeric" = "mimetypes/application-vnd.ms-excel.svg";
-      "application-x-gz" = "mimetypes/application-x-gzip.svg";
-      "application-x-gz-compressed-tar" = "mimetypes/application-x-compressed-tar.svg";
-      "application-x-gzip-compressed-tar" = "mimetypes/application-x-compressed-tar.svg";
-      "application-x-homebank" = "mimetypes/text-x-generic.svg";
-      "application-x-javascript" = "mimetypes/text-javascript.svg";
-      "application-x-kcsrc" = "mimetypes/text-x-generic.svg";
-      "application-x-kdenlive" = "mimetypes/text-x-generic.svg";
-      "application-x-kdenlivetitle" = "mimetypes/text-x-generic.svg";
-      "application-x-keepass" = "mimetypes/text-x-generic.svg";
-      "application-x-kexi-connectiondata" = "mimetypes/text-x-generic.svg";
-      "application-x-kexiproject-shortcut" = "mimetypes/text-x-generic.svg";
-      "application-x-kformula" = "mimetypes/application-vnd.oasis.opendocument.formula.svg";
-      "application-x-kgetlist" = "mimetypes/text-x-generic.svg";
-      "application-x-kmymoney" = "mimetypes/text-x-generic.svg";
-      "application-x-kontour" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "application-x-kplato" = "mimetypes/text-x-generic.svg";
-      "application-x-kvtml" = "mimetypes/text-x-generic.svg";
-      "application-x-kword" = "mimetypes/application-msword.svg";
-      "application-x-matroska" = "mimetypes/video-x-generic.svg";
-      "application-x-mono-develop-xib" = "mimetypes/text-x-generic.svg";
-      "application-x-mswrite" = "mimetypes/application-msword.svg";
-      "application-x-package-list" = "mimetypes/package-x-generic.svg";
-      "application-x-planner" = "mimetypes/text-x-generic.svg";
-      "application-x-plasma" = "mimetypes/text-x-generic.svg";
-      "application-x-python" = "mimetypes/text-x-python.svg";
-      "application-x-quattropro" = "mimetypes/application-vnd.ms-excel.svg";
-      "application-x-remote-connection" = "places/folder-remote.svg";
-      "application-x-rs" = "mimetypes/text-x-rust.svg";
-      "application-x-rust" = "mimetypes/text-x-rust.svg";
-      "application-x-siag" = "mimetypes/text-x-generic.svg";
-      "application-x-sif" = "mimetypes/text-x-generic.svg";
-      "application-x-skg" = "mimetypes/text-x-generic.svg";
-      "application-x-skgc" = "mimetypes/text-x-generic.svg";
-      "application-x-srt" = "mimetypes/application-x-subrip.svg";
-      "application-x-srtrip" = "mimetypes/application-x-subrip.svg";
-      "application-x-vnc" = "places/folder-remote.svg";
-      "application-x-xar" = "mimetypes/package-x-generic.svg";
-      "application-x-zip" = "mimetypes/application-zip.svg";
-      "ascii" = "mimetypes/text-x-generic.svg";
-      "audio-vnd.rn-realvideo" = "mimetypes/video-vnd.rn-realvideo.svg";
-      "audio-vnd.wave" = "mimetypes/audio-x-wav.svg";
-      "audio-x-monkey" = "mimetypes/audio-x-ape.svg";
-      "audio-x-playlist" = "mimetypes/audio-x-generic.svg";
-      "audiobook" = "mimetypes/audio-x-generic.svg";
-      "binary" = "mimetypes/application-x-executable.svg";
-      "contents2" = "mimetypes/x-office-address-book.svg";
-      "deb" = "mimetypes/package-x-generic.svg";
-      "document" = "mimetypes/libreoffice-oasis-text.svg";
-      "encrypted" = "mimetypes/multipart-encrypted.svg";
-      "exec" = "mimetypes/application-x-executable.svg";
-      "extension" = "mimetypes/application-x-wine-extension-unknown.svg";
-      "folder_tar" = "mimetypes/package-x-generic.svg";
-      "font-x-generic" = "mimetypes/font.svg";
-      "font_bitmap" = "mimetypes/font.svg";
-      "font_truetype" = "mimetypes/font.svg";
-      "font_type1" = "mimetypes/font.svg";
-      "fonts-package" = "mimetypes/application-vnd.kde.fontspackage.svg";
-      "gnome-fs-executable" = "mimetypes/application-x-executable.svg";
-      "gnome-fs-regular" = "mimetypes/text-x-generic.svg";
-      "gnome-mime-application-magicpoint" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "gnome-mime-application-msword" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-ogg" = "mimetypes/audio-x-generic.svg";
-      "gnome-mime-application-pdf" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-postscript" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-rtf" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-vnd.lotus-1-2-3" = "mimetypes/libreoffice-oasis-spreadsheet.svg";
-      "gnome-mime-application-vnd.ms-excel" = "mimetypes/libreoffice-oasis-spreadsheet.svg";
-      "gnome-mime-application-vnd.ms-powerpoint" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "gnome-mime-application-vnd.oasis.opendocument.graphics" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "gnome-mime-application-vnd.oasis.opendocument.graphics-template" = "mimetypes/application-vnd.oasis.opendocument.graphics-template.svg";
-      "gnome-mime-application-vnd.oasis.opendocument.image" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "gnome-mime-application-vnd.oasis.opendocument.presentation" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "gnome-mime-application-vnd.oasis.opendocument.presentation-template" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "gnome-mime-application-vnd.oasis.opendocument.spreadsheet" = "mimetypes/libreoffice-oasis-spreadsheet.svg";
-      "gnome-mime-application-vnd.oasis.opendocument.spreadsheet-template" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "gnome-mime-application-vnd.oasis.opendocument.text" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-vnd.oasis.opendocument.text-template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "gnome-mime-application-vnd.oasis.opendocument.text-web" = "mimetypes/text-html.svg";
-      "gnome-mime-application-vnd.rn-realmedia" = "mimetypes/video-x-generic.svg";
-      "gnome-mime-application-vnd.rn-realmedia-secure" = "mimetypes/video-x-generic.svg";
-      "gnome-mime-application-vnd.rn-realmedia-vbr" = "mimetypes/video-x-generic.svg";
-      "gnome-mime-application-vnd.stardivision.calc" = "mimetypes/libreoffice-oasis-spreadsheet.svg";
-      "gnome-mime-application-vnd.stardivision.impress" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "gnome-mime-application-vnd.stardivision.writer" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-vnd.sun.xml.calc" = "mimetypes/libreoffice-oasis-spreadsheet.svg";
-      "gnome-mime-application-vnd.sun.xml.calc.template" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "gnome-mime-application-vnd.sun.xml.draw" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "gnome-mime-application-vnd.sun.xml.draw.template" = "mimetypes/application-vnd.oasis.opendocument.graphics-template.svg";
-      "gnome-mime-application-vnd.sun.xml.impress" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "gnome-mime-application-vnd.sun.xml.impress.template" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "gnome-mime-application-vnd.sun.xml.writer" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-vnd.sun.xml.writer.template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "gnome-mime-application-wordperfect" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-x-7z-compressed" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-abiword" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-x-applix-spreadsheet" = "mimetypes/libreoffice-oasis-spreadsheet.svg";
-      "gnome-mime-application-x-applix-word" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-x-archive" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-arj" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-bzip" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-bzip-compressed-tar" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-compress" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-compressed-tar" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-cpio" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-cpio-compressed" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-deb" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-dvi" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-x-executable" = "mimetypes/application-x-executable.svg";
-      "gnome-mime-application-x-font-afm" = "mimetypes/font.svg";
-      "gnome-mime-application-x-font-bdf" = "mimetypes/font.svg";
-      "gnome-mime-application-x-font-linux-psf" = "mimetypes/font.svg";
-      "gnome-mime-application-x-font-pcf" = "mimetypes/font.svg";
-      "gnome-mime-application-x-font-sunos-news" = "mimetypes/font.svg";
-      "gnome-mime-application-x-font-ttf" = "mimetypes/font.svg";
-      "gnome-mime-application-x-gnumeric" = "mimetypes/libreoffice-oasis-spreadsheet.svg";
-      "gnome-mime-application-x-gzip" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-gzip-compressed-tar" = "mimetypes/application-x-compressed-tar.svg";
-      "gnome-mime-application-x-gzpostscript" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-x-jar" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-killustrator" = "mimetypes/image-x-generic.svg";
-      "gnome-mime-application-x-kpresenter" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "gnome-mime-application-x-kspread" = "mimetypes/libreoffice-oasis-spreadsheet.svg";
-      "gnome-mime-application-x-kword" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-x-lha" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-lhz" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-lzma" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-lzma-compressed-tar" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-ms-dos-executable" = "mimetypes/application-x-executable.svg";
-      "gnome-mime-application-x-perl" = "mimetypes/text-x-script.svg";
-      "gnome-mime-application-x-php" = "mimetypes/text-html.svg";
-      "gnome-mime-application-x-python-bytecode" = "mimetypes/text-x-script.svg";
-      "gnome-mime-application-x-rar" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-rpm" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-scribus" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-x-shellscript" = "mimetypes/text-x-script.svg";
-      "gnome-mime-application-x-shockwave-flash" = "mimetypes/video-x-generic.svg";
-      "gnome-mime-application-x-stuffit" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-tar" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-tarz" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-application-x-tex" = "mimetypes/libreoffice-oasis-text.svg";
-      "gnome-mime-application-x-zip" = "mimetypes/application-zip.svg";
-      "gnome-mime-application-xhtml+xml" = "mimetypes/text-html.svg";
-      "gnome-mime-application-zip" = "mimetypes/package-x-generic.svg";
-      "gnome-mime-audio" = "mimetypes/audio-x-generic.svg";
-      "gnome-mime-image" = "mimetypes/image-x-generic.svg";
-      "gnome-mime-text" = "mimetypes/text-x-generic.svg";
-      "gnome-mime-text-html" = "mimetypes/text-html.svg";
-      "gnome-mime-text-vnd.wap.wml" = "mimetypes/text-html.svg";
-      "gnome-mime-text-x-csh" = "mimetypes/text-x-script.svg";
-      "gnome-mime-text-x-python" = "mimetypes/text-x-script.svg";
-      "gnome-mime-text-x-sh" = "mimetypes/text-x-script.svg";
-      "gnome-mime-text-x-vcalendar" = "mimetypes/text-calendar.svg";
-      "gnome-mime-text-x-vcard" = "mimetypes/x-office-address-book.svg";
-      "gnome-mime-text-x-zsh" = "mimetypes/text-x-script.svg";
-      "gnome-mime-video" = "mimetypes/video-x-generic.svg";
-      "gnome-mime-x-font-afm" = "mimetypes/font.svg";
-      "gnome-package" = "mimetypes/package-x-generic.svg";
-      "gtk-file" = "mimetypes/text-x-generic.svg";
-      "html" = "mimetypes/text-html.svg";
-      "image" = "mimetypes/image-x-generic.svg";
-      "image-vnd.adobe.illustrator" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "inode-symlink" = "mimetypes/text-x-generic.svg";
-      "internet-feed" = "mimetypes/application-rss+xml.svg";
-      "kpresenter_kpr" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "libpeas-plugin" = "mimetypes/application-x-wine-extension-unknown.svg";
-      "libreoffice-database" = "mimetypes/application-vnd.oasis.opendocument.database.svg";
-      "libreoffice-drawing" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "libreoffice-drawing-template" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "libreoffice-extension" = "mimetypes/application-x-wine-extension-unknown.svg";
-      "libreoffice-formula" = "mimetypes/application-vnd.oasis.opendocument.formula.svg";
-      "libreoffice-master-document" = "mimetypes/application-vnd.oasis.opendocument.text-master.svg";
-      "libreoffice-oasis-drawing" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "libreoffice-oasis-drawing-template" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "libreoffice-oasis-formula" = "mimetypes/application-vnd.oasis.opendocument.formula.svg";
-      "libreoffice-oasis-master-document" = "mimetypes/application-vnd.oasis.opendocument.text-master.svg";
-      "libreoffice-oasis-presentation-template" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "libreoffice-oasis-spreadsheet-template" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "libreoffice-oasis-text-template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "libreoffice-oasis-web-template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "libreoffice-presentation" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "libreoffice-presentation-template" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "libreoffice-spreadsheet" = "mimetypes/application-vnd.ms-excel.svg";
-      "libreoffice-spreadsheet-template" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "libreoffice-text" = "mimetypes/libreoffice-oasis-text.svg";
-      "libreoffice-text-template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "media-video" = "mimetypes/video-x-generic.svg";
-      "mime_ascii" = "mimetypes/text-x-generic.svg";
-      "misc" = "mimetypes/text-x-generic.svg";
-      "model" = "mimetypes/text-x-generic.svg";
-      "odf" = "mimetypes/libreoffice-oasis-text.svg";
-      "office-contact" = "mimetypes/x-office-address-book.svg";
-      "office-database" = "mimetypes/application-vnd.oasis.opendocument.database.svg";
-      "office-document" = "mimetypes/libreoffice-oasis-text.svg";
-      "openofficeorg-drawing" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "openofficeorg-drawing-template" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "openofficeorg-extension" = "mimetypes/application-x-wine-extension-unknown.svg";
-      "openofficeorg-oasis-drawing" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "openofficeorg-oasis-drawing-template" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "openofficeorg-oasis-presentation" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "openofficeorg-oasis-presentation-template" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "openofficeorg-oasis-spreadsheet" = "mimetypes/application-vnd.ms-excel.svg";
-      "openofficeorg-oasis-spreadsheet-template" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "openofficeorg-oasis-text" = "mimetypes/libreoffice-oasis-text.svg";
-      "openofficeorg-oasis-text-template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "openofficeorg-presentation" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "openofficeorg-presentation-template" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "openofficeorg-spreadsheet" = "mimetypes/application-vnd.ms-excel.svg";
-      "openofficeorg-spreadsheet-template" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "openofficeorg-text" = "mimetypes/libreoffice-oasis-text.svg";
-      "openofficeorg-text-template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "openofficeorg3-drawing" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "openofficeorg3-drawing-template" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "openofficeorg3-extension" = "mimetypes/application-x-wine-extension-unknown.svg";
-      "openofficeorg3-oasis-drawing" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "openofficeorg3-oasis-drawing-template" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "openofficeorg3-oasis-presentation" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "openofficeorg3-oasis-presentation-template" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "openofficeorg3-oasis-spreadsheet" = "mimetypes/application-vnd.ms-excel.svg";
-      "openofficeorg3-oasis-spreadsheet-template" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "openofficeorg3-oasis-text" = "mimetypes/libreoffice-oasis-text.svg";
-      "openofficeorg3-oasis-text-template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "openofficeorg3-presentation" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "openofficeorg3-presentation-template" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "openofficeorg3-spreadsheet" = "mimetypes/application-vnd.ms-excel.svg";
-      "openofficeorg3-spreadsheet-template" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "openofficeorg3-text" = "mimetypes/libreoffice-oasis-text.svg";
-      "openofficeorg3-text-template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "package-gdebi" = "mimetypes/application-vnd.debian.binary-package.svg";
-      "package-x-7zip" = "mimetypes/application-x-7z-compressed.svg";
-      "package-x-apk" = "mimetypes/application-vnd.android.package-archive.svg";
-      "package-x-arc" = "mimetypes/package-x-generic.svg";
-      "package-x-bzip" = "mimetypes/application-x-bzip.svg";
-      "package-x-deb" = "mimetypes/application-vnd.debian.binary-package.svg";
-      "package-x-gzip" = "mimetypes/application-x-gzip.svg";
-      "package-x-rar" = "mimetypes/application-vnd.rar.svg";
-      "package-x-rpm" = "mimetypes/application-x-rpm.svg";
-      "package-x-tar" = "mimetypes/application-x-compressed-tar.svg";
-      "package-x-xar" = "mimetypes/package-x-generic.svg";
-      "package-x-xz" = "mimetypes/application-x-xz-compressed-tar.svg";
-      "package-x-zip" = "mimetypes/application-zip.svg";
-      "package_editors" = "mimetypes/text-x-generic.svg";
-      "package_wordprocessing" = "mimetypes/libreoffice-oasis-text.svg";
-      "playlist" = "mimetypes/audio-x-generic.svg";
-      "playlist-automatic" = "mimetypes/audio-x-generic.svg";
-      "playlist-queue" = "mimetypes/audio-x-generic.svg";
-      "playlist-similar" = "mimetypes/audio-x-generic.svg";
-      "podcast" = "mimetypes/audio-x-generic.svg";
-      "rar" = "mimetypes/application-vnd.rar.svg";
-      "rpm" = "mimetypes/package-x-generic.svg";
-      "shellscript" = "mimetypes/text-x-script.svg";
-      "sound" = "mimetypes/audio-x-generic.svg";
-      "spreadsheet" = "mimetypes/libreoffice-oasis-spreadsheet.svg";
-      "stock_addressbook" = "mimetypes/x-office-address-book.svg";
-      "stock_calendar" = "mimetypes/text-calendar.svg";
-      "stock_certificate" = "mimetypes/application-certificate.svg";
-      "stock_script" = "mimetypes/text-x-script.svg";
-      "tar" = "mimetypes/package-x-generic.svg";
-      "template_source" = "mimetypes/text-x-generic.svg";
-      "text" = "mimetypes/text-x-generic.svg";
-      "text-r" = "mimetypes/text-x-script.svg";
-      "text-rtf" = "mimetypes/text-x-generic.svg";
-      "text-x-R" = "mimetypes/text-x-script.svg";
-      "text-x-boo" = "mimetypes/text-x-script.svg";
-      "text-x-c" = "mimetypes/text-x-script.svg";
-      "text-x-c#" = "mimetypes/text-csharp.svg";
-      "text-x-c++" = "mimetypes/text-x-script.svg";
-      "text-x-cheader" = "mimetypes/text-x-script.svg";
-      "text-x-css" = "mimetypes/text-css.svg";
-      "text-x-csv" = "mimetypes/text-csv.svg";
-      "text-x-dockerfile" = "mimetypes/text-dockerfile.svg";
-      "text-x-flatpak" = "mimetypes/application-vnd.flatpak.svg";
-      "text-x-generic-template" = "mimetypes/text-x-generic.svg";
-      "text-x-godot" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "text-x-html" = "mimetypes/text-html.svg";
-      "text-x-javascript" = "mimetypes/text-javascript.svg";
-      "text-x-json" = "mimetypes/text-xml.svg";
-      "text-x-just" = "mimetypes/text-x-script.svg";
-      "text-x-mpsub" = "mimetypes/application-x-subrip.svg";
-      "text-x-nim" = "mimetypes/text-x-script.svg";
-      "text-x-perl" = "mimetypes/text-x-script.svg";
-      "text-x-preview" = "mimetypes/text-x-generic.svg";
-      "text-x-python2" = "mimetypes/text-x-script.svg";
-      "text-x-r" = "mimetypes/text-x-script.svg";
-      "text-x-r-source" = "mimetypes/text-x-script.svg";
-      "text-x-ron" = "mimetypes/text-x-script.svg";
-      "text-x-rs" = "mimetypes/text-x-rust.svg";
-      "text-x-ruby" = "mimetypes/text-x-script.svg";
-      "text-x-subviewer" = "mimetypes/application-x-subrip.svg";
-      "text-x-typst" = "mimetypes/text-x-script.svg";
-      "text-x-xml" = "mimetypes/text-xml.svg";
-      "txt" = "mimetypes/text-x-generic.svg";
-      "txt2" = "mimetypes/text-x-generic.svg";
-      "unknown" = "mimetypes/text-x-generic.svg";
-      "uri-mms" = "mimetypes/text-x-generic.svg";
-      "uri-mmst" = "mimetypes/text-x-generic.svg";
-      "uri-pnm" = "mimetypes/text-x-generic.svg";
-      "uri-rtspt" = "mimetypes/text-x-generic.svg";
-      "uri-rtspu" = "mimetypes/text-x-generic.svg";
-      "video" = "mimetypes/video-x-generic.svg";
-      "video-vivo" = "mimetypes/video-x-generic.svg";
-      "video-x-wmv" = "mimetypes/video-x-ms-wmv.svg";
-      "viewbib" = "mimetypes/text-x-generic.svg";
-      "viewdvi" = "mimetypes/text-x-generic.svg";
-      "viewhtml" = "mimetypes/text-html.svg";
-      "viewpdf" = "mimetypes/application-pdf.svg";
-      "viewps" = "mimetypes/text-x-generic.svg";
-      "vnd.ms-publisher" = "mimetypes/libreoffice-oasis-text.svg";
-      "wordprocessing" = "mimetypes/libreoffice-oasis-text.svg";
-      "www" = "mimetypes/text-html.svg";
-      "x-firmware" = "mimetypes/application-x-ipod-firmware.svg";
-      "x-kde-nsplugin-generated" = "mimetypes/application-x-wine-extension-unknown.svg";
-      "x-media-podcast" = "mimetypes/audio-x-generic.svg";
-      "x-office" = "mimetypes/libreoffice-oasis-text.svg";
-      "x-office-addressbook" = "mimetypes/x-office-address-book.svg";
-      "x-office-calendar" = "mimetypes/text-calendar.svg";
-      "x-office-chart" = "mimetypes/application-vnd.oasis.opendocument.chart.svg";
-      "x-office-contact" = "mimetypes/x-office-address-book.svg";
-      "x-office-database" = "mimetypes/application-vnd.oasis.opendocument.database.svg";
-      "x-office-document" = "mimetypes/libreoffice-oasis-text.svg";
-      "x-office-document-template" = "mimetypes/application-vnd.oasis.opendocument.text-template.svg";
-      "x-office-drawing" = "mimetypes/application-vnd.oasis.opendocument.graphics.svg";
-      "x-office-drawing-template" = "mimetypes/application-vnd.oasis.opendocument.graphics-template.svg";
-      "x-office-presentation" = "mimetypes/application-vnd.oasis.opendocument.presentation.svg";
-      "x-office-presentation-template" = "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg";
-      "x-office-spreadsheet" = "mimetypes/libreoffice-oasis-spreadsheet.svg";
-      "x-office-spreadsheet-template" = "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg";
-      "x-package-repository" = "mimetypes/package-x-generic.svg";
-      "zip" = "mimetypes/application-zip.svg";
+      "apps/mail.svg" = [ "application-msoutlook" ];
+      "mimetypes/application-certificate.svg" = [ "stock_certificate" ];
+      "mimetypes/application-epub+zip.svg" = [
+        "accessories-ebook-reader" "application-x-ebook" "application-x-epub" "application-x-fictionbook"
+      ];
+      "mimetypes/application-msword.svg" = [
+        "application-sxw" "application-vnd.ms-word" "application-vnd.ms-word.document.macroEnabled.12"
+        "application-vnd.ms-word.document.macroenabled.12" "application-vnd.sun.xml.writer" "application-vnd.wordperfect"
+        "application-wps-office.doc" "application-wps-office.docx" "application-x-abiword" "application-x-applix-word"
+        "application-x-kword" "application-x-mswrite"
+      ];
+      "mimetypes/application-pdf.svg" = [ "viewpdf" ];
+      "mimetypes/application-pgp-keys.svg" = [ "application-pgp" ];
+      "mimetypes/application-pkix-cert.svg" = [ "application-pkix-cerl" ];
+      "mimetypes/application-rss+xml.svg" = [ "internet-feed" ];
+      "mimetypes/application-vnd.android.package-archive.svg" = [ "apk" "package-x-apk" ];
+      "mimetypes/application-vnd.apple.pkpass.svg" = [ "apple-vnd.apple.pkpasses" "application-vnd.apple.pkpasses" ];
+      "mimetypes/application-vnd.debian.binary-package.svg" = [ "application-x-deb" "package-gdebi" "package-x-deb" ];
+      "mimetypes/application-vnd.flatpak.svg" = [ "text-x-flatpak" ];
+      "mimetypes/application-vnd.kde.fontspackage.svg" = [ "fonts-package" ];
+      "mimetypes/application-vnd.ms-excel.svg" = [
+        "application-vnd.ms-excel.addin.macroenabled.12" "application-vnd.ms-excel.sheet.binary.macroenabled.12"
+        "application-vnd.ms-excel.sheet.macroEnabled.12" "application-vnd.ms-excel.sheet.macroenabled.12"
+        "application-vnd.sun.xml.calc" "application-wps-office.xls" "application-wps-office.xlsx"
+        "application-x-applix-spreadsheet" "application-x-gnumeric" "application-x-quattropro" "libreoffice-spreadsheet"
+        "openofficeorg-oasis-spreadsheet" "openofficeorg-spreadsheet" "openofficeorg3-oasis-spreadsheet"
+        "openofficeorg3-spreadsheet"
+      ];
+      "mimetypes/application-vnd.ms-powerpoint.svg" = [ "application-vnd.ms-powerpoint.presentation.macroEnabled.12" ];
+      "mimetypes/application-vnd.oasis.opendocument.chart.svg" = [ "x-office-chart" ];
+      "mimetypes/application-vnd.oasis.opendocument.database.svg" = [
+        "application-ms-access" "application-vnd.ms-access" "libreoffice-database" "office-database" "x-office-database"
+      ];
+      "mimetypes/application-vnd.oasis.opendocument.formula.svg" = [
+        "application-mathml+xml" "application-vnd.sun.xml.math" "application-x-kformula" "libreoffice-formula"
+        "libreoffice-oasis-formula"
+      ];
+      "mimetypes/application-vnd.oasis.opendocument.graphics-template.svg" = [
+        "gnome-mime-application-vnd.oasis.opendocument.graphics-template" "gnome-mime-application-vnd.sun.xml.draw.template"
+        "x-office-drawing-template"
+      ];
+      "mimetypes/application-vnd.oasis.opendocument.graphics.svg" = [
+        "application-illustrator" "application-vnd.oasis.opendocument.draw.template"
+        "application-vnd.oasis.opendocument.drawing" "application-vnd.oasis.opendocument.drawing.template"
+        "application-vnd.sun.xml.draw" "application-vnd.sun.xml.draw.template" "application-vnd.visio"
+        "application-x-kontour" "gnome-mime-application-vnd.oasis.opendocument.graphics"
+        "gnome-mime-application-vnd.oasis.opendocument.image" "gnome-mime-application-vnd.sun.xml.draw"
+        "image-vnd.adobe.illustrator" "libreoffice-drawing" "libreoffice-drawing-template" "libreoffice-oasis-drawing"
+        "libreoffice-oasis-drawing-template" "openofficeorg-drawing" "openofficeorg-drawing-template"
+        "openofficeorg-oasis-drawing" "openofficeorg-oasis-drawing-template" "openofficeorg3-drawing"
+        "openofficeorg3-drawing-template" "openofficeorg3-oasis-drawing" "openofficeorg3-oasis-drawing-template"
+        "x-office-drawing"
+      ];
+      "mimetypes/application-vnd.oasis.opendocument.presentation-template.svg" = [
+        "application-vnd.ms-powerpoint.template.macroenabled.12"
+        "application-vnd.openxmlformats-officedocument.presentationml.template" "application-vnd.sun.xml.impress.template"
+        "application-wps-office.pot" "application-wps-office.potx"
+        "gnome-mime-application-vnd.oasis.opendocument.presentation-template"
+        "gnome-mime-application-vnd.sun.xml.impress.template" "libreoffice-oasis-presentation-template"
+        "libreoffice-presentation-template" "openofficeorg-oasis-presentation-template" "openofficeorg-presentation-template"
+        "openofficeorg3-oasis-presentation-template" "openofficeorg3-presentation-template" "x-office-presentation-template"
+      ];
+      "mimetypes/application-vnd.oasis.opendocument.presentation.svg" = [
+        "application-vnd.ms-powerpoint" "application-vnd.ms-powerpoint.addin.macroenabled.12"
+        "application-vnd.ms-powerpoint.presentation.macroenabled.12" "application-vnd.ms-powerpoint.slide.macroenabled.12"
+        "application-vnd.ms-powerpoint.slideshow.macroenabled.12"
+        "application-vnd.openxmlformats-officedocument.presentationml.presentation" "application-vnd.sun.xml.impress"
+        "application-wps-office.ppt" "application-wps-office.pptx" "gnome-mime-application-magicpoint"
+        "gnome-mime-application-vnd.ms-powerpoint" "gnome-mime-application-vnd.oasis.opendocument.presentation"
+        "gnome-mime-application-vnd.stardivision.impress" "gnome-mime-application-vnd.sun.xml.impress"
+        "gnome-mime-application-x-kpresenter" "kpresenter_kpr" "libreoffice-presentation" "openofficeorg-oasis-presentation"
+        "openofficeorg-presentation" "openofficeorg3-oasis-presentation" "openofficeorg3-presentation"
+        "x-office-presentation"
+      ];
+      "mimetypes/application-vnd.oasis.opendocument.spreadsheet-template.svg" = [
+        "application-vnd.ms-excel.template.macroenabled.12"
+        "application-vnd.openxmlformats-officedocument.spreadsheetml.template" "application-vnd.sun.xml.calc.template"
+        "application-wps-office.xlt" "application-wps-office.xltx"
+        "gnome-mime-application-vnd.oasis.opendocument.spreadsheet-template"
+        "gnome-mime-application-vnd.sun.xml.calc.template" "libreoffice-oasis-spreadsheet-template"
+        "libreoffice-spreadsheet-template" "openofficeorg-oasis-spreadsheet-template" "openofficeorg-spreadsheet-template"
+        "openofficeorg3-oasis-spreadsheet-template" "openofficeorg3-spreadsheet-template" "x-office-spreadsheet-template"
+      ];
+      "mimetypes/application-vnd.oasis.opendocument.text-master.svg" = [
+        "application-vnd.sun.xml.writer.global" "libreoffice-master-document" "libreoffice-oasis-master-document"
+      ];
+      "mimetypes/application-vnd.oasis.opendocument.text-template.svg" = [
+        "application-msword-template" "application-vnd.ms-word.template.macroenabled.12"
+        "application-vnd.oasis.opendocument.web-template"
+        "application-vnd.openxmlformats-officedocument.wordprocessingml.template" "application-vnd.sun.xml.writer.template"
+        "application-wps-office.dot" "application-wps-office.dotx"
+        "gnome-mime-application-vnd.oasis.opendocument.text-template" "gnome-mime-application-vnd.sun.xml.writer.template"
+        "libreoffice-oasis-text-template" "libreoffice-oasis-web-template" "libreoffice-text-template"
+        "openofficeorg-oasis-text-template" "openofficeorg-text-template" "openofficeorg3-oasis-text-template"
+        "openofficeorg3-text-template" "text-x-godot" "x-office-document-template"
+      ];
+      "mimetypes/application-vnd.rar.svg" = [ "package-x-rar" "rar" ];
+      "mimetypes/application-x-7z-compressed.svg" = [ "application-7z" "application-x-7z" "application-x-7zip" "package-x-7zip" ];
+      "mimetypes/application-x-bzip.svg" = [ "package-x-bzip" ];
+      "mimetypes/application-x-compressed-tar.svg" = [
+        "application-x-gz-compressed-tar" "application-x-gzip-compressed-tar" "gnome-mime-application-x-gzip-compressed-tar"
+        "package-x-tar"
+      ];
+      "mimetypes/application-x-executable.svg" = [
+        "binary" "exec" "gnome-fs-executable" "gnome-mime-application-x-executable"
+        "gnome-mime-application-x-ms-dos-executable"
+      ];
+      "mimetypes/application-x-gzip.svg" = [ "application-x-gz" "package-x-gzip" ];
+      "mimetypes/application-x-ipod-firmware.svg" = [ "application-x-firmware" "x-firmware" ];
+      "mimetypes/application-x-rpm.svg" = [ "package-x-rpm" ];
+      "mimetypes/application-x-subrip.svg" = [ "application-x-srt" "application-x-srtrip" "text-x-mpsub" "text-x-subviewer" ];
+      "mimetypes/application-x-wine-extension-unknown.svg" = [
+        "application-vnd.openofficeorg.extension" "application-x-addon" "extension" "libpeas-plugin" "libreoffice-extension"
+        "openofficeorg-extension" "openofficeorg3-extension" "x-kde-nsplugin-generated"
+      ];
+      "mimetypes/application-x-xz-compressed-tar.svg" = [ "package-x-xz" ];
+      "mimetypes/application-zip.svg" = [
+        "application-archive" "application-archive-zip" "application-x-zip" "gnome-mime-application-x-zip" "package-x-zip"
+        "zip"
+      ];
+      "mimetypes/audio-x-ape.svg" = [ "audio-x-monkey" ];
+      "mimetypes/audio-x-generic.svg" = [
+        "audio-x-playlist" "audiobook" "gnome-mime-application-ogg" "gnome-mime-audio" "playlist" "playlist-automatic"
+        "playlist-queue" "playlist-similar" "podcast" "sound" "x-media-podcast"
+      ];
+      "mimetypes/audio-x-wav.svg" = [ "audio-vnd.wave" ];
+      "mimetypes/font.svg" = [
+        "font-x-generic" "font_bitmap" "font_truetype" "font_type1" "gnome-mime-application-x-font-afm"
+        "gnome-mime-application-x-font-bdf" "gnome-mime-application-x-font-linux-psf" "gnome-mime-application-x-font-pcf"
+        "gnome-mime-application-x-font-sunos-news" "gnome-mime-application-x-font-ttf" "gnome-mime-x-font-afm"
+      ];
+      "mimetypes/image-vnd.adobe.photoshop.svg" = [ "application-photoshop" ];
+      "mimetypes/image-x-generic.svg" = [
+        "application-dicom" "gnome-mime-application-x-killustrator" "gnome-mime-image" "image"
+      ];
+      "mimetypes/libreoffice-oasis-spreadsheet.svg" = [
+        "application-vnd.openxmlformats-officedocument.spreadsheetml.sheet" "gnome-mime-application-vnd.lotus-1-2-3"
+        "gnome-mime-application-vnd.ms-excel" "gnome-mime-application-vnd.oasis.opendocument.spreadsheet"
+        "gnome-mime-application-vnd.stardivision.calc" "gnome-mime-application-vnd.sun.xml.calc"
+        "gnome-mime-application-x-applix-spreadsheet" "gnome-mime-application-x-gnumeric" "gnome-mime-application-x-kspread"
+        "spreadsheet" "x-office-spreadsheet"
+      ];
+      "mimetypes/libreoffice-oasis-text.svg" = [
+        "application-msonenote" "application-vnd.ms-publisher"
+        "application-vnd.openxmlformats-officedocument.wordprocessingml.document" "document" "gnome-mime-application-msword"
+        "gnome-mime-application-pdf" "gnome-mime-application-postscript" "gnome-mime-application-rtf"
+        "gnome-mime-application-vnd.oasis.opendocument.text" "gnome-mime-application-vnd.stardivision.writer"
+        "gnome-mime-application-vnd.sun.xml.writer" "gnome-mime-application-wordperfect" "gnome-mime-application-x-abiword"
+        "gnome-mime-application-x-applix-word" "gnome-mime-application-x-dvi" "gnome-mime-application-x-gzpostscript"
+        "gnome-mime-application-x-kword" "gnome-mime-application-x-scribus" "gnome-mime-application-x-tex" "libreoffice-text"
+        "odf" "office-document" "openofficeorg-oasis-text" "openofficeorg-text" "openofficeorg3-oasis-text"
+        "openofficeorg3-text" "package_wordprocessing" "vnd.ms-publisher" "wordprocessing" "x-office" "x-office-document"
+      ];
+      "mimetypes/multipart-encrypted.svg" = [ "encrypted" ];
+      "mimetypes/package-x-generic.svg" = [
+        "application-x-package-list" "application-x-xar" "deb" "folder_tar" "gnome-mime-application-x-7z-compressed"
+        "gnome-mime-application-x-archive" "gnome-mime-application-x-arj" "gnome-mime-application-x-bzip"
+        "gnome-mime-application-x-bzip-compressed-tar" "gnome-mime-application-x-compress"
+        "gnome-mime-application-x-compressed-tar" "gnome-mime-application-x-cpio" "gnome-mime-application-x-cpio-compressed"
+        "gnome-mime-application-x-deb" "gnome-mime-application-x-gzip" "gnome-mime-application-x-jar"
+        "gnome-mime-application-x-lha" "gnome-mime-application-x-lhz" "gnome-mime-application-x-lzma"
+        "gnome-mime-application-x-lzma-compressed-tar" "gnome-mime-application-x-rar" "gnome-mime-application-x-rpm"
+        "gnome-mime-application-x-stuffit" "gnome-mime-application-x-tar" "gnome-mime-application-x-tarz"
+        "gnome-mime-application-zip" "gnome-package" "package-x-arc" "package-x-xar" "rpm" "tar" "x-package-repository"
+      ];
+      "mimetypes/text-calendar.svg" = [ "gnome-mime-text-x-vcalendar" "stock_calendar" "x-office-calendar" ];
+      "mimetypes/text-csharp.svg" = [ "text-x-c#" ];
+      "mimetypes/text-css.svg" = [ "text-x-css" ];
+      "mimetypes/text-csv.svg" = [ "text-x-csv" ];
+      "mimetypes/text-dockerfile.svg" = [ "text-x-dockerfile" ];
+      "mimetypes/text-html.svg" = [
+        "gnome-mime-application-vnd.oasis.opendocument.text-web" "gnome-mime-application-x-php"
+        "gnome-mime-application-xhtml+xml" "gnome-mime-text-html" "gnome-mime-text-vnd.wap.wml" "html" "text-x-html"
+        "viewhtml" "www"
+      ];
+      "mimetypes/text-javascript.svg" = [ "application-javascript" "application-x-javascript" "text-x-javascript" ];
+      "mimetypes/text-x-generic.svg" = [
+        "application-vnd.ms-infopath" "application-vnd.nokia.xml.qt.resource" "application-x-audacity-project"
+        "application-x-generic" "application-x-homebank" "application-x-kcsrc" "application-x-kdenlive"
+        "application-x-kdenlivetitle" "application-x-keepass" "application-x-kexi-connectiondata"
+        "application-x-kexiproject-shortcut" "application-x-kgetlist" "application-x-kmymoney" "application-x-kplato"
+        "application-x-kvtml" "application-x-mono-develop-xib" "application-x-planner" "application-x-plasma"
+        "application-x-siag" "application-x-sif" "application-x-skg" "application-x-skgc" "ascii" "gnome-fs-regular"
+        "gnome-mime-text" "gtk-file" "inode-symlink" "mime_ascii" "misc" "model" "package_editors" "template_source" "text"
+        "text-rtf" "text-x-generic-template" "text-x-preview" "txt" "txt2" "unknown" "uri-mms" "uri-mmst" "uri-pnm"
+        "uri-rtspt" "uri-rtspu" "viewbib" "viewdvi" "viewps"
+      ];
+      "mimetypes/text-x-python.svg" = [ "application-x-python" ];
+      "mimetypes/text-x-rust.svg" = [ "application-x-rs" "application-x-rust" "text-x-rs" ];
+      "mimetypes/text-x-script.svg" = [
+        "gnome-mime-application-x-perl" "gnome-mime-application-x-python-bytecode" "gnome-mime-application-x-shellscript"
+        "gnome-mime-text-x-csh" "gnome-mime-text-x-python" "gnome-mime-text-x-sh" "gnome-mime-text-x-zsh" "shellscript"
+        "stock_script" "text-r" "text-x-R" "text-x-boo" "text-x-c" "text-x-c++" "text-x-cheader" "text-x-just" "text-x-nim"
+        "text-x-perl" "text-x-python2" "text-x-r" "text-x-r-source" "text-x-ron" "text-x-ruby" "text-x-typst"
+      ];
+      "mimetypes/text-xml.svg" = [ "text-x-json" "text-x-xml" ];
+      "mimetypes/video-vnd.rn-realvideo.svg" = [ "audio-vnd.rn-realvideo" ];
+      "mimetypes/video-x-generic.svg" = [
+        "application-x-matroska" "gnome-mime-application-vnd.rn-realmedia" "gnome-mime-application-vnd.rn-realmedia-secure"
+        "gnome-mime-application-vnd.rn-realmedia-vbr" "gnome-mime-application-x-shockwave-flash" "gnome-mime-video"
+        "media-video" "video" "video-vivo"
+      ];
+      "mimetypes/video-x-ms-wmv.svg" = [ "video-x-wmv" ];
+      "mimetypes/x-office-address-book.svg" = [
+        "contents2" "gnome-mime-text-x-vcard" "office-contact" "stock_addressbook" "x-office-addressbook" "x-office-contact"
+      ];
+      "places/folder-remote.svg" = [ "application-x-remote-connection" "application-x-vnc" ];
     };
-    # categories (107)
     categories = {
-      "accessibility" = "preferences/preferences-desktop-accessibility.svg";
-      "accessibility_section" = "preferences/preferences-desktop-accessibility.svg";
-      "applications-accessories" = "categories/applications-utilities.svg";
-      "applications-education-mathematics" = "categories/applications-education-matematic.svg";
-      "applications-education-science" = "categories/applications-science.svg";
-      "applications-font" = "preferences/preferences-desktop-font.svg";
-      "applications-fonts" = "preferences/preferences-desktop-font.svg";
-      "credentials-preferences" = "preferences/preferences-system-users.svg";
-      "cs-backgrounds" = "preferences/preferences-desktop-wallpaper.svg";
-      "cs-bluetooth" = "preferences/preferences-system-bluetooth.svg";
-      "cs-cat-prefs" = "preferences/preferences-desktop.svg";
-      "cs-color" = "preferences/preferences-desktop-display-color.svg";
-      "cs-date-time" = "preferences/preferences-system-time.svg";
-      "cs-default-applications" = "preferences/preferences-desktop-default-applications.svg";
-      "cs-details" = "apps/preferences-system.svg";
-      "cs-fonts" = "preferences/preferences-desktop-font.svg";
-      "cs-general" = "preferences/preferences-desktop.svg";
-      "cs-keyboard" = "preferences/preferences-desktop-keyboard.svg";
-      "cs-language" = "preferences/preferences-desktop-locale.svg";
-      "cs-login" = "preferences/system-lock-screen.svg";
-      "cs-network" = "preferences/preferences-system-network.svg";
-      "cs-notifications" = "preferences/preferences-desktop-notification.svg";
-      "cs-power" = "preferences/preferences-system-power-management.svg";
-      "cs-privacy" = "preferences/system-lock-screen.svg";
-      "cs-region" = "preferences/preferences-desktop-locale.svg";
-      "cs-sound" = "preferences/preferences-desktop-sound.svg";
-      "cs-startup-programs" = "preferences/preferences-system-startup.svg";
-      "cs-universal-access" = "preferences/preferences-desktop-accessibility.svg";
-      "cs-windows" = "preferences/preferences-system-windows-behavior.svg";
-      "font-viewer" = "preferences/preferences-desktop-font.svg";
-      "gnome-applications" = "categories/applications-office.svg";
-      "gnome-color-manager" = "preferences/preferences-desktop-display-color.svg";
-      "gnome-control-center" = "preferences/preferences-desktop.svg";
-      "gnome-devel" = "categories/applications-development.svg";
-      "gnome-graphics" = "categories/applications-graphics.svg";
-      "gnome-joystick" = "categories/applications-games.svg";
-      "gnome-multimedia" = "categories/applications-multimedia.svg";
-      "gnome-other" = "categories/applications-other.svg";
-      "gnome-power-manager" = "preferences/preferences-system-power-management.svg";
-      "gnome-session" = "preferences/preferences-system-startup.svg";
-      "gnome-session-properties" = "preferences/preferences-system-startup.svg";
-      "gnome-settings" = "preferences/preferences-desktop.svg";
-      "gnome-settings-default-applications" = "preferences/preferences-desktop-default-applications.svg";
-      "gnome-system" = "categories/applications-system.svg";
-      "gnome-util" = "categories/applications-utilities.svg";
-      "goa-panel" = "preferences/preferences-online-accounts.svg";
-      "gtk-preferences" = "preferences/preferences-desktop.svg";
-      "input_devices_settings" = "preferences/preferences-desktop-peripherals.svg";
-      "login" = "preferences/system-lock-screen.svg";
-      "mate-network-properties" = "preferences/preferences-system-network.svg";
-      "mate-notification-properties" = "preferences/preferences-desktop-notification.svg";
-      "mate-power-manager" = "preferences/preferences-system-power-management.svg";
-      "mate-session-properties" = "preferences/preferences-system-startup.svg";
-      "networkmanager" = "preferences/preferences-system-network.svg";
-      "org.gnome.PowerStats" = "preferences/preferences-system-power-management.svg";
-      "org.gnome.Settings" = "apps/preferences-system.svg";
-      "package_games" = "categories/applications-games.svg";
-      "package_graphics" = "categories/applications-graphics.svg";
-      "package_multimedia" = "categories/applications-multimedia.svg";
-      "package_network" = "categories/applications-internet.svg";
-      "package_office" = "categories/applications-office.svg";
-      "package_settings" = "apps/preferences-system.svg";
-      "package_system" = "categories/applications-system.svg";
-      "package_utilities" = "categories/applications-utilities.svg";
-      "preferences-color" = "preferences/preferences-desktop-display-color.svg";
-      "preferences-desktop-accessibility-pointing" = "preferences/preferences-desktop-accessibility.svg";
-      "preferences-desktop-accessibility-zoom" = "preferences/preferences-desktop-accessibility.svg";
-      "preferences-desktop-applications" = "preferences/preferences-desktop-default-applications.svg";
-      "preferences-desktop-notifications" = "preferences/preferences-desktop-notification.svg";
-      "preferences-desktop-online-accounts" = "preferences/preferences-online-accounts.svg";
-      "preferences-desktop-personal" = "preferences/preferences-desktop-user-password.svg";
-      "preferences-system-notifications" = "preferences/preferences-desktop-notification.svg";
-      "preferences-system-power" = "preferences/preferences-system-power-management.svg";
-      "preferences-system-privacy" = "preferences/system-lock-screen.svg";
-      "preferences-system-session" = "preferences/preferences-system-startup.svg";
-      "preferences-system-sharing" = "preferences/preferences-system-network-share.svg";
-      "preferences-system-sound" = "preferences/preferences-desktop-sound.svg";
-      "redhat-accessories" = "categories/applications-utilities.svg";
-      "redhat-games" = "categories/applications-games.svg";
-      "redhat-graphics" = "categories/applications-graphics.svg";
-      "redhat-internet" = "categories/applications-internet.svg";
-      "redhat-office" = "categories/applications-office.svg";
-      "redhat-preferences" = "preferences/preferences-desktop.svg";
-      "redhat-programming" = "categories/applications-development.svg";
-      "redhat-sound_video" = "categories/applications-multimedia.svg";
-      "redhat-system_settings" = "apps/preferences-system.svg";
-      "redhat-system_tools" = "categories/applications-system.svg";
-      "session-properties" = "preferences/preferences-system-startup.svg";
-      "stock_internet" = "categories/applications-internet.svg";
-      "system-settings" = "apps/preferences-system.svg";
-      "time-admin" = "preferences/preferences-system-time.svg";
-      "unity-color-panel" = "preferences/preferences-desktop-display-color.svg";
-      "unity-datetime-panel" = "preferences/preferences-system-time.svg";
-      "unity-power-panel" = "preferences/preferences-system-power-management.svg";
-      "unity-sound-panel" = "preferences/preferences-desktop-sound.svg";
-      "user_auth" = "preferences/preferences-system-users.svg";
-      "xfce-games" = "categories/applications-games.svg";
-      "xfce-graphics" = "categories/applications-graphics.svg";
-      "xfce-internet" = "categories/applications-internet.svg";
-      "xfce-multimedia" = "categories/applications-multimedia.svg";
-      "xfce-office" = "categories/applications-office.svg";
-      "xfce-system-settings" = "apps/preferences-system.svg";
-      "xfce-utils" = "categories/applications-utilities.svg";
-      "xfce4-notifyd" = "preferences/preferences-desktop-notification.svg";
-      "xfce4-session" = "preferences/preferences-system-startup.svg";
-      "xfce4-settings" = "preferences/preferences-desktop.svg";
-      "xfpm-ac-adapter" = "preferences/preferences-system-power-management.svg";
+      "apps/preferences-system.svg" = [
+        "cs-details" "org.gnome.Settings" "package_settings" "redhat-system_settings" "system-settings"
+        "xfce-system-settings"
+      ];
+      "categories/applications-development.svg" = [ "gnome-devel" "redhat-programming" ];
+      "categories/applications-education-matematic.svg" = [ "applications-education-mathematics" ];
+      "categories/applications-games.svg" = [ "gnome-joystick" "package_games" "redhat-games" "xfce-games" ];
+      "categories/applications-graphics.svg" = [ "gnome-graphics" "package_graphics" "redhat-graphics" "xfce-graphics" ];
+      "categories/applications-internet.svg" = [ "package_network" "redhat-internet" "stock_internet" "xfce-internet" ];
+      "categories/applications-multimedia.svg" = [
+        "gnome-multimedia" "package_multimedia" "redhat-sound_video" "xfce-multimedia"
+      ];
+      "categories/applications-office.svg" = [ "gnome-applications" "package_office" "redhat-office" "xfce-office" ];
+      "categories/applications-other.svg" = [ "gnome-other" ];
+      "categories/applications-science.svg" = [ "applications-education-science" ];
+      "categories/applications-system.svg" = [ "gnome-system" "package_system" "redhat-system_tools" ];
+      "categories/applications-utilities.svg" = [
+        "applications-accessories" "gnome-util" "package_utilities" "redhat-accessories" "xfce-utils"
+      ];
+      "preferences/preferences-desktop-accessibility.svg" = [
+        "accessibility" "accessibility_section" "cs-universal-access" "preferences-desktop-accessibility-pointing"
+        "preferences-desktop-accessibility-zoom"
+      ];
+      "preferences/preferences-desktop-default-applications.svg" = [
+        "cs-default-applications" "gnome-settings-default-applications" "preferences-desktop-applications"
+      ];
+      "preferences/preferences-desktop-display-color.svg" = [
+        "cs-color" "gnome-color-manager" "preferences-color" "unity-color-panel"
+      ];
+      "preferences/preferences-desktop-font.svg" = [ "applications-font" "applications-fonts" "cs-fonts" "font-viewer" ];
+      "preferences/preferences-desktop-keyboard.svg" = [ "cs-keyboard" ];
+      "preferences/preferences-desktop-locale.svg" = [ "cs-language" "cs-region" ];
+      "preferences/preferences-desktop-notification.svg" = [
+        "cs-notifications" "mate-notification-properties" "preferences-desktop-notifications"
+        "preferences-system-notifications" "xfce4-notifyd"
+      ];
+      "preferences/preferences-desktop-peripherals.svg" = [ "input_devices_settings" ];
+      "preferences/preferences-desktop-sound.svg" = [ "cs-sound" "preferences-system-sound" "unity-sound-panel" ];
+      "preferences/preferences-desktop-user-password.svg" = [ "preferences-desktop-personal" ];
+      "preferences/preferences-desktop-wallpaper.svg" = [ "cs-backgrounds" ];
+      "preferences/preferences-desktop.svg" = [
+        "cs-cat-prefs" "cs-general" "gnome-control-center" "gnome-settings" "gtk-preferences" "redhat-preferences"
+        "xfce4-settings"
+      ];
+      "preferences/preferences-online-accounts.svg" = [ "goa-panel" "preferences-desktop-online-accounts" ];
+      "preferences/preferences-system-bluetooth.svg" = [ "cs-bluetooth" ];
+      "preferences/preferences-system-network-share.svg" = [ "preferences-system-sharing" ];
+      "preferences/preferences-system-network.svg" = [ "cs-network" "mate-network-properties" "networkmanager" ];
+      "preferences/preferences-system-power-management.svg" = [
+        "cs-power" "gnome-power-manager" "mate-power-manager" "org.gnome.PowerStats" "preferences-system-power"
+        "unity-power-panel" "xfpm-ac-adapter"
+      ];
+      "preferences/preferences-system-startup.svg" = [
+        "cs-startup-programs" "gnome-session" "gnome-session-properties" "mate-session-properties"
+        "preferences-system-session" "session-properties" "xfce4-session"
+      ];
+      "preferences/preferences-system-time.svg" = [ "cs-date-time" "time-admin" "unity-datetime-panel" ];
+      "preferences/preferences-system-users.svg" = [ "credentials-preferences" "user_auth" ];
+      "preferences/preferences-system-windows-behavior.svg" = [ "cs-windows" ];
+      "preferences/system-lock-screen.svg" = [ "cs-login" "cs-privacy" "login" "preferences-system-privacy" ];
     };
-    # apps (159)
     apps = {
-      "access" = "preferences/preferences-desktop-accessibility.svg";
-      "accessibility-directory" = "preferences/preferences-desktop-accessibility.svg";
-      "accessories-clock" = "apps/xclock.svg";
-      "accessories-dictionary" = "apps/kdict.svg";
-      "accessories-document-viewer" = "mimetypes/application-pdf.svg";
-      "accessories-screenshot" = "apps/ksnapshot.svg";
-      "accessories-screenshot-tool" = "apps/ksnapshot.svg";
-      "addressbook" = "apps/kaddressbook.svg";
-      "alarm-clock" = "apps/xclock.svg";
-      "applets-screenshooter" = "apps/ksnapshot.svg";
-      "archive-manager" = "apps/utilities-file-archiver.svg";
-      "archivemanager" = "apps/utilities-file-archiver.svg";
-      "arts" = "preferences/preferences-desktop-sound.svg";
-      "background" = "preferences/preferences-desktop-wallpaper.svg";
-      "baobab" = "apps/filelight.svg";
-      "browser" = "apps/internet-web-browser.svg";
-      "calc" = "apps/accessories-calculator.svg";
-      "chat" = "apps/org.kde.neochat.svg";
-      "config-language" = "preferences/preferences-desktop-locale.svg";
-      "config-users" = "preferences/system-users.svg";
-      "cs-display" = "devices/video-display.svg";
-      "cs-firewall" = "apps/firewall.svg";
-      "cs-user" = "preferences/system-users.svg";
-      "cs-user-accounts" = "preferences/system-users.svg";
-      "dev.edfloreshz.Calculator" = "apps/accessories-calculator.svg";
-      "disk-usage-analyzer" = "apps/filelight.svg";
-      "disk-utility" = "apps/org.gnome.DiskUtility.svg";
-      "disks" = "apps/org.gnome.DiskUtility.svg";
-      "email" = "apps/mail.svg";
-      "eog" = "apps/gphoto.svg";
-      "eom" = "apps/gphoto.svg";
-      "evince" = "mimetypes/application-pdf.svg";
-      "file-manager" = "apps/system-file-manager.svg";
-      "file-roller" = "apps/utilities-file-archiver.svg";
-      "fonts" = "preferences/preferences-desktop-font.svg";
-      "gedit" = "apps/accessories-text-editor.svg";
-      "gedit-icon" = "apps/accessories-text-editor.svg";
-      "gksu-root-terminal" = "apps/utilities-terminal.svg";
-      "gnome-calculator" = "apps/accessories-calculator.svg";
-      "gnome-calendar" = "apps/office-calendar.svg";
-      "gnome-character-map" = "apps/accessories-character-map.svg";
-      "gnome-contacts" = "apps/kaddressbook.svg";
-      "gnome-disks" = "apps/org.gnome.DiskUtility.svg";
-      "gnome-display-properties" = "devices/video-display.svg";
-      "gnome-help" = "apps/help-browser.svg";
-      "gnome-mixer" = "preferences/preferences-desktop-sound.svg";
-      "gnome-monitor" = "apps/utilities-system-monitor.svg";
-      "gnome-photos" = "apps/gphoto.svg";
-      "gnome-remote-desktop" = "preferences/preferences-system-network-remote.svg";
-      "gnome-screenshot" = "apps/ksnapshot.svg";
-      "gnome-settings-accessibility-technologies" = "preferences/preferences-desktop-accessibility.svg";
-      "gnome-settings-background" = "preferences/preferences-desktop-wallpaper.svg";
-      "gnome-settings-font" = "preferences/preferences-desktop-font.svg";
-      "gnome-settings-keybindings" = "preferences/preferences-desktop-keyboard.svg";
-      "gnome-settings-sound" = "preferences/preferences-desktop-sound.svg";
-      "gnome-settings-theme" = "preferences/preferences-desktop-theme.svg";
-      "gnome-window-manager" = "preferences/preferences-system-windows.svg";
-      "gnome-xterm" = "apps/utilities-terminal.svg";
-      "graphics-viewer-document" = "mimetypes/application-pdf.svg";
-      "gucharmap" = "apps/accessories-character-map.svg";
-      "help-contents" = "apps/help-browser.svg";
-      "help-faq" = "apps/help-browser.svg";
-      "internet-chat" = "apps/org.kde.neochat.svg";
-      "internet-mail" = "apps/mail.svg";
-      "kcalc" = "apps/accessories-calculator.svg";
-      "kcharselect" = "apps/accessories-character-map.svg";
-      "kcmkwm" = "preferences/preferences-system-windows.svg";
-      "kcmsound" = "preferences/preferences-desktop-sound.svg";
-      "kedit" = "apps/accessories-text-editor.svg";
-      "key_bindings" = "preferences/preferences-desktop-keyboard.svg";
-      "kfm" = "apps/system-file-manager.svg";
-      "knotify" = "preferences/preferences-desktop-sound.svg";
-      "kscreensaver" = "preferences/preferences-desktop-screensaver.svg";
-      "ksysguard" = "apps/utilities-system-monitor.svg";
-      "locale" = "preferences/preferences-desktop-locale.svg";
-      "logviewer" = "apps/utilities-log-viewer.svg";
-      "lximage" = "apps/gphoto.svg";
-      "lximage-qt" = "apps/gphoto.svg";
-      "lxterminal" = "apps/utilities-terminal.svg";
-      "mail-client" = "apps/mail.svg";
-      "mail-generic" = "apps/mail.svg";
-      "mail_generic" = "apps/mail.svg";
-      "mate-preferences-desktop-display" = "devices/video-display.svg";
-      "mintupdate" = "apps/system-software-update.svg";
-      "multimedia" = "preferences/preferences-desktop-sound.svg";
-      "multimedia-audio-player" = "devices/multimedia-player.svg";
-      "multimedia-photo-manager" = "apps/gphoto.svg";
-      "multimedia-photo-viewer" = "apps/gphoto.svg";
-      "multimedia-video-player" = "apps/org.videolan.VLC.svg";
-      "multimedia-volume-control" = "preferences/preferences-desktop-sound.svg";
-      "nautilus" = "apps/system-file-manager.svg";
-      "office-address-book" = "apps/kaddressbook.svg";
-      "office-addressbook" = "apps/kaddressbook.svg";
-      "openterm" = "apps/utilities-terminal.svg";
-      "org.gnome.ArchiveManager" = "apps/utilities-file-archiver.svg";
-      "org.gnome.Calculator" = "apps/accessories-calculator.svg";
-      "org.gnome.Calendar" = "apps/office-calendar.svg";
-      "org.gnome.Contacts" = "apps/kaddressbook.svg";
-      "org.gnome.DiskUtility.Devel" = "apps/org.gnome.DiskUtility.svg";
-      "org.gnome.Evince" = "mimetypes/application-pdf.svg";
-      "org.gnome.Files" = "apps/system-file-manager.svg";
-      "org.gnome.Nautilus" = "apps/system-file-manager.svg";
-      "org.gnome.Photos" = "apps/gphoto.svg";
-      "org.gnome.SystemMonitor" = "apps/utilities-system-monitor.svg";
-      "org.gnome.Terminal" = "apps/utilities-terminal.svg";
-      "org.gnome.Totem" = "apps/org.videolan.VLC.svg";
-      "org.gnome.baobab" = "apps/filelight.svg";
-      "org.gnome.eog" = "apps/gphoto.svg";
-      "org.gnome.gedit" = "apps/accessories-text-editor.svg";
-      "org.kde.ark" = "apps/utilities-file-archiver.svg";
-      "org.kde.kwrite" = "apps/accessories-text-editor.svg";
-      "org.xfce.screenshooter" = "apps/ksnapshot.svg";
-      "palimpsest" = "apps/org.gnome.DiskUtility.svg";
-      "pamac" = "apps/system-software-install.svg";
-      "password-manager" = "preferences/preferences-desktop-user-password.svg";
-      "passwords" = "preferences/preferences-desktop-user-password.svg";
-      "preferences-calendar-and-tasks" = "apps/office-calendar.svg";
-      "preferences-desktop-keyboard-shortcuts" = "preferences/preferences-desktop-keyboard.svg";
-      "preferences-system-firewall" = "apps/firewall.svg";
-      "preferences-updates-and-recovery" = "apps/system-software-update.svg";
-      "proxy" = "preferences/preferences-system-network-proxy.svg";
-      "proxy-config" = "preferences/preferences-system-network-proxy.svg";
-      "redhat-email" = "apps/mail.svg";
-      "redhat-filemanager" = "apps/system-file-manager.svg";
-      "redhat-web-browser" = "apps/internet-web-browser.svg";
-      "screensaver" = "preferences/preferences-desktop-screensaver.svg";
-      "stock_proxy" = "preferences/preferences-system-network-proxy.svg";
-      "style" = "preferences/preferences-desktop-theme.svg";
-      "susehelpcenter" = "apps/help-browser.svg";
-      "synaptic" = "apps/system-software-install.svg";
-      "system-config-firewall" = "apps/firewall.svg";
-      "system-software-package-manager" = "apps/system-software-install.svg";
-      "text-editor" = "apps/accessories-text-editor.svg";
-      "totem" = "apps/org.videolan.VLC.svg";
-      "unity-display-panel" = "devices/video-display.svg";
-      "update-manager" = "apps/system-software-update.svg";
-      "user-info" = "preferences/system-users.svg";
-      "userinfo" = "preferences/system-users.svg";
-      "utilities-root-terminal" = "apps/utilities-terminal.svg";
-      "utilities-terminal-alt" = "apps/utilities-terminal.svg";
-      "utilities-x-terminal" = "apps/utilities-terminal.svg";
-      "volume-knob" = "preferences/preferences-desktop-sound.svg";
-      "webbrowser-app" = "apps/internet-web-browser.svg";
-      "xfcalendar" = "apps/office-calendar.svg";
-      "xfce-filemanager" = "apps/system-file-manager.svg";
-      "xfce-mail" = "apps/mail.svg";
-      "xfce-terminal" = "apps/utilities-terminal.svg";
-      "xfce4-backdrop" = "preferences/preferences-desktop-wallpaper.svg";
-      "xfce4-mixer" = "preferences/preferences-desktop-sound.svg";
-      "xfce4-sound" = "preferences/preferences-desktop-sound.svg";
-      "xfwm4" = "preferences/preferences-system-windows.svg";
-      "ximian-evolution-calendar" = "apps/office-calendar.svg";
-      "xscreensaver" = "preferences/preferences-desktop-screensaver.svg";
-      "xterm-color" = "apps/utilities-terminal.svg";
-      "xterm-color_32x32" = "apps/utilities-terminal.svg";
-      "xterm-color_48x48" = "apps/utilities-terminal.svg";
-      "xterm_32x32" = "apps/utilities-terminal.svg";
-      "xterm_48x48" = "apps/utilities-terminal.svg";
-      "zen-icon" = "apps/system-software-update.svg";
+      "apps/accessories-calculator.svg" = [
+        "calc" "dev.edfloreshz.Calculator" "gnome-calculator" "kcalc" "org.gnome.Calculator"
+      ];
+      "apps/accessories-character-map.svg" = [ "gnome-character-map" "gucharmap" "kcharselect" ];
+      "apps/accessories-text-editor.svg" = [ "gedit" "gedit-icon" "kedit" "org.gnome.gedit" "org.kde.kwrite" "text-editor" ];
+      "apps/filelight.svg" = [ "baobab" "disk-usage-analyzer" "org.gnome.baobab" ];
+      "apps/firewall.svg" = [ "cs-firewall" "preferences-system-firewall" "system-config-firewall" ];
+      "apps/gphoto.svg" = [
+        "eog" "eom" "gnome-photos" "lximage" "lximage-qt" "multimedia-photo-manager" "multimedia-photo-viewer"
+        "org.gnome.Photos" "org.gnome.eog"
+      ];
+      "apps/help-browser.svg" = [ "gnome-help" "help-contents" "help-faq" "susehelpcenter" ];
+      "apps/internet-web-browser.svg" = [ "browser" "redhat-web-browser" "webbrowser-app" ];
+      "apps/kaddressbook.svg" = [
+        "addressbook" "gnome-contacts" "office-address-book" "office-addressbook" "org.gnome.Contacts"
+      ];
+      "apps/kdict.svg" = [ "accessories-dictionary" ];
+      "apps/ksnapshot.svg" = [
+        "accessories-screenshot" "accessories-screenshot-tool" "applets-screenshooter" "gnome-screenshot"
+        "org.xfce.screenshooter"
+      ];
+      "apps/mail.svg" = [ "email" "internet-mail" "mail-client" "mail-generic" "mail_generic" "redhat-email" "xfce-mail" ];
+      "apps/office-calendar.svg" = [
+        "gnome-calendar" "org.gnome.Calendar" "preferences-calendar-and-tasks" "xfcalendar" "ximian-evolution-calendar"
+      ];
+      "apps/org.gnome.DiskUtility.svg" = [ "disk-utility" "disks" "gnome-disks" "org.gnome.DiskUtility.Devel" "palimpsest" ];
+      "apps/org.kde.neochat.svg" = [ "chat" "internet-chat" ];
+      "apps/org.videolan.VLC.svg" = [ "multimedia-video-player" "org.gnome.Totem" "totem" ];
+      "apps/system-file-manager.svg" = [
+        "file-manager" "kfm" "nautilus" "org.gnome.Files" "org.gnome.Nautilus" "redhat-filemanager" "xfce-filemanager"
+      ];
+      "apps/system-software-install.svg" = [ "pamac" "synaptic" "system-software-package-manager" ];
+      "apps/system-software-update.svg" = [ "mintupdate" "preferences-updates-and-recovery" "update-manager" "zen-icon" ];
+      "apps/utilities-file-archiver.svg" = [
+        "archive-manager" "archivemanager" "file-roller" "org.gnome.ArchiveManager" "org.kde.ark"
+      ];
+      "apps/utilities-log-viewer.svg" = [ "logviewer" ];
+      "apps/utilities-system-monitor.svg" = [ "gnome-monitor" "ksysguard" "org.gnome.SystemMonitor" ];
+      "apps/utilities-terminal.svg" = [
+        "gksu-root-terminal" "gnome-xterm" "lxterminal" "openterm" "org.gnome.Terminal" "utilities-root-terminal"
+        "utilities-terminal-alt" "utilities-x-terminal" "xfce-terminal" "xterm-color" "xterm-color_32x32" "xterm-color_48x48"
+        "xterm_32x32" "xterm_48x48"
+      ];
+      "apps/xclock.svg" = [ "accessories-clock" "alarm-clock" ];
+      "devices/multimedia-player.svg" = [ "multimedia-audio-player" ];
+      "devices/video-display.svg" = [
+        "cs-display" "gnome-display-properties" "mate-preferences-desktop-display" "unity-display-panel"
+      ];
+      "mimetypes/application-pdf.svg" = [ "accessories-document-viewer" "evince" "graphics-viewer-document" "org.gnome.Evince" ];
+      "preferences/preferences-desktop-accessibility.svg" = [
+        "access" "accessibility-directory" "gnome-settings-accessibility-technologies"
+      ];
+      "preferences/preferences-desktop-font.svg" = [ "fonts" "gnome-settings-font" ];
+      "preferences/preferences-desktop-keyboard.svg" = [
+        "gnome-settings-keybindings" "key_bindings" "preferences-desktop-keyboard-shortcuts"
+      ];
+      "preferences/preferences-desktop-locale.svg" = [ "config-language" "locale" ];
+      "preferences/preferences-desktop-screensaver.svg" = [ "kscreensaver" "screensaver" "xscreensaver" ];
+      "preferences/preferences-desktop-sound.svg" = [
+        "arts" "gnome-mixer" "gnome-settings-sound" "kcmsound" "knotify" "multimedia" "multimedia-volume-control"
+        "volume-knob" "xfce4-mixer" "xfce4-sound"
+      ];
+      "preferences/preferences-desktop-theme.svg" = [ "gnome-settings-theme" "style" ];
+      "preferences/preferences-desktop-user-password.svg" = [ "password-manager" "passwords" ];
+      "preferences/preferences-desktop-wallpaper.svg" = [ "background" "gnome-settings-background" "xfce4-backdrop" ];
+      "preferences/preferences-system-network-proxy.svg" = [ "proxy" "proxy-config" "stock_proxy" ];
+      "preferences/preferences-system-network-remote.svg" = [ "gnome-remote-desktop" ];
+      "preferences/preferences-system-windows.svg" = [ "gnome-window-manager" "kcmkwm" "xfwm4" ];
+      "preferences/system-users.svg" = [ "config-users" "cs-user" "cs-user-accounts" "user-info" "userinfo" ];
     };
-    # actions-archive-nav (45)
     actions = {
-      "add-files-to-archive" = "actions/archive-insert.svg";
-      "add-folder-to-archive" = "actions/archive-insert-directory.svg";
-      "extract-archive" = "actions/archive-extract.svg";
-      "back" = "actions/go-previous.svg";
-      "bottom" = "actions/go-bottom.svg";
-      "down" = "actions/go-down.svg";
-      "finish" = "actions/go-last.svg";
-      "forward" = "actions/go-next.svg";
-      "gohome" = "actions/go-home.svg";
-      "gtk-goto-bottom" = "actions/go-bottom.svg";
-      "gtk-goto-first-ltr" = "actions/go-first.svg";
-      "gtk-goto-first-rtl" = "actions/go-last.svg";
-      "gtk-goto-last-ltr" = "actions/go-last.svg";
-      "gtk-goto-last-rtl" = "actions/go-first.svg";
-      "gtk-goto-top" = "actions/go-top.svg";
-      "gtk-home" = "actions/go-home.svg";
-      "gtk-jump-to-ltr" = "actions/go-jump.svg";
-      "gtk-jump-to-rtl" = "actions/go-jump.svg";
-      "kfm_home" = "actions/go-home.svg";
-      "next" = "actions/go-next.svg";
-      "previous" = "actions/go-previous.svg";
-      "redhat-home" = "actions/go-home.svg";
-      "start" = "actions/go-first.svg";
-      "stock_bottom" = "actions/go-bottom.svg";
-      "stock_down" = "actions/go-down.svg";
-      "stock_first" = "actions/go-first.svg";
-      "stock_home" = "actions/go-home.svg";
-      "stock_last" = "actions/go-last.svg";
-      "stock_left" = "actions/go-previous.svg";
-      "stock_new-dir" = "actions/folder-new.svg";
-      "stock_right" = "actions/go-next.svg";
-      "stock_top" = "actions/go-top.svg";
-      "stock_up" = "actions/go-up.svg";
-      "top" = "actions/go-top.svg";
-      "up" = "actions/go-up.svg";
-      "folder_new" = "actions/folder-new.svg";
-      "go-last-rtl" = "actions/go-last.svg";
-      "go-next-rtl" = "actions/go-previous.svg";
-      "go-previous-rtl" = "actions/go-next.svg";
-      "gtk-go-back-ltr" = "actions/go-previous.svg";
-      "gtk-go-back-rtl" = "actions/go-next.svg";
-      "gtk-go-down" = "actions/go-down.svg";
-      "gtk-go-forward-ltr" = "actions/go-next.svg";
-      "gtk-go-forward-rtl" = "actions/go-previous.svg";
-      "gtk-go-up" = "actions/go-up.svg";
+      "actions/archive-extract.svg" = [ "extract-archive" ];
+      "actions/archive-insert-directory.svg" = [ "add-folder-to-archive" ];
+      "actions/archive-insert.svg" = [ "add-files-to-archive" ];
+      "actions/folder-new.svg" = [ "folder_new" "stock_new-dir" ];
+      "actions/go-bottom.svg" = [ "bottom" "gtk-goto-bottom" "stock_bottom" ];
+      "actions/go-down.svg" = [ "down" "gtk-go-down" "stock_down" ];
+      "actions/go-first.svg" = [ "gtk-goto-first-ltr" "gtk-goto-last-rtl" "start" "stock_first" ];
+      "actions/go-home.svg" = [ "gohome" "gtk-home" "kfm_home" "redhat-home" "stock_home" ];
+      "actions/go-jump.svg" = [ "gtk-jump-to-ltr" "gtk-jump-to-rtl" ];
+      "actions/go-last.svg" = [ "finish" "go-last-rtl" "gtk-goto-first-rtl" "gtk-goto-last-ltr" "stock_last" ];
+      "actions/go-next.svg" = [ "forward" "go-previous-rtl" "gtk-go-back-rtl" "gtk-go-forward-ltr" "next" "stock_right" ];
+      "actions/go-previous.svg" = [ "back" "go-next-rtl" "gtk-go-back-ltr" "gtk-go-forward-rtl" "previous" "stock_left" ];
+      "actions/go-top.svg" = [ "gtk-goto-top" "stock_top" "top" ];
+      "actions/go-up.svg" = [ "gtk-go-up" "stock_up" "up" ];
     };
   };
 }
