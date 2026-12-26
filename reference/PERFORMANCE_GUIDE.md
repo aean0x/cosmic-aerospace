@@ -1,0 +1,52 @@
+# COSMIC Aerospace performance guide
+
+Achaean Engineering LLC / achaean.dev
+
+Durable engineering rules distilled from the Start menu rendering overhaul (PR #15). Measured numbers live in [BENCHMARKS.md](BENCHMARKS.md); this file says what to do. Applies to every current and future applet, panel patch, and compositor patch.
+
+## 1. Render clients on the GPU
+
+- Draw animated or frequently resized applet surfaces with `wgpu`, not `tiny_skia` + `softbuffer`. Enable it per crate: `libcosmic = { workspace = true, features = ["wgpu"] }`.
+- Why: on the RTX 3060 Ti, `aero-start` binds the discrete NVIDIA Vulkan adapter. Resize client draw p95 fell from 10–30 ms to about 0.3 ms, drawer p95 from 45.02 ms to 2.08 ms, and Start menu CPU from 34–62% to 4–11%. Medium and snap resizes went from 0–4 visual FPS to about 28–29.
+- `wgpu` also helped on the software path (`llvmpipe` Vulkan CPU adapter): drawer p95 49.32 ms to 4.59 ms. Do not assume software GL makes GPU rendering pointless; measure both.
+- Panel applets only see the right GPU when `cosmic-panel` advertises dmabuf v4 default feedback with its render node (`patches/cosmic-panel/0005-dmabuf-v4-default-feedback.patch`). Without it the client can pick the wrong adapter. Keep that patch when adding GPU-rendered applets hosted by the panel.
+- Vendored `iced` patches for `aero-applets` are applied in `nix/pkgs/aero-applets.nix` `postConfigure`. Cargo compiles iced from the per-crate vendor directories (`iced_tiny_skia-*`, `iced_wgpu-*`, `iced_winit-*`), not only the `iced-0.14.0` workspace. After patching the workspace, copy each patched subcrate `src/` into its per-crate directory and reset every `iced*-0.14.0/.cargo-checksum.json`. A patch that applies but is not copied silently does nothing.
+- New GPU-heavy components (Alt-Tab, workspace applet, previews) start on `wgpu` and reuse `aero-common` rather than introducing a second CPU raster path.
+
+## 2. Redraw and damage hygiene
+
+- Never turn every `CursorMoved` into an app message that redraws. Record the latest pointer position in shared state and return `None` from the event listener. Pointer motion alone must not commit a frame.
+- Coalesce drags onto frame callbacks: the first motion of a drag sends one kick so the first change is immediate; later motions only set a dirty flag that the next `window::frames()` tick consumes. If a frame passes with no motion, disarm so the next motion kicks again.
+- Never velocity-gate pointer drags. Deferring updates while the pointer moves fast produced 0 visual FPS on snap resizes. Apply the latest coalesced position once per frame instead.
+- Do not keep text inputs `always_active()`. The idle cursor blink committed the static Start menu at 2 Hz. Focus the field only when it is actually used (for example when the query is non-empty).
+- Skip work whose output cannot change: dedupe repeated side effects (orb bleed renders keyed on popup state and hover progress), and rely on `patches/cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch`, which skips unchanged presents (`wgpu` static quad/image scene snapshot, `tiny_skia` empty damage), sends partial `present_with_damage` rects, and removes duplicate Wayland popup frame callbacks. A skipped present must restore the frame status so redraws do not stall.
+- Use one frame-paced animation path for every transition of the same property. The Start menu width transitions (405, 598, 792 px) share one clock-evaluated ease-out curve driven by `window::frames()`. Evaluate progress from the frame timestamp; do not chain timer ticks that each queue the next blur rect.
+- Keep the widget tree shape stable across animation frames (fixed-width clipped containers) so layout does not reflow mid-sweep, and do not build content that is not yet visible (the third column is built only once at least 1 px of it shows).
+- Queue `ext-background-effect` blur rects before `request_redraw` so the buffer and its blur region commit on the same frame.
+
+## 3. Panel popup pipeline
+
+- Keep popup dirtiness separate from the bar. `dirty_popup` must not set the Superbar `is_dirty` or `needs_layout`; otherwise every popup commit relayouts and repaints the whole bar (`patches/cosmic-panel/0004-decouple-popup-dirty-and-render-order.patch`).
+- Render dirty popups before the bar so popup buffer swaps and embedded-client frame callbacks are not queued behind a bar repaint.
+- Never commit an empty popup frame. If the embedded client has not committed content yet, forward frame callbacks and wait; committing a blank frame shows the blur backdrop alone and starts the fade before content (frame-0 dark flash).
+- Keep `blur_hook` live. It is a pre-commit hook, so a changed region means `current == pending` is false; the inverted comparison dropped changed blur regions until two identical commits arrived, adding about 150 ms to open. `unset_blur_region` must hook commits too (`patches/cosmic-panel/0003-fix-inverted-blur-hook-and-unset.patch`). Open-to-first-popup-stage latency fell from about 260 ms to about 120 ms.
+
+## 4. Compositor blur, shadows, and GL/EGL state
+
+- Blur scratch buffers are grow-only. Keep fixed-capacity main and scratch FBOs sized to the largest rect seen, and render only the active subrect through a viewport/UV correction (`input_to_geo` scaled by capacity over active size). Resizing per frame caused reallocation churn; after the change, blur FBO reallocations during drags and drawer sweeps were 0 on GPU and `llvmpipe`.
+- Cap blur on software GL. When `GL_RENDERER` is llvmpipe, softpipe, or swrast, use at most 2 passes and an extended radius of at most 20.
+- Any offscreen pass must restore the outer target. `render_blur` renders through temporary frames that bind texture targets with `EGL_NO_SURFACE` and leave blend and scissor disabled. Save the outer framebuffer, viewport, and scissor box, rebind the outer EGL draw/read surface and framebuffer afterwards, and restore viewport, scissor, scissor test, blend, and blend func (`patches/cosmic-comp/0011-restore-blur-capture-gl-target.patch`). Missing this made popup content vanish whenever the blur rect changed every frame.
+- Never draw a full-surface shadow before the inset blur rect arrives. Suppress the oversized shadow only during the bounded initial blur wait, and only for large xdg popups on the top or overlay layer, so legitimate large popups keep their shadows. Reuse cached shadow element `Id`s and update geometry and uniforms in place so damage tracking stays stable.
+- Keep fade bookkeeping bounded: prune dead weak surface references from `seen_blur`.
+
+## 5. Benchmark discipline
+
+- Measure on the GPU and on the `llvmpipe` fallback, before and after, in an isolated nested session. Report visual FPS (frames whose pixels changed), client draw p50/p95, CPU, dropped frames, and open latency. Client commit rate alone hides frozen output.
+- Record the environment, scenarios, and which runs were skipped, as in [BENCHMARKS.md](BENCHMARKS.md).
+- Capture rapid frame strips (open, close, slow and fast resize, every width transition, typing and refocus) and inspect every frame. The GL/EGL restore bug (`0011`) was caught by frame strips, not by counters.
+- Treat intermittent artifacts as real until a strip rules them out. Check compositor logs for `EGL_BAD_SURFACE` and separate capture artifacts from runtime bugs.
+- A change is done only when tests pass and neither renderer nor any inspected strip regresses.
+
+## 6. Shared code
+
+- Put reusable animation, preview, glass, and capture code in `crates/aero-common` on first reuse: `animation` (ease-out cubic, width sweep, clock-driven `EasedTransition`), `preview_glass` (glass frame, accent, corner glow), `preview_layout` (preview layout, card visuals and colors, close button, RGBA downscale), and `screencopy` (foreign-toplevel thumbnail capture).
