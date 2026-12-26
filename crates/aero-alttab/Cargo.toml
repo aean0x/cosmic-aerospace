@@ -1,0 +1,14 @@
+[package]
+name = "aero-alttab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aero-common.workspace = true
+cctk.workspace = true
+cosmic-protocols.workspace = true
+futures.workspace = true
+libcosmic = { workspace = true, features = ["wgpu"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
