@@ -33,6 +33,7 @@ in
       "0009-gtk3-advertise-ssd-default.patch"
       "0010-aero-popup-fade-in.patch"
       "0011-restore-blur-capture-gl-target.patch"
+      "0012-browser-tab-strip-halo.patch"
     ];
   });
 
