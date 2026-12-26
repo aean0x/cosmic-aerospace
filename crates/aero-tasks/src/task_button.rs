@@ -138,7 +138,13 @@ pub fn view_task_button_parts<'a>(icon_name: &'a str, dominant_rgb: [u8; 3], spe
         place(icon, content_w, bh, Horizontal::Center, Vertical::Center)
     };
     let content: Element<'a, Message> = if is_clipped {
-        container(inner_content).width(Length::Fixed(mw)).height(Length::Fixed(bh)).align_x(Horizontal::Left).align_y(Vertical::Center).clip(true).into()
+        // A clipping container still passes its own (narrower) max width down to the child,
+        // so the fixed-size icon gets squeezed horizontally. A horizontal scrollable lays the
+        // content out at its natural width and clips the overflow, keeping the icon static.
+        let natural = container(inner_content).width(Length::Fixed(content_w)).height(Length::Fixed(bh)).align_x(Horizontal::Left).align_y(Vertical::Center);
+        cosmic::iced::widget::scrollable(natural)
+            .direction(cosmic::iced::widget::scrollable::Direction::Horizontal(cosmic::iced::widget::scrollable::Scrollbar::hidden()))
+            .width(Length::Fixed(mw)).height(Length::Fixed(bh)).into()
     } else {
         inner_content
     };
