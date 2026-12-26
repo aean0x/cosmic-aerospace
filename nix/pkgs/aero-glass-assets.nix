@@ -29,7 +29,7 @@ stdenvNoCC.mkDerivation {
     cp "${atpSrc}/plasma/plasmoids/io.gitgud.wackyideas.win7showdesktop/contents/ui/svgs/showdesktop.svg" "$out/share/aerospace/showdesktop.svg"
     cp "${userFrameSrc}" "$out/share/aerospace/start-user-frame.png"
     substitute "${css.gtkCsdGlass}" "$out/share/aerospace/gtk-aero-csd-glass.css" --replace-fail "@AERO_CAPTIONS_DIR@" "$out/share/aerospace/captions"
-    cp "${css.gtk4AeroSsd}" "$out/share/aerospace/gtk4-aero-ssd.css"
+    substitute "${css.gtk4AeroSsd}" "$out/share/aerospace/gtk4-aero-ssd.css" --replace-fail "@AERO_CAPTIONS_DIR@" "$out/share/aerospace/captions"
     substitute "${css.firefoxUserChrome}" "$out/share/aerospace/firefox-aero-userChrome.css" --replace-fail "@AERO_CAPTIONS_DIR@" "$out/share/aerospace/captions"
     cat > "$out/share/themes/Win7Aero/index.theme" <<'EOF'
 [Desktop Entry]
@@ -48,6 +48,7 @@ EOF
       { printf '@import url("file://${adw-gtk3}/share/themes/adw-gtk3/%s/gtk.css");\n\n' "$gd"; cat "${css.gtkScrollbars}"; printf '\n'; cat "$extra"; } > "$out/share/themes/Win7Aero/$gd/gtk.css"
       printf '@import url("file://${adw-gtk3}/share/themes/adw-gtk3-dark/%s/gtk.css");\n' "$gd" > "$out/share/themes/Win7Aero/$gd/gtk-dark.css"
     done
+    substituteInPlace "$out/share/themes/Win7Aero/gtk-4.0/gtk.css" --replace-fail "@AERO_CAPTIONS_DIR@" "$out/share/aerospace/captions"
     runHook postInstall
   '';
   meta = {

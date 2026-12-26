@@ -71,4 +71,429 @@ headerbar.default-decoration label {
   font-size: 0;
   opacity: 0;
 }
+/* AERO-WIN7-GTK4-PALETTE */
+/* Fluent 2 -> Aero homogenous palette for every GTK 4 / libadwaita app, plus the
+ * OpenXplorer interior and Win7 Aero caption buttons. See reference/FLUENT_AERO_DESIGN.md.
+ *
+ * Accent source: @accent_color, the live COSMIC accent COSMIC writes into
+ * gtk-4.0/cosmic/{light,dark}.css ahead of this block. Every homogenous colour is a
+ * mix()/alpha() of it, so changing the COSMIC accent re-tints GTK 4 apps; no literal blue.
+ * COSMIC swaps gtk.css between its light and dark files, and both carry this block, so
+ * dark rules key off prefers-color-scheme. Text colours are never changed.
+ * Dialogs, popovers and menus keep their opaque surfaces. */
+
+/* Named colours used by GTK 4 / libadwaita theme rules. */
+@define-color headerbar_bg_color mix(#fbfcfd, @accent_color, 0.07);
+@define-color headerbar_backdrop_color mix(#fbfcfd, @accent_color, 0.05);
+@define-color sidebar_bg_color mix(#f8fafb, @accent_color, 0.09);
+@define-color sidebar_backdrop_color mix(#f8fafb, @accent_color, 0.06);
+@define-color secondary_sidebar_bg_color mix(#f8fafb, @accent_color, 0.07);
+@define-color view_bg_color mix(#ffffff, @accent_color, 0.015);
+@define-color headerbar_border_color_color alpha(mix(@accent_color, #ffffff, 0.55), 0.55);
+
+/* libadwaita CSS variables. */
+:root {
+  --headerbar-bg-color: mix(#fbfcfd, @accent_color, 0.07);
+  --headerbar-backdrop-color: mix(#fbfcfd, @accent_color, 0.05);
+  --sidebar-bg-color: mix(#f8fafb, @accent_color, 0.09);
+  --sidebar-backdrop-color: mix(#f8fafb, @accent_color, 0.06);
+  --secondary-sidebar-bg-color: mix(#f8fafb, @accent_color, 0.07);
+  --view-bg-color: mix(#ffffff, @accent_color, 0.015);
+  --border-color: alpha(mix(@accent_color, #000000, 0.35), 0.22);
+}
+
+/* Headerbar / navigation mist with a 1px top specular. */
+headerbar,
+.toolbar,
+toolbar {
+  background-color: mix(#fbfcfd, @accent_color, 0.07);
+  box-shadow: inset 0 1px alpha(#ffffff, 0.90);
+}
+headerbar {
+  border-bottom: 1px solid alpha(mix(@accent_color, #ffffff, 0.55), 0.55);
+}
+
+/* Sidebar wash (Vista/Win7 nav pane). */
+.sidebar-pane,
+navigation-sidebar,
+.navigation-sidebar,
+stacksidebar list,
+.sidebar {
+  background-color: mix(#f8fafb, @accent_color, 0.09);
+}
+
+/* Content canvas, barely accent-cooled. */
+view,
+list,
+listview,
+columnview,
+gridview,
+textview text {
+  background-color: mix(#ffffff, @accent_color, 0.015);
+}
+
+/* Translucent accent glass hover / selection pills: 1px border + top inner gloss. */
+.navigation-sidebar > row:hover,
+navigation-sidebar > row:hover,
+.sidebar row:hover,
+listview > row:hover,
+columnview > listview > row:hover,
+gridview > child:hover,
+list > row:hover {
+  background-color: alpha(@accent_color, 0.13);
+  box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.27), inset 0 1px alpha(#ffffff, 0.68);
+}
+.navigation-sidebar > row:selected,
+navigation-sidebar > row:selected,
+.sidebar row:selected,
+listview > row:selected,
+columnview > listview > row:selected,
+gridview > child:selected,
+list > row:selected {
+  background-color: alpha(@accent_color, 0.23);
+  box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.44), inset 0 1px alpha(#ffffff, 0.72);
+}
+
+/* Accent-tinted dividers, status and action bars. */
+separator {
+  background-color: alpha(mix(@accent_color, #ffffff, 0.50), 0.55);
+}
+statusbar,
+actionbar > revealer > box,
+.statusbar {
+  background-color: mix(#f8fafb, @accent_color, 0.07);
+  border-top: 1px solid alpha(mix(@accent_color, #ffffff, 0.55), 0.50);
+  box-shadow: inset 0 1px alpha(#ffffff, 0.80);
+}
+
+/* Dialogs, popovers and menus stay opaque and legible. */
+dialog .dialog-vbox,
+popover > contents,
+popover.menu > contents {
+  background-color: @window_bg_color;
+}
+
+@media (prefers-color-scheme: dark) {
+  @define-color headerbar_bg_color mix(#202020, @accent_color, 0.10);
+  @define-color headerbar_backdrop_color mix(#202020, @accent_color, 0.07);
+  @define-color sidebar_bg_color mix(#191919, @accent_color, 0.10);
+  @define-color sidebar_backdrop_color mix(#191919, @accent_color, 0.07);
+  @define-color secondary_sidebar_bg_color mix(#1c1c1c, @accent_color, 0.09);
+  @define-color view_bg_color mix(#191919, @accent_color, 0.04);
+  @define-color headerbar_border_color_color alpha(mix(@accent_color, #000000, 0.35), 0.70);
+
+  :root {
+    --headerbar-bg-color: mix(#202020, @accent_color, 0.10);
+    --headerbar-backdrop-color: mix(#202020, @accent_color, 0.07);
+    --sidebar-bg-color: mix(#191919, @accent_color, 0.10);
+    --sidebar-backdrop-color: mix(#191919, @accent_color, 0.07);
+    --secondary-sidebar-bg-color: mix(#1c1c1c, @accent_color, 0.09);
+    --view-bg-color: mix(#191919, @accent_color, 0.04);
+    --border-color: alpha(mix(@accent_color, #ffffff, 0.35), 0.18);
+  }
+
+  headerbar,
+  .toolbar,
+  toolbar {
+    background-color: mix(#202020, @accent_color, 0.10);
+    box-shadow: inset 0 1px alpha(#ffffff, 0.16);
+  }
+  headerbar {
+    border-bottom-color: alpha(mix(@accent_color, #000000, 0.35), 0.70);
+  }
+  .sidebar-pane,
+  navigation-sidebar,
+  .navigation-sidebar,
+  stacksidebar list,
+  .sidebar {
+    background-color: mix(#191919, @accent_color, 0.10);
+  }
+  view,
+  list,
+  listview,
+  columnview,
+  gridview,
+  textview text {
+    background-color: mix(#191919, @accent_color, 0.04);
+  }
+  .navigation-sidebar > row:hover,
+  navigation-sidebar > row:hover,
+  .sidebar row:hover,
+  listview > row:hover,
+  columnview > listview > row:hover,
+  gridview > child:hover,
+  list > row:hover {
+    background-color: alpha(@accent_color, 0.15);
+    box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.29), inset 0 1px alpha(#ffffff, 0.13);
+  }
+  .navigation-sidebar > row:selected,
+  navigation-sidebar > row:selected,
+  .sidebar row:selected,
+  listview > row:selected,
+  columnview > listview > row:selected,
+  gridview > child:selected,
+  list > row:selected {
+    background-color: alpha(@accent_color, 0.27);
+    box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.49), inset 0 1px alpha(#ffffff, 0.17);
+  }
+  separator {
+    background-color: alpha(mix(@accent_color, #000000, 0.30), 0.70);
+  }
+  statusbar,
+  actionbar > revealer > box,
+  .statusbar {
+    background-color: mix(#191919, @accent_color, 0.08);
+    border-top-color: alpha(mix(@accent_color, #000000, 0.30), 0.70);
+    box-shadow: inset 0 1px alpha(#ffffff, 0.10);
+  }
+}
+
+/* ---- OpenXplorer interior (scoped; dialogs excluded) ---- */
+/* OpenXplorer: Fluent 2 -> Aero homogenous GTK 4 pass (scoped user CSS).
+ * Accent source: @accent_color, the live COSMIC theme accent that COSMIC writes into
+ * gtk-4.0/gtk.css. Every Aero-homogenous colour below is a mix()/alpha() of it, so a
+ * different accent re-tints the interior with no literal blue. */
+
+/* ---- Glass zone: titlebar + tabs. Transparent so cosmic-comp's CSD browser glass
+ * (live blur + Aero tint + reflection + tab halo) is the titlebar, exactly as the
+ * transparent Brave/Firefox tab strip shows the same glass as the 8px rim. ---- */
+window.ox:not(.ox-dialog),
+window.ox:not(.ox-dialog):backdrop { background-color: transparent; }
+
+window.ox .ox-titlebar,
+window.ox:backdrop .ox-titlebar { background-color: transparent; background-image: none; }
+
+/* Tab in front: frosted near-white glass that flows into the chrome bridge below. */
+window.ox .tab.active {
+  background-color: alpha(mix(#ffffff, @accent_color, 0.05), 0.74);
+  color: @ox_text;
+  box-shadow: inset 0 1px alpha(#ffffff, 0.85), 0 -1px 2px alpha(shade(@accent_color, 0.45), 0.22);
+}
+window.ox:backdrop .tab.active { background-color: alpha(mix(#ffffff, @accent_color, 0.04), 0.60); }
+/* Inactive tabs: clear glass with a faint white frost and a 1px top specular on hover. */
+window.ox .tab:not(.active) { color: #0b1620; text-shadow: 0 0 3px alpha(#ffffff, 0.85), 0 1px 1px alpha(#ffffff, 0.70); }
+window.ox .tab:not(.active):hover {
+  background-color: alpha(#ffffff, 0.30);
+  box-shadow: inset 0 1px alpha(#ffffff, 0.55);
+}
+window.ox:backdrop .tab:not(.active) { color: #14202a; }
+window.ox .ox-titlebar .tab-flare.start {
+  background-image: radial-gradient(circle 4px at left top, alpha(mix(#ffffff, @accent_color, 0.05), 0) 3.5px, alpha(mix(#ffffff, @accent_color, 0.05), 0.74) 4.5px);
+}
+window.ox .ox-titlebar .tab-flare.end {
+  background-image: radial-gradient(circle 4px at right top, alpha(mix(#ffffff, @accent_color, 0.05), 0) 3.5px, alpha(mix(#ffffff, @accent_color, 0.05), 0.74) 4.5px);
+}
+window.ox .ox-titlebar .tab-separator { background-color: alpha(#ffffff, 0.45); }
+/* Caption glyphs sit on live glass: give them a soft white readability halo. */
+window.ox .ox-titlebar button.caption,
+window.ox .ox-titlebar button.newtab { color: #101820; }
+window.ox .ox-titlebar button.caption:hover,
+window.ox .ox-titlebar button.newtab:hover { background-color: alpha(#ffffff, 0.34); }
+window.ox .ox-titlebar button.caption.close:hover { background-color: @ox_critical_fill; color: @ox_on_critical; }
+
+/* ---- Chrome bridge: navigation row + command bar. Accent-shifted mist with a 1px
+ * white specular hairline where it meets the glass tab strip. ---- */
+@define-color aero_ox_bridge mix(#fbfcfd, @accent_color, 0.07);
+window.ox .navigation {
+  background-color: @aero_ox_bridge;
+  box-shadow: inset 0 1px alpha(#ffffff, 0.90);
+  border-bottom-color: alpha(mix(@accent_color, #ffffff, 0.55), 0.55);
+}
+window.ox .commandbar {
+  background-color: mix(#fbfcfd, @accent_color, 0.05);
+  border-bottom-color: alpha(mix(@accent_color, #ffffff, 0.55), 0.50);
+}
+window.ox .address, window.ox .search-wrap, window.ox entry.address {
+  border-color: alpha(mix(@accent_color, #ffffff, 0.45), 0.70);
+}
+
+/* ---- Navigation sidebar: Vista/Win7 nav-pane wash, accent-derived. ---- */
+window.ox .sidebar {
+  background-color: mix(#f8fafb, @accent_color, 0.09);
+  box-shadow: inset -1px 0 alpha(mix(@accent_color, #ffffff, 0.55), 0.45);
+}
+window.ox .sidebar list.places > row:hover {
+  background-color: alpha(@accent_color, 0.14);
+  box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.28), inset 0 1px alpha(#ffffff, 0.70);
+}
+window.ox .sidebar list.places > row:selected,
+window.ox .sidebar list.places > row:active {
+  background-color: alpha(@accent_color, 0.24);
+  box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.42), inset 0 1px alpha(#ffffff, 0.75);
+}
+
+/* ---- Content pane: clean canvas, barely accent-cooled; glassy Aero selection. ---- */
+window.ox .folder-pane, window.ox columnview.files, window.ox .details { background-color: mix(#ffffff, @accent_color, 0.015); }
+window.ox columnview.files > header > button { color: mix(@ox_muted, @accent_color, 0.35); }
+window.ox columnview.files > header { border-bottom-color: alpha(mix(@accent_color, #ffffff, 0.50), 0.55); }
+window.ox columnview.files > listview > row:hover,
+window.ox gridview.files > child:hover {
+  background-color: alpha(@accent_color, 0.12);
+  box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.26), inset 0 1px alpha(#ffffff, 0.65);
+}
+window.ox columnview.files > listview > row:selected,
+window.ox columnview.files > listview > row:active,
+window.ox gridview.files > child:selected,
+window.ox gridview.files > child:active {
+  background-color: alpha(@accent_color, 0.22);
+  box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.45), inset 0 1px alpha(#ffffff, 0.70);
+}
+window.ox columnview.files > listview > row:selected:hover,
+window.ox gridview.files > child:selected:hover { background-color: alpha(@accent_color, 0.28); }
+window.ox .details { border-left-color: alpha(mix(@accent_color, #ffffff, 0.50), 0.55); }
+
+/* ---- Status bar: harmonising bottom band above the bottom glass rim. ---- */
+window.ox .statusbar {
+  background-color: mix(#f8fafb, @accent_color, 0.07);
+  border-top-color: alpha(mix(@accent_color, #ffffff, 0.55), 0.50);
+  box-shadow: inset 0 1px alpha(#ffffff, 0.80);
+}
+
+/* ---- Dialogs stay opaque Fluent surfaces. ---- */
+window.ox.ox-dialog, window.ox.ox-dialog:backdrop { background-color: @ox_bg; }
+
+/* ---- Dark appearance. OpenXplorer swaps its palette in place and sets GTK's dark
+ * variant, so the dark tokens key off prefers-color-scheme. @accent_color is then the
+ * dark COSMIC accent that COSMIC writes into gtk-4.0/gtk.css. ---- */
+@media (prefers-color-scheme: dark) {
+  window.ox .tab.active {
+    background-color: alpha(mix(#2b2b2b, @accent_color, 0.10), 0.72);
+    box-shadow: inset 0 1px alpha(#ffffff, 0.22), 0 -1px 2px alpha(#000000, 0.35);
+  }
+  window.ox:backdrop .tab.active { background-color: alpha(mix(#2b2b2b, @accent_color, 0.08), 0.58); }
+  window.ox .tab:not(.active) { color: #f1f1f1; text-shadow: 0 0 3px alpha(#000000, 0.70), 0 1px 1px alpha(#000000, 0.55); }
+  window.ox:backdrop .tab:not(.active) { color: #d0d0d0; }
+  window.ox .tab:not(.active):hover { background-color: alpha(#ffffff, 0.12); box-shadow: inset 0 1px alpha(#ffffff, 0.20); }
+  window.ox .ox-titlebar .tab-flare.start {
+    background-image: radial-gradient(circle 4px at left top, alpha(mix(#2b2b2b, @accent_color, 0.10), 0) 3.5px, alpha(mix(#2b2b2b, @accent_color, 0.10), 0.72) 4.5px);
+  }
+  window.ox .ox-titlebar .tab-flare.end {
+    background-image: radial-gradient(circle 4px at right top, alpha(mix(#2b2b2b, @accent_color, 0.10), 0) 3.5px, alpha(mix(#2b2b2b, @accent_color, 0.10), 0.72) 4.5px);
+  }
+  window.ox .ox-titlebar .tab-separator { background-color: alpha(#ffffff, 0.22); }
+  window.ox .ox-titlebar button.caption,
+  window.ox .ox-titlebar button.newtab { color: #f1f1f1; }
+  window.ox .ox-titlebar button.caption:hover,
+  window.ox .ox-titlebar button.newtab:hover { background-color: alpha(#ffffff, 0.14); }
+
+  window.ox .navigation {
+    background-color: mix(#202020, @accent_color, 0.10);
+    box-shadow: inset 0 1px alpha(#ffffff, 0.16);
+    border-bottom-color: alpha(mix(@accent_color, #000000, 0.35), 0.70);
+  }
+  window.ox .commandbar {
+    background-color: mix(#242424, @accent_color, 0.08);
+    border-bottom-color: alpha(mix(@accent_color, #000000, 0.35), 0.65);
+  }
+  window.ox .sidebar {
+    background-color: mix(#191919, @accent_color, 0.10);
+    box-shadow: inset -1px 0 alpha(mix(@accent_color, #000000, 0.30), 0.60);
+  }
+  window.ox .sidebar list.places > row:hover {
+    background-color: alpha(@accent_color, 0.16);
+    box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.30), inset 0 1px alpha(#ffffff, 0.14);
+  }
+  window.ox .sidebar list.places > row:selected,
+  window.ox .sidebar list.places > row:active {
+    background-color: alpha(@accent_color, 0.28);
+    box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.48), inset 0 1px alpha(#ffffff, 0.18);
+  }
+  window.ox .folder-pane, window.ox columnview.files, window.ox .details { background-color: mix(#191919, @accent_color, 0.04); }
+  window.ox columnview.files > header > button { color: mix(@ox_muted, @accent_color, 0.30); }
+  window.ox columnview.files > header { border-bottom-color: alpha(mix(@accent_color, #000000, 0.30), 0.70); }
+  window.ox columnview.files > listview > row:hover,
+  window.ox gridview.files > child:hover {
+    background-color: alpha(@accent_color, 0.14);
+    box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.28), inset 0 1px alpha(#ffffff, 0.12);
+  }
+  window.ox columnview.files > listview > row:selected,
+  window.ox columnview.files > listview > row:active,
+  window.ox gridview.files > child:selected,
+  window.ox gridview.files > child:active {
+    background-color: alpha(@accent_color, 0.26);
+    box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.50), inset 0 1px alpha(#ffffff, 0.16);
+  }
+  window.ox columnview.files > listview > row:selected:hover,
+  window.ox gridview.files > child:selected:hover { background-color: alpha(@accent_color, 0.32); }
+  window.ox .details { border-left-color: alpha(mix(@accent_color, #000000, 0.30), 0.70); }
+  window.ox .statusbar {
+    background-color: mix(#191919, @accent_color, 0.08);
+    border-top-color: alpha(mix(@accent_color, #000000, 0.30), 0.70);
+    box-shadow: inset 0 1px alpha(#ffffff, 0.10);
+  }
+}
+
+/* ---- OpenXplorer: Windows 7 Aero glossy caption buttons (29x20 / 27x20 / 48x20).
+ * Same @AERO_CAPTIONS_DIR@ sprites as the Chromium CSD rules in gtk-aero-csd-glass.css.
+ * The flat Win11 wireframe glyphs are hidden and the Aero PNG is the button face. ---- */
+window.ox:not(.ox-dialog) .ox-titlebar button.caption,
+window.ox:not(.ox-dialog) .ox-titlebar button.caption:hover,
+window.ox:not(.ox-dialog) .ox-titlebar button.caption:active,
+window.ox:not(.ox-dialog) .ox-titlebar button.caption:backdrop {
+  min-height: 20px;
+  padding: 0;
+  margin-top: 0;
+  margin-bottom: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  background-color: transparent;
+  background-image: none;
+  background-repeat: no-repeat;
+  background-position: center top;
+  background-size: 100% 20px;
+  color: transparent;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+}
+window.ox:not(.ox-dialog) .ox-titlebar button.caption image {
+  opacity: 0;
+  color: transparent;
+  -gtk-icon-shadow: none;
+}
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.minimize {
+  min-width: 29px;
+  margin-left: 0;
+  margin-right: 0;
+  background-image: url("file://@AERO_CAPTIONS_DIR@/min_normal_2x.png");
+}
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.minimize:backdrop { background-image: url("file://@AERO_CAPTIONS_DIR@/min_inactive_2x.png"); }
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.minimize:hover,
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.minimize:backdrop:hover { background-image: url("file://@AERO_CAPTIONS_DIR@/min_hover_2x.png"); }
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.minimize:active,
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.minimize:backdrop:active { background-image: url("file://@AERO_CAPTIONS_DIR@/min_pressed_2x.png"); }
+
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.maximize {
+  min-width: 27px;
+  margin-left: 0;
+  margin-right: 0;
+  background-image: url("file://@AERO_CAPTIONS_DIR@/max_normal_2x.png");
+}
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.maximize:backdrop { background-image: url("file://@AERO_CAPTIONS_DIR@/max_inactive_2x.png"); }
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.maximize:hover,
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.maximize:backdrop:hover { background-image: url("file://@AERO_CAPTIONS_DIR@/max_hover_2x.png"); }
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.maximize:active,
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.maximize:backdrop:active { background-image: url("file://@AERO_CAPTIONS_DIR@/max_pressed_2x.png"); }
+
+window.ox:not(.ox-dialog).maximized .ox-titlebar button.caption.maximize { background-image: url("file://@AERO_CAPTIONS_DIR@/restore_normal_2x.png"); }
+window.ox:not(.ox-dialog).maximized .ox-titlebar button.caption.maximize:backdrop { background-image: url("file://@AERO_CAPTIONS_DIR@/restore_inactive_2x.png"); }
+window.ox:not(.ox-dialog).maximized .ox-titlebar button.caption.maximize:hover,
+window.ox:not(.ox-dialog).maximized .ox-titlebar button.caption.maximize:backdrop:hover { background-image: url("file://@AERO_CAPTIONS_DIR@/restore_hover_2x.png"); }
+window.ox:not(.ox-dialog).maximized .ox-titlebar button.caption.maximize:active,
+window.ox:not(.ox-dialog).maximized .ox-titlebar button.caption.maximize:backdrop:active { background-image: url("file://@AERO_CAPTIONS_DIR@/restore_pressed_2x.png"); }
+
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.close {
+  min-width: 48px;
+  margin-left: 0;
+  margin-right: 0;
+  background-image: url("file://@AERO_CAPTIONS_DIR@/close_normal_2x.png");
+}
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.close:backdrop { background-image: url("file://@AERO_CAPTIONS_DIR@/close_inactive_2x.png"); }
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.close:hover,
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.close:backdrop:hover { background-image: url("file://@AERO_CAPTIONS_DIR@/close_hover_2x.png"); }
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.close:active,
+window.ox:not(.ox-dialog) .ox-titlebar button.caption.close:backdrop:active { background-image: url("file://@AERO_CAPTIONS_DIR@/close_pressed_2x.png"); }
+
+/* END AERO-WIN7-GTK4-PALETTE */
 /* END AERO-WIN7-GTK4-SSD */

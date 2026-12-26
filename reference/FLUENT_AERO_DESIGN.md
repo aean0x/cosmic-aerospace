@@ -82,3 +82,20 @@ Measured values are nested-session pixels with `A = #3c7fb1` and `follow_cosmic_
 - Don't make dialogs transparent, and don't paint fills on the glass tab strip or rim.
 - Don't hardcode blue, and don't use flat vertical linear-gradient glass frames on Aero glass popups or flyouts.
 - Don't raise accent alpha on selection past ~.30 in light mode; text contrast drops and the pill stops looking like glass.
+
+### Global GTK 4 / libadwaita palette and Windows 7 Aero icons
+
+The same formulas ship for every GTK 4 app in `assets/config/gtk4-aero-ssd.css`, inside the existing `AERO-WIN7-GTK4-SSD` block that the config writer appends to `gtk-4.0/gtk.css` and `gtk-4.0/cosmic/{light,dark}.css`, after COSMIC's `@define-color accent_color` definitions.
+
+| GTK 4 / libadwaita role | Formula (light / dark) | Detail |
+| --- | --- | --- |
+| `headerbar`, `--headerbar-bg-color`, `@headerbar_bg_color`, toolbars | `mix(#fbfcfd, A, .07)` / `mix(#202020, A, .10)` | inset top 1 px `alpha(#fff, .90)` / `.16`; bottom hairline `alpha(mix(A, #fff, .55), .55)` |
+| sidebar, `navigation-sidebar`, `--sidebar-bg-color`, `@sidebar_bg_color` | `mix(#f8fafb, A, .09)` / `mix(#191919, A, .10)` | Vista/7 nav-pane wash |
+| view / list / column / grid canvas, `--view-bg-color` | `mix(#ffffff, A, .015)` / `mix(#191919, A, .04)` | near-neutral for text contrast |
+| row hover / selected | `alpha(A, .13)` / `.23`; dark `.15` / `.27` | 1 px `alpha(A, .27–.44)` + inset top gloss |
+| `separator`, `--border-color`, status / action bars | lines `alpha(mix(A, #fff, .50), .55)`; bars `mix(#f8fafb, A, .07)` / `mix(#191919, A, .08)` | 1 px |
+
+- Dark rules sit in `@media (prefers-color-scheme: dark)`; COSMIC writes the dark accent into the dark file, so `A` follows the mode.
+- Text colours are untouched. Dialogs, popovers and menus keep opaque `@window_bg_color` surfaces.
+- OpenXplorer's scoped `window.ox:not(.ox-dialog)` rules ride in the same block, so it needs no separate CSS. Its caption buttons (`.ox-titlebar button.caption.minimize|maximize|close`) draw the Win7 Aero `@AERO_CAPTIONS_DIR@` sprites (normal, hover, pressed, inactive, restore), with the flat glyphs hidden.
+- Icons: the `Windows 7 Aero` theme maps OpenXplorer's non-symbolic `ox-*` folder, places and mimetype names to Aero art (`ox-file-folder-flat` → `folder`, `ox-home-20-color` → `user-home`, `ox-downloads-20-color` → `folder-downloads`, `ox-*-color` mimetypes → the matching Aero mimetype, and so on). GTK looks in the active theme before an app's resource path, so the theme wins. `ox-*-symbolic` command-bar and menu glyphs, including the symbolic drive/server glyphs, stay OpenXplorer's monochrome originals. OpenXplorer's Settings > Appearance > Icons (`fileIcons`) can still replace individual kinds, including with a user's own picture.

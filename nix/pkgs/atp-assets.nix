@@ -443,6 +443,30 @@ with tempfile.TemporaryDirectory() as tmp:
             os.symlink(f"{src_name}.png", link)
 PYEOF
     AERO_LIBRSVG="${lib.getLib librsvg}/lib/librsvg-2.so.2" AERO_CAIRO="${lib.getLib cairo}/lib/libcairo.so.2" AERO_GIO="${lib.getLib glib}/lib/libgio-2.0.so.0" AERO_GOBJECT="${lib.getLib glib}/lib/libgobject-2.0.so.0" python3 "${renderIconPngs}" "$THEME"
+    # OpenXplorer ox-* colour icons (folders, places, mimetypes) -> Windows 7 Aero art.
+    # OpenXplorer adds its bundled ox-* icons as an icon-theme resource path, which GTK
+    # searches after the active theme, so a theme entry of the same name wins.
+    # Monochrome ox-*-symbolic command-bar/menu glyphs are deliberately not mapped.
+    ox_link() { # ox_link <context> <ox-name> <relative target>
+      if [ -e "$THEME/scalable/$1/$3" ]; then ln -sfn "$3" "$THEME/scalable/$1/$2.svg"; else echo "missing Aero icon $1/$3 for $2" >&2; exit 1; fi
+    }
+    ox_link places ox-file-folder-flat folder.svg
+    ox_link places ox-home-20-color user-home.svg
+    ox_link places ox-desktop-20-color user-desktop.svg
+    ox_link places ox-downloads-20-color folder-downloads.svg
+    ox_link places ox-music-20-color folder-music.svg
+    ox_link places ox-network-20-color network-workgroup.svg
+    ox_link places ox-laptop-20-color ../devices/computer.svg
+    ox_link actions ox-mail-20-color ../apps/mail.svg
+    for z in 20 32 48; do
+      ox_link mimetypes "ox-document-$z-color" text-x-generic.svg
+      ox_link mimetypes "ox-document-text-$z-color" text-plain.svg
+      ox_link mimetypes "ox-headphones-$z-color" audio-x-generic.svg
+      ox_link mimetypes "ox-image-$z-color" image-x-generic.svg
+      ox_link mimetypes "ox-table-$z-color" libreoffice-oasis-spreadsheet.svg
+      ox_link mimetypes "ox-video-$z-color" video-x-generic.svg
+    done
+    for z in 20 24; do ox_link mimetypes "ox-code-$z-color" text-x-script.svg; done
     printf '%s' ${lib.escapeShellArg indexThemeText} > "$THEME/index.theme"; find -L "$THEME" -type l -delete; gtk-update-icon-cache --force "$THEME"
     runHook postInstall
   '';
