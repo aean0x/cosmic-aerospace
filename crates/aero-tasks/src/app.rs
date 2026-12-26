@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use aero_common::color::{fallback_rgb_for_app_id, win7_icon_override};
 use aero_common::define_config_watch;
 use aero_common::panel::{panel_has_custom_center_or_trailing_left_applets, request_open_aero_settings};
+use aero_common::minimize::{ButtonRect, diff_button_rects, send_minimize_lines};
 use aero_common::peek::{send_peek_clear, send_peek_window};
 use aero_common::pins::{load_pinned_tasks, save_pinned_tasks, toggle_pinned_task};
 use aero_common::prelude::*;
@@ -21,10 +22,10 @@ use cosmic::iced::keyboard;
 use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1;
 
 use crate::config::*;
-use crate::preview_glass::{preview_glass_accent, preview_glass_frame};
+use aero_common::preview_glass::{preview_glass_accent, preview_glass_frame};
 use crate::reorder::*;
 use crate::task_button::{ButtonSpec, TilePosition, view_task_button, view_task_button_parts, wrap_shared_group_frame};
-use crate::thumbnail::*;
+use aero_common::preview_layout::*;
 use crate::urgency::{UrgencyTracker, WindowObservation, WindowStateFlags};
 use crate::wayland::{WaylandRequest, WaylandUpdate};
 
@@ -120,6 +121,7 @@ pub struct AeroTasks {
     reorder_anims: HashMap<String, ReorderSnapAnim>, settling_key: Option<String>,
     task_anims: TaskAnimState<ExtForeignToplevelHandleV1>, last_scroll_at: Option<Instant>,
     system_accent_rgb: [f32; 3], follow_cosmic_accent: bool,
+    minimize_rects: HashMap<String, ButtonRect>,
 }
 
 fn window_observation(w: &ToplevelInfo) -> WindowObservation<ExtWorkspaceHandleV1> {
@@ -152,24 +154,6 @@ fn render_closing_group<'a>(gh: &'a ClosingGroupGhost, pm: &PanelMetrics, sx: f3
     Some((w, gap_px, view_task_button_parts(gh.icon_name.as_str(), gh.dominant_rgb, sp)))
 }
 
-fn close_btn_style() -> ButtonClass {
-    ui::btn_class(|h, p| {
-        let (bg, bc) = if p { (ui::vgrad(&[(0.0, Color::from_rgb8(204, 72, 46)), (0.48, Color::from_rgb8(168, 36, 18)), (1.0, Color::from_rgb8(186, 48, 24))]), Color::from_rgb8(102, 22, 12)) }
-            else if h { (ui::vgrad(&[(0.0, Color::from_rgb8(251, 157, 139)), (0.46, Color::from_rgb8(238, 109, 86)), (0.50, Color::from_rgb8(212, 40, 9)), (1.0, Color::from_rgb8(232, 72, 34))]), Color::from_rgba(1.0, 0.86, 0.78, 0.92)) }
-            else { (ui::vgrad(&[(0.0, Color::from_rgba(0.88, 0.54, 0.48, 0.82)), (0.48, Color::from_rgba(0.81, 0.34, 0.25, 0.86)), (1.0, Color::from_rgba(0.76, 0.24, 0.16, 0.84))]), Color::from_rgba(0.32, 0.06, 0.04, 0.72)) };
-        ui::btn_style(Some(bg), bc, 1.0, 2.5, Some(Color::WHITE))
-    })
-}
-
-fn card_colors(v: PreviewCardVisual) -> (Background, Color, Color) {
-    match v {
-        PreviewCardVisual::ActiveHovered => (ui::vgrad(&[(0.0, Color::from_rgba(0.96, 0.99, 1.0, 0.42)), (0.48, Color::from_rgba(0.68, 0.86, 1.0, 0.25)), (1.0, Color::from_rgba(0.58, 0.81, 0.98, 0.33))]), Color::from_rgba(0.74, 0.90, 1.0, 0.95), Color::from_rgba(0.76, 0.91, 1.0, 0.84)),
-        PreviewCardVisual::Active => (ui::vgrad(&[(0.0, Color::from_rgba(0.90, 0.96, 1.0, 0.34)), (0.48, Color::from_rgba(0.55, 0.80, 1.0, 0.18)), (1.0, Color::from_rgba(0.45, 0.74, 0.98, 0.26))]), Color::from_rgba(0.56, 0.80, 1.0, 0.86), Color::from_rgba(0.66, 0.86, 1.0, 0.72)),
-        PreviewCardVisual::Hovered => (ui::vgrad(&[(0.0, Color::from_rgba(0.94, 0.95, 0.96, 0.28)), (0.48, Color::from_rgba(0.75, 0.78, 0.81, 0.17)), (1.0, Color::from_rgba(0.66, 0.69, 0.73, 0.23))]), Color::from_rgba(0.84, 0.86, 0.89, 0.82), Color::from_rgba(0.88, 0.90, 0.92, 0.66)),
-        PreviewCardVisual::Normal => (ui::vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.07)), (1.0, Color::from_rgba(0.88, 0.94, 1.0, 0.03))]), Color::from_rgba(1.0, 1.0, 1.0, 0.16), Color::from_rgba(1.0, 1.0, 1.0, 0.36)),
-    }
-}
-
 fn menu_row<'a>(icon: Element<'a, Message>, label: impl ui::StrArg<'a>, en: bool, msg: Message) -> Element<'a, Message> {
     let b = cosmic::applet::menu_button(row::with_children(vec![icon, widget::text::body(label.into_cow()).into()]).spacing(8).align_y(Vertical::Center)).width(Length::Fill);
     if en { b.on_press(msg).into() } else { b.into() }
@@ -189,7 +173,61 @@ fn cosmic_menu_popup<'a>(content: impl Into<Element<'a, Message>>, id: widget::I
     widget::autosize::autosize(card, id).limits(Limits::NONE.min_width(width).max_width(width).min_height(1.0).max_height(max_h)).into()
 }
 
+
+/// Per visible window, the applet-local button rectangle that minimize/unminimize should target.
+/// Grouped or collapsed windows share their group button; expanded tiles use their own tile.
+fn minimize_button_rects(
+    groups: &[TaskGroup],
+    active_ws: &HashSet<ExtWorkspaceHandleV1>,
+    spans: &[(f32, f32)],
+    collapsed: &[bool],
+    labeled: bool,
+    button_width: f32,
+    bar_h: f32,
+) -> HashMap<String, ButtonRect> {
+    let mut out = HashMap::new();
+    let h = bar_h.round().max(1.0) as i32;
+    for (gi, g) in groups.iter().enumerate() {
+        let Some(&(x0, x1)) = spans.get(gi) else { continue };
+        let vis = g.visible_windows(active_ws);
+        if vis.is_empty() { continue; }
+        let rect = |x: f32, w: f32| -> ButtonRect {
+            let xi = x.round() as i32;
+            (xi, 0, ((x + w).round() as i32 - xi).max(1), h)
+        };
+        if collapsed.get(gi).copied().unwrap_or(true) || !labeled || vis.len() == 1 {
+            let r = rect(x0, x1 - x0);
+            for (_, w) in vis { if !w.identifier.is_empty() { out.insert(w.identifier.clone(), r); } }
+        } else {
+            for (i, (_, w)) in vis.iter().enumerate() {
+                if !w.identifier.is_empty() {
+                    out.insert(w.identifier.clone(), rect(x0 + button_width * i as f32, button_width));
+                }
+            }
+        }
+    }
+    out
+}
+
 impl AeroTasks {
+
+    fn publish_minimize_rects(&mut self) {
+        let pm = PanelMetrics::for_height(self.panel_height);
+        let l = self.compute_layout(&pm);
+        let spans = self.group_spans(&pm, &l);
+        let mut next = minimize_button_rects(&self.groups, &self.active_ws, &spans, &l.collapsed_groups, l.labeled, l.button_width, pm.bar_h);
+        // Windows hidden on another workspace keep their last published button until they close.
+        for g in &self.groups {
+            for w in &g.windows {
+                if !next.contains_key(&w.identifier) && let Some(prev) = self.minimize_rects.get(&w.identifier) {
+                    next.insert(w.identifier.clone(), *prev);
+                }
+            }
+        }
+        let lines = diff_button_rects(&self.minimize_rects, &next);
+        if send_minimize_lines(&lines) { self.minimize_rects = next; }
+    }
+
     fn send_req(&self, r: WaylandRequest) { if let Some(tx) = &self.tx { let _ = tx.send(r); } }
     fn is_dragging(&self) -> bool { self.drag_state.as_ref().is_some_and(|d| d.dragging) }
     fn clear_peek(&mut self) { if std::mem::take(&mut self.peek_active) { send_peek_clear(); } }
@@ -540,13 +578,13 @@ impl AeroTasks {
         let fb_sz = if l.thumb_w < 140.0 { 36 } else { 48 };
         let cards: Vec<_> = vis.into_iter().take(l.visible_count).map(|(_, w)| {
             let title = if w.title.is_empty() { g.display_name.clone() } else { w.title.clone() };
-            let (bg, bc, tc) = card_colors(preview_card_visual(TaskGroup::window_is_active(w), self.hovered_preview_win.as_ref() == Some(&w.foreign_toplevel)));
+            let (bg, bc, tc) = preview_card_colors(preview_card_visual(TaskGroup::window_is_active(w), self.hovered_preview_win.as_ref() == Some(&w.foreign_toplevel)));
             let hdr = container(row::with_children(vec![widget::icon::from_name(g.icon_name.as_str()).size(16).icon().into(), ui::shadow_txt1(title, 11.5, false, (1.0, 1.0), 0.65, true)]).spacing(5).align_y(Vertical::Center))
                 .width(Length::Fill).height(Length::Fixed(PREVIEW_HEADER_H)).align_y(Vertical::Center);
             let media: Element<'_, Message> = if let Some(h) = self.thumbnails.get(&w.foreign_toplevel) { image(h.clone()).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).into() }
                 else { container(widget::icon::from_name(g.icon_name.as_str()).size(fb_sz).icon()).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).align_x(Horizontal::Center).align_y(Vertical::Center).into() };
             let cbtn = widget::button::custom(ui::centered(ui::svg_icon(PREVIEW_CLOSE_SVG, PREVIEW_CLOSE_ICON_SIZE)))
-                .width(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).height(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).padding(0).class(close_btn_style()).on_press(Message::CloseWindow(w.foreign_toplevel.clone()));
+                .width(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).height(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).padding(0).class(preview_close_btn_style()).on_press(Message::CloseWindow(w.foreign_toplevel.clone()));
             let cov = container(cbtn).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).padding(Padding::new(0.0).top(PREVIEW_CLOSE_INSET_PX).right(PREVIEW_CLOSE_INSET_PX)).align_x(Horizontal::Right).align_y(Vertical::Top);
             let tf = container(stack(vec![media, cov.into()]).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)))
                 .padding(1).class(ui::box_class(Some(Background::Color(Color::from_rgba(0.03, 0.08, 0.14, 0.45))), tc, 1.0, 2.0));
@@ -588,61 +626,8 @@ impl AeroTasks {
         let card = container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill);
         cosmic_menu_popup(card, JL_ID.clone(), 242.0, 600.0)
     }
-}
 
-impl cosmic::Application for AeroTasks {
-    type Executor = cosmic::SingleThreadExecutor;
-    type Flags = ();
-    type Message = Message;
-    const APP_ID: &'static str = "com.aerospace.AeroTasks";
-    fn core(&self) -> &app::Core { &self.core }
-    fn core_mut(&mut self) -> &mut app::Core { &mut self.core }
-    fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
-        let (loc, sys) = (fde::get_languages_from_env(), cosmic::theme::system_preference());
-        let groups = load_pinned_tasks().into_iter().map(|p| TaskGroup::from_app(&loc, p.clone(), p, true, Vec::new())).collect();
-        (Self {
-            core, locales: Arc::from(loc), tx: None, config: load_tasks_config(), groups, active_ws: HashSet::new(),
-            initial_sync_done: false, urgency: UrgencyTracker::default(),
-            hovered: None, hover_gen: 0, pending_preview_gen: None, preview_popup: None, hovered_preview_win: None, popup_hovered: false,
-            peek_active: false, jump_list: None, launch_flashes: HashMap::new(), pending_launches: PendingLaunches::default(),
-            thumbnails: HashMap::new(), panel_height: panel_height_px(), output_width: None, modifiers: keyboard::Modifiers::empty(),
-            last_pointer_x: None, drag_state: None, reorder_anims: HashMap::new(), settling_key: None,
-            task_anims: TaskAnimState::default(), last_scroll_at: None,
-            system_accent_rgb: system_accent_rgb(sys.cosmic()), follow_cosmic_accent: load_follow_cosmic_accent(),
-        }, Task::none())
-    }
-    fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
-        self.system_accent_rgb = system_accent_rgb(t); self.follow_cosmic_accent = load_follow_cosmic_accent(); Task::none()
-    }
-    fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
-        self.system_accent_rgb = system_accent_rgb(cosmic::theme::system_preference().cosmic()); self.follow_cosmic_accent = load_follow_cosmic_accent(); Task::none()
-    }
-    fn on_close_requested(&self, id: window::Id) -> Option<Message> { Some(Message::PopupClosed(id)) }
-    fn on_escape(&mut self) -> app::Task<Message> { Task::batch([self.close_jl(), self.close_preview()]) }
-    fn style(&self) -> Option<cosmic::iced::theme::Style> { Some(cosmic::applet::style()) }
-
-    fn subscription(&self) -> Subscription<Message> {
-        let mut subs = vec![
-            crate::wayland::subscription().map(|u| Message::Wayland(Box::new(u))),
-            AppListFavorites::subscription("com.system76.CosmicAppList").map(|_| Message::PinsUpdated),
-            panel_size_subscription().map(Message::PanelHeightChanged),
-            TasksConfigWatch::subscription(AERO_TASKS_CONFIG_ID).map(|_| Message::TasksConfigUpdated),
-            cosmic::iced::event::listen_with(|ev, _, id| match ev {
-                Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Unfocused) => Some(Message::PointerSurfaceEvent { id, entered: false }),
-                Event::Mouse(mouse::Event::CursorEntered) => Some(Message::PointerSurfaceEvent { id, entered: true }),
-                Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::PointerMoved { id, x: position.x }),
-                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::LeftMouseReleased),
-                Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::ModifiersChanged(m)),
-                _ => None,
-            }),
-        ];
-        if self.preview_popup.is_some() && (self.hovered.is_some() || self.popup_hovered) { subs.push(cosmic::iced::time::every(Duration::from_millis(500)).map(|_| Message::CaptureTick)); }
-        if !self.launch_flashes.is_empty() || self.urgency.any_animating(Instant::now()) { subs.push(cosmic::iced::time::every(Duration::from_millis(33)).map(|_| Message::FlashTick)); }
-        if needs_anim_tick(self.is_dragging(), self.reorder_anims.is_empty(), &self.task_anims) { subs.push(cosmic::iced::time::every(Duration::from_millis(16)).map(|_| Message::ReorderAnimTick)); }
-        Subscription::batch(subs)
-    }
-
-    fn update(&mut self, msg: Message) -> app::Task<Message> {
+    fn handle_message(&mut self, msg: Message) -> app::Task<Message> {
         match msg {
             Message::Wayland(u) => match *u {
                 WaylandUpdate::Ready(tx) => self.tx = Some(tx),
@@ -783,6 +768,66 @@ impl cosmic::Application for AeroTasks {
             Message::Surface(a) => return surface::surface_task(a),
         }
         Task::none()
+    }
+}
+
+impl cosmic::Application for AeroTasks {
+    type Executor = cosmic::SingleThreadExecutor;
+    type Flags = ();
+    type Message = Message;
+    const APP_ID: &'static str = "com.aerospace.AeroTasks";
+    fn core(&self) -> &app::Core { &self.core }
+    fn core_mut(&mut self) -> &mut app::Core { &mut self.core }
+    fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
+        let (loc, sys) = (fde::get_languages_from_env(), cosmic::theme::system_preference());
+        let groups = load_pinned_tasks().into_iter().map(|p| TaskGroup::from_app(&loc, p.clone(), p, true, Vec::new())).collect();
+        (Self {
+            core, locales: Arc::from(loc), tx: None, config: load_tasks_config(), groups, active_ws: HashSet::new(),
+            initial_sync_done: false, urgency: UrgencyTracker::default(),
+            hovered: None, hover_gen: 0, pending_preview_gen: None, preview_popup: None, hovered_preview_win: None, popup_hovered: false,
+            peek_active: false, jump_list: None, launch_flashes: HashMap::new(), pending_launches: PendingLaunches::default(),
+            thumbnails: HashMap::new(), panel_height: panel_height_px(), output_width: None, modifiers: keyboard::Modifiers::empty(),
+            last_pointer_x: None, drag_state: None, reorder_anims: HashMap::new(), settling_key: None,
+            task_anims: TaskAnimState::default(), last_scroll_at: None,
+            system_accent_rgb: system_accent_rgb(sys.cosmic()), follow_cosmic_accent: load_follow_cosmic_accent(),
+            minimize_rects: HashMap::new(),
+        }, Task::none())
+    }
+    fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
+        self.system_accent_rgb = system_accent_rgb(t); self.follow_cosmic_accent = load_follow_cosmic_accent(); Task::none()
+    }
+    fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
+        self.system_accent_rgb = system_accent_rgb(cosmic::theme::system_preference().cosmic()); self.follow_cosmic_accent = load_follow_cosmic_accent(); Task::none()
+    }
+    fn on_close_requested(&self, id: window::Id) -> Option<Message> { Some(Message::PopupClosed(id)) }
+    fn on_escape(&mut self) -> app::Task<Message> { Task::batch([self.close_jl(), self.close_preview()]) }
+    fn style(&self) -> Option<cosmic::iced::theme::Style> { Some(cosmic::applet::style()) }
+
+    fn subscription(&self) -> Subscription<Message> {
+        let mut subs = vec![
+            crate::wayland::subscription().map(|u| Message::Wayland(Box::new(u))),
+            AppListFavorites::subscription("com.system76.CosmicAppList").map(|_| Message::PinsUpdated),
+            panel_size_subscription().map(Message::PanelHeightChanged),
+            TasksConfigWatch::subscription(AERO_TASKS_CONFIG_ID).map(|_| Message::TasksConfigUpdated),
+            cosmic::iced::event::listen_with(|ev, _, id| match ev {
+                Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Unfocused) => Some(Message::PointerSurfaceEvent { id, entered: false }),
+                Event::Mouse(mouse::Event::CursorEntered) => Some(Message::PointerSurfaceEvent { id, entered: true }),
+                Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::PointerMoved { id, x: position.x }),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::LeftMouseReleased),
+                Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::ModifiersChanged(m)),
+                _ => None,
+            }),
+        ];
+        if self.preview_popup.is_some() && (self.hovered.is_some() || self.popup_hovered) { subs.push(cosmic::iced::time::every(Duration::from_millis(500)).map(|_| Message::CaptureTick)); }
+        if !self.launch_flashes.is_empty() || self.urgency.any_animating(Instant::now()) { subs.push(cosmic::iced::time::every(Duration::from_millis(33)).map(|_| Message::FlashTick)); }
+        if needs_anim_tick(self.is_dragging(), self.reorder_anims.is_empty(), &self.task_anims) { subs.push(cosmic::iced::time::every(Duration::from_millis(16)).map(|_| Message::ReorderAnimTick)); }
+        Subscription::batch(subs)
+    }
+
+    fn update(&mut self, msg: Message) -> app::Task<Message> {
+        let task = self.handle_message(msg);
+        self.publish_minimize_rects();
+        task
     }
 
     fn view(&self) -> Element<'_, Message> {

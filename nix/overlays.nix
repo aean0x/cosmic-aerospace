@@ -33,6 +33,9 @@ in
       "0009-gtk3-advertise-ssd-default.patch"
       "0010-aero-popup-fade-in.patch"
       "0011-restore-blur-capture-gl-target.patch"
+      "0012-browser-tab-strip-halo.patch"
+      "0013-keep-popup-shadow-on-last-blur-rect.patch"
+      "0014-aero-minimize-button-origin.patch"
     ];
   });
 
@@ -44,6 +47,13 @@ in
       "0003-fix-inverted-blur-hook-and-unset.patch"
       "0004-decouple-popup-dirty-and-render-order.patch"
       "0005-dmabuf-v4-default-feedback.patch"
+    ];
+  });
+
+  cosmic-workspaces-epoch = prev.cosmic-workspaces-epoch.overrideAttrs (old: {
+    doCheck = false; separateDebugInfo = false;
+    patches = (old.patches or [ ]) ++ map (mkPatch "cosmic-workspaces") [
+      "0001-aero-glass-overview.patch"
     ];
   });
 

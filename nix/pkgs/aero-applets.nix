@@ -7,7 +7,7 @@ rustPlatform.buildRustPackage {
     root = ../..;
     fileset = lib.fileset.difference (lib.fileset.unions [ ../../Cargo.toml ../../Cargo.lock ../../crates ]) ../../crates/AGENTS.md;
   };
-  cargoHash = "sha256-vzTiwk3nLcn4bUX4BgF9txyyB9fBnwBxYavlUqTLvtg=";
+  cargoHash = "sha256-gTpv6pfrojstSfoJx2AlixZQHd/u7xyc9CJzHabW/J8=";
   nativeBuildInputs = [ pkg-config libcosmicAppHook ];
   postConfigure = ''
     iced_file=$(find "$NIX_BUILD_TOP" -path '*/iced-0.14.0/tiny_skia/src/window/compositor.rs' | head -n 1)

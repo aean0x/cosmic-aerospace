@@ -12,6 +12,9 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | read/write applet config, taskbar settings, pins, or panel layout | `crates/aero-common/src/{config,tasks_config,pins,panel}.rs` |
 | render context menus, radial hover glow, or Aero Peek IPC | `crates/aero-common/src/{context_menu,radial_glow,peek}.rs` |
 | draw shared Aero UI widgets, recessed Aero glass tiles, or reuse the applet prelude | `crates/aero-common/src/{ui,glass_tile}.rs` |
+| ease or frame-pace an animation | `crates/aero-common/src/animation.rs` |
+| draw Aero window-preview glass frames, preview card layout, card colors, close button, or downscale thumbnails | `crates/aero-common/src/{preview_glass,preview_layout}.rs` |
+| capture foreign-toplevel thumbnails via cosmic-screencopy | `crates/aero-common/src/screencopy.rs` |
 | share process helpers across applets | `crates/aero-common/src/process.rs` |
 | change the Start orb or Start menu | `crates/aero-start/src/`; `crates/aero-start/src/view/` |
 | change Superbar task grouping, reorder, or thumbnails | `crates/aero-tasks/src/` |
@@ -26,6 +29,18 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | run nested visual captures and metrics | `scripts/stage1-validate.sh`; `scripts/stage2-visual-loop/` |
 | re-film the product demo | `scripts/demo-video/` |
 
+## Performance rules (high precedence)
+
+Read `reference/PERFORMANCE_GUIDE.md` before changing rendering, redraw, animation, popup, blur, or shadow code in any applet or patch. Short form:
+
+1. Render animated or resized applet surfaces with `wgpu` (discrete Vulkan), not `tiny_skia` + `softbuffer`. Keep panel dmabuf v4 default feedback so panel applets pick the right GPU.
+2. Never redraw on every `CursorMoved`; coalesce pointer motion onto `window::frames()` ticks. Never velocity-gate drags. Do not keep idle text inputs `always_active()`. Skip no-op presents and send partial damage.
+3. Drive every transition of one property through one clock-evaluated, frame-paced animation. Queue blur rects before `request_redraw`.
+4. Keep popup dirtiness separate from the Superbar, render popups before the bar, never commit an empty frame-0 popup, and keep the panel `blur_hook` forwarding changed regions.
+5. In `cosmic-comp`, keep blur FBOs grow-only with active-subrect viewports, cap software-GL blur, restore the outer EGL surface and GL framebuffer/viewport/scissor/blend after offscreen blur passes, and never flash full-surface shadows before inset blur rects arrive.
+6. Benchmark on GPU and `llvmpipe`, and inspect rapid frame strips. Record results in `reference/BENCHMARKS.md`.
+7. Reuse `crates/aero-common` (`animation`, `preview_glass`, `preview_layout`, `screencopy`) before writing new animation, preview, glass, or thumbnail-capture code.
+
 ## Architecture map
 
 | Path | Contents |
@@ -35,7 +50,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | `patches/` | Narrow numbered overlays for `cosmic-comp`, `cosmic-panel`, and `cosmic-apps`, applied by `nix/overlays.nix` (`cosmic-applets` runs stock from nixpkgs). Guide: `patches/AGENTS.md`. |
 | `assets/` | Theme RON, GTK/Qt/Firefox CSS, caption bitmaps, Start orbs, icons. |
 | `scripts/` | `proofread.sh` (doc gates), `stage1-validate.sh` (eval/build), `stage2-visual-loop/` (nested captures), `demo-video/` (demo filming). |
-| `reference/` | Windows 7 and AeroThemePlasma reference screenshots for visual comparison. |
+| `reference/` | Windows 7 and AeroThemePlasma reference screenshots, `BENCHMARKS.md`, and `PERFORMANCE_GUIDE.md`. |
 
 ## Hard invariants
 
@@ -70,7 +85,7 @@ Demo video (`nix-pc`, isolated nested session): copy `scripts/demo-video/film_de
 ## Documentation rules
 
 - No `docs/` or `plans/` directories, and no committed RFCs, decision logs, design memos, changelogs, or runbooks.
-- Allowed `.md` files: `README.md`, `CLAUDE.md`, `AGENTS.md`, `*/AGENTS.md`, and `.agents/skills/*/SKILL.md`. Anything else fails `scripts/proofread.sh`.
+- Allowed `.md` files: `README.md`, `CLAUDE.md`, `AGENTS.md`, `*/AGENTS.md`, `reference/BENCHMARKS.md`, `reference/PERFORMANCE_GUIDE.md`, and `.agents/skills/*/SKILL.md`. Anything else fails `scripts/proofread.sh`.
 - Line caps: `CLAUDE.md` <= 40; `README.md` <= 130; `AGENTS.md` and `*/AGENTS.md` <= 130; `.agents/skills/*/SKILL.md` <= 330.
 - No private coordination IDs, internal machine paths, or private network addresses in docs, commits, or PR bodies.
 - Write only what the code cannot say: a prohibition, a measured number, a primary-source constant, or an operational order. One home per fact.
