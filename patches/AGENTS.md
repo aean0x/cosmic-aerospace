@@ -20,6 +20,7 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 | `patches/cosmic-panel/0002-win7-tray-hover-framing.patch` | Unified Win7 tray hover framing (twin faded 1px vertical glass borders + bottom-anchored triangular glow spike, full panel height), ~25% narrower single-icon right-wing tray cells, and universal Win7 Aero glass framing around stock COSMIC applet popups without double-framing `com.aerospace.*` flyouts |
 | `patches/cosmic-panel/0003-fix-inverted-blur-hook-and-unset.patch` | Isolated fix for inverted `blur_hook` comparison and missing `unset_blur_region` commit hook in `ext_background_effect.rs` |
 | `patches/cosmic-panel/0004-decouple-popup-dirty-and-render-order.patch` | Stops `dirty_popup` from dirtying/relayouting the Superbar and renders dirty popups ahead of the bar |
+| `patches/cosmic-workspaces/0001-aero-glass-overview.patch` | `cosmic-workspaces-epoch` overview: Aero glass sidebar rail and per-window glass cards (blur tracked on the outer card), shadowed icon+title headers, small Aero close buttons |
 | `patches/cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd.patch` | Vendored `libcosmic` `header_bar.rs` in `cosmic-settings` and `cosmic-files`: skips the inner `×` when `show_minimize()` and `show_maximize()` are both `false` (our SSD `CosmicTk` config), so only the Aero SSD caption cluster remains |
 | `patches/cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch` | Vendored `libcosmic` `iced` in `aero-applets`: skips unchanged window presents (`wgpu` static scene snapshot + `tiny_skia` empty damage), sends partial `present_with_damage` rects, and deduplicates Wayland popup `wl_surface.frame()` callbacks |
 
@@ -29,6 +30,7 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 2. **Preserve DWM glass physics:** Keep the exact Win7 3-term additive colorization equation, screen-space reflection anchoring (so titlebar and `8 px` side borders never seam), and `0.40` inactive scaling documented in `.agents/skills/aero-design-reference/SKILL.md`.
 3. **Preserve locked CSD browser geometry:** Do not regress the `8 px` hollow `ShadowShader` cutout or break seamless titlebar-to-side-border luminance parity on Chromium/Brave. Keep dark-wallpaper tab legibility via subtle frosted `colorBalance` / shimmer floor without turning bright-wallpaper glass opaque.
 4. **Update hunk counts & tests cleanly:** When editing unified diffs by hand, verify `@@` hunk line counts and matching unit tests in `aero_config.rs` before building on `nix-pc`.
+5. **Glass tint follows the live COSMIC theme accent:** Derive every client-side glass overlay from `theme.cosmic().accent_color()` with the shared `glass_overlay_stops` curve (`aero-common` `dwm.rs`). Never bake Sky, slate, or any other fixed blue RGB into a new glass surface.
 
 ## Verify
 

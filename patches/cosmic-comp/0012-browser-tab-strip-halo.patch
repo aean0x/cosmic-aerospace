@@ -1,0 +1,101 @@
+diff --git a/src/backend/render/shaders/aero_glass.frag b/src/backend/render/shaders/aero_glass.frag
+index 553065d..c6964e7 100644
+--- a/src/backend/render/shaders/aero_glass.frag
++++ b/src/backend/render/shaders/aero_glass.frag
+@@ -34,6 +34,7 @@ uniform vec2 window_pos;
+ uniform vec2 window_phys_size;
+ uniform float translate;
+ uniform vec4 browser_frost_params;
++uniform float browser_tab_halo_peak;
+ 
+ float rounding_alpha(vec2 coords, vec2 size) {
+     vec2 center;
+@@ -151,6 +152,27 @@ void main() {
+         }
+     }
+ 
++    // Feathered white Gaussian readability halo behind the CSD browser tab-label band,
++    // matching the SSD titlebar halo style. Unlike the dark-wallpaper frost above it is
++    // not gated on backdrop luma, so dark tab labels stay legible over medium/bright
++    // wallpapers while the bare glass tint elsewhere stays intact.
++    if (browser_tab_frost_height > 0.0 && browser_tab_halo_peak > 0.0) {
++        float top_h = max(browser_tab_frost_height, 1.0);
++        float halo_y = coords_geo.y * geo_size.y + strip_to_win.y;
++        float halo_x = coords_geo.x * geo_size.x + strip_to_win.x;
++        float halo_w = max(strip_to_win.z, 1.0);
++        // Tab labels sit near the vertical middle of the tab strip.
++        float dy = (halo_y - top_h * 0.50) / max(top_h * 0.24, 3.0);
++        float g = exp(-0.5 * dy * dy);
++        // Fade fully to zero at the top rim and at the bottom of the tab strip so the
++        // halo never leaves a hard horizontal edge where the top strip ends.
++        float edge_y = smoothstep(0.0, top_h * 0.16, halo_y)
++            * (1.0 - smoothstep(top_h * 0.80, top_h * 0.98, halo_y));
++        float edge_x = smoothstep(0.0, 12.0, halo_x) * smoothstep(0.0, 12.0, halo_w - halo_x);
++        float halo = clamp(browser_tab_halo_peak * g * edge_y * edge_x, 0.0, 1.0);
++        out_rgb = mix(out_rgb, vec3(1.0), halo);
++    }
++
+     if (noise > 0.0) {
+         float noise_hash = hash(v_coords);
+         float noise_amount = mod(noise_hash, 1.0) - 0.5;
+diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
+index a8f6b9e..8152463 100644
+--- a/src/backend/render/wayland/aero_config.rs
++++ b/src/backend/render/wayland/aero_config.rs
+@@ -355,6 +355,21 @@ pub const BROWSER_FROST_TAB_TEXT_FLOOR: f32 = 0.30;
+ pub const BROWSER_FROST_RIM_LIFT: f32 = 0.15;
+ /// Reflection streak brightness/strength multiplier over CSD browser upper chrome (~1.25x, softened peaks).
+ pub const BROWSER_REFLECT_BOOST: f32 = 1.25;
++/// White Gaussian halo peak alpha behind CSD browser tab labels on focused windows.
++pub const BROWSER_TAB_HALO_PEAK_FOCUSED: f32 = 0.28;
++/// White Gaussian halo peak alpha behind CSD browser tab labels on unfocused windows.
++pub const BROWSER_TAB_HALO_PEAK_UNFOCUSED: f32 = 0.18;
++
++/// Peak alpha of the browser tab-label halo (`0.0` when the window is not a CSD browser).
++pub fn browser_tab_halo_peak(chrome_height: f32, active: bool) -> f32 {
++    if !chrome_height.is_finite() || chrome_height <= 0.0 {
++        0.0
++    } else if active {
++        BROWSER_TAB_HALO_PEAK_FOCUSED
++    } else {
++        BROWSER_TAB_HALO_PEAK_UNFOCUSED
++    }
++}
+ 
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ pub struct BrowserLuminescenceUniforms {
+diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
+index 0e3d8eb..9e03788 100644
+--- a/src/backend/render/wayland/blur_effect.rs
++++ b/src/backend/render/wayland/blur_effect.rs
+@@ -32,7 +32,7 @@ use crate::{
+         wayland::{
+             aero_config::{
+                 AeroGlassConfig, current_aero_config, resolve_balances,
+-                resolve_browser_luminescence,
++                resolve_browser_luminescence, browser_tab_halo_peak,
+             },
+             clipped_surface::ClippingShader,
+         },
+@@ -245,6 +245,7 @@ impl AeroAssets {
+                 UniformName::new("translate", UniformType::_1f),
+                 UniformName::new("browser_tab_frost_height", UniformType::_1f),
+                 UniformName::new("browser_frost_params", UniformType::_4f),
++                UniformName::new("browser_tab_halo_peak", UniformType::_1f),
+             ],
+         )?;
+         let aero_reflect = renderer.compile_custom_texture_shader(
+@@ -626,6 +627,13 @@ impl BlurElement {
+                         UniformValue::_1f(browser_lum.chrome_height),
+                     ),
+                     Uniform::new("browser_frost_params", browser_lum.frost_params),
++                    Uniform::new(
++                        "browser_tab_halo_peak",
++                        UniformValue::_1f(browser_tab_halo_peak(
++                            aero_ctx.browser_tab_frost_height,
++                            aero_ctx.active,
++                        )),
++                    ),
+                 ],
+             )
+         } else {
