@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Layout and timing for the Superbar workspace preview popover (collapsed grid or uncollapsed
-//! single row). Cards reuse the `aero-tasks` window-preview card proportions at 80 % size.
+//! single row). Cards reuse the `aero-tasks` window-preview card proportions at 80 % size, without the
+//! header strip: the workspace number and close button overlay the preview frame corners.
 
 /// `aero-tasks` default preview thumbnail (see `aero-tasks/src/thumbnail.rs`).
 pub const TASKS_PREVIEW_THUMB_W: f32 = 200.0;
@@ -31,7 +32,6 @@ pub struct WorkspacePopoverLayout {
     pub card_h: f32,
     pub thumb_w: f32,
     pub thumb_h: f32,
-    pub header_h: f32,
     pub gap: f32,
     pub pad: f32,
     pub popup_w: f32,
@@ -55,14 +55,17 @@ pub fn workspace_popover_layout(count: usize, collapsed: bool) -> WorkspacePopov
     let (tw, th) = tasks_preview_card_size();
     let (card_w, card_h) = ((tw * k).round(), (th * k).round());
     let thumb_w = card_w - 2.0 * ((TASKS_FRAME_BORDER + TASKS_CARD_PAD) * k).round();
-    let header_h = (TASKS_HEADER_H * k).round();
-    let thumb_h = card_h - header_h - (TASKS_HEADER_SPACING * k).round() - 2.0 * ((TASKS_FRAME_BORDER + TASKS_CARD_PAD) * k).round();
+    // No header bar: the preview frame fills the whole card inside the padding and border.
+    let thumb_h = card_h - 2.0 * ((TASKS_FRAME_BORDER + TASKS_CARD_PAD) * k).round();
     let gap = (TASKS_PREVIEW_THUMB_W * 0.075 * k).round().max(6.0);
     let pad = (TASKS_PREVIEW_THUMB_W * 0.08 * k).round().max(6.0);
     let popup_w = 2.0 * pad + cols as f32 * card_w + (cols as f32 - 1.0) * gap;
     let popup_h = 2.0 * pad + rows as f32 * card_h + (rows as f32 - 1.0) * gap;
-    WorkspacePopoverLayout { cols, rows, card_w, card_h, thumb_w, thumb_h, header_h, gap, pad, popup_w, popup_h }
+    WorkspacePopoverLayout { cols, rows, card_w, card_h, thumb_w, thumb_h, gap, pad, popup_w, popup_h }
 }
+
+/// Right-click submenu label for a "workspaces visible" count choice (`0` follows the compositor).
+pub fn visible_count_label(n: u32) -> String { format!("{n} visible") }
 
 #[cfg(test)]
 mod tests {
@@ -88,6 +91,12 @@ mod tests {
         assert!((l.card_w / tw - 0.8).abs() < 0.01, "{} vs {tw}", l.card_w);
         assert!((l.card_h / th - 0.8).abs() < 0.01, "{} vs {th}", l.card_h);
         assert!(l.thumb_w < l.card_w && l.thumb_h < l.card_h);
+        // Without the header strip the frame fills the card vertically, same inset as horizontally.
+        assert!((l.card_w - l.thumb_w - (l.card_h - l.thumb_h)).abs() < 0.01);
+    }
+    #[test]
+    fn visible_count_labels_read_x_visible() {
+        assert_eq!([0, 2, 4, 8].map(visible_count_label), ["0 visible", "2 visible", "4 visible", "8 visible"]);
     }
     #[test]
     fn hover_open_delays_are_200ms_collapsed_and_250ms_uncollapsed() {

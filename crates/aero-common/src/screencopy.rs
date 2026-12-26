@@ -12,7 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use cosmic::cctk::screencopy::{CaptureOptions, CaptureSession, CaptureSource, Capturer, FailureReason, Formats, ScreencopyFrameData, ScreencopyFrameDataExt, ScreencopySessionData, ScreencopySessionDataExt};
-use cosmic::cctk::wayland_client::protocol::{wl_buffer, wl_shm, wl_shm::WlShm, wl_shm_pool};
+use cosmic::cctk::wayland_client::protocol::{wl_buffer, wl_output, wl_shm, wl_shm::WlShm, wl_shm_pool};
 use cosmic::cctk::wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
 use cosmic::cctk::wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
 use cosmic::cctk::wayland_protocols::ext::image_capture_source::v1::client::ext_image_capture_source_v1;
@@ -118,6 +118,39 @@ where
     }
 }
 
+/// Undo the `wl_output.transform` that `ext_image_copy_capture_frame_v1.transform` reports the
+/// compositor applied to a captured buffer, returning the upright `(width, height, rgba)`.
+///
+/// cosmic-comp's winit backend (nested sessions) renders outputs with `Transform::Flipped180`, and
+/// workspace captures report that transform, so their buffers arrive vertically mirrored. Toplevel
+/// captures report `Transform::Normal`. 90/270-degree transforms swap width and height.
+pub fn upright_rgba_for_transform(src: &[u8], w: u32, h: u32, transform: WEnum<wl_output::Transform>) -> Option<(u32, u32, Vec<u8>)> {
+    use wl_output::Transform as T;
+    if w == 0 || h == 0 || src.len() < (w as usize) * (h as usize) * 4 { return None; }
+    let t = transform.into_result().unwrap_or(T::Normal);
+    if t == T::Normal { return Some((w, h, src[..(w as usize) * (h as usize) * 4].to_vec())); }
+    let (dw, dh) = if matches!(t, T::_90 | T::_270 | T::Flipped90 | T::Flipped270) { (h, w) } else { (w, h) };
+    let mut out = vec![0u8; (dw as usize) * (dh as usize) * 4];
+    for y in 0..dh {
+        for x in 0..dw {
+            // Map each upright pixel (x, y) back to where the applied transform stored it.
+            let (sx, sy) = match t {
+                T::_90 => (y, h - 1 - x),
+                T::_180 => (w - 1 - x, h - 1 - y),
+                T::_270 => (w - 1 - y, x),
+                T::Flipped => (w - 1 - x, y),
+                T::Flipped90 => (y, x),
+                T::Flipped180 => (x, h - 1 - y),
+                T::Flipped270 => (w - 1 - y, h - 1 - x),
+                _ => (x, y),
+            };
+            let (si, di) = (((sy * w + sx) * 4) as usize, ((y * dw + x) * 4) as usize);
+            out[di..di + 4].copy_from_slice(&src[si..si + 4]);
+        }
+    }
+    Some((dw, dh, out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +163,37 @@ mod tests {
         s.update(|d| d.res = Some(Ok(())));
         let g = s.wait_while(|d| d.res.is_none()).expect("ready result should not wait");
         assert!(matches!(g.res, Some(Ok(()))));
+    }
+    #[test]
+    fn flipped180_capture_transform_unflips_rows() {
+        // 2x3 image, rows tagged 1, 2, 3 top to bottom; stored vertically mirrored.
+        let row = |v: u8| [v, v, v, 255];
+        let upright: Vec<u8> = [1u8, 2, 3].iter().flat_map(|&v| row(v).repeat(2)).collect();
+        let stored: Vec<u8> = [3u8, 2, 1].iter().flat_map(|&v| row(v).repeat(2)).collect();
+        let (w, h, out) = upright_rgba_for_transform(&stored, 2, 3, WEnum::Value(wl_output::Transform::Flipped180)).unwrap();
+        assert_eq!((w, h), (2, 3));
+        assert_eq!(out, upright);
+        // Applying the flip twice restores the stored buffer.
+        assert_eq!(upright_rgba_for_transform(&upright, 2, 3, WEnum::Value(wl_output::Transform::Flipped180)).unwrap().2, stored);
+    }
+    #[test]
+    fn normal_capture_transform_keeps_pixels_and_rotations_swap_axes() {
+        let px = |v: u8| [v, 0, 0, 255];
+        // 3x2: row 0 = 1,2,3; row 1 = 4,5,6
+        let src: Vec<u8> = [1u8, 2, 3, 4, 5, 6].iter().flat_map(|&v| px(v)).collect();
+        assert_eq!(upright_rgba_for_transform(&src, 3, 2, WEnum::Value(wl_output::Transform::Normal)).unwrap(), (3, 2, src.clone()));
+        assert_eq!(upright_rgba_for_transform(&src, 3, 2, WEnum::Unknown(99)).unwrap().2, src);
+        let reds = |v: Vec<u8>| v.chunks(4).map(|p| p[0]).collect::<Vec<u8>>();
+        let (w, h, out) = upright_rgba_for_transform(&src, 3, 2, WEnum::Value(wl_output::Transform::_180)).unwrap();
+        assert_eq!(((w, h), reds(out)), ((3, 2), vec![6, 5, 4, 3, 2, 1]));
+        let (_, _, out) = upright_rgba_for_transform(&src, 3, 2, WEnum::Value(wl_output::Transform::Flipped)).unwrap();
+        assert_eq!(reds(out), vec![3, 2, 1, 6, 5, 4]);
+        for t in [wl_output::Transform::_90, wl_output::Transform::_270, wl_output::Transform::Flipped90, wl_output::Transform::Flipped270] {
+            let (w, h, out) = upright_rgba_for_transform(&src, 3, 2, WEnum::Value(t)).unwrap();
+            assert_eq!((w, h, out.len()), (2, 3, src.len()), "{t:?}");
+            let mut got = reds(out); got.sort(); assert_eq!(got, vec![1, 2, 3, 4, 5, 6]);
+        }
+        assert!(upright_rgba_for_transform(&src[..8], 3, 2, WEnum::Value(wl_output::Transform::Flipped180)).is_none());
     }
     #[test]
     fn default_thumbnail_bounds_match_superbar_previews() {

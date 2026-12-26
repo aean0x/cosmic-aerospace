@@ -13,13 +13,12 @@ use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
 use cosmic::iced::gradient::{ColorStop, Linear};
 use cosmic::iced::platform_specific::runtime::wayland::popup::SctkPopupSettings;
 use cosmic::iced::widget::{image, stack};
-use cosmic::iced::{Background, Border, Color, Gradient, Length, Limits, Padding, Radians, Rectangle, Shadow, Vector, window};
+use cosmic::iced::{Background, Border, Color, Gradient, Length, Limits, Padding, Radians, Rectangle, Vector, window};
 use cosmic::theme::{Button as ButtonClass, Container as ContainerClass};
 use cosmic::widget::button::Style as ButtonStyle;
 use cosmic::widget::{self, container};
 
 use crate::context_menu::{segoe_ui, segoe_ui_semibold};
-use crate::dwm::flyout_glass_background;
 
 pub trait StrArg<'a> { fn into_cow(self) -> Cow<'a, str>; }
 impl<'a, 'b: 'a> StrArg<'a> for &'b str { fn into_cow(self) -> Cow<'a, str> { Cow::Borrowed(self) } }
@@ -94,17 +93,6 @@ pub fn vcentered<'a, M: 'a>(el: impl Into<Element<'a, M>>) -> Element<'a, M> {
 }
 pub fn svg_icon<'a, M: 'a>(bytes: &'static [u8], size: u16) -> Element<'a, M> {
     widget::icon::icon(widget::icon::from_svg_bytes(bytes).symbolic(false)).size(size).into()
-}
-
-pub fn flyout_glass_frame<'a, M: 'a>(content: impl Into<Element<'a, M>>, accent: Option<[f32; 3]>, pad: impl Into<Padding>, width: f32, fixed_h: Option<f32>) -> Element<'a, M> {
-    let (inner_h, outer_h) = fixed_h.map_or((Length::Shrink, Length::Shrink), |h| (Length::Fill, Length::Fixed(h)));
-    let inner = container(content).width(Length::Fill).height(inner_h).padding(pad)
-        .class(box_class(Some(flyout_glass_background(accent)), Color::from_rgba(1.0, 1.0, 1.0, 0.58), 1.0, 6.0));
-    container(inner).width(Length::Fixed(width)).height(outer_h).padding(1)
-        .class(ContainerClass::custom(|_| container::Style {
-            border: Border { color: Color::from_rgba(0.0, 0.0, 0.0, 0.62), width: 1.0, radius: Radius::from(7.0) },
-            shadow: Shadow::default(), ..Default::default()
-        })).into()
 }
 
 pub fn configure_taskbar_popup(mut s: SctkPopupSettings, limits: Limits, grab: bool, anchor_rect: Rectangle<i32>, offset_y: i32, placement: (Anchor, Gravity)) -> SctkPopupSettings {
