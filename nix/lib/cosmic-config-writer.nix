@@ -173,9 +173,18 @@ let
     seed_file_if_unset "$CFG/com.system76.CosmicComp/v1/edge_snap_threshold" '8'
     seed_file_if_unset "$CFG/com.system76.CosmicNotifications/v1/anchor" 'BottomRight'
     seed_file_if_unset "$CFG/com.system76.CosmicTerm/v1/font_name" '"Cascadia Mono"'
-    seed_file_if_unset "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_wings" 'Some((["com.aerospace.AeroStart", "com.aerospace.AeroTasks"], ["com.system76.CosmicAppletStatusArea", "com.system76.CosmicAppletNetwork", "com.system76.CosmicAppletAudio", "com.aerospace.AeroClock", "com.aerospace.AeroShowDesktop"]))'
+    seed_file_if_unset "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_wings" 'Some((["com.aerospace.AeroStart", "com.aerospace.AeroTasks"], ["com.aerospace.AeroWorkspaces", "com.system76.CosmicAppletStatusArea", "com.system76.CosmicAppletNetwork", "com.system76.CosmicAppletAudio", "com.aerospace.AeroClock", "com.aerospace.AeroShowDesktop"]))'
     if [ -f "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_wings" ]; then sed -i -e 's/"com.aerospace.AeroNetwork"/"com.system76.CosmicAppletNetwork"/g' -e 's/"com.aerospace.AeroAudio"/"com.system76.CosmicAppletAudio"/g' "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_wings"; fi
     if [ ! -e "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_center" ]; then write_file "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_center" 'None'; fi
+    # AeroWorkspaces anchors the start of the right wing (left of the tray applets). Existing configs that
+    # lack it, or still carry it in the left wing, are normalised to that position.
+    WINGS="$CFG/com.system76.CosmicPanel.Panel/v1/plugins_wings"
+    if [ -f "$WINGS" ]; then
+      sed -i -e 's/, *"com.aerospace.AeroWorkspaces"//g' -e 's/"com.aerospace.AeroWorkspaces", *//g' -e 's/"com.aerospace.AeroWorkspaces"//g' "$WINGS"
+      sed -i -e 's/\], *\[/], ["com.aerospace.AeroWorkspaces", /' -e 's/\], *\["com.aerospace.AeroWorkspaces", \]/], ["com.aerospace.AeroWorkspaces"]/' "$WINGS"
+    fi
+    ${lib.optionalString (cfg.workspaces.count > 0) ''write_file "$CFG/com.aerospace.AeroWorkspaces/v1/workspace_count" "${toString cfg.workspaces.count}"''}
+    ${lib.optionalString cfg.workspaces.hideInactive ''write_file "$CFG/com.aerospace.AeroWorkspaces/v1/hide_inactive" "true"''}
     upsert_ron_map "$CFG/com.system76.CosmicSettings.Shortcuts/v1/custom" 'Aero Taskbar Slot [1-9]' ${sq aeroSlotsBlock}
     upsert_ron_map "$CFG/com.system76.CosmicSettings.Shortcuts/v1/system_actions" '^[[:space:]]*Launcher[[:space:]]*:' '    Launcher: "aero-start --toggle",'
     ${lib.optionalString cfg.clients.qt.enable ''

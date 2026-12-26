@@ -40,6 +40,7 @@
           cosmic-panel = pkgs.cosmic-panel;
           cosmic-settings = pkgs.cosmic-settings;
           cosmic-files = pkgs.cosmic-files;
+          cosmic-workspaces-epoch = pkgs.cosmic-workspaces-epoch;
           aero-applets = pkgs.aero-applets;
           atp-assets = pkgs.atp-assets;
           aero-glass-assets = pkgs.aero-glass-assets;

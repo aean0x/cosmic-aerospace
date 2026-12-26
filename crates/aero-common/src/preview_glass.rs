@@ -3,10 +3,10 @@
 //! Start menu plus the shared top-left corner glow sprite (no flat top glow band).
 use std::sync::LazyLock;
 
-use aero_common::color::SKY_GLASS_PRESET;
-use aero_common::dwm::{glass_overlay_stops, hsv_to_rgb};
-use aero_common::pins::xdg_config_dir;
-use aero_common::prelude::*;
+use crate::color::SKY_GLASS_PRESET;
+use crate::dwm::{glass_overlay_stops, hsv_to_rgb};
+use crate::pins::xdg_config_dir;
+use crate::prelude::*;
 use ::image as image_crate;
 use cosmic::iced::ContentFit;
 
@@ -80,7 +80,7 @@ fn build_procedural_corner_glow_rgba(w: u32, h: u32, r: f32) -> Vec<u8> {
 }
 
 fn load_corner_glow_sprite() -> CornerGlowSprite {
-    let (w, h, l) = aero_common::find_asset("framecornereffect.png").and_then(|p| image_crate::open(&p).ok())
+    let (w, h, l) = crate::find_asset("framecornereffect.png").and_then(|p| image_crate::open(&p).ok())
         .map(|im| im.to_rgba8()).filter(|im| im.width() > 0 && im.height() > 0)
         .map(|im| { let (w, h) = im.dimensions(); let l = mask_top_left_corner_rgba(im.as_raw(), w, h, 7.0); (w, h, l) })
         .unwrap_or_else(|| { let l = build_procedural_corner_glow_rgba(220, 96, 7.0); (220, 96, l) });

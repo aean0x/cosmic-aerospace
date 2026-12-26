@@ -1,0 +1,397 @@
+diff --git a/src/backend/render/wayland/aero_minimize.rs b/src/backend/render/wayland/aero_minimize.rs
+new file mode 100644
+index 0000000..ed19251
+--- /dev/null
++++ b/src/backend/render/wayland/aero_minimize.rs
+@@ -0,0 +1,179 @@
++// SPDX-License-Identifier: GPL-3.0-only
++//! Per-window taskbar button origins published by `aero-tasks` over
++//! `$XDG_RUNTIME_DIR/aero-minimize.sock` (lines `rect <identifier> x y w h` / `clear <identifier>`).
++
++use std::{
++    collections::HashMap,
++    io::{BufRead, BufReader},
++    os::unix::net::{UnixListener, UnixStream},
++    path::PathBuf,
++    sync::LazyLock,
++    time::Duration,
++};
++
++use parking_lot::RwLock;
++use smithay::{
++    reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic},
++    utils::{Logical, Point, Rectangle, Size},
++};
++use tracing::{debug, warn};
++
++use crate::state::State;
++
++const MINIMIZE_SOCKET_NAME: &str = "aero-minimize.sock";
++
++static BUTTON_RECTS: LazyLock<RwLock<HashMap<String, Rectangle<i32, Logical>>>> =
++    LazyLock::new(|| RwLock::new(HashMap::new()));
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum MinimizeOriginCommand {
++    Rect(String, Rectangle<i32, Logical>),
++    Clear(String),
++}
++
++pub fn parse_minimize_command(line: &str) -> Option<MinimizeOriginCommand> {
++    let mut parts = line.split_whitespace();
++    match (parts.next()?, parts.next()?) {
++        ("rect", id) => {
++            let mut n = parts.map(str::parse::<i32>);
++            let (x, y, w, h) = (n.next()?.ok()?, n.next()?.ok()?, n.next()?.ok()?, n.next()?.ok()?);
++            (w > 0 && h > 0 && n.next().is_none()).then(|| {
++                MinimizeOriginCommand::Rect(
++                    id.to_string(),
++                    Rectangle::new(Point::from((x, y)), Size::from((w, h))),
++                )
++            })
++        }
++        ("clear", id) if parts.next().is_none() => {
++            Some(MinimizeOriginCommand::Clear(id.to_string()))
++        }
++        _ => None,
++    }
++}
++
++fn apply_minimize_command(cmd: MinimizeOriginCommand) {
++    let mut rects = BUTTON_RECTS.write();
++    match cmd {
++        MinimizeOriginCommand::Rect(id, rect) => {
++            rects.insert(id, rect);
++        }
++        MinimizeOriginCommand::Clear(id) => {
++            rects.remove(&id);
++        }
++    }
++}
++
++/// Applet-local taskbar button rectangle for a foreign-toplevel `identifier`, if published.
++pub fn minimize_button_rect(identifier: &str) -> Option<Rectangle<i32, Logical>> {
++    BUTTON_RECTS.read().get(identifier).copied()
++}
++
++/// Offsets an applet-local button rectangle by the applet's rectangle inside its panel surface
++/// and by the panel layer's output-local origin. All three are logical coordinates.
++pub fn compose_minimize_origin(
++    panel_layer: Rectangle<i32, Logical>,
++    applet_in_panel: Rectangle<i32, Logical>,
++    button_in_applet: Rectangle<i32, Logical>,
++) -> Rectangle<i32, Logical> {
++    Rectangle::new(
++        Point::from((
++            panel_layer.loc.x + applet_in_panel.loc.x + button_in_applet.loc.x,
++            panel_layer.loc.y + applet_in_panel.loc.y + button_in_applet.loc.y,
++        )),
++        button_in_applet.size,
++    )
++}
++
++fn minimize_socket_path() -> Option<PathBuf> {
++    let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
++    if dir.is_empty() {
++        return None;
++    }
++    Some(PathBuf::from(dir).join(MINIMIZE_SOCKET_NAME))
++}
++
++fn handle_client(stream: UnixStream) {
++    let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
++    let mut reader = BufReader::new(stream);
++    let mut line = String::new();
++    while reader.read_line(&mut line).unwrap_or(0) > 0 {
++        if let Some(cmd) = parse_minimize_command(&line) {
++            apply_minimize_command(cmd);
++        }
++        line.clear();
++    }
++}
++
++/// Registers an event-driven non-blocking listener at `$XDG_RUNTIME_DIR/aero-minimize.sock`
++/// on `cosmic-comp`'s `calloop` event loop (`0.00%` idle CPU). Stored rects are only read
++/// when a minimize/unminimize starts, so updates never trigger redraws.
++pub fn watch_aero_minimize(handle: &LoopHandle<'_, State>) {
++    let Some(sock_path) = minimize_socket_path() else {
++        debug!("XDG_RUNTIME_DIR unset; skipping aero-minimize.sock");
++        return;
++    };
++    let _ = std::fs::remove_file(&sock_path);
++    let listener = match UnixListener::bind(&sock_path) {
++        Ok(l) => l,
++        Err(err) => {
++            warn!(?err, path = ?sock_path, "Failed to bind aero-minimize.sock");
++            return;
++        }
++    };
++    if let Err(err) = listener.set_nonblocking(true) {
++        warn!(?err, "Failed to set aero-minimize.sock nonblocking");
++        return;
++    }
++
++    if let Err(err) = handle.insert_source(
++        Generic::new(listener, Interest::READ, Mode::Level),
++        move |_, listener, _state| {
++            // SAFETY: listener is never dropped inside the callback.
++            let listener = unsafe { listener.get_mut() };
++            loop {
++                match listener.accept() {
++                    Ok((stream, _)) => handle_client(stream),
++                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
++                    Err(_) => break,
++                }
++            }
++            Ok(PostAction::Continue)
++        },
++    ) {
++        warn!(?err, "Failed to register aero-minimize.sock calloop source");
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn parses_rect_and_clear_commands() {
++        assert_eq!(
++            parse_minimize_command("rect win-1 4 0 160 40\n"),
++            Some(MinimizeOriginCommand::Rect(
++                "win-1".into(),
++                Rectangle::new(Point::from((4, 0)), Size::from((160, 40)))
++            ))
++        );
++        assert_eq!(
++            parse_minimize_command("clear win-1"),
++            Some(MinimizeOriginCommand::Clear("win-1".into()))
++        );
++        assert_eq!(parse_minimize_command("rect win-1 4 0 160"), None);
++        assert_eq!(parse_minimize_command("rect win-1 4 0 0 40"), None);
++        assert_eq!(parse_minimize_command("rect win-1 4 0 160 40 extra"), None);
++        assert_eq!(parse_minimize_command("peek_desktop"), None);
++    }
++
++    #[test]
++    fn composes_panel_applet_and_button_offsets() {
++        let panel = Rectangle::new(Point::from((0, 1040)), Size::from((1920, 40)));
++        let applet = Rectangle::new(Point::from((57, 0)), Size::from((900, 900)));
++        let button = Rectangle::new(Point::from((324, 0)), Size::from((160, 40)));
++        let origin = compose_minimize_origin(panel, applet, button);
++        assert_eq!(origin.loc, Point::from((381, 1040)));
++        assert_eq!(origin.size, Size::from((160, 40)));
++    }
++}
+diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
+index 1250032..a682e55 100644
+--- a/src/backend/render/wayland/mod.rs
++++ b/src/backend/render/wayland/mod.rs
+@@ -17,6 +17,7 @@ use crate::backend::render::{
+ };
+ 
+ pub mod aero_config;
++pub mod aero_minimize;
+ pub mod aero_peek;
+ pub mod aero_popup_fade;
+ pub mod blur_effect;
+diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
+index 12f7e40..93c5910 100644
+--- a/src/shell/layout/tiling/mod.rs
++++ b/src/shell/layout/tiling/mod.rs
+@@ -23,6 +23,10 @@ use crate::{
+         },
+         grabs::ResizeEdge,
+         layout::Orientation,
++        layout::floating::{
++            AERO_MINIMIZE_ANIMATION_DURATION, aero_animations_enabled,
++            aero_minimize_alpha, aero_minimize_rect, aero_unminimize_alpha, aero_unminimize_rect,
++        },
+     },
+     utils::{prelude::*, tween::EaseRectangle},
+     wayland::{
+@@ -81,6 +85,26 @@ pub use self::grabs::*;
+ 
+ pub const ANIMATION_DURATION: Duration = Duration::from_millis(200);
+ pub const MINIMIZE_ANIMATION_DURATION: Duration = Duration::from_millis(320);
++
++/// Tiled minimize/unminimize duration: matches floating Aero windows when Aero animations are on.
++fn minimize_animation_duration() -> Duration {
++    if aero_animations_enabled() {
++        AERO_MINIMIZE_ANIMATION_DURATION
++    } else {
++        MINIMIZE_ANIMATION_DURATION
++    }
++}
++
++/// The tiling queue pre-eases its animation percentage with ease-in-out cubic. Recover the linear
++/// progress so the Aero minimize curve and fade match floating windows exactly.
++fn linear_from_ease_in_out_cubic(eased: f32) -> f64 {
++    let y = (eased as f64).clamp(0.0, 1.0);
++    if y < 0.5 {
++        (y / 4.0).cbrt()
++    } else {
++        1.0 - ((1.0 - y) * 2.0).cbrt() / 2.0
++    }
++}
+ pub const MOUSE_ANIMATION_DELAY: Duration = Duration::from_millis(150);
+ pub const INITIAL_MOUSE_ANIMATION_DELAY: Duration = Duration::from_millis(500);
+ 
+@@ -418,7 +442,7 @@ impl TilingLayout {
+             .and_then(|focus_stack| TilingLayout::last_active_window(&tree, focus_stack))
+             .map(|(node_id, _)| node_id);
+         let duration = if minimize_rect.is_some() {
+-            MINIMIZE_ANIMATION_DURATION
++            minimize_animation_duration()
+         } else {
+             ANIMATION_DURATION
+         };
+@@ -501,7 +525,7 @@ impl TilingLayout {
+ 
+                 let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
+                 self.queue
+-                    .push_tree(tree, MINIMIZE_ANIMATION_DURATION, blocker);
++                    .push_tree(tree, minimize_animation_duration(), blocker);
+                 return;
+             }
+ 
+@@ -539,7 +563,7 @@ impl TilingLayout {
+ 
+                 let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
+                 self.queue
+-                    .push_tree(tree, MINIMIZE_ANIMATION_DURATION, blocker);
++                    .push_tree(tree, minimize_animation_duration(), blocker);
+                 return;
+             }
+         }
+@@ -1433,7 +1457,7 @@ impl TilingLayout {
+             TilingLayout::unmap_internal(&mut tree, &node_id);
+ 
+             let duration = if minimizing {
+-                MINIMIZE_ANIMATION_DURATION
++                minimize_animation_duration()
+             } else {
+                 ANIMATION_DURATION
+             };
+@@ -5059,15 +5083,21 @@ fn render_old_tree(
+             })
+             .for_each(|(mapped, original_geo, mut scaled_geo, minimize_geo)| {
+                 if let Some(minimize_geo) = minimize_geo {
+-                    scaled_geo = Some(
++                    scaled_geo = Some(if aero_animations_enabled() {
++                        aero_minimize_rect(
++                            *original_geo,
++                            *minimize_geo,
++                            linear_from_ease_in_out_cubic(percentage),
++                        )
++                    } else {
+                         ease(
+                             EaseInOutCubic,
+                             EaseRectangle(*original_geo),
+                             EaseRectangle(*minimize_geo),
+                             percentage,
+                         )
+-                        .unwrap(),
+-                    );
++                        .unwrap()
++                    });
+                 }
+ 
+                 let (scale, offset) = scaled_geo
+@@ -5083,7 +5113,11 @@ fn render_old_tree(
+                     .unwrap_or(*original_geo);
+ 
+                 let alpha = if minimize_geo.is_some() {
+-                    1.0 - ((percentage - 0.5).max(0.0) * 2.0)
++                    if aero_animations_enabled() {
++                        aero_minimize_alpha(linear_from_ease_in_out_cubic(percentage))
++                    } else {
++                        1.0 - ((percentage - 0.5).max(0.0) * 2.0)
++                    }
+                 } else {
+                     1.0 - percentage
+                 };
+@@ -5717,7 +5751,14 @@ fn render_new_tree(
+                 ..
+             } = &data
+             {
+-                old_geo = Some((*minimize_rect, (percentage * 2.0).min(1.0)));
++                old_geo = Some((
++                    *minimize_rect,
++                    if aero_animations_enabled() {
++                        aero_unminimize_alpha(linear_from_ease_in_out_cubic(percentage))
++                    } else {
++                        (percentage * 2.0).min(1.0)
++                    },
++                ));
+                 true
+             } else {
+                 false
+@@ -5744,13 +5785,21 @@ fn render_new_tree(
+             }) {
+                 (
+                     if was_minimized {
+-                        ease(
+-                            EaseInOutCubic,
+-                            EaseRectangle(old_geo),
+-                            EaseRectangle(new_geo),
+-                            percentage,
+-                        )
+-                        .unwrap()
++                        if aero_animations_enabled() {
++                            aero_unminimize_rect(
++                                old_geo,
++                                new_geo,
++                                linear_from_ease_in_out_cubic(percentage),
++                            )
++                        } else {
++                            ease(
++                                EaseInOutCubic,
++                                EaseRectangle(old_geo),
++                                EaseRectangle(new_geo),
++                                percentage,
++                            )
++                            .unwrap()
++                        }
+                     } else {
+                         ease(
+                             Linear,
+diff --git a/src/theme.rs b/src/theme.rs
+index e15347a..41cb282 100644
+--- a/src/theme.rs
++++ b/src/theme.rs
+@@ -102,6 +102,7 @@ pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::E
+     }
+ 
+     crate::backend::render::wayland::aero_peek::watch_aero_peek(&handle);
++    crate::backend::render::wayland::aero_minimize::watch_aero_minimize(&handle);
+ 
+     Ok(())
+ }
+diff --git a/src/wayland/handlers/toplevel_management.rs b/src/wayland/handlers/toplevel_management.rs
+index 91e22a4..d96434e 100644
+--- a/src/wayland/handlers/toplevel_management.rs
++++ b/src/wayland/handlers/toplevel_management.rs
+@@ -284,11 +284,22 @@ impl ManagementWindow for CosmicSurface {
+ }
+ 
+ pub fn minimize_rectangle(output: &Output, window: &CosmicSurface) -> Rectangle<i32, Local> {
++    use crate::backend::render::wayland::aero_minimize::{
++        compose_minimize_origin, minimize_button_rect,
++    };
++    use crate::wayland::protocols::toplevel_info::toplevel_identifier;
++
++    // Taskbar-origin: aero-tasks publishes each window's button rect in applet-local logical
++    // coordinates; offset it by the applet rect cosmic-panel registered on the panel surface.
++    let button = toplevel_identifier(window).and_then(|id| minimize_button_rect(&id));
+     toplevel_rectangle_for(window)
+         .find_map(|(surface, relative)| {
+             let map = layer_map_for_output(output);
+             let layer = map.layer_for_surface(&surface, WindowSurfaceType::ALL);
+             layer.and_then(|s| map.layer_geometry(s)).map(|local| {
++                if let Some(button) = button {
++                    return compose_minimize_origin(local, relative, button);
++                }
+                 Rectangle::new(
+                     Point::from((local.loc.x + relative.loc.x, local.loc.y + relative.loc.y)),
+                     relative.size,

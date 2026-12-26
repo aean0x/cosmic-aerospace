@@ -122,8 +122,12 @@ dependencies = [
 name = "aero-common"
 version = "0.1.0"
 dependencies = [
+ "cosmic-client-toolkit",
+ "image",
  "libcosmic",
+ "memmap2 0.9.12",
  "ron",
+ "rustix 1.1.6",
  "serde",
 ]
 
@@ -172,12 +176,27 @@ dependencies = [
  "futures",
  "image",
  "libcosmic",
- "memmap2 0.9.12",
- "rustix 1.1.6",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "zbus 6.7.0",
+]
+
+[[package]]
+name = "aero-workspaces"
+version = "0.1.0"
+dependencies = [
+ "aero-common",
+ "cosmic-client-toolkit",
+ "cosmic-protocols",
+ "futures",
+ "libcosmic",
+ "memmap2 0.9.12",
+ "ron",
+ "rustix 1.1.6",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

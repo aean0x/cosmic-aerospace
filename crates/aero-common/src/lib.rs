@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
+pub mod animation;
 pub mod color;
 pub mod config;
 pub mod context_menu;
 pub mod dwm;
+pub mod glass_tile;
 pub mod icons;
 pub mod panel;
+pub mod minimize;
 pub mod peek;
 pub mod pins;
+pub mod preview_glass;
+pub mod preview_layout;
 pub mod process;
 pub mod radial_glow;
+pub mod screencopy;
 pub mod tasks_config;
 pub mod ui;
+pub mod workspace_preview;
 
 pub mod prelude {
     pub use cosmic::cctk::sctk::reexports::protocols::xdg::shell::client::xdg_positioner::{Anchor, Gravity};
