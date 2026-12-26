@@ -1,0 +1,392 @@
+diff -ruN main/src/backend/mock.rs edit/src/backend/mock.rs
+--- main/src/backend/mock.rs
++++ b/src/backend/mock.rs
+@@ -189,7 +189,8 @@
+             // TODO
+             Cmd::MoveWorkspaceBefore(_, _)
+             | Cmd::MoveWorkspaceAfter(_, _)
+-            | Cmd::SetWorkspacePinned(_, _) => {}
++            | Cmd::SetWorkspacePinned(_, _)
++            | Cmd::RenameWorkspace(_, _) => {}
+         }
+     }
+ }
+diff -ruN main/src/backend/mod.rs edit/src/backend/mod.rs
+--- main/src/backend/mod.rs
++++ b/src/backend/mod.rs
+@@ -97,4 +97,5 @@
+     MoveWorkspaceAfter(ExtWorkspaceHandleV1, ExtWorkspaceHandleV1),
+     ActivateWorkspace(ExtWorkspaceHandleV1),
+     SetWorkspacePinned(ExtWorkspaceHandleV1, bool),
++    RenameWorkspace(ExtWorkspaceHandleV1, String),
+ }
+diff -ruN main/src/backend/wayland/mod.rs edit/src/backend/wayland/mod.rs
+--- main/src/backend/wayland/mod.rs
++++ b/src/backend/wayland/mod.rs
+@@ -173,6 +173,20 @@
+                     workspace_manager.commit();
+                 }
+             }
++            Cmd::RenameWorkspace(workspace_handle, name) => {
++                if let Some(cosmic_workspace) = self
++                    .workspace_state
++                    .workspaces()
++                    .find(|w| w.handle == workspace_handle)
++                    .and_then(|w| w.cosmic_handle.as_ref())
++                    && cosmic_workspace.version() >= 2
++                {
++                    cosmic_workspace.rename(name);
++                    if let Ok(workspace_manager) = self.workspace_state.workspace_manager().get() {
++                        workspace_manager.commit();
++                    }
++                }
++            }
+         }
+     }
+ 
+diff -ruN main/src/main.rs edit/src/main.rs
+--- main/src/main.rs
++++ b/src/main.rs
+@@ -113,6 +113,11 @@
+     OnScroll(wl_output::WlOutput, ScrollDelta),
+     TogglePinned(ExtWorkspaceHandleV1),
+     EnteredWorkspaceSidebarEntry(ExtWorkspaceHandleV1, bool),
++    StartRenameWorkspace(ExtWorkspaceHandleV1),
++    RenameWorkspaceInput(String),
++    CommitRenameWorkspace,
++    RenameWorkspaceBlurred(u64),
++    FinishRenameWorkspaceBlur(u64),
+     DbusInterface(zbus::Result<dbus::Interface>),
+     DBus(dbus::Event),
+     PanelContainerEntries(Vec<String>),
+@@ -209,6 +214,11 @@
+     dbus_interface: Option<dbus::Interface>,
+     panel_configs: HashMap<String, Option<CosmicPanelConfig>>,
+     action_on_typing_activated: bool,
++    /// Workspace whose sidebar label is currently an inline rename input, plus the edited text.
++    rename: Option<(ExtWorkspaceHandleV1, String)>,
++    /// Bumped whenever a rename starts, commits, or is cancelled, so a delayed blur-commit
++    /// from an earlier edit can never commit a newer one.
++    rename_generation: u64,
+     rectangle_tracker: Option<RectangleTracker<RectId>>,
+     rects: HashMap<RectId, Rectangle>,
+     sub_ctr: u128,
+@@ -243,7 +253,30 @@
+     }
+ }
+ 
++static RENAME_INPUT_ID: std::sync::LazyLock<widget::Id> =
++    std::sync::LazyLock::new(|| widget::Id::new("aero-workspace-rename"));
++
+ impl App {
++    /// Send the edited name through zcosmic_workspace_handle_v2 rename and leave edit mode.
++    fn commit_rename(&mut self) {
++        let Some((handle, text)) = self.rename.take() else {
++            return;
++        };
++        self.rename_generation += 1;
++        let name = text.trim();
++        if name.is_empty() {
++            return;
++        }
++        if self
++            .workspaces
++            .for_handle(&handle)
++            .is_some_and(|w| w.info.name == name)
++        {
++            return;
++        }
++        self.send_wayland_cmd(backend::Cmd::RenameWorkspace(handle, name.to_string()));
++    }
++
+     fn create_surface(&mut self, output: wl_output::WlOutput) -> Task<cosmic::Action<Msg>> {
+         let id = SurfaceId::unique();
+         self.layer_surfaces.insert(
+@@ -353,6 +386,8 @@
+         self.action_on_typing_activated = false;
+ 
+         self.visible = false;
++        self.rename = None;
++        self.rename_generation += 1;
+         self.update_capture_filter();
+         self.drag_surface = None;
+         Task::batch(
+@@ -784,6 +819,11 @@
+                 }
+             }
+             Msg::Close => {
++                if self.rename.take().is_some() {
++                    // Escape while renaming cancels the edit instead of closing the overview.
++                    self.rename_generation += 1;
++                    return Task::none();
++                }
+                 return self.hide();
+             }
+             Msg::ActivateWorkspace(workspace_handle) => {
+@@ -1000,6 +1040,61 @@
+                     ));
+                 }
+             }
++            Msg::StartRenameWorkspace(workspace_handle) => {
++                if self
++                    .rename
++                    .as_ref()
++                    .is_some_and(|(h, _)| *h == workspace_handle)
++                {
++                    return Task::none();
++                }
++                // Clicking another label commits the edit in progress first.
++                self.commit_rename();
++                let Some(workspace) = self.workspaces.for_handle(&workspace_handle) else {
++                    return Task::none();
++                };
++                if !workspace
++                    .info
++                    .cosmic_capabilities
++                    .contains(zcosmic_workspace_handle_v2::WorkspaceCapabilities::Rename)
++                {
++                    return Task::none();
++                }
++                let name = workspace.info.name.clone();
++                self.rename = Some((workspace_handle, name));
++                self.rename_generation += 1;
++                return Task::batch([
++                    widget::text_input::focus(RENAME_INPUT_ID.clone()),
++                    widget::text_input::select_all(RENAME_INPUT_ID.clone()),
++                ])
++                .map(cosmic::Action::App);
++            }
++            Msg::RenameWorkspaceInput(value) => {
++                if let Some((_, text)) = self.rename.as_mut() {
++                    *text = value;
++                }
++            }
++            Msg::CommitRenameWorkspace => {
++                self.commit_rename();
++            }
++            Msg::RenameWorkspaceBlurred(generation) => {
++                // Escape unfocuses the input too; defer so a cancel caused by the same key
++                // press is applied before deciding whether the blur commits.
++                if self.rename.is_some() && generation == self.rename_generation {
++                    return Task::perform(
++                        async {
++                            tokio::time::sleep(Duration::from_millis(60)).await;
++                        },
++                        move |()| Msg::FinishRenameWorkspaceBlur(generation),
++                    )
++                    .map(cosmic::Action::App);
++                }
++            }
++            Msg::FinishRenameWorkspaceBlur(generation) => {
++                if generation == self.rename_generation {
++                    self.commit_rename();
++                }
++            }
+             Msg::EnteredWorkspaceSidebarEntry(workspace_handle, entered) => {
+                 if let Some(workspace) = self.workspaces.for_handle_mut(&workspace_handle) {
+                     workspace.has_cursor = entered;
+@@ -1026,6 +1121,10 @@
+                 self.panel_configs.insert(config.name.clone(), Some(config));
+             }
+             Msg::ActionOnTyping(input) => {
++                if self.rename.is_some() {
++                    // Typing goes into the inline rename field, not the launcher.
++                    return Task::none();
++                }
+                 let cmd = match self.conf.workspace_config.action_on_typing {
+                     cosmic_comp_config::workspace::Action::None => return Task::none(),
+                     cosmic_comp_config::workspace::Action::OpenLauncher => {
+@@ -1084,7 +1183,10 @@
+                 key: Key::Character(key),
+                 modifiers,
+                 ..
+-            }) if !modifiers.control() && !modifiers.alt() && !modifiers.logo() => {
++            }) if !modifiers.control()
++                && !modifiers.alt()
++                && !modifiers.logo() =>
++            {
+                 Some(Msg::ActionOnTyping(key.to_string()))
+             }
+             // XXX Workaround for `on_finish`/`on_cancel` not being called, seemingly
+diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
+--- main/src/view/mod.rs
++++ b/src/view/mod.rs
+@@ -102,6 +102,8 @@
+         drag_workspace,
+         window_id,
+         rectangle_track,
++        app.rename.as_ref().map(|(h, t)| (h, t.as_str())),
++        app.rename_generation,
+     );
+     let toplevels = toplevel_previews(
+         app.toplevels.0.iter().filter(|i| {
+@@ -506,6 +508,93 @@
+     is_drop_target: bool,
+     has_workspace_drag: bool,
+ ) -> cosmic::Element<'static, Msg> {
++    workspace_item_with_rename(
++        workspace,
++        _output,
++        layout,
++        is_drop_target,
++        has_workspace_drag,
++        None,
++        0,
++    )
++}
++
++/// Numbered workspaces are named by their index ("1", "2", ...) and shown as "Workspace N";
++/// a workspace renamed by the user shows its custom name as-is.
++fn workspace_label_text(name: &str) -> String {
++    if name.is_empty() || !name.chars().all(|c| c.is_ascii_digit()) {
++        name.to_string()
++    } else {
++        fl!("workspace", number = name)
++    }
++}
++
++/// Aero glass inline rename field: dark translucent glass, 1 px light rim, crisp white text.
++fn aero_rename_input_style() -> cosmic::theme::TextInput {
++    let appearance = || cosmic::widget::text_input::Appearance {
++        background: iced::Background::Color(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.45)),
++        border_radius: 3.0.into(),
++        border_offset: None,
++        border_width: 1.0,
++        border_color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.65),
++        label_color: iced::Color::WHITE,
++        placeholder_color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.6),
++        selected_text_color: iced::Color::WHITE,
++        icon_color: Some(iced::Color::WHITE),
++        text_color: Some(iced::Color::WHITE),
++        selected_fill: iced::Color::from_rgba(0.25, 0.55, 0.95, 0.65),
++    };
++    cosmic::theme::TextInput::Custom {
++        active: Box::new(move |_| appearance()),
++        error: Box::new(move |_| appearance()),
++        hovered: Box::new(move |_| appearance()),
++        focused: Box::new(move |_| appearance()),
++        disabled: Box::new(move |_| appearance()),
++    }
++}
++
++fn workspace_label<'a>(
++    workspace: &Workspace,
++    rename: Option<&'a str>,
++    rename_generation: u64,
++) -> cosmic::Element<'a, Msg> {
++    let label = aero_shadow_label(workspace_label_text(&workspace.info.name));
++    if let Some(text) = rename {
++        return widget::text_input("", text)
++            .id(crate::RENAME_INPUT_ID.clone())
++            .size(14.0)
++            .padding([1, 4])
++            .width(Length::Fill)
++            .style(aero_rename_input_style())
++            .on_input(Msg::RenameWorkspaceInput)
++            .on_submit(|_| Msg::CommitRenameWorkspace)
++            .on_unfocus(Msg::RenameWorkspaceBlurred(rename_generation))
++            .into();
++    }
++    let can_rename = workspace
++        .info
++        .cosmic_capabilities
++        .contains(zcosmic_workspace_handle_v2::WorkspaceCapabilities::Rename);
++    let label = label.apply(widget::container).center_x(Length::Fill);
++    if can_rename {
++        iced::widget::mouse_area(label)
++            .interaction(cosmic::iced::mouse::Interaction::Text)
++            .on_press(Msg::StartRenameWorkspace(workspace.handle().clone()))
++            .into()
++    } else {
++        label.into()
++    }
++}
++
++fn workspace_item_with_rename<'a>(
++    workspace: &Workspace,
++    _output: &wl_output::WlOutput,
++    layout: WorkspaceLayout,
++    is_drop_target: bool,
++    has_workspace_drag: bool,
++    rename: Option<&'a str>,
++    rename_generation: u64,
++) -> cosmic::Element<'a, Msg> {
+     let (mut image, image_height, image_width) = if let Some(img) = workspace.img.as_ref() {
+         let is_rotated = matches!(
+             img.transform,
+@@ -548,9 +637,7 @@
+ 
+     let workspace_footer = row![
+         widget::space::horizontal().width(Length::Fixed(32.0)),
+-        aero_shadow_label(fl!("workspace", number = workspace.info.name.as_str()))
+-            .apply(widget::container)
+-            .center_x(Length::Fill),
++        workspace_label(workspace, rename, rename_generation),
+         pin_button(workspace),
+     ];
+ 
+@@ -566,7 +653,6 @@
+         .max_width(image_width);
+ 
+     let is_active = workspace.is_active() && !has_workspace_drag;
+-    // TODO editable name?
+     let mut button = widget::button::custom(content)
+         .selected(is_active)
+         .class(cosmic::theme::Button::Custom {
+@@ -584,7 +670,10 @@
+             }),
+         })
+         .padding(8);
+-    if workspace
++    if rename.is_some() {
++        // Keep the card inert while its label is being edited so clicks in the field
++        // never activate or close the workspace.
++    } else if workspace
+         .info
+         .capabilities
+         .contains(ext_workspace_handle_v1::WorkspaceCapabilities::Activate)
+@@ -630,6 +719,8 @@
+     is_drop_target: bool,
+     has_toplevels: bool,
+     has_workspace_drag: bool,
++    rename: Option<&'a str>,
++    rename_generation: u64,
+ ) -> cosmic::Element<'a, Msg> {
+     /* XXX
+     let mouse_interaction = if is_drop_target {
+@@ -638,12 +729,14 @@
+         iced::mouse::Interaction::Idle
+     };
+     */
+-    let item = workspace_item(
++    let item = workspace_item_with_rename(
+         workspace,
+         output,
+         layout,
+         is_drop_target,
+         has_workspace_drag,
++        rename,
++        rename_generation,
+     );
+     let item = iced::widget::mouse_area(item)
+         .on_enter(Msg::EnteredWorkspaceSidebarEntry(
+@@ -692,6 +785,8 @@
+     drag_workspace: Option<&'a backend::ExtWorkspaceHandleV1>,
+     window_id: window::Id,
+     rectangle_track: &rectangle_tracker::RectangleTracker<RectId>,
++    rename: Option<(&'a backend::ExtWorkspaceHandleV1, &'a str)>,
++    rename_generation: u64,
+ ) -> cosmic::Element<'a, Msg> {
+     let mut sidebar_entries = Vec::new();
+     for workspace in workspaces {
+@@ -742,6 +837,10 @@
+             drop_target_is_workspace && drag_workspace.is_none(),
+             workspaces_with_toplevels.contains(workspace.handle()),
+             drag_workspace.is_some(),
++            rename
++                .filter(|(h, _)| *h == workspace.handle())
++                .map(|(_, text)| text),
++            rename_generation,
+         ));
+     }
+     let (axis, width, height) = match layout {
