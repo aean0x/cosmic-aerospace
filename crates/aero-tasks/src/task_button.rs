@@ -55,6 +55,23 @@ pub struct ButtonSpec {
     pub launching: bool, pub flash_intensity: f32, pub urgent_intensity: f32, pub is_dragging: bool,
 }
 
+impl ButtonSpec {
+    #[allow(clippy::too_many_arguments)]
+    pub fn ghost(
+        group_idx: usize, tile_pos: TilePosition, anchor_x: f32, btn_width: f32, from_w: f32,
+        pm: &PanelMetrics, label: Option<String>, active: bool,
+        left_neighbor_active: bool, right_neighbor_active: bool, grouped_sliver: bool,
+    ) -> Self {
+        Self {
+            slot_idx: 0, group_idx, win_idx: None, tile_pos, anchor_x: anchor_x.round() as i32,
+            btn_width, btn_height: pm.bar_h, content_width: Some(from_w), pin_compact_w: None,
+            interactive: false, icon_size: pm.task_icon_size, label_font_size: pm.task_label_font_size,
+            label, running: true, active, left_neighbor_active, right_neighbor_active, grouped_sliver,
+            hovered_cursor_x: None, launching: false, flash_intensity: 0.0, urgent_intensity: 0.0, is_dragging: false,
+        }
+    }
+}
+
 fn tile_glow(w: u32, h: u32, active: bool) -> image::Handle {
     static CACHE: LazyLock<Mutex<HashMap<(u32, u32, bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
     ui::cached_rgba(&CACHE, (w, h, active), 32, w, h, || render_tile_glass_glow_rgba(w, h, active))

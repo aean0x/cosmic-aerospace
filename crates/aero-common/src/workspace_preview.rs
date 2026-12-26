@@ -3,13 +3,11 @@
 //! single row). Cards reuse the `aero-tasks` window-preview card proportions at 80 % size, without the
 //! header strip: the workspace number and close button overlay the preview frame corners.
 
-/// `aero-tasks` default preview thumbnail (see `aero-tasks/src/thumbnail.rs`).
-pub const TASKS_PREVIEW_THUMB_W: f32 = 200.0;
-pub const TASKS_PREVIEW_THUMB_H: f32 = 126.0;
-const TASKS_HEADER_H: f32 = 20.0;
-const TASKS_HEADER_SPACING: f32 = 5.0;
-const TASKS_CARD_PAD: f32 = 5.0;
-const TASKS_FRAME_BORDER: f32 = 1.0;
+use crate::preview_layout::{
+    DEFAULT_PREVIEW_THUMB_H, DEFAULT_PREVIEW_THUMB_W, PREVIEW_CARD_GAP_RATIO, PREVIEW_CARD_PAD_H,
+    PREVIEW_HEADER_H, PREVIEW_HEADER_SPACING, PREVIEW_OUTER_PAD_H_RATIO, PREVIEW_THUMB_FRAME_BORDER,
+};
+
 /// Workspace preview cards are 20 % smaller than the `aero-tasks` window preview cards.
 pub const WORKSPACE_PREVIEW_SCALE: f32 = 0.80;
 /// Hover dwell before the popover opens: collapsed icon vs. uncollapsed tile strip.
@@ -20,8 +18,8 @@ pub const POPOVER_CLOSE_GRACE_MS: u64 = 300;
 
 /// `aero-tasks` preview card size (width, height) at its default thumbnail size.
 pub fn tasks_preview_card_size() -> (f32, f32) {
-    (TASKS_PREVIEW_THUMB_W + 2.0 * TASKS_FRAME_BORDER + 2.0 * TASKS_CARD_PAD,
-     TASKS_HEADER_H + TASKS_HEADER_SPACING + TASKS_PREVIEW_THUMB_H + 2.0 * TASKS_FRAME_BORDER + 2.0 * TASKS_CARD_PAD)
+    (DEFAULT_PREVIEW_THUMB_W + 2.0 * PREVIEW_THUMB_FRAME_BORDER + 2.0 * PREVIEW_CARD_PAD_H,
+     PREVIEW_HEADER_H + PREVIEW_HEADER_SPACING + DEFAULT_PREVIEW_THUMB_H + 2.0 * PREVIEW_THUMB_FRAME_BORDER + 2.0 * PREVIEW_CARD_PAD_H)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -54,11 +52,10 @@ pub fn workspace_popover_layout(count: usize, collapsed: bool) -> WorkspacePopov
     let k = WORKSPACE_PREVIEW_SCALE;
     let (tw, th) = tasks_preview_card_size();
     let (card_w, card_h) = ((tw * k).round(), (th * k).round());
-    let thumb_w = card_w - 2.0 * ((TASKS_FRAME_BORDER + TASKS_CARD_PAD) * k).round();
-    // No header bar: the preview frame fills the whole card inside the padding and border.
-    let thumb_h = card_h - 2.0 * ((TASKS_FRAME_BORDER + TASKS_CARD_PAD) * k).round();
-    let gap = (TASKS_PREVIEW_THUMB_W * 0.075 * k).round().max(6.0);
-    let pad = (TASKS_PREVIEW_THUMB_W * 0.08 * k).round().max(6.0);
+    let inset = ((PREVIEW_THUMB_FRAME_BORDER + PREVIEW_CARD_PAD_H) * k).round();
+    let (thumb_w, thumb_h) = (card_w - 2.0 * inset, card_h - 2.0 * inset);
+    let gap = (DEFAULT_PREVIEW_THUMB_W * PREVIEW_CARD_GAP_RATIO * k).round().max(6.0);
+    let pad = (DEFAULT_PREVIEW_THUMB_W * PREVIEW_OUTER_PAD_H_RATIO * k).round().max(6.0);
     let popup_w = 2.0 * pad + cols as f32 * card_w + (cols as f32 - 1.0) * gap;
     let popup_h = 2.0 * pad + rows as f32 * card_h + (rows as f32 - 1.0) * gap;
     WorkspacePopoverLayout { cols, rows, card_w, card_h, thumb_w, thumb_h, gap, pad, popup_w, popup_h }

@@ -157,6 +157,24 @@ for link in .claude/skills/*; do
   fi
 done
 
+
+# Gate 7 (shared-init-tracing): crates outside aero-common must use aero_common::init_tracing!().
+while IFS= read -r hit; do
+  [ -n "$hit" ] || continue
+  echo "shared-init-tracing $hit (use aero_common::init_tracing!())"
+  fail=1
+done < <(git grep -nI 'tracing_subscriber::EnvFilter' -- 'crates/' ':(exclude)crates/aero-common/' 2>/dev/null || true)
+
+# Gate 8 (lean-rules-present): AGENTS.md keeps both Shared modules and Reuse & Lean Codebase Rules.
+if [ -f AGENTS.md ]; then
+  for heading in "^## Shared modules" "^## Reuse & Lean Codebase Rules"; do
+    if ! grep -qE "$heading" AGENTS.md; then
+      echo "lean-rules-present AGENTS.md missing $heading"
+      fail=1
+    fi
+  done
+fi
+
 if [ "$fail" -eq 0 ]; then
   echo "proofread: ok"
 else

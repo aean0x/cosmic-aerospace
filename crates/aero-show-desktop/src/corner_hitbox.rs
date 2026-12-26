@@ -1,25 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use cosmic::cctk::sctk::compositor::{CompositorHandler, CompositorState, Region};
+use aero_common::matches_output_name;
+use cosmic::cctk::sctk::compositor::{CompositorState, Region};
 use cosmic::cctk::sctk::output::{OutputHandler, OutputState};
 use cosmic::cctk::sctk::reexports::{calloop, calloop_wayland_source::WaylandSource};
-use cosmic::cctk::sctk::registry::{ProvidesRegistryState, RegistryState};
+use cosmic::cctk::sctk::registry::RegistryState;
+use cosmic::cctk::sctk::seat::SeatState;
 use cosmic::cctk::sctk::seat::pointer::{BTN_LEFT, PointerEvent, PointerEventKind, PointerHandler};
-use cosmic::cctk::sctk::seat::{Capability, SeatHandler, SeatState};
 use cosmic::cctk::sctk::shell::WaylandSurface;
 use cosmic::cctk::sctk::shell::wlr_layer::{
     Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
     LayerSurfaceConfigure,
 };
-use cosmic::cctk::sctk::shm::{Shm, ShmHandler, slot::SlotPool};
-use cosmic::cctk::sctk::{
-    delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
-    delegate_seat, delegate_shm, registry_handlers,
-};
+use cosmic::cctk::sctk::shm::{Shm, slot::SlotPool};
 use cosmic::cctk::wayland_client::globals::registry_queue_init;
-use cosmic::cctk::wayland_client::protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
+use cosmic::cctk::wayland_client::protocol::{wl_output, wl_pointer, wl_shm};
 use cosmic::cctk::wayland_client::{Connection, Proxy, QueueHandle};
 use cosmic::iced::Subscription;
-use futures::{SinkExt, channel::mpsc};
+use futures::channel::mpsc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CornerAnchor {
@@ -66,19 +63,7 @@ pub enum CornerEvent {
 }
 
 pub fn subscription() -> Subscription<CornerEvent> {
-    struct CornerHitboxSub;
-    Subscription::run_with(std::any::TypeId::of::<CornerHitboxSub>(), |_| {
-        cosmic::iced::stream::channel(32, |mut tx: mpsc::Sender<CornerEvent>| async move {
-            let (ctx, crx) = calloop::channel::channel();
-            let _ = tx.send(CornerEvent::Ready(ctx)).await;
-            std::thread::spawn(move || run_event_loop(tx, crx));
-            futures::future::pending::<()>().await;
-        })
-    })
-}
-
-fn matches_output_name(target: &str, candidate: Option<&str>) -> bool {
-    target.is_empty() || candidate == Some(target)
+    aero_common::spawn_wayland_subscription::<AppData, _, _>(32, CornerEvent::Ready, run_event_loop)
 }
 
 struct CornerSurface {
@@ -247,14 +232,6 @@ fn run_event_loop(tx: mpsc::Sender<CornerEvent>, rx: calloop::channel::Channel<C
     while el.dispatch(None, &mut data).is_ok() {}
 }
 
-impl CompositorHandler for AppData {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
-    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
-    fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
-}
-
 impl OutputHandler for AppData {
     fn output_state(&mut self) -> &mut OutputState { &mut self.out }
     fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: wl_output::WlOutput) {
@@ -281,24 +258,6 @@ impl LayerShellHandler for AppData {
         }
         self.render_pending();
     }
-}
-
-impl SeatHandler for AppData {
-    fn seat_state(&mut self) -> &mut SeatState { &mut self.seat }
-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
-    fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, cap: Capability) {
-        if cap == Capability::Pointer && let Ok(p) = self.seat.get_pointer(qh, &seat) {
-            self.ptrs.push(p);
-        }
-    }
-    fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, cap: Capability) {
-        if cap == Capability::Pointer {
-            for p in self.ptrs.drain(..) {
-                p.release();
-            }
-        }
-    }
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
 }
 
 impl PointerHandler for AppData {
@@ -334,22 +293,7 @@ impl PointerHandler for AppData {
     }
 }
 
-impl ShmHandler for AppData {
-    fn shm_state(&mut self) -> &mut Shm { &mut self.shm }
-}
-
-impl ProvidesRegistryState for AppData {
-    fn registry(&mut self) -> &mut RegistryState { &mut self.reg }
-    registry_handlers![OutputState, SeatState];
-}
-
-delegate_compositor!(AppData);
-delegate_output!(AppData);
-delegate_shm!(AppData);
-delegate_seat!(AppData);
-delegate_pointer!(AppData);
-delegate_layer!(AppData);
-delegate_registry!(AppData);
+aero_common::impl_layer_shell_boilerplate!(AppData);
 
 #[cfg(test)]
 mod tests {

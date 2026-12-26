@@ -1,9 +1,32 @@
 let
   glassPresets = import ./glass-presets.nix;
   assetPath = rel: name: builtins.path { path = ../../assets + "/${rel}"; inherit name; };
+  accentWatchPaths = [
+    "%h/.config/cosmic/com.system76.CosmicTheme.Light/v2/accent"
+    "%h/.config/cosmic/com.system76.CosmicTheme.Dark/v2/accent"
+    "%h/.config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"
+  ];
+  gtkSettings = { lib, cfg, decorationLayout }: [
+    { k = "gtk-theme-name"; v = "Win7Aero"; }
+    { k = "gtk-icon-theme-name"; v = "Windows 7 Aero"; }
+    { k = "gtk-cursor-theme-name"; v = "Win7OS-cursors"; }
+    { k = "gtk-cursor-theme-size"; v = toString cfg.cursorSize; }
+    { k = "gtk-application-prefer-dark-theme"; v = "0"; }
+    { k = "gtk-dialogs-use-header"; v = "0"; }
+    { k = "gtk-decoration-layout"; v = decorationLayout; }
+    { k = "gtk-overlay-scrolling"; v = "0"; }
+  ] ++ lib.optionals cfg.sounds.enable [
+    { k = "gtk-sound-theme-name"; v = "Windows 7"; }
+    { k = "gtk-enable-event-sounds"; v = "1"; }
+  ] ++ [
+    { k = "gtk-xft-antialias"; v = "1"; }
+    { k = "gtk-xft-hinting"; v = "1"; }
+    { k = "gtk-xft-hintstyle"; v = "hintslight"; }
+    { k = "gtk-xft-rgba"; v = cfg.fonts.subpixelOrder; }
+  ];
 in
 {
-  inherit glassPresets assetPath;
+  inherit glassPresets assetPath accentWatchPaths gtkSettings;
 
   aerothemeplasmaSrc = fetchFromGitLab: fetchFromGitLab {
     domain = "gitgud.io";
@@ -14,14 +37,7 @@ in
     forceFetchGit = true;
   };
 
-  cssAssets = {
-    gtkScrollbars = assetPath "config/gtk-aero-scrollbars.css" "aerospace-gtk-scrollbars.css";
-    gtkCsdGlass = assetPath "config/gtk-aero-csd-glass.css" "aerospace-gtk-csd-glass.css";
-    gtkCsdNative = assetPath "config/gtk-aero-csd-native.css" "aerospace-gtk-csd-native.css";
-    gtk4AeroSsd = assetPath "config/gtk4-aero-ssd.css" "aerospace-gtk4-aero-ssd.css";
-    gtk3AeroPalette = assetPath "config/gtk3-aero-palette.css" "aerospace-gtk3-aero-palette.css";
-    firefoxUserChrome = assetPath "config/firefox-aero-userChrome.css" "aerospace-firefox-userChrome.css";
-  };
+  configSrc = assetPath "config" "aerospace-config";
 
   aeroGlassFields = lib: cfg: assetsDir: [
     { k = "enabled"; v = lib.boolToString cfg.glass.enabled; }
@@ -123,22 +139,52 @@ in
     })
   ];
 
-  mkGtkSettingsIni = { lib, cfg, decorationLayout }: ''
-    [Settings]
-    gtk-theme-name=Win7Aero
-    gtk-icon-theme-name=Windows 7 Aero
-    gtk-cursor-theme-name=Win7OS-cursors
-    gtk-cursor-theme-size=${toString cfg.cursorSize}
-    gtk-application-prefer-dark-theme=0
-    gtk-dialogs-use-header=0
-    gtk-decoration-layout=${decorationLayout}
-    gtk-overlay-scrolling=0
-    ${lib.optionalString cfg.sounds.enable ''
-      gtk-sound-theme-name=Windows 7
-      gtk-enable-event-sounds=1
-    ''}gtk-xft-antialias=1
-    gtk-xft-hinting=1
-    gtk-xft-hintstyle=hintslight
-    gtk-xft-rgba=${cfg.fonts.subpixelOrder}
-  '';
+  mkGtkSettingsIni = args: "[Settings]\n" + args.lib.concatMapStrings (s: "${s.k}=${s.v}\n") (gtkSettings args);
+
+  mkUserSystemd = { lib, pkgs, cfg, writer, isNixos }:
+    let
+      mkSvc = { desc, after ? [ ], partOf ? [ ], wantedBy ? [ ], service }:
+        if isNixos then
+          { description = desc; serviceConfig = service; }
+          // lib.optionalAttrs (after != [ ]) { inherit after; }
+          // lib.optionalAttrs (partOf != [ ]) { inherit partOf; }
+          // lib.optionalAttrs (wantedBy != [ ]) { inherit wantedBy; }
+        else
+          { Unit = { Description = desc; } // lib.optionalAttrs (after != [ ]) { After = after; } // lib.optionalAttrs (partOf != [ ]) { PartOf = partOf; }; Service = service; }
+          // lib.optionalAttrs (wantedBy != [ ]) { Install.WantedBy = wantedBy; };
+    in
+    {
+      paths.aero-accent-sync = lib.mkIf (cfg.clients.qt.enable || cfg.clients.gtk.enable) (
+        if isNixos then {
+          description = "Watch the COSMIC accent and light/dark mode for Aero Qt/GTK re-sync";
+          wantedBy = [ "cosmic-session.target" ];
+          pathConfig.PathChanged = accentWatchPaths;
+        } else {
+          Unit.Description = "Watch the COSMIC accent and light/dark mode for Aero Qt/GTK re-sync";
+          Path.PathChanged = accentWatchPaths;
+          Install.WantedBy = [ "cosmic-session.target" ];
+        }
+      );
+      services = {
+        aero-qt-icon-theme = lib.mkIf cfg.clients.qt.enable (mkSvc {
+          desc = "Restore Windows 7 Aero icon_theme in qt{5,6}ct.conf after cosmic-settings-daemon login export";
+          after = [ "cosmic-session.target" ]; wantedBy = [ "cosmic-session.target" ];
+          service = { Type = "oneshot"; ExecStart = "${writer.qtIconRestoreScript}"; };
+        });
+        aero-accent-sync = lib.mkIf (cfg.clients.qt.enable || cfg.clients.gtk.enable) (mkSvc {
+          desc = "Re-render the accent-derived Qt palette/QSS and re-apply the GTK Aero CSS when the COSMIC accent or light/dark mode changes";
+          service = { Type = "oneshot"; ExecStart = "${writer.qtIconRestoreScript}"; };
+        });
+        aero-alttab = mkSvc {
+          desc = "Resident Windows 7 Aero Alt-Tab switcher daemon (serves aero-alttab --next/--prev)";
+          partOf = [ "cosmic-session.target" ]; after = [ "cosmic-session.target" ]; wantedBy = [ "cosmic-session.target" ];
+          service = { ExecStart = "${pkgs.aero-applets}/bin/aero-alttab --daemon"; Restart = "on-failure"; RestartSec = 2; };
+        };
+        aero-session-sounds = lib.mkIf cfg.sounds.enable (mkSvc {
+          desc = "Play Windows 7 desktop-login and desktop-logout sounds for COSMIC session lifecycle";
+          after = [ "pipewire-pulse.service" ]; wantedBy = [ "cosmic-session.target" ];
+          service = { Type = "oneshot"; RemainAfterExit = true; ExecStart = "${writer.playSessionSoundScript} desktop-login"; ExecStop = "${writer.playSessionSoundScript} desktop-logout"; };
+        });
+      };
+    };
 }

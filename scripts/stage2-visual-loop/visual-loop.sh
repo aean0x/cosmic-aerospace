@@ -8,10 +8,8 @@ VISION_MODEL="${VISION_MODEL:-deepseek/deepseek-v4.1-flash-1214}"
 VISION_API_URL="${VISION_API_URL:-https://openrouter.ai/api/v1/chat/completions}"
 VISION_MAX_TOKENS="${VISION_MAX_TOKENS:-4096}"
 
-if ! python3 -c "import PIL" >/dev/null 2>&1; then
-  [ -z "${IN_NIX_SHELL:-}" ] && command -v nix >/dev/null 2>&1 && exec nix develop "$ROOT_DIR" --command bash "$0" "$@"
-  echo "ERROR: Python 3 with Pillow is required." >&2; exit 1
-fi
+source "$SCRIPT_DIR/_nested.sh"
+ensure_pillow "$ROOT_DIR" "$0" "$@"
 jq empty "$RUBRIC"
 
 run_single_check_api() {

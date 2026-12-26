@@ -3,15 +3,15 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::hash::Hash;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 use cosmic::Element;
-use cosmic::cctk::sctk::reexports::protocols::xdg::shell::client::xdg_positioner::{Anchor, Gravity};
+use cosmic::cctk::sctk::reexports::protocols::xdg::shell::client::xdg_positioner::{Anchor, ConstraintAdjustment, Gravity};
 use cosmic::iced::alignment::{Horizontal, Vertical};
 use cosmic::iced::border::Radius;
 use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
 use cosmic::iced::gradient::{ColorStop, Linear};
-use cosmic::iced::platform_specific::runtime::wayland::popup::SctkPopupSettings;
+use cosmic::iced::platform_specific::runtime::wayland::popup::{SctkPopupSettings, SctkPositioner};
 use cosmic::iced::widget::{image, stack};
 use cosmic::iced::{Background, Border, Color, Gradient, Length, Limits, Padding, Radians, Rectangle, Vector, window};
 use cosmic::theme::{Button as ButtonClass, Container as ContainerClass};
@@ -105,6 +105,19 @@ pub fn configure_taskbar_popup(mut s: SctkPopupSettings, limits: Limits, grab: b
     s
 }
 
+pub fn anchored_popup_settings(parent: window::Id, id: window::Id, w: u32, h: u32, ax: i32, ay: i32) -> SctkPopupSettings {
+    let ca = (ConstraintAdjustment::FlipX | ConstraintAdjustment::FlipY | ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY).bits();
+    SctkPopupSettings {
+        parent, id, parent_size: None, grab: true, close_with_children: false, input_zone: None,
+        positioner: SctkPositioner {
+            size: Some((w, h)),
+            size_limits: Limits::NONE.min_width(w as f32).max_width(w as f32).min_height(h as f32).max_height(h as f32),
+            anchor_rect: Rectangle { x: ax, y: ay, width: 1, height: 1 },
+            anchor: Anchor::None, gravity: Gravity::BottomRight, constraint_adjustment: ca, offset: (0, 0), reactive: true,
+        },
+    }
+}
+
 pub fn destroy_popup<M: Send + 'static>(id: Option<window::Id>) -> cosmic::app::Task<M> {
     id.map_or_else(cosmic::Task::none, |id| cosmic::surface::surface_task(cosmic::surface::action::destroy_popup(id)))
 }
@@ -125,4 +138,9 @@ pub fn cached_rgba<K: Eq + Hash>(cache: &Mutex<HashMap<K, image::Handle>>, key: 
         return handle;
     }
     image::Handle::from_rgba(w, h, render())
+}
+
+pub fn tray_hover_handle(w: u32, h: u32, pressed: bool) -> image::Handle {
+    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    cached_rgba(&CACHE, (w, h, pressed), 32, w, h, || crate::radial_glow::render_tray_widget_hover_rgba(w, h, pressed, 1.0))
 }

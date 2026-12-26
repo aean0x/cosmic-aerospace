@@ -41,3 +41,8 @@ def crop_diff_metrics(pa: str | pathlib.Path, pb: str | pathlib.Path, box) -> di
     a, b = list(Image.open(pa).convert("RGB").crop(box).getdata()), list(Image.open(pb).convert("RGB").crop(box).getdata())
     n = max(1, len(a)); ds = [abs(x[0]-y[0]) + abs(x[1]-y[1]) + abs(x[2]-y[2]) for x, y in zip(a, b)]; ch = sum(d > 18 for d in ds)
     return {"mean_abs_rgb": round(sum(ds) / (3.0 * n), 3), "changed_px": ch, "changed_pct": round(100.0 * ch / n, 3)}
+def save_compares(out_dir: pathlib.Path, items, la: str, lb: str, horizontal: bool = False):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for fname, ref_im, cur_im in items:
+        im = stack_compare(ref_im, cur_im, la, lb, horizontal=horizontal)
+        im.save(out_dir / fname); print(f"saved {fname}: {im.width}x{im.height}")

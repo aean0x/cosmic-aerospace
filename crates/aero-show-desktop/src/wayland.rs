@@ -105,14 +105,7 @@ cctk::delegate_toplevel_info!(AppData);
 cctk::delegate_toplevel_manager!(AppData);
 
 pub fn subscription() -> cosmic::iced::Subscription<ShowDesktopUpdate> {
-    cosmic::iced::Subscription::run(|| {
-        cosmic::iced::stream::channel(32, |mut tx: mpsc::Sender<ShowDesktopUpdate>| async move {
-            let (ctx, crx) = calloop::channel::channel();
-            let _ = tx.send(ShowDesktopUpdate::Ready(ctx)).await;
-            std::thread::spawn(move || run_event_loop(tx, crx));
-            futures::future::pending::<()>().await;
-        })
-    })
+    aero_common::spawn_wayland_subscription::<AppData, _, _>(32, ShowDesktopUpdate::Ready, run_event_loop)
 }
 
 fn run_event_loop(tx: mpsc::Sender<ShowDesktopUpdate>, rx: calloop::channel::Channel<ShowDesktopRequest>) {
