@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-fn put_px(out: &mut [u8], idx: usize, r: f32, g: f32, b: f32, a: f32) {
+use crate::animation::smoothstep;
+
+pub(crate) fn put_px(out: &mut [u8], idx: usize, r: f32, g: f32, b: f32, a: f32) {
     out[idx] = r.round().clamp(0.0, 255.0) as u8;
     out[idx + 1] = g.round().clamp(0.0, 255.0) as u8;
     out[idx + 2] = b.round().clamp(0.0, 255.0) as u8;
     out[idx + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
 }
-fn smoothstep(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 fn corner_falloff(u: f32, v: f32, cx: f32, cy: f32, rx: f32, ry: f32, peak: f32) -> f32 {
     let f = (1.0 - ((u - cx) / rx).hypot((v - cy) / ry)).clamp(0.0, 1.0);
     peak * f * f

@@ -16,9 +16,11 @@ render_beat() {
 for p in intro:s0_intro outro:s6_outro; do
   ffmpeg -y -i "$GFX/${p%%:*}.mp4" -vf "fps=60,scale=1920:1080,setsar=1,format=yuv420p" -c:v libx264 -preset fast -crf 15 -pix_fmt yuv420p "$SEG/${p#*:}.mp4" >/dev/null 2>&1
 done
-render_beat 1 "$RAW/beat1_taskbar.mp4"          0.20 10.40 0
-render_beat 2 "$RAW/beat2_grouped_browsers.mp4" 0.20 13.20 0
-render_beat 3 "$RAW/beat3_aero_shimmer.mp4"     0.20 11.80 0
-render_beat 4 "$RAW/beat4_jumplist_tray.mp4"    0.20 12.20 0
-render_beat 5 "$RAW/beat5_start_menu.mp4"       0.20 20.30 1.80
+while read -r i f ss dur pad; do render_beat "$i" "$RAW/$f" "$ss" "$dur" "$pad"; done <<'EOF'
+1 beat1_taskbar.mp4          0.20 10.40 0
+2 beat2_grouped_browsers.mp4 0.20 13.20 0
+3 beat3_aero_shimmer.mp4     0.20 11.80 0
+4 beat4_jumplist_tray.mp4    0.20 12.20 0
+5 beat5_start_menu.mp4       0.20 20.30 1.80
+EOF
 stitch_and_sheet 19 3.15 13.10 25.85 37.20 48.95 70.60 69.8 73.0

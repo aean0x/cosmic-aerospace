@@ -42,6 +42,15 @@ fn shortcut_text_input<'a>(ph: &'static str, val: &'a str, on_ch: fn(String) -> 
         .size(11.5).font(segoe_ui()).padding([4, 8]).style(settings_input_style(p)).into()
 }
 
+fn field_row<'a>(name: &'static str, input: Element<'a, Message>, p: AeroPalette) -> Element<'a, Message> {
+    row::with_children(vec![container(ui::txt(name, 11.5, p.text_secondary, false)).width(Length::Fixed(56.0)).into(), input])
+        .spacing(8).align_y(Vertical::Center).into()
+}
+fn pill_btn<'a>(label: &'static str, active: bool, bold: bool, msg: Message, p: AeroPalette) -> Element<'a, Message> {
+    widget::button::custom(widget::text::text(label).size(11.0).font(ui::font(bold)))
+        .padding([4, 12]).class(settings_pill_btn_style(p, active)).on_press(msg).into()
+}
+
 fn view_shortcut_editor(app: &AeroStart, p: AeroPalette) -> Option<Element<'_, Message>> {
     let ed = app.shortcut_editor.as_ref()?;
     let title = if ed.editing_idx.is_some() { "Edit Shortcut" } else { "New Shortcut" };
@@ -58,10 +67,7 @@ fn view_shortcut_editor(app: &AeroStart, p: AeroPalette) -> Option<Element<'_, M
 
     let mut fields: Vec<Element<'_, Message>> = vec![
         hdr.into(),
-        row::with_children(vec![
-            container(ui::txt("Label", 11.5, p.text_secondary, false)).width(Length::Fixed(56.0)).into(),
-            shortcut_text_input("Custom display label (optional)", &ed.label, ShortcutAction::SetLabel, p),
-        ]).spacing(8).align_y(Vertical::Center).into(),
+        field_row("Label", shortcut_text_input("Custom display label (optional)", &ed.label, ShortcutAction::SetLabel, p), p),
     ];
 
     match ed.kind {
@@ -79,23 +85,14 @@ fn view_shortcut_editor(app: &AeroStart, p: AeroPalette) -> Option<Element<'_, M
                 ]).spacing(4).into(),
             ]).spacing(8).align_y(Vertical::Top).into());
         }
-        ShortcutKindTab::Path => {
-            fields.push(row::with_children(vec![
-                container(ui::txt("Path", 11.5, p.text_secondary, false)).width(Length::Fixed(56.0)).into(),
-                shortcut_text_input("Folder or file path (e.g. ~/Projects)", &ed.target, ShortcutAction::SetTarget, p),
-            ]).spacing(8).align_y(Vertical::Center).into());
-        }
-        ShortcutKindTab::Command => {
-            fields.push(row::with_children(vec![
-                container(ui::txt("Cmd", 11.5, p.text_secondary, false)).width(Length::Fixed(56.0)).into(),
-                shortcut_text_input("Command to run (e.g. foot -e htop)", &ed.target, ShortcutAction::SetTarget, p),
-            ]).spacing(8).align_y(Vertical::Center).into());
-        }
-        ShortcutKindTab::DesktopEntry => {
-            fields.push(row::with_children(vec![
-                container(ui::txt("App", 11.5, p.text_secondary, false)).width(Length::Fixed(56.0)).into(),
-                shortcut_text_input("Filter installed apps or enter .desktop ID / path", &ed.target, ShortcutAction::SetTarget, p),
-            ]).spacing(8).align_y(Vertical::Center).into());
+        ShortcutKindTab::Path | ShortcutKindTab::Command | ShortcutKindTab::DesktopEntry => {
+            let (lbl, ph) = match ed.kind {
+                ShortcutKindTab::Path => ("Path", "Folder or file path (e.g. ~/Projects)"),
+                ShortcutKindTab::Command => ("Cmd", "Command to run (e.g. foot -e htop)"),
+                _ => ("App", "Filter installed apps or enter .desktop ID / path"),
+            };
+            fields.push(field_row(lbl, shortcut_text_input(ph, &ed.target, ShortcutAction::SetTarget, p), p));
+            if ed.kind == ShortcutKindTab::DesktopEntry {
             let q = ed.target.trim();
             let matches: Vec<Element<'_, Message>> = app.catalog.apps.iter()
                 .filter(|a| contains_ignore_ascii_case(&a.name, q) || contains_ignore_ascii_case(&a.id, q))
@@ -112,13 +109,11 @@ fn view_shortcut_editor(app: &AeroStart, p: AeroPalette) -> Option<Element<'_, M
             if !matches.is_empty() {
                 fields.push(container(column::with_children(matches).spacing(1)).width(Length::Fill).padding(3).class(settings_shortcut_row_style(p, true)).into());
             }
+            }
         }
     }
 
-    fields.push(row::with_children(vec![
-        container(ui::txt("Icon", 11.5, p.text_secondary, false)).width(Length::Fixed(56.0)).into(),
-        shortcut_text_input("Icon name or file path (optional)", &ed.icon, ShortcutAction::SetIcon, p),
-    ]).spacing(8).align_y(Vertical::Center).into());
+    fields.push(field_row("Icon", shortcut_text_input("Icon name or file path (optional)", &ed.icon, ShortcutAction::SetIcon, p), p));
 
     if let Some(err) = ed.error {
         fields.push(ui::txt(err, 11.0, Color::from_rgb8(0xD9, 0x38, 0x38), true));
@@ -126,10 +121,8 @@ fn view_shortcut_editor(app: &AeroStart, p: AeroPalette) -> Option<Element<'_, M
     let save_lbl = if ed.editing_idx.is_some() { "Save Changes" } else { "Add Shortcut" };
     fields.push(row::with_children(vec![
         widget::space::horizontal().width(Length::Fill).into(),
-        widget::button::custom(widget::text::text("Cancel").size(11.0).font(ui::font(false)))
-            .padding([4, 12]).class(settings_pill_btn_style(p, false)).on_press(Message::Shortcut(ShortcutAction::CancelEdit)).into(),
-        widget::button::custom(widget::text::text(save_lbl).size(11.0).font(ui::font(true)))
-            .padding([4, 12]).class(settings_pill_btn_style(p, true)).on_press(Message::Shortcut(ShortcutAction::SaveEdit)).into(),
+        pill_btn("Cancel", false, false, Message::Shortcut(ShortcutAction::CancelEdit), p),
+        pill_btn(save_lbl, true, true, Message::Shortcut(ShortcutAction::SaveEdit), p),
     ]).spacing(6).align_y(Vertical::Center).into());
 
     Some(container(column::with_children(fields).spacing(7)).width(Length::Fill).padding([8, 10]).class(settings_editor_box_style(p)).into())
@@ -140,12 +133,10 @@ fn view_shortcuts_card(app: &AeroStart, p: AeroPalette) -> Element<'_, Message> 
     let total = shortcuts.len();
     let mut rows: Vec<Element<'_, Message>> = Vec::new();
 
-    let add_btn = widget::button::custom(widget::text::text("+ Add Shortcut").size(11.0).font(ui::font(true)))
-        .padding([4, 12]).class(settings_pill_btn_style(p, app.shortcut_editor.as_ref().is_some_and(|e| e.editing_idx.is_none())))
-        .on_press(Message::Shortcut(ShortcutAction::OpenAdd));
+    let add_btn = pill_btn("+ Add Shortcut", app.shortcut_editor.as_ref().is_some_and(|e| e.editing_idx.is_none()), true, Message::Shortcut(ShortcutAction::OpenAdd), p);
     let missing_places: Vec<BuiltinPlace> = BuiltinPlace::ALL.into_iter().filter(|&bp| !app.config.has_builtin_place(bp)).collect();
     if missing_places.is_empty() {
-        rows.push(row::with_children(vec![widget::space::horizontal().width(Length::Fill).into(), add_btn.into()]).align_y(Vertical::Center).into());
+        rows.push(row::with_children(vec![widget::space::horizontal().width(Length::Fill).into(), add_btn]).align_y(Vertical::Center).into());
     } else {
         let mut qrows: Vec<Element<'_, Message>> = Vec::new();
         for chunk in missing_places.chunks(4) {
@@ -157,7 +148,7 @@ fn view_shortcuts_card(app: &AeroStart, p: AeroPalette) -> Element<'_, Message> 
         }
         rows.push(row::with_children(vec![
             column::with_children(qrows).spacing(4).width(Length::Fill).into(),
-            add_btn.into(),
+            add_btn,
         ]).spacing(8).align_y(Vertical::Top).into());
     }
 
@@ -220,7 +211,7 @@ pub fn view_settings(app: &AeroStart, p: AeroPalette, mgh: f32) -> Element<'_, M
     let body = scrollable(column::with_children(vec![taskbar, card("Start Menu", None, srows, p), shortcuts]).spacing(10).padding([2, 8, 4, 2])).width(Length::Fill).height(Length::Fill);
     let ftr = container(row::with_children(vec![
         widget::text::text("Tip: drag the top-right corner in two-column view to adjust height, or drag the sidebar divider.").size(10.5).font(ui::font(false)).class(cosmic::theme::Text::Color(p.text_secondary)).width(Length::Fill).into(),
-        widget::button::custom(widget::text::text("Reset to defaults").size(11.0).font(ui::font(false))).padding([4, 12]).class(settings_pill_btn_style(p, false)).on_press(Message::Setting(SettingChange::ResetDefaults)).into(),
+        pill_btn("Reset to defaults", false, false, Message::Setting(SettingChange::ResetDefaults), p),
     ]).spacing(10).align_y(Vertical::Center)).width(Length::Fill).padding([4, 8]).align_x(Horizontal::Right);
     container(column::with_children(vec![hdr.into(), body.into(), ftr.into()]).spacing(8).height(Length::Fill))
         .width(Length::Fill).height(Length::Fixed((mgh - 18.0).max(200.0))).padding(8).class(settings_glass_pane_style(p)).into()

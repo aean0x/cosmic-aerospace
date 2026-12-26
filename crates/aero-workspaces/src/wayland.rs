@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::collections::{HashMap, HashSet};
-use std::os::fd::AsFd;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
-use cctk::screencopy::{CaptureFrame, CaptureOptions, CaptureSession, CaptureSource, Capturer, FailureReason, Formats, Frame, ScreencopyFrameData, ScreencopyFrameDataExt, ScreencopyHandler, ScreencopySessionData, ScreencopySessionDataExt, ScreencopyState};
-use cctk::sctk::shm::{Shm, ShmHandler};
-use cctk::toplevel_info::{ToplevelInfoHandler, ToplevelInfoState};
-use cctk::wayland_client::protocol::{wl_buffer, wl_shm, wl_shm_pool};
-use cctk::wayland_client::{Dispatch, WEnum, delegate_noop};
-use cctk::wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
-
+use aero_common::screencopy::{CaptureFrameData, CaptureSessionData, ThumbnailCapturer};
+use cctk::screencopy::{CaptureFrame, CaptureSession, FailureReason, Formats, Frame, ScreencopyHandler, ScreencopyState};
 use cctk::sctk::output::{OutputHandler, OutputState};
 use cctk::sctk::reexports::{calloop, calloop_wayland_source::WaylandSource};
 use cctk::sctk::registry::{ProvidesRegistryState, RegistryState};
-use cctk::wayland_client::protocol::wl_output::WlOutput;
-use cctk::wayland_client::{Connection, Proxy, QueueHandle, globals::registry_queue_init};
+use cctk::sctk::shm::{Shm, ShmHandler};
+use cctk::toplevel_info::{ToplevelInfoHandler, ToplevelInfoState};
+use cctk::wayland_client::protocol::{wl_buffer, wl_output::WlOutput, wl_shm_pool};
+use cctk::wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, globals::registry_queue_init};
+use cctk::wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
 use cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1};
 use cctk::workspace::{WorkspaceHandler, WorkspaceState};
 use cosmic_protocols::workspace::v2::client::zcosmic_workspace_handle_v2::State as CosmicState;
@@ -53,90 +50,6 @@ pub enum WaylandUpdate {
     Preview { workspace: ExtWorkspaceHandleV1, width: u32, height: u32, rgba: Arc<[u8]> },
 }
 
-const CAPTURE_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
-
-#[derive(Default)] struct SessionInner { formats: Option<Formats>, res: Option<Result<(), WEnum<FailureReason>>>, transform: Option<WEnum<cctk::wayland_client::protocol::wl_output::Transform>> }
-#[derive(Default)] struct Session { cv: Condvar, inner: Mutex<SessionInner> }
-#[derive(Default)] struct SessionData { session: Arc<Session>, data: ScreencopySessionData }
-struct FrameData { data: ScreencopyFrameData, session: Arc<Session> }
-impl ScreencopySessionDataExt for SessionData { fn screencopy_session_data(&self) -> &ScreencopySessionData { &self.data } }
-impl ScreencopyFrameDataExt for FrameData { fn screencopy_frame_data(&self) -> &ScreencopyFrameData { &self.data } }
-
-impl Session {
-    fn update(&self, f: impl FnOnce(&mut SessionInner)) { f(&mut self.inner.lock().unwrap()); self.cv.notify_all(); }
-    fn wait_while(&self, mut f: impl FnMut(&SessionInner) -> bool) -> Option<MutexGuard<'_, SessionInner>> {
-        let (deadline, mut g) = (Instant::now() + CAPTURE_WAIT_TIMEOUT, self.inner.lock().unwrap());
-        while f(&g) {
-            let rem = deadline.saturating_duration_since(Instant::now());
-            if rem.is_zero() { return None; }
-            g = self.cv.wait_timeout(g, rem).unwrap().0;
-        }
-        Some(g)
-    }
-}
-
-struct CaptureCleanup { session: Option<CaptureSession>, pool: Option<wl_shm_pool::WlShmPool>, buffer: Option<wl_buffer::WlBuffer>, conn: Connection }
-impl Drop for CaptureCleanup {
-    fn drop(&mut self) {
-        if let Some(b) = self.buffer.take() { b.destroy(); }
-        if let Some(p) = self.pool.take() { p.destroy(); }
-        drop(self.session.take());
-        let _ = self.conn.flush();
-    }
-}
-
-struct CaptureData { qh: QueueHandle<AppData>, conn: Connection, wl_shm: wl_shm::WlShm, capturer: Capturer }
-impl CaptureData {
-    /// Capture one workspace preview, downscaled to fit within 320x200 (straight RGBA).
-    fn capture_workspace(&self, handle: ExtWorkspaceHandleV1) -> Option<(u32, u32, Vec<u8>)> {
-        let fd = rustix::fs::memfd_create(c"aero-workspaces-preview", rustix::fs::MemfdFlags::CLOEXEC).ok()?;
-        let (session, mut cl) = (Arc::new(Session::default()), CaptureCleanup { session: None, pool: None, buffer: None, conn: self.conn.clone() });
-        let cs = self.capturer.create_session(&CaptureSource::Workspace(handle), CaptureOptions::empty(), &self.qh, SessionData { session: session.clone(), data: ScreencopySessionData::default() }).ok()?;
-        cl.session = Some(cs.clone()); let _ = self.conn.flush();
-        let formats = session.wait_while(|d| d.formats.is_none())?.formats.take()?;
-        let (w, h) = formats.buffer_size;
-        if w == 0 || h == 0 || !formats.shm_formats.contains(&wl_shm::Format::Abgr8888) { return None; }
-        let len = w.checked_mul(h)?.checked_mul(4)?;
-        rustix::fs::ftruncate(&fd, len.into()).ok()?;
-        let pool = self.wl_shm.create_pool(fd.as_fd(), len as i32, &self.qh, ());
-        let buffer = pool.create_buffer(0, w as i32, h as i32, (w * 4) as i32, wl_shm::Format::Abgr8888, &self.qh, ());
-        cl.pool = Some(pool); cl.buffer = Some(buffer.clone());
-        cs.capture(&buffer, &[], &self.qh, FrameData { data: ScreencopyFrameData::default(), session: session.clone() });
-        let _ = self.conn.flush();
-        let res = session.wait_while(|d| d.res.is_none())?.res.take()?;
-        drop(cl);
-        if res.is_err() { return None; }
-        let mmap = unsafe { memmap2::Mmap::map(&fd.as_fd()).ok()? };
-        // Workspace captures carry the output transform (Flipped180 on the winit/nested backend), so upright them first.
-        let transform = session.inner.lock().unwrap().transform;
-        let (w, h, upright) = aero_common::screencopy::upright_rgba_for_transform(&mmap, w, h, transform.unwrap_or(WEnum::Value(cctk::wayland_client::protocol::wl_output::Transform::Normal)))?;
-        downscale_rgba_fit(&upright, w, h, 320, 200)
-    }
-}
-
-/// Box-filter downscale keeping aspect ratio (never upscales).
-pub fn downscale_rgba_fit(src: &[u8], sw: u32, sh: u32, mw: u32, mh: u32) -> Option<(u32, u32, Vec<u8>)> {
-    if sw == 0 || sh == 0 || src.len() < sw as usize * sh as usize * 4 { return None; }
-    let sc = (mw as f32 / sw as f32).min(mh as f32 / sh as f32).min(1.0);
-    let (dw, dh) = (((sw as f32 * sc).round() as u32).max(1), ((sh as f32 * sc).round() as u32).max(1));
-    let mut out = vec![0u8; (dw * dh * 4) as usize];
-    for y in 0..dh {
-        let (y0, y1) = ((y * sh / dh) as usize, (((y + 1) * sh / dh) as usize).max((y * sh / dh) as usize + 1).min(sh as usize));
-        for x in 0..dw {
-            let (x0, x1) = ((x * sw / dw) as usize, (((x + 1) * sw / dw) as usize).max((x * sw / dw) as usize + 1).min(sw as usize));
-            let (mut acc, mut n) = ([0u32; 4], 0u32);
-            for yy in y0..y1 { for xx in x0..x1 {
-                let i = (yy * sw as usize + xx) * 4;
-                for k in 0..4 { acc[k] += src[i + k] as u32; }
-                n += 1;
-            } }
-            let o = ((y * dw + x) * 4) as usize;
-            for k in 0..4 { out[o + k] = (acc[k] / n.max(1)) as u8; }
-        }
-    }
-    Some((dw, dh, out))
-}
-
 struct AppData {
     exit: bool,
     tx: mpsc::Sender<WaylandUpdate>,
@@ -156,7 +69,7 @@ struct AppData {
 
 impl AppData {
     fn emit_workspaces(&mut self) {
-        let target = std::env::var("COSMIC_PANEL_OUTPUT").ok().filter(|s| !s.trim().is_empty());
+        let target = aero_common::panel_output_name();
         let groups: Vec<_> = self.workspace.workspace_groups().collect();
         let group = groups.iter().copied().find(|g| {
             target.as_ref().is_some_and(|t| g.outputs.iter().any(|o| self.output.info(o).and_then(|i| i.name).as_ref() == Some(t)))
@@ -193,9 +106,9 @@ impl OutputHandler for AppData {
 impl ShmHandler for AppData { fn shm_state(&mut self) -> &mut Shm { self.shm.as_mut().expect("wl_shm bound") } }
 impl ScreencopyHandler for AppData {
     fn screencopy_state(&mut self) -> &mut ScreencopyState { &mut self.screencopy }
-    fn init_done(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &CaptureSession, f: &Formats) { if let Some(d) = s.data::<SessionData>() { d.session.update(|x| x.formats = Some(f.clone())); } }
-    fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, frame: Frame) { if let Some(d) = f.data::<FrameData>() { d.session.update(|x| { x.transform = Some(frame.transform); x.res = Some(Ok(())); }); } }
-    fn failed(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, r: WEnum<FailureReason>) { if let Some(d) = f.data::<FrameData>() { d.session.update(|x| x.res = Some(Err(r))); } }
+    fn init_done(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &CaptureSession, f: &Formats) { if let Some(d) = s.data::<CaptureSessionData>() { d.note_formats(f); } }
+    fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, frame: Frame) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_ready(frame.transform); } }
+    fn failed(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, r: WEnum<FailureReason>) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_failed(r); } }
     fn stopped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &CaptureSession) {}
 }
 impl Dispatch<wl_shm_pool::WlShmPool, ()> for AppData { fn event(_: &mut Self, _: &wl_shm_pool::WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {} }
@@ -237,14 +150,7 @@ cctk::delegate_screencopy!(AppData);
 delegate_noop!(AppData: ignore wl_buffer::WlBuffer);
 
 pub fn subscription() -> cosmic::iced::Subscription<WaylandUpdate> {
-    cosmic::iced::Subscription::run_with(std::any::TypeId::of::<AppData>(), |_| {
-        cosmic::iced::stream::channel(16, |mut out: mpsc::Sender<WaylandUpdate>| async move {
-            let (tx, rx) = calloop::channel::channel();
-            let _ = out.send(WaylandUpdate::Ready(tx)).await;
-            std::thread::spawn(move || run_wayland_loop(out, rx));
-            futures::future::pending::<()>().await;
-        })
-    })
+    aero_common::spawn_wayland_subscription::<AppData, _, _>(16, WaylandUpdate::Ready, run_wayland_loop)
 }
 
 fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Channel<WaylandRequest>) {
@@ -276,8 +182,8 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
                 WaylandRequest::Capture(list) => {
                     let Some(shm) = st.shm.as_ref() else { return };
                     for ws in list {
-                        let (mut tx, cap) = (st.tx.clone(), CaptureData { qh: st.qh.clone(), conn: st.conn.clone(), wl_shm: shm.wl_shm().clone(), capturer: st.screencopy.capturer().clone() });
-                        std::thread::spawn(move || if let Some((width, height, rgba)) = cap.capture_workspace(ws.clone()) {
+                        let (mut tx, cap) = (st.tx.clone(), ThumbnailCapturer { qh: st.qh.clone(), conn: st.conn.clone(), wl_shm: shm.wl_shm().clone(), capturer: st.screencopy.capturer().clone() });
+                        std::thread::spawn(move || if let Some((width, height, rgba)) = cap.capture_workspace(ws.clone(), 320, 200) {
                             let _ = futures::executor::block_on(tx.send(WaylandUpdate::Preview { workspace: ws, width, height, rgba: Arc::from(rgba) }));
                         });
                     }

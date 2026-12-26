@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use aero_common::prelude::*;
 use aero_common::ui::bg_class;
-use cosmic::iced::widget::scrollable::{Direction, Scrollbar, Viewport};
-use cosmic::widget::scrollable;
+use cosmic::iced::widget::scrollable::Scrollbar;
 use pop_launcher::GpuPreference;
+use super::pane_scroll;
 use crate::app::{AeroStart, Message, ScrollPane};
 use crate::catalog::{AppItem, CategoryId};
 use crate::config::compute_virtual_window;
@@ -132,9 +132,6 @@ pub fn view_results(app: &AeroStart, p: AeroPalette) -> Element<'_, Message> {
         }, None)
     };
 
-    let mut list = scrollable(content)
-        .id(app.scroll_id(ScrollPane::Results)).direction(Direction::Vertical(Scrollbar::new().width(4).scroller_width(4).margin(1)))
-        .width(Length::Fill).height(Length::Fill);
-    if !app.is_surface_resizing() { list = list.on_scroll(|v: Viewport| Message::ScrollChanged(ScrollPane::Results, v.absolute_offset().y, v.bounds().height)); }
+    let list = pane_scroll(app, ScrollPane::Results, Scrollbar::new().width(4).scroller_width(4).margin(1), content);
     container(list).width(Length::Fill).height(Length::Fill).class(bg_class(p.col3_bg)).into()
 }

@@ -12,6 +12,18 @@ pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// Hermite smoothstep on `[0, 1]`.
+pub fn smoothstep(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+
+/// Advance a normalized progress toward 1.0 (`active`) or 0.0 over `duration_ms`.
+pub fn step_toward(progress: f32, active: bool, dt_ms: f32, duration_ms: f32) -> f32 {
+    let step = if duration_ms > 0.0 { (dt_ms.max(0.0) / duration_ms).clamp(0.0, 1.0) } else { 1.0 };
+    if active { (progress + step).min(1.0) } else { (progress - step).max(0.0) }
+}
+
+pub fn elapsed_ms_f32(started: Instant, now: Instant) -> f32 { now.saturating_duration_since(started).as_secs_f32() * 1000.0 }
+pub fn elapsed_ms_u64(started: Instant, now: Instant) -> u64 { now.saturating_duration_since(started).as_millis() as u64 }
+
 /// Rounded linear interpolation between two pixel sizes for a normalized position `p`.
 pub fn sweep_width(compact: u32, full: u32, p: f32) -> u32 {
     if full <= compact { return full; }
@@ -43,7 +55,7 @@ impl EasedTransition {
     pub fn eval(&self, now: Instant) -> (f32, bool) {
         let Some(st) = self.started else { return (self.current, true) };
         let ms = self.duration.as_secs_f32() * 1000.0;
-        let t = if ms > 0.0 { now.saturating_duration_since(st).as_secs_f32() * 1000.0 / ms } else { 1.0 };
+        let t = if ms > 0.0 { elapsed_ms_f32(st, now) / ms } else { 1.0 };
         if t >= 1.0 { (self.to, true) } else { (self.from + (self.to - self.from) * ease_out_cubic(t), false) }
     }
 
