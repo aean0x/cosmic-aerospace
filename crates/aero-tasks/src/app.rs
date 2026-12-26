@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use aero_common::color::{fallback_rgb_for_app_id, win7_icon_override};
+use aero_common::color::fallback_rgb_for_app_id;
 use aero_common::define_config_watch;
 use aero_common::panel::{panel_has_custom_center_or_trailing_left_applets, request_open_aero_settings};
 use aero_common::minimize::{ButtonRect, diff_button_rects, send_minimize_lines};
@@ -61,9 +61,11 @@ impl TaskGroup {
             (de.appid.to_lowercase() == lower || de.startup_wm_class().is_some_and(|w| w.to_lowercase() == lower))
                 .then(|| DesktopEntryData::from_desktop_entry(locales, de))
         });
-        let icon_name = win7_icon_override(&app_id).map(str::to_string).unwrap_or_else(|| match entry.as_ref().map(|e| &e.icon) {
-            Some(fde::IconSource::Name(n)) if !n.is_empty() => n.clone(), _ => app_id.clone(),
-        });
+        let desktop_icon = match entry.as_ref().map(|e| &e.icon) {
+            Some(fde::IconSource::Name(n)) if !n.is_empty() => Some(n.as_str()),
+            _ => None,
+        };
+        let icon_name = aero_common::icons::app_icon_name(&app_id, desktop_icon);
         let display_name = entry.as_ref().map_or(fallback, |e| e.name.clone());
         Self { dominant_rgb: fallback_rgb_for_app_id(&app_id), app_id, display_name, icon_name, pinned, desktop_entry: entry, windows, last_active_idx: 0 }
     }
@@ -579,10 +581,10 @@ impl AeroTasks {
         let cards: Vec<_> = vis.into_iter().take(l.visible_count).map(|(_, w)| {
             let title = if w.title.is_empty() { g.display_name.clone() } else { w.title.clone() };
             let (bg, bc, tc) = preview_card_colors(preview_card_visual(TaskGroup::window_is_active(w), self.hovered_preview_win.as_ref() == Some(&w.foreign_toplevel)));
-            let hdr = container(row::with_children(vec![widget::icon::from_name(g.icon_name.as_str()).size(16).icon().into(), ui::shadow_txt1(title, 11.5, false, (1.0, 1.0), 0.65, true)]).spacing(5).align_y(Vertical::Center))
+            let hdr = container(row::with_children(vec![widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), 16, &["application-x-executable"])).into(), ui::shadow_txt1(title, 11.5, false, (1.0, 1.0), 0.65, true)]).spacing(5).align_y(Vertical::Center))
                 .width(Length::Fill).height(Length::Fixed(PREVIEW_HEADER_H)).align_y(Vertical::Center);
             let media: Element<'_, Message> = if let Some(h) = self.thumbnails.get(&w.foreign_toplevel) { image(h.clone()).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).into() }
-                else { container(widget::icon::from_name(g.icon_name.as_str()).size(fb_sz).icon()).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).align_x(Horizontal::Center).align_y(Vertical::Center).into() };
+                else { container(widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), fb_sz, &["application-x-executable"]))).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).align_x(Horizontal::Center).align_y(Vertical::Center).into() };
             let cbtn = widget::button::custom(ui::centered(ui::svg_icon(PREVIEW_CLOSE_SVG, PREVIEW_CLOSE_ICON_SIZE)))
                 .width(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).height(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).padding(0).class(preview_close_btn_style()).on_press(Message::CloseWindow(w.foreign_toplevel.clone()));
             let cov = container(cbtn).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).padding(Padding::new(0.0).top(PREVIEW_CLOSE_INSET_PX).right(PREVIEW_CLOSE_INSET_PX)).align_x(Horizontal::Right).align_y(Vertical::Top);
@@ -618,7 +620,7 @@ impl AeroTasks {
             for a in e.desktop_actions.iter().take(6) { rows.push(menu_row(ui::svg_icon(JL_TASK_SVG, 16), &a.name, true, Message::LaunchDesktopAction(a.exec.clone()))); }
             rows.push(widget::divider::horizontal::default().into());
         }
-        rows.push(menu_row(widget::icon::from_name(g.icon_name.as_str()).size(16).icon().into(), &g.display_name, true, Message::LaunchNewInstance(jl.group_idx)));
+        rows.push(menu_row(widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), 16, &["application-x-executable"])).into(), &g.display_name, true, Message::LaunchNewInstance(jl.group_idx)));
         let (ps, pl) = if g.pinned { (JL_UNPIN_SVG, "Unpin this program from taskbar") } else { (JL_PIN_SVG, "Pin this program to taskbar") };
         rows.push(menu_row(ui::svg_icon(ps, 16), pl, true, Message::TogglePinApp(g.app_id.clone())));
         let vc = g.visible_windows(&self.active_ws).len();

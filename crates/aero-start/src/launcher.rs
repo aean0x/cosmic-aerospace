@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use cosmic::iced::futures::{SinkExt, StreamExt};
 use cosmic::iced::{Subscription, stream};
-use cosmic::widget::icon::{self, IconFallback};
+use cosmic::widget::icon;
 use pop_launcher::{IconSource, Request, Response, SearchResult};
 use pop_launcher_service::{Args, IpcClient};
 use tokio::sync::{mpsc, oneshot};
@@ -105,10 +105,10 @@ async fn ensure_spawned(etx: &mpsc::Sender<LauncherEvent>, c: &mut Client, lates
 }
 
 pub fn resolve_icon(src: &IconSource, sz: u16) -> icon::Handle {
-    let mk = |n: String, fb: &[&str]| icon::from_name(n).prefer_svg(true).size(sz).fallback(Some(IconFallback::Names(fb.iter().map(|s| (*s).to_string().into()).collect()))).handle();
+    let icons = aero_common::icons::icon_handle;
     match src {
-        IconSource::Name(n) if n.contains('/') => { let p = Path::new(&**n); if p.exists() { icon::from_path(p.to_path_buf()) } else { mk("application-default".into(), &["application-x-executable"]) } }
-        IconSource::Name(n) => mk((&**n).into(), &["application-default", "application-x-executable"]),
-        IconSource::Mime(m) => { let g = m.split('/').next().map_or_else(|| "application-x-executable".into(), |p| format!("{p}-x-generic")); mk(m.as_ref().replace('/', "-"), &[g.as_str(), "application-default", "application-x-executable"]) }
+        IconSource::Name(n) if n.contains('/') => { let p = Path::new(&**n); if p.exists() { icon::from_path(p.to_path_buf()) } else { icons("application-default", sz, &["application-x-executable"]) } }
+        IconSource::Name(n) => icons(n, sz, &["application-default", "application-x-executable"]),
+        IconSource::Mime(m) => { let g = m.split('/').next().map_or_else(|| "application-x-executable".into(), |p| format!("{p}-x-generic")); icons(&m.as_ref().replace('/', "-"), sz, &[g.as_str(), "application-default", "application-x-executable"]) }
     }
 }
