@@ -10,6 +10,10 @@
   --toolbox-bgcolor-inactive: transparent !important;
   --toolbox-non-lwt-bgcolor: transparent !important;
   --toolbox-non-lwt-bgcolor-inactive: transparent !important;
+  /* Firefox renamed the toolbox tokens; the chrome <body> paints
+   * --toolbox-background-color opaquely behind the tab strip. */
+  --toolbox-background-color: transparent !important;
+  --toolbox-background-color-inactive: transparent !important;
   --toolbar-bgcolor: #eef4fa !important;
   --toolbar-color: #000000 !important;
   --tab-selected-bgcolor: rgba(255, 255, 255, 0.94) !important;
@@ -20,6 +24,13 @@
 #main-window,
 :root[tabsintitlebar],
 :root[customtitlebar] {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+/* The chrome <body> is the opaque backdrop under #TabsToolbar in current Firefox. */
+#main-window > body,
+body {
   background-color: transparent !important;
   background-image: none !important;
 }
@@ -171,7 +182,9 @@
   align-items: flex-start !important;
   align-self: flex-start !important;
   margin: 0 !important;
-  padding: 0 2px 0 0 !important;
+  /* Healthy gap between the tab-strip buttons (list-all-tabs) and the caption cluster. */
+  margin-inline-start: 12px !important;
+  padding: 0 !important;
 }
 
 .titlebar-buttonbox {
@@ -274,5 +287,21 @@
 
 .titlebar-close:hover:active {
   background-image: url("file://@AERO_CAPTIONS_DIR@/close_pressed_2x.png") !important;
+}
+
+/* Firefox hides minimize/maximize when GTK reports no CSD min/max buttons
+ * (gtk-4.0 decoration layout is intentionally empty). Restore the Win7 cluster. */
+.titlebar-min,
+.titlebar-max {
+  display: flex !important;
+}
+
+:root[sizemode="maximized"] .titlebar-max,
+:root:not([sizemode="maximized"]) .titlebar-restore {
+  display: none !important;
+}
+
+:root[sizemode="maximized"] .titlebar-restore {
+  display: flex !important;
 }
 /* END AERO-WIN7-FIREFOX */
