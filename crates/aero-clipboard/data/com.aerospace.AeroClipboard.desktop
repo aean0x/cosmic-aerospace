@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Aero Clipboard History
+Comment=Windows 7 Aero glass clipboard history for the Superbar tray
+Type=Application
+Exec=aero-clipboard
+Terminal=false
+Categories=COSMIC;
+Keywords=COSMIC;Applet;Clipboard;History;Tray;Aero;Windows7;
+Icon=edit-paste
+StartupNotify=false
+NoDisplay=true
+X-CosmicApplet=true
+X-OverflowPriority=100
