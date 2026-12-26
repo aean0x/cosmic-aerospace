@@ -47,8 +47,6 @@ impl WinInfo {
 #[derive(Debug, Clone)]
 pub enum WaylandRequest {
     Activate(String),
-    /// Minimize every non-minimized window (Windows 7 Alt-Tab "Desktop" tile).
-    ShowDesktop,
     Capture(Vec<String>),
 }
 
@@ -165,12 +163,6 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
                     st.toplevel_mgr.manager.unset_minimized(&ct);
                     st.toplevel_mgr.manager.activate(&ct, &seat);
                 }
-            }
-            WaylandRequest::ShowDesktop => {
-                let targets: Vec<_> = st.toplevel_info.toplevels()
-                    .filter(|i| !i.state.contains(&zcosmic_toplevel_handle_v1::State::Minimized))
-                    .filter_map(|i| i.cosmic_toplevel.clone()).collect();
-                for ct in targets { st.toplevel_mgr.manager.set_minimized(&ct); }
             }
             WaylandRequest::Capture(ids) => {
                 let handles: Vec<_> = ids.into_iter().filter_map(|id| st.find(&id).map(|i| (id, i.foreign_toplevel.clone()))).collect();

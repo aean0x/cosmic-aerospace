@@ -16,6 +16,16 @@ rustPlatform.buildRustPackage {
     iced_vendor=$(dirname "$iced_root")
     chmod -R u+w "$iced_root"
     patch -d "$iced_root" -p1 < ${../../patches/cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch}
+    # Create layer surfaces before libcosmic applies live-settings blur, so the
+    # blur request finds the surface instead of logging "Failed to find surface".
+    lc=$(find "$NIX_BUILD_TOP" -type d -name 'libcosmic-*' -path '*vendor*' | head -n 1)
+    [ -n "$lc" ] || { echo "ERROR: vendored libcosmic not found" >&2; exit 1; }
+    chmod -R u+w "$lc"
+    patch -d "$lc" -p1 < ${../../patches/cosmic-apps/0003-libcosmic-layer-live-settings-after-surface-creation.patch}
+    if [ -f "$lc/.cargo-checksum.json" ]; then
+      chmod u+w "$lc/.cargo-checksum.json"
+      printf '%s' '{"files":{}}' > "$lc/.cargo-checksum.json"
+    fi
     # Cargo builds iced from the per-crate vendor directories (iced_*-0.14.0), so copy the
     # patched subcrate sources there as well.
     for pair in tiny_skia:iced_tiny_skia wgpu:iced_wgpu winit:iced_winit; do

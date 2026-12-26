@@ -5,9 +5,6 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir { Next, Prev }
 
-/// One entry in the switcher row: a window (by stable toplevel identifier) or the right-end Desktop tile.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Slot { Window(String), Desktop }
 
 /// Windows ordered most-recently-used first.
 #[derive(Debug, Default, Clone)]
@@ -28,13 +25,8 @@ impl Mru {
     pub fn remove(&mut self, id: &str) { self.order.retain(|x| x != id); }
 }
 
-/// Switcher contents: MRU windows followed by the Desktop tile.
-pub fn slots(order: &[String]) -> Vec<Slot> {
-    order.iter().cloned().map(Slot::Window).chain(std::iter::once(Slot::Desktop)).collect()
-}
-
 /// Initial selection when the switcher opens. Alt+Tab selects the previously used window (index 1),
-/// or the Desktop tile when only one window exists. Alt+Shift+Tab starts on the last slot (Desktop).
+/// or the only window when just one exists. Alt+Shift+Tab starts on the least recently used window.
 pub fn initial_selection(len: usize, dir: Dir) -> usize {
     if len <= 1 { return 0; }
     match dir { Dir::Next => 1, Dir::Prev => len - 1 }
@@ -47,10 +39,10 @@ pub fn cycle(selected: usize, len: usize, dir: Dir) -> usize {
     (selected.min(len - 1) as i32 + step).rem_euclid(len as i32) as usize
 }
 
-/// Keep the selection on the same slot after the slot list changed (window closed), clamping to range.
-pub fn reselect_after_change(previous: Option<&Slot>, slots: &[Slot], old_index: usize) -> usize {
-    if let Some(p) = previous && let Some(i) = slots.iter().position(|s| s == p) { return i; }
-    old_index.min(slots.len().saturating_sub(1))
+/// Keep the selection on the same window after the window list changed (window closed), clamping to range.
+pub fn reselect_after_change(previous: Option<&String>, windows: &[String], old_index: usize) -> usize {
+    if let Some(p) = previous && let Some(i) = windows.iter().position(|s| s == p) { return i; }
+    old_index.min(windows.len().saturating_sub(1))
 }
 
 /// Split `n` tiles into rows of at most `per_row`, balancing rows so the last row is not a lone tile
@@ -96,23 +88,21 @@ mod tests {
     }
 
     #[test]
-    fn desktop_tile_is_always_at_the_right_end() {
-        let s = slots(&["a".into(), "b".into()]);
-        assert_eq!(s, vec![Slot::Window("a".into()), Slot::Window("b".into()), Slot::Desktop]);
-        assert_eq!(slots(&[]), vec![Slot::Desktop]);
+    fn switcher_lists_only_real_windows() {
+        let mut m = Mru::default();
+        for id in ["a", "b"] { m.observe(id, false); }
+        assert_eq!(ids(&m), ["a", "b"]);
+        assert!(Mru::default().order().is_empty(), "no windows means nothing to show");
     }
 
     #[test]
-    fn opening_forward_selects_previous_window_and_backward_selects_desktop() {
-        let list = slots(&["cur".into(), "prev".into(), "old".into()]);
-        let n = list.len();
+    fn opening_forward_selects_previous_window_and_backward_selects_least_recent() {
+        let n = 3;
         assert_eq!(initial_selection(n, Dir::Next), 1);
         assert_eq!(initial_selection(n, Dir::Prev), n - 1);
-        assert_eq!(list[n - 1], Slot::Desktop);
-        let one = slots(&["only".into()]).len();
-        assert_eq!(initial_selection(one, Dir::Next), 1, "single window: forward lands on Desktop");
-        assert_eq!(initial_selection(one, Dir::Prev), 1);
-        assert_eq!(initial_selection(1, Dir::Next), 0);
+        assert_eq!(initial_selection(1, Dir::Next), 0, "single window: forward stays on it");
+        assert_eq!(initial_selection(1, Dir::Prev), 0);
+        assert_eq!(initial_selection(0, Dir::Next), 0);
     }
 
     #[test]
@@ -127,11 +117,11 @@ mod tests {
 
     #[test]
     fn selection_follows_its_slot_when_a_window_closes() {
-        let before = slots(&["a".into(), "b".into(), "c".into()]);
-        let after = slots(&["a".into(), "c".into()]);
+        let before: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+        let after: Vec<String> = ["a", "c"].iter().map(|s| s.to_string()).collect();
         assert_eq!(reselect_after_change(Some(&before[2]), &after, 2), 1);
-        assert_eq!(reselect_after_change(Some(&before[1]), &after, 1), 1, "closed slot falls back to clamped index");
-        assert_eq!(reselect_after_change(Some(&Slot::Desktop), &after, 3), 2);
+        assert_eq!(reselect_after_change(Some(&before[1]), &after, 1), 1, "closed window falls back to clamped index");
+        assert_eq!(reselect_after_change(Some(&before[0]), &after, 0), 0);
     }
 
     #[test]
