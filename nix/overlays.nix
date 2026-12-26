@@ -41,6 +41,7 @@ in
       "0016-universal-aero-glass-parity.patch"
       "0017-aero-caption-hover-glow.patch"
       "0018-config-driven-glass-layer-frames.patch"
+      "0019-unify-caption-glow-shadow-cutout-browser-halo.patch"
     ];
   });
 

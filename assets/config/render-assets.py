@@ -394,7 +394,10 @@ def _render_gtk4_ox_palette():
             f"window.ox columnview.files > listview > row:selected:hover,\nwindow.ox gridview.files > child:selected:hover {{ background-color: alpha(@accent_color, {t['fsh']}); }}\n"
             f"window.ox .details {{ border-left-color: {t['ch_b']}; }}"
         )
-        status = f"window.ox .statusbar {{\n  background-color: {t['st']};\n  border-top-color: {t['st_b']};\n  box-shadow: inset 0 1px alpha(#ffffff, {t['st_s']});\n}}"
+        status_extra = "" if dark else "\n  min-height: 26px;\n  padding-top: 2px;\n  padding-bottom: 2px;"
+        status = f"window.ox .statusbar {{\n  background-color: {t['st']};\n  border-top-color: {t['st_b']};\n  box-shadow: inset 0 1px alpha(#ffffff, {t['st_s']});{status_extra}\n}}"
+        if not dark:
+            status += "\nwindow.ox .statusbar label {\n  padding-top: 2px;\n  padding-bottom: 2px;\n  line-height: 1.25;\n}"
         if dark:
             return (
                 "/* ---- Dark appearance. OpenXplorer swaps its palette in place and sets GTK's dark\n"
