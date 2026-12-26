@@ -163,18 +163,11 @@ fn menu_row<'a>(icon: Element<'a, Message>, label: impl ui::StrArg<'a>, en: bool
     if en { b.on_press(msg).into() } else { b.into() }
 }
 
-/// Standard COSMIC applet popup surface (theme background, divider border, medium radius).
-fn cosmic_menu_popup<'a>(content: impl Into<Element<'a, Message>>, id: widget::Id, width: f32, max_h: f32) -> Element<'a, Message> {
-    let card = container(content).width(Length::Fixed(width)).padding(4).class(ContainerClass::custom(|theme| {
-        let cosmic = theme.cosmic();
-        let bg = cosmic.background(theme.transparent);
-        container::Style {
-            text_color: Some(bg.on.into()), background: Some(Color::from(bg.base).into()),
-            border: Border { radius: cosmic.corner_radii.radius_m.into(), width: 1.0, color: bg.divider.into() },
-            icon_color: Some(bg.on.into()), shadow: Shadow::default(), snap: true,
-        }
-    }));
-    widget::autosize::autosize(card, id).limits(Limits::NONE.min_width(width).max_width(width).min_height(1.0).max_height(max_h)).into()
+/// Right-click task menus (jump list and window menu) use the same shared Aero glass
+/// flyout frame as the hover preview, clock calendar and other applet popups.
+fn glass_menu_popup<'a>(content: impl Into<Element<'a, Message>>, id: widget::Id, width: f32, max_h: f32, accent: Option<[f32; 3]>) -> Element<'a, Message> {
+    let frame = preview_glass_frame(content, accent, Padding::from(6), width, None);
+    widget::autosize::autosize(frame, id).limits(Limits::NONE.min_width(width).max_width(width).min_height(1.0).max_height(max_h)).into()
 }
 
 
@@ -601,6 +594,8 @@ impl AeroTasks {
         preview_glass_frame(row::with_children(cards).spacing(l.card_gap), preview_glass_accent(self.follow_cosmic_accent, self.system_accent_rgb), Padding { top: l.inner_pad_v, right: l.inner_pad_h, bottom: l.inner_pad_v, left: l.inner_pad_h }, l.popup_w, Some(l.popup_h))
     }
 
+    fn menu_glass_accent(&self) -> Option<[f32; 3]> { preview_glass_accent(self.follow_cosmic_accent, self.system_accent_rgb) }
+
     fn view_jl(&self, jl: &JumpListPopup) -> Element<'_, Message> {
         let Some(g) = self.groups.get(jl.group_idx) else { return widget::space::horizontal().into() };
         if jl.mode == PopupMenuMode::WindowMenu {
@@ -612,7 +607,7 @@ impl AeroTasks {
                 menu_row(ui::svg_icon(WM_MAXIMIZE_SVG, 16), "Maximize", !max, Message::WindowAction(WaylandRequest::Maximize(h.clone()))),
                 widget::divider::horizontal::default().into(), menu_row(ui::svg_icon(JL_CLOSE_SVG, 16), "Close", true, Message::CloseWindow(h.clone())),
             ]).spacing(2).width(Length::Fill)).width(Length::Fixed(178.0));
-            return cosmic_menu_popup(card, WM_ID.clone(), 178.0, 320.0);
+            return glass_menu_popup(card, WM_ID.clone(), 178.0, 320.0, self.menu_glass_accent());
         }
         let mut rows = Vec::new();
         if let Some(e) = &g.desktop_entry && !e.desktop_actions.is_empty() {
@@ -626,7 +621,7 @@ impl AeroTasks {
         let vc = g.visible_windows(&self.active_ws).len();
         if vc > 0 { rows.push(menu_row(ui::svg_icon(JL_CLOSE_SVG, 16), if jl.win_idx.is_some() || vc == 1 { "Close window" } else { "Close all windows" }, true, Message::CloseGroupWindows(jl.group_idx, jl.win_idx))); }
         let card = container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill);
-        cosmic_menu_popup(card, JL_ID.clone(), 242.0, 600.0)
+        glass_menu_popup(card, JL_ID.clone(), 242.0, 600.0, self.menu_glass_accent())
     }
 
     fn handle_message(&mut self, msg: Message) -> app::Task<Message> {
