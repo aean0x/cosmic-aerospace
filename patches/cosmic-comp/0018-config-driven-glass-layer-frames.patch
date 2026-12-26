@@ -1,0 +1,303 @@
+diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+index 4c2d7f2..021d3a9 100644
+--- a/src/backend/render/mod.rs
++++ b/src/backend/render/mod.rs
+@@ -1238,6 +1238,31 @@ where
+                     },
+                     None,
+                 );
++                // Config-driven Aero glass frame for ad-hoc layer-shell overlays
++                // (glass_layer_namespaces, e.g. cosmic-launcher's "launcher").
++                if crate::backend::render::wayland::aero_layer_glass::is_glass_layer_namespace(
++                    layer.namespace(),
++                ) {
++                    let client_blurred = with_states(layer.wl_surface(), |states| {
++                        states
++                            .cached_state
++                            .get::<ComputedBlurRegionCachedState>()
++                            .current()
++                            .blur_region
++                            .is_some()
++                    });
++                    for elem in crate::backend::render::wayland::aero_layer_glass::glass_layer_elements(
++                        renderer,
++                        layer.wl_surface(),
++                        geometry.to_f64(),
++                        scale,
++                        blur_strength,
++                        client_blurred,
++                    ) {
++                        let ws: WorkspaceRenderElement<R> = elem.into();
++                        elements.extend(crop_to_output(ws).map(Into::into));
++                    }
++                }
+             }
+             Stage::OverrideRedirect { surface, location } => {
+                 if let Some(wl_surface) = surface.wl_surface() {
+diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
+index 1197c70..8815f91 100644
+--- a/src/backend/render/wayland/aero_config.rs
++++ b/src/backend/render/wayland/aero_config.rs
+@@ -38,6 +38,10 @@ pub struct AeroGlassConfig {
+     /// decorations and get the compositor 8 px Aero glass rim with tabs in the titlebar.
+     #[serde(default = "default_csd_glass_app_ids")]
+     pub csd_glass_app_ids: Vec<String>,
++    /// Layer-shell namespaces that get the compositor-drawn standardized Aero glass popup
++    /// frame (blurred glass rim, outer dark / inner white bevel, corner glow).
++    #[serde(default = "crate::backend::render::wayland::aero_layer_glass::default_glass_layer_namespaces")]
++    pub glass_layer_namespaces: Vec<String>,
+ }
+ 
+ impl Default for AeroGlassConfig {
+@@ -62,6 +66,8 @@ impl Default for AeroGlassConfig {
+             corner_glow_active_path: format!("{base_dir}/framecornereffect.png"),
+             corner_glow_inactive_path: format!("{base_dir}/framecornereffect-unfocus.png"),
+             csd_glass_app_ids: default_csd_glass_app_ids(),
++            glass_layer_namespaces:
++                crate::backend::render::wayland::aero_layer_glass::default_glass_layer_namespaces(),
+         }
+     }
+ }
+diff --git b/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
+new file mode 100644
+index 0000000..a9f499b
+--- /dev/null
++++ b/src/backend/render/wayland/aero_layer_glass.rs
+@@ -0,0 +1,225 @@
++// SPDX-License-Identifier: GPL-3.0-only
++
++//! Config-driven Aero glass frames for ad-hoc layer-shell overlays.
++//!
++//! Any layer surface whose namespace is listed in `glass_layer_namespaces`
++//! (`com.aerospace.AeroGlass`) gets the standardized Aero glass popup frame drawn by
++//! the compositor around it: an 8 px blurred Aero glass rim with corner glow, a 1 px dark
++//! outer bevel, a 1 px white inner highlight and a 1 px inner content border, plus a
++//! frosted blur behind the content when the client did not request one itself.
++//! `cosmic-launcher` (namespace `launcher`) is the seeded default; other overlays
++//! (OSD, screenshot, ...) only need to be added to the list.
++
++use std::sync::Mutex;
++
++use smithay::{
++    backend::renderer::gles::element::PixelShaderElement,
++    backend::renderer::{ImportAll, element::Id},
++    reexports::wayland_server::protocol::wl_surface::WlSurface,
++    utils::{Logical, Point, Rectangle},
++};
++use crate::utils::geometry::RectExt;
++use smithay::{
++    wayland::compositor::with_states,
++};
++
++use crate::{
++    backend::render::{
++        IndicatorShader, Key,
++        element::AsGlowRenderer,
++        wayland::{
++            aero_config::current_aero_config,
++            blur_effect::{AeroContext, BlurElement, BlurState},
++        },
++    },
++    shell::element::window::CosmicWindowRenderElement,
++};
++
++/// Logical padding (per side) of the standardized Aero glass popup frame (matches
++/// `AERO_POPUP_FRAME_PAD` in the panel popup framing patch).
++pub const GLASS_LAYER_FRAME_PAD: i32 = 8;
++const GLASS_LAYER_FRAME_RADIUS: u8 = 7;
++
++pub fn default_glass_layer_namespaces() -> Vec<String> {
++    vec!["launcher".to_string()]
++}
++
++pub fn is_glass_layer_namespace(namespace: &str) -> bool {
++    let (cfg, _) = current_aero_config();
++    cfg.enabled
++        && cfg
++            .glass_layer_namespaces
++            .iter()
++            .any(|n| n.trim() == namespace)
++}
++
++#[derive(Debug)]
++struct GlassLayerState {
++    blur: Mutex<[BlurState; 5]>,
++    border_ids: [Id; 3],
++}
++
++impl Default for GlassLayerState {
++    fn default() -> Self {
++        Self {
++            blur: Mutex::new(std::array::from_fn(|_| BlurState::default())),
++            border_ids: std::array::from_fn(|_| Id::new()),
++        }
++    }
++}
++
++/// Render elements (front-to-back: borders, glass rim strips, optional content blur) for a
++/// glass layer surface. `content` is the surface geometry in output-local logical pixels.
++pub fn glass_layer_elements<R>(
++    renderer: &mut R,
++    surface: &WlSurface,
++    content: Rectangle<f64, Logical>,
++    scale: f64,
++    blur_strength: usize,
++    client_blurred: bool,
++) -> Vec<CosmicWindowRenderElement<R>>
++where
++    R: ImportAll + AsGlowRenderer,
++    R::TextureId: Clone + 'static,
++{
++    let mut out = Vec::new();
++    if content.size.w < 1.0 || content.size.h < 1.0 || blur_strength == 0 {
++        return out;
++    }
++    let (cfg, _) = current_aero_config();
++    let pad = GLASS_LAYER_FRAME_PAD as f64;
++    let outer = Rectangle::new(
++        content.loc - Point::from((pad, pad)),
++        content.size + smithay::utils::Size::from((pad * 2.0, pad * 2.0)),
++    );
++
++    with_states(surface, |states| {
++        states
++            .data_map
++            .insert_if_missing_threadsafe(GlassLayerState::default);
++        let state = states.data_map.get::<GlassLayerState>().unwrap();
++
++        // 1px bevel rings, in front of the rim.
++        let outer_i = outer.to_i32_round().as_local();
++        let r = GLASS_LAYER_FRAME_RADIUS;
++        let rings: [(Rectangle<i32, crate::utils::geometry::Local>, [u8; 4], f32, [f32; 3]); 3] = [
++            (outer_i, [r; 4], 0.62, [0.0, 0.0, 0.0]),
++            (
++                Rectangle::new(
++                    outer_i.loc + Point::from((1, 1)),
++                    outer_i.size - smithay::utils::Size::from((2, 2)),
++                ),
++                [r - 1; 4],
++                0.55,
++                [1.0, 1.0, 1.0],
++            ),
++            (
++                Rectangle::new(
++                    content.to_i32_round().as_local().loc - Point::from((1, 1)),
++                    content.to_i32_round().as_local().size + smithay::utils::Size::from((2, 2)),
++                ),
++                [0; 4],
++                0.42,
++                [0.0, 0.0, 0.0],
++            ),
++        ];
++        let mut borders: Vec<PixelShaderElement> = Vec::new();
++        for (idx, (geo, radii, alpha, color)) in rings.into_iter().enumerate() {
++            if geo.size.w <= 2 || geo.size.h <= 2 {
++                continue;
++            }
++            borders.push(IndicatorShader::element(
++                renderer,
++                Key::Static(state.border_ids[idx].downgrade()),
++                geo,
++                1,
++                radii,
++                alpha,
++                scale,
++                color,
++            ));
++        }
++        out.extend(borders.into_iter().map(CosmicWindowRenderElement::Border));
++
++        // Blurred glass rim strips (disjoint, tucked 1 px under the content edge).
++        let tuck = 1.0;
++        let top = Rectangle::new(outer.loc, smithay::utils::Size::from((outer.size.w, pad + tuck)));
++        let bottom = Rectangle::new(
++            Point::from((outer.loc.x, content.loc.y + content.size.h - tuck)),
++            smithay::utils::Size::from((outer.size.w, pad + tuck)),
++        );
++        let side_h = (content.size.h - 2.0 * tuck).max(0.0);
++        let left = Rectangle::new(
++            Point::from((outer.loc.x, content.loc.y + tuck)),
++            smithay::utils::Size::from((pad + tuck, side_h)),
++        );
++        let right = Rectangle::new(
++            Point::from((content.loc.x + content.size.w - tuck, content.loc.y + tuck)),
++            smithay::utils::Size::from((pad + tuck, side_h)),
++        );
++        let strips = [
++            (top, [r, r, 0, 0], cfg.enable_corner_glow),
++            (left, [0; 4], cfg.enable_corner_glow),
++            (right, [0; 4], cfg.enable_corner_glow),
++            (bottom, [0, 0, r, r], false),
++        ];
++        let mut blur_states = state.blur.lock().unwrap();
++        for (idx, (strip, radii, glow)) in strips.into_iter().enumerate() {
++            let region = [Rectangle::new(
++                Point::from((-1, -1)),
++                smithay::utils::Size::from((
++                    strip.size.w.ceil() as i32 + 2,
++                    strip.size.h.ceil() as i32 + 2,
++                )),
++            )];
++            if let Ok(Some(elem)) = BlurElement::from_aero_frame(
++                renderer,
++                &mut blur_states[idx],
++                strip,
++                outer,
++                &region,
++                scale,
++                radii,
++                blur_strength,
++                AeroContext {
++                    active: true,
++                    maximized: false,
++                    is_panel_or_popup: false,
++                    enable_corner_glow: glow,
++                    window_alpha: 1.0,
++                    glass_gradient: true,
++                    browser_tab_frost_height: 0.0,
++                },
++            ) {
++                out.push(CosmicWindowRenderElement::FrameBlur(elem));
++            }
++        }
++
++        // Frosted content backdrop when the client did not declare its own blur region.
++        if !client_blurred {
++            let region = [Rectangle::from_size(content.size.to_i32_round())];
++            if let Ok(Some(elem)) = BlurElement::from_aero_frame(
++                renderer,
++                &mut blur_states[4],
++                content,
++                content,
++                &region,
++                scale,
++                [0; 4],
++                blur_strength,
++                AeroContext {
++                    active: true,
++                    maximized: false,
++                    is_panel_or_popup: true,
++                    enable_corner_glow: false,
++                    window_alpha: 1.0,
++                    glass_gradient: true,
++                    browser_tab_frost_height: 0.0,
++                },
++            ) {
++                out.push(CosmicWindowRenderElement::FrameBlur(elem));
++            }
++        }
++    });
++    out
++}
+diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
+index a682e55..acd7b2c 100644
+--- a/src/backend/render/wayland/mod.rs
++++ b/src/backend/render/wayland/mod.rs
+@@ -17,6 +17,7 @@ use crate::backend::render::{
+ };
+ 
+ pub mod aero_config;
++pub mod aero_layer_glass;
+ pub mod aero_minimize;
+ pub mod aero_peek;
+ pub mod aero_popup_fade;
