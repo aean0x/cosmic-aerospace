@@ -14,12 +14,19 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 | `patches/cosmic-comp/0006-win7-aero-peek-hook.patch` | Compositor IPC hook for Aero Peek preview |
 | `patches/cosmic-comp/0007-win7-x11-workarea-and-toast-clamp.patch` | XWayland `_NET_WORKAREA` publisher, maximized X11 workarea clamp, and override-redirect toast clamp |
 | `patches/cosmic-comp/0008-win7-popup-drop-shadows.patch` | Compositor-level Aero `ShadowShader` drop shadows behind layer-shell panel popups with inset-blur hugging, tooltip filtering, and cached element `Id` reuse |
+| `patches/cosmic-comp/0009-gtk3-advertise-ssd-default.patch` | Advertises SSD as default decoration mode for GTK3 clients |
 | `patches/cosmic-comp/0010-aero-popup-fade-in.patch` | Synchronized 140 ms popup glass/blur/shadow fade-in with weak `seen_blur` pruning and zero max-size shadow artifacts |
+| `patches/cosmic-comp/0011-restore-blur-capture-gl-target.patch` | Restores outer EGL surface and GL framebuffer/viewport/scissor/blend after offscreen blur capture |
+| `patches/cosmic-comp/0012-browser-tab-strip-halo.patch` | Soft top-band tab-strip halo over dark wallpapers for CSD browsers |
 | `patches/cosmic-comp/0013-keep-popup-shadow-on-last-blur-rect.patch` | Keeps large popup drop shadows locked to the last committed inset blur rect when a frame momentarily drops the blur region (rapid open/close), instead of flashing the full max-size surface |
+| `patches/cosmic-comp/0014-aero-minimize-button-origin.patch` | Reads per-app minimize button origin rects from `aero-tasks` for taskbar-anchored minimize animations |
+| `patches/cosmic-comp/0015-clip-corner-glow-damage.patch` | Clips corner-glow shader work to visible corner regions |
+| `patches/cosmic-comp/0016-universal-aero-glass-parity.patch` | Unifies glass gradient and border strokes across window frames, CSD apps, and the Superbar |
 | `patches/cosmic-panel/0001-win7-superbar-gloss-background.patch` | `40 px` glossy Superbar background surface |
 | `patches/cosmic-panel/0002-win7-tray-hover-framing.patch` | Unified Win7 tray hover framing (twin faded 1px vertical glass borders + bottom-anchored triangular glow spike, full panel height), ~25% narrower single-icon right-wing tray cells, and universal Win7 Aero glass framing around stock COSMIC applet popups without double-framing `com.aerospace.*` flyouts |
 | `patches/cosmic-panel/0003-fix-inverted-blur-hook-and-unset.patch` | Isolated fix for inverted `blur_hook` comparison and missing `unset_blur_region` commit hook in `ext_background_effect.rs` |
 | `patches/cosmic-panel/0004-decouple-popup-dirty-and-render-order.patch` | Stops `dirty_popup` from dirtying/relayouting the Superbar and renders dirty popups ahead of the bar |
+| `patches/cosmic-panel/0005-dmabuf-v4-default-feedback.patch` | Advertises `zwp_linux_dmabuf_v1` v4 default feedback on the embedded panel server so `wgpu` applets pick the hardware GPU |
 | `patches/cosmic-workspaces/0001-aero-glass-overview.patch` | `cosmic-workspaces-epoch` overview: Aero glass sidebar rail and per-window glass cards (blur tracked on the outer card), shadowed icon+title headers, small Aero close buttons |
 | `patches/cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd.patch` | Vendored `libcosmic` `header_bar.rs` in `cosmic-settings` and `cosmic-files`: skips the inner `×` when `show_minimize()` and `show_maximize()` are both `false` (our SSD `CosmicTk` config), so only the Aero SSD caption cluster remains |
 | `patches/cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch` | Vendored `libcosmic` `iced` in `aero-applets`: skips unchanged window presents (`wgpu` static scene snapshot + `tiny_skia` empty damage), sends partial `present_with_damage` rects, and deduplicates Wayland popup `wl_surface.frame()` callbacks |

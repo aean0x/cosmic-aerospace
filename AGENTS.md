@@ -11,20 +11,20 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | compute Win7 DWM colorization, glass tint, or accent conversions | `crates/aero-common/src/{dwm,color}.rs`; `nix/lib/glass-presets.nix` |
 | read/write applet config, taskbar settings, pins, or panel layout | `crates/aero-common/src/{config,tasks_config,pins,panel}.rs` |
 | render context menus, radial hover glow, or Aero Peek IPC | `crates/aero-common/src/{context_menu,radial_glow,peek}.rs` |
-| draw shared Aero UI widgets, recessed Aero glass tiles, or reuse the applet prelude | `crates/aero-common/src/{ui,glass_tile}.rs` |
+| draw shared Aero UI widgets, recessed Aero glass tiles, Wayland subscriptions, or reuse the applet prelude | `crates/aero-common/src/{lib,ui,glass_tile,workspace_preview}.rs` |
 | ease or frame-pace an animation | `crates/aero-common/src/animation.rs` |
 | draw Aero window-preview glass frames, preview card layout, card colors, close button, or downscale thumbnails | `crates/aero-common/src/{preview_glass,preview_layout}.rs` |
 | capture foreign-toplevel thumbnails via cosmic-screencopy | `crates/aero-common/src/screencopy.rs` |
 | share process helpers across applets | `crates/aero-common/src/process.rs` |
 | change the Start orb or Start menu | `crates/aero-start/src/`; `crates/aero-start/src/view/` |
 | change Superbar task grouping, reorder, or thumbnails | `crates/aero-tasks/src/` |
-| change the tray clock/calendar or Show Desktop sliver | `crates/aero-clock/src/`; `crates/aero-show-desktop/src/` |
+| change the tray clock/calendar, Show Desktop sliver, or Workspaces strip | `crates/aero-clock/src/`; `crates/aero-show-desktop/src/`; `crates/aero-workspaces/src/` |
 | change compositor glass, SSD frames, captions, animations, Peek, or shadows | `patches/cosmic-comp/` |
 | change the Superbar background or unified tray hover framing | `patches/cosmic-panel/` |
 | change COSMIC app header-bar behavior (SSD close-button hide) | `patches/cosmic-apps/` |
-| share Nix option tables, session vars, GTK settings, glass config fields, or asset sources | `nix/lib/common.nix` |
+| share Nix option tables, session vars, GTK settings, systemd user units, glass config fields, or asset sources | `nix/lib/common.nix`; `nix/lib/icon-aliases.nix` |
 | wire theme tokens, activation, GTK/Qt/sound themes, or module options | `nix/modules/{nixos,home-manager}.nix`; `nix/lib/cosmic-config-writer.nix`; `nix/overlays.nix`; `nix/pkgs/{aero-applets,aero-glass-assets,atp-assets}.nix` |
-| change GTK/Qt/Firefox CSS, theme RON, caption, orb, or icon assets | `assets/config/`; `assets/captions/`; `assets/orbs/`; `assets/icons/` |
+| generate/change GTK/Qt/Firefox CSS, theme RON, caption, orb, or icon assets | `assets/config/render-assets.py`; `assets/config/`; `assets/captions/`; `assets/orbs/`; `assets/icons/` |
 | look up Aero/DWM design constants and guardrails | `.agents/skills/aero-design-reference/SKILL.md` |
 | run nested visual captures and metrics | `scripts/stage1-validate.sh`; `scripts/stage2-visual-loop/` |
 | re-film the product demo | `scripts/demo-video/` |
@@ -50,9 +50,9 @@ Read `reference/PERFORMANCE_GUIDE.md` before changing rendering, redraw, animati
 
 | Path | Contents |
 | --- | --- |
-| `crates/` | Rust COSMIC applets: `aero-common` (shared core), `aero-start`, `aero-tasks`, `aero-clock`, `aero-show-desktop`. Guide: `crates/AGENTS.md`. |
+| `crates/` | Rust COSMIC applets: `aero-common` (shared core), `aero-start`, `aero-tasks`, `aero-clock`, `aero-show-desktop`, `aero-workspaces`. Guide: `crates/AGENTS.md`. |
 | `nix/` | Flake modules (`modules/`), config helpers (`lib/`), overlay (`overlays.nix`), package derivations (`pkgs/`), multi-host eval check (`checks/`). Guide: `nix/AGENTS.md`. |
-| `patches/` | Narrow numbered overlays for `cosmic-comp`, `cosmic-panel`, and `cosmic-apps`, applied by `nix/overlays.nix` (`cosmic-applets` runs stock from nixpkgs). Guide: `patches/AGENTS.md`. |
+| `patches/` | Narrow numbered overlays for `cosmic-comp`, `cosmic-panel`, `cosmic-workspaces`, and `cosmic-apps`, applied by `nix/overlays.nix` (`cosmic-applets` runs stock from nixpkgs). Guide: `patches/AGENTS.md`. |
 | `assets/` | Theme RON, GTK/Qt/Firefox CSS, caption bitmaps, Start orbs, icons. |
 | `scripts/` | `proofread.sh` (doc gates), `stage1-validate.sh` (eval/build), `stage2-visual-loop/` (nested captures), `demo-video/` (demo filming). |
 | `reference/` | Windows 7 and AeroThemePlasma reference screenshots, `BENCHMARKS.md`, `PERFORMANCE_GUIDE.md`, and `FLUENT_AERO_DESIGN.md`. |

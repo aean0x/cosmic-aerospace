@@ -6,7 +6,7 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 
 | Crate | Responsibility |
 | --- | --- |
-| `crates/aero-common/` | Shared DWM colorization math (`dwm.rs`, `color.rs`), config & pins (`config.rs`, `tasks_config.rs`, `pins.rs`, `panel.rs`), shared context menu (`context_menu.rs`), radial hover glow (`radial_glow.rs`), Aero Peek IPC (`peek.rs`), minimize button origins (`minimize.rs`) |
+| `crates/aero-common/` | Shared core (`lib.rs`: tracing, Wayland subscription/layer-shell macros, atomic config IO), DWM colorization (`dwm.rs`, `color.rs`), config & pins (`config.rs`, `tasks_config.rs`, `pins.rs`, `panel.rs`), UI & glass (`ui.rs`, `glass_tile.rs`, `context_menu.rs`, `radial_glow.rs`, `preview_glass.rs`, `preview_layout.rs`, `workspace_preview.rs`, `animation.rs`, `icons.rs`), IPC & capture (`peek.rs`, `minimize.rs`, `screencopy.rs`, `process.rs`) |
 | `crates/aero-start/` | Distro Start orb (300ms fade, click-close grace), Cinnamon-inspired 3-column Evolved Aero Start Menu v2, `pop-launcher` IPC search, XDG catalog/places/recent files, `--toggle` socket, power rail |
 | `crates/aero-tasks/` | Superbar task pills, `CombineWhenFull` grouping, 1:1 smooth drag-to-reorder (`reorder.rs`), live thumbnail strip (shared `aero_common::preview_layout`), Wayland toplevel management (`wayland.rs`, capture via `aero_common::screencopy`) |
 | `crates/aero-clock/` | Tray clock & calendar popup |
