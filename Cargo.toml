@@ -6,6 +6,7 @@ members = [
     "crates/aero-start",
     "crates/aero-tasks",
     "crates/aero-show-desktop",
+    "crates/aero-workspaces",
 ]
 
 [workspace.package]

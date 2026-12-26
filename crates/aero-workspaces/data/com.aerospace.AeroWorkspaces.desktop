@@ -1,0 +1,14 @@
+[Desktop Entry]
+Name=Aero Superbar Workspaces
+Comment=Windows 7 Aero recessed glass workspace tiles for the Superbar
+Type=Application
+Exec=aero-workspaces
+Terminal=false
+Categories=COSMIC;
+Keywords=COSMIC;Applet;Workspaces;Superbar;Aero;Windows7;
+Icon=preferences-workspaces
+StartupNotify=false
+NoDisplay=true
+X-CosmicApplet=true
+X-HostWaylandDisplay=true
+X-OverflowPriority=100

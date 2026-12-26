@@ -11,7 +11,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | compute Win7 DWM colorization, glass tint, or accent conversions | `crates/aero-common/src/{dwm,color}.rs`; `nix/lib/glass-presets.nix` |
 | read/write applet config, taskbar settings, pins, or panel layout | `crates/aero-common/src/{config,tasks_config,pins,panel}.rs` |
 | render context menus, radial hover glow, or Aero Peek IPC | `crates/aero-common/src/{context_menu,radial_glow,peek}.rs` |
-| draw shared Aero UI widgets or reuse the applet prelude | `crates/aero-common/src/ui.rs` |
+| draw shared Aero UI widgets, recessed Aero glass tiles, or reuse the applet prelude | `crates/aero-common/src/{ui,glass_tile}.rs` |
 | ease or frame-pace an animation | `crates/aero-common/src/animation.rs` |
 | draw Aero window-preview glass frames, preview card layout, card colors, close button, or downscale thumbnails | `crates/aero-common/src/{preview_glass,preview_layout}.rs` |
 | capture foreign-toplevel thumbnails via cosmic-screencopy | `crates/aero-common/src/screencopy.rs` |

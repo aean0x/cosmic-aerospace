@@ -11,6 +11,7 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 | `crates/aero-tasks/` | Superbar task pills, `CombineWhenFull` grouping, 1:1 smooth drag-to-reorder (`reorder.rs`), live thumbnail strip (shared `aero_common::preview_layout`), Wayland toplevel management (`wayland.rs`, capture via `aero_common::screencopy`) |
 | `crates/aero-clock/` | Tray clock & calendar popup |
 | `crates/aero-show-desktop/` | Right-edge Show Desktop / Aero Peek sliver with native `wlr-layer-shell` bottom-right Fitts corner hitbox (`corner_hitbox.rs`) |
+| `crates/aero-workspaces/` | Superbar recessed Aero glass workspace tiles (Option A), ext-workspace activate/scroll, configurable minimum workspace count |
 
 ## Non-negotiables for `crates/`
 
