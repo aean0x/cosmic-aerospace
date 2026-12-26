@@ -222,13 +222,13 @@ mod tests {
         assert_eq!((f.right_seam, m.left_seam, m.right_seam, l.left_seam), (EdgeSeamKind::Subtle, EdgeSeamKind::None, EdgeSeamKind::Subtle, EdgeSeamKind::None));
     }
     #[test] fn pin_label_padding_matches_compact_center_and_steady_labeled_endpoints() {
-        // Standard 40px bar: compact_w = 60, target_w = 160, icon = 24.
-        let (l0, g0) = pin_label_padding(60.0, 60.0, 160.0, 24.0);
-        assert!((l0 - 18.0).abs() < 1e-4 && (l0 + 24.0 + g0 - 60.0).abs() < 1e-4);
-        let (l1, g1) = pin_label_padding(160.0, 60.0, 160.0, 24.0);
+        // Standard 40px bar: compact_w = 60, target_w = 160, icon = 32.
+        let (l0, g0) = pin_label_padding(60.0, 60.0, 160.0, 32.0);
+        assert!((l0 - 14.0).abs() < 1e-4 && (l0 + 32.0 + g0 - 60.0).abs() < 1e-4);
+        let (l1, g1) = pin_label_padding(160.0, 60.0, 160.0, 32.0);
         assert!((l1 - 7.0).abs() < 1e-4 && (g1 - 6.0).abs() < 1e-4);
-        // Small 30px bar: compact_w = 38, target_w = 144, icon = 16.
-        let (sl0, sg0) = pin_label_padding(38.0, 38.0, 144.0, 16.0);
-        assert!((sl0 - 11.0).abs() < 1e-4 && (sl0 + 16.0 + sg0 - 38.0).abs() < 1e-4);
+        // Small 30px bar: compact_w = 38, target_w = 144, icon = 20.
+        let (sl0, sg0) = pin_label_padding(38.0, 38.0, 144.0, 20.0);
+        assert!((sl0 - 9.0).abs() < 1e-4 && (sl0 + 20.0 + sg0 - 38.0).abs() < 1e-4);
     }
 }
