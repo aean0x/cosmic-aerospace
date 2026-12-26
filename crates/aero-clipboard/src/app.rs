@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use aero_common::prelude::*;
 use aero_common::preview_glass::{preview_glass_accent, preview_glass_frame};
-use aero_common::radial_glow::render_tray_widget_hover_rgba;
 use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
 
 use crate::history::{self, History, preview, relative_time};
@@ -24,11 +22,6 @@ const CLIPBOARD_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width=
 <rect x="8.5" y="2" width="7" height="4" rx="1.2" fill="#ffffff" stroke="#2a3138" stroke-width="0.9"/>
 <path d="M8 11h8M8 14.5h8M8 18h5" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>
 </svg>"##;
-
-fn tray_hover_handle(w: u32, h: u32, pressed: bool) -> image::Handle {
-    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-    ui::cached_rgba(&CACHE, (w, h, pressed), 16, w, h, || render_tray_widget_hover_rgba(w, h, pressed, 1.0))
-}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -233,7 +226,7 @@ impl cosmic::Application for AeroClipboard {
             .class(ui::btn_class(|_, _| ui::btn_style(None, Color::TRANSPARENT, 0.0, 0.0, None)))
             .on_press(Message::TogglePopup);
         let slot: Element<'_, Message> = if self.hovered || self.pressed || open {
-            let glow = image(tray_hover_handle(slot_w.round().max(1.0) as u32, bar_h.round().max(1.0) as u32, self.pressed || open))
+            let glow = image(ui::tray_hover_handle(slot_w.round().max(1.0) as u32, bar_h.round().max(1.0) as u32, self.pressed || open))
                 .width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).filter_method(image::FilterMethod::Nearest);
             stack(vec![glow.into(), btn.into()]).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).into()
         } else { btn.into() };

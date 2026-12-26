@@ -9,7 +9,6 @@ impl GlassColorPreset {
 pub const SKY_GLASS_PRESET: GlassColorPreset = GlassColorPreset { rgb: [0x74, 0xB8, 0xFC] };
 
 pub mod aero_palette {
-    pub const SURFACE_DIALOG_RGB: [u8; 3] = [0xF0, 0xF0, 0xF0];
     pub const SURFACE_CHROME_TINT_RGB: [u8; 3] = [0xF1, 0xF4, 0xFA];
     pub const DIVIDER_GROUPBOX_RGB: [u8; 3] = [0xCD, 0xD7, 0xDB];
     pub const AERO_NAVY_HEADING_RGB: [u8; 3] = [0x00, 0x33, 0x99];
@@ -21,7 +20,6 @@ pub mod aero_palette {
     pub const CONTROL_HOVER_BORDER_RGB: [u8; 3] = [0x3C, 0x7F, 0xB1];
     pub const CONTROL_PRESSED_STOPS_RGB: ([u8; 3], [u8; 3], [u8; 3], [u8; 3]) = ([0xE5, 0xF4, 0xFC], [0xC4, 0xE5, 0xF6], [0x98, 0xD1, 0xEF], [0x68, 0xB3, 0xDB]);
     pub const CONTROL_PRESSED_BORDER_RGB: [u8; 3] = [0x6D, 0x91, 0xAB];
-    pub const CONTROL_FOCUS_BORDER_RGB: [u8; 3] = [0x55, 0x86, 0xA3];
     pub const CONTROL_FOCUS_RING_RGB: [u8; 3] = [0x98, 0xD1, 0xEF];
     pub const LIST_HOVER_FILL_RGB: [u8; 3] = [0xE6, 0xEC, 0xF5];
     pub const LIST_HOVER_BORDER_RGB: [u8; 3] = [0xAA, 0xDD, 0xFA];

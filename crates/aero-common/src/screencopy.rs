@@ -15,6 +15,7 @@ use cosmic::cctk::screencopy::{CaptureOptions, CaptureSession, CaptureSource, Ca
 use cosmic::cctk::wayland_client::protocol::{wl_buffer, wl_output, wl_shm, wl_shm::WlShm, wl_shm_pool};
 use cosmic::cctk::wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
 use cosmic::cctk::wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
+use cosmic::cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::ExtWorkspaceHandleV1;
 use cosmic::cctk::wayland_protocols::ext::image_capture_source::v1::client::ext_image_capture_source_v1;
 use cosmic::cctk::wayland_protocols::ext::image_copy_capture::v1::client::{ext_image_copy_capture_frame_v1, ext_image_copy_capture_session_v1};
 
@@ -27,7 +28,7 @@ pub const THUMBNAIL_MAX_W: u32 = 220;
 pub const THUMBNAIL_MAX_H: u32 = 140;
 
 #[derive(Default)]
-struct SessionInner { formats: Option<Formats>, res: Option<Result<(), WEnum<FailureReason>>> }
+struct SessionInner { formats: Option<Formats>, res: Option<Result<(), WEnum<FailureReason>>>, transform: Option<WEnum<wl_output::Transform>> }
 
 #[derive(Default)]
 struct Session { cv: Condvar, inner: Mutex<SessionInner> }
@@ -62,7 +63,7 @@ impl CaptureSessionData {
 
 impl CaptureFrameData {
     /// Call from `ScreencopyHandler::ready`.
-    pub fn note_ready(&self) { self.session.update(|x| x.res = Some(Ok(()))); }
+    pub fn note_ready(&self, transform: WEnum<wl_output::Transform>) { self.session.update(|x| { x.transform = Some(transform); x.res = Some(Ok(())); }); }
     /// Call from `ScreencopyHandler::failed`.
     pub fn note_failed(&self, reason: WEnum<FailureReason>) { self.session.update(|x| x.res = Some(Err(reason))); }
 }
@@ -89,11 +90,10 @@ where
     D: Dispatch<wl_shm_pool::WlShmPool, ()>,
     D: Dispatch<wl_buffer::WlBuffer, ()>,
 {
-    /// Capture `handle` and return `(width, height, rgba)` fitted inside `max_w` x `max_h`.
-    pub fn capture_toplevel(&self, handle: ExtForeignToplevelHandleV1, max_w: u32, max_h: u32) -> Option<(u32, u32, Vec<u8>)> {
-        let fd = rustix::fs::memfd_create(c"aero-thumb", rustix::fs::MemfdFlags::CLOEXEC).ok()?;
+    fn capture_raw(&self, source: &CaptureSource, name: &std::ffi::CStr) -> Option<(u32, u32, memmap2::Mmap, Option<WEnum<wl_output::Transform>>)> {
+        let fd = rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).ok()?;
         let (session, mut cl) = (Arc::new(Session::default()), CaptureCleanup { session: None, pool: None, buffer: None, conn: self.conn.clone() });
-        let cs = self.capturer.create_session(&CaptureSource::Toplevel(handle), CaptureOptions::empty(), &self.qh, CaptureSessionData { session: session.clone(), data: ScreencopySessionData::default() }).ok()?;
+        let cs = self.capturer.create_session(source, CaptureOptions::empty(), &self.qh, CaptureSessionData { session: session.clone(), data: ScreencopySessionData::default() }).ok()?;
         cl.session = Some(cs.clone()); let _ = self.conn.flush();
         let formats = session.wait_while(|d| d.formats.is_none())?.formats.take()?;
         let (w, h) = formats.buffer_size;
@@ -108,13 +108,27 @@ where
         let res = session.wait_while(|d| d.res.is_none())?.res.take()?;
         drop(cl);
         if res.is_err() { return None; }
+        let transform = session.inner.lock().unwrap().transform;
         let mmap = unsafe { memmap2::Mmap::map(&fd.as_fd()).ok()? };
+        Some((w, h, mmap, transform))
+    }
+
+    /// Capture `handle` and return `(width, height, rgba)` fitted inside `max_w` x `max_h`.
+    pub fn capture_toplevel(&self, handle: ExtForeignToplevelHandleV1, max_w: u32, max_h: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let (w, h, mmap, _) = self.capture_raw(&CaptureSource::Toplevel(handle), c"aero-thumb")?;
         downscale_rgba_fit(&mmap, w, h, max_w, max_h)
     }
 
     /// Capture with the Superbar preview thumbnail bounds (220 x 140).
     pub fn capture_thumbnail(&self, handle: ExtForeignToplevelHandleV1) -> Option<(u32, u32, Vec<u8>)> {
         self.capture_toplevel(handle, THUMBNAIL_MAX_W, THUMBNAIL_MAX_H)
+    }
+
+    /// Capture one workspace preview, uprighted for the output transform and box-filter downscaled.
+    pub fn capture_workspace(&self, handle: ExtWorkspaceHandleV1, max_w: u32, max_h: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let (w, h, mmap, transform) = self.capture_raw(&CaptureSource::Workspace(handle), c"aero-workspaces-preview")?;
+        let (uw, uh, upright) = upright_rgba_for_transform(&mmap, w, h, transform.unwrap_or(WEnum::Value(wl_output::Transform::Normal)))?;
+        downscale_rgba_box(&upright, uw, uh, max_w, max_h)
     }
 }
 
@@ -146,6 +160,29 @@ pub fn upright_rgba_for_transform(src: &[u8], w: u32, h: u32, transform: WEnum<w
             };
             let (si, di) = (((sy * w + sx) * 4) as usize, ((y * dw + x) * 4) as usize);
             out[di..di + 4].copy_from_slice(&src[si..si + 4]);
+        }
+    }
+    Some((dw, dh, out))
+}
+
+/// Box-filter downscale keeping aspect ratio (never upscales).
+pub fn downscale_rgba_box(src: &[u8], sw: u32, sh: u32, mw: u32, mh: u32) -> Option<(u32, u32, Vec<u8>)> {
+    if sw == 0 || sh == 0 || src.len() < sw as usize * sh as usize * 4 { return None; }
+    let sc = (mw as f32 / sw as f32).min(mh as f32 / sh as f32).min(1.0);
+    let (dw, dh) = (((sw as f32 * sc).round() as u32).max(1), ((sh as f32 * sc).round() as u32).max(1));
+    let mut out = vec![0u8; (dw * dh * 4) as usize];
+    for y in 0..dh {
+        let (y0, y1) = ((y * sh / dh) as usize, (((y + 1) * sh / dh) as usize).max((y * sh / dh) as usize + 1).min(sh as usize));
+        for x in 0..dw {
+            let (x0, x1) = ((x * sw / dw) as usize, (((x + 1) * sw / dw) as usize).max((x * sw / dw) as usize + 1).min(sw as usize));
+            let (mut acc, mut n) = ([0u32; 4], 0u32);
+            for yy in y0..y1 { for xx in x0..x1 {
+                let i = (yy * sw as usize + xx) * 4;
+                for k in 0..4 { acc[k] += src[i + k] as u32; }
+                n += 1;
+            } }
+            let o = ((y * dw + x) * 4) as usize;
+            for k in 0..4 { out[o + k] = (acc[k] / n.max(1)) as u8; }
         }
     }
     Some((dw, dh, out))

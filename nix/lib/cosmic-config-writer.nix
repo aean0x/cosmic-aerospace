@@ -2,15 +2,14 @@
 
 let
   common = import ./common.nix;
-  cosmicThemeV2Src = common.assetPath "config/cosmic-theme" "aerospace-cosmic-theme-v2";
-  qtScrollbarsQss = common.assetPath "config/qt-aero-scrollbars.qss" "aerospace-qt-scrollbars.qss";
-  qtGlobalQss = common.assetPath "config/qt-aero-global.qss" "aerospace-qt-global.qss";
+  cosmicThemeV2Src = "${assetsDir}/cosmic-theme";
+  qtScrollbarsQss = "${assetsDir}/qt-aero-scrollbars.qss";
+  qtGlobalQss = "${assetsDir}/qt-aero-global.qss";
   qtAccentAwk = ../../scripts/qt-aero-accent.awk;
-  gtk3AeroPaletteCss = common.cssAssets.gtk3AeroPalette;
-  resolveCaptions = name: src: pkgs.writeText name (builtins.replaceStrings [ "@AERO_CAPTIONS_DIR@" ] [ "${assetsDir}/captions" ] (builtins.readFile src));
-  gtkCsdGlassCss = resolveCaptions "aerospace-gtk-csd-glass-resolved.css" common.cssAssets.gtkCsdGlass;
-  firefoxUserChromeCss = resolveCaptions "aerospace-firefox-userChrome-resolved.css" common.cssAssets.firefoxUserChrome;
-  gtk4AeroSsdCss = resolveCaptions "aerospace-gtk4-aero-ssd-resolved.css" common.cssAssets.gtk4AeroSsd;
+  gtk3AeroPaletteCss = "${assetsDir}/gtk3-aero-palette.css";
+  gtkCsdGlassCss = "${assetsDir}/gtk-aero-csd-glass.css";
+  firefoxUserChromeCss = "${assetsDir}/firefox-aero-userChrome.css";
+  gtk4AeroSsdCss = "${assetsDir}/gtk4-aero-ssd.css";
 
   mkPalette = name: sw: pkgs.writeText name ("[\n" + lib.concatMapStrings (s: "    (red: ${builtins.elemAt s 0}, green: ${builtins.elemAt s 1}, blue: ${builtins.elemAt s 2}, alpha: 1.0),\n") sw + "]\n");
   accentPaletteLightRon = mkPalette "aerospace-accent-palette-light.ron" [
@@ -62,6 +61,12 @@ let
           dst="$CFG/$ns/v2/$name"; if [ -L "$dst" ]; then rm -f "$dst"; fi; install -m 0644 "$src" "$dst"
         done
       done
+    }
+    install_accent_palettes() {
+      mkdir -p "$CFG/com.system76.CosmicSettings/v1"
+      for k in accent_palette_light accent_palette_dark; do if [ -L "$CFG/com.system76.CosmicSettings/v1/$k" ]; then rm -f "$CFG/com.system76.CosmicSettings/v1/$k"; fi; done
+      install -m 0644 "${accentPaletteLightRon}" "$CFG/com.system76.CosmicSettings/v1/accent_palette_light"
+      install -m 0644 "${accentPaletteDarkRon}" "$CFG/com.system76.CosmicSettings/v1/accent_palette_dark"
     }
     set_ini_key() {
       local file="$1" sec="[$2]" k="$3" v="$4"; mkdir -p "$(dirname "$file")"; if [ -L "$file" ]; then rm -f "$file"; fi; touch "$file"
@@ -200,10 +205,7 @@ let
     for f in "$XDG_CFG/gtk-3.0/gtk.css" "$XDG_CFG/gtk-4.0/gtk.css" "$XDG_CFG/fontconfig/fonts.conf"; do if [ -L "$f" ]; then case "$(readlink "$f" || true)" in /nix/store/*) rm -f "$f" ;; esac; fi; done
     if [ -f "$XDG_CFG/fontconfig/fonts.conf" ] && grep -Eq 'hintfull|<const>none</const>' "$XDG_CFG/fontconfig/fonts.conf"; then rm -f "$XDG_CFG/fontconfig/fonts.conf"; fi
     install_theme_v2
-    mkdir -p "$CFG/com.system76.CosmicSettings/v1"
-    for k in accent_palette_light accent_palette_dark; do if [ -L "$CFG/com.system76.CosmicSettings/v1/$k" ]; then rm -f "$CFG/com.system76.CosmicSettings/v1/$k"; fi; done
-    install -m 0644 "${accentPaletteLightRon}" "$CFG/com.system76.CosmicSettings/v1/accent_palette_light"
-    install -m 0644 "${accentPaletteDarkRon}" "$CFG/com.system76.CosmicSettings/v1/accent_palette_dark"
+    install_accent_palettes
     ${lib.concatMapStringsSep "\n" (p: ''write_file "$CFG/${builtins.elemAt p 0}" ${sq (builtins.elemAt p 1)}'') cosmicWrites}
     seed_file_if_unset "$CFG/com.system76.CosmicComp/v1/edge_snap_threshold" '8'
     seed_file_if_unset "$CFG/com.system76.CosmicNotifications/v1/anchor" 'BottomRight'
@@ -253,12 +255,10 @@ let
       ${emitIni "$XDG_CFG/kdeglobals" kdeGlobals}
     ''}
     ${lib.optionalString cfg.clients.gtk.enable ''
-      for gd in gtk-3.0 gtk-4.0; do
-        dec=":minimize,maximize,close"; if [ "$gd" = "gtk-4.0" ]; then dec=""; fi
-        for kv in "gtk-theme-name=Win7Aero" "gtk-icon-theme-name=Windows 7 Aero" "gtk-cursor-theme-name=Win7OS-cursors" "gtk-cursor-theme-size=${toString cfg.cursorSize}" "gtk-application-prefer-dark-theme=0" "gtk-dialogs-use-header=0" "gtk-decoration-layout=$dec" "gtk-overlay-scrolling=0" "gtk-xft-antialias=1" "gtk-xft-hinting=1" "gtk-xft-hintstyle=hintslight" "gtk-xft-rgba=${cfg.fonts.subpixelOrder}" ${lib.optionalString cfg.sounds.enable ''"gtk-sound-theme-name=Windows 7" "gtk-enable-event-sounds=1"''}; do
-          set_ini_key "$XDG_CFG/$gd/settings.ini" Settings "''${kv%%=*}" "''${kv#*=}"
-        done
-      done
+      ${lib.concatMapStringsSep "\n" (g:
+        lib.concatMapStringsSep "\n" (s: ''set_ini_key "$XDG_CFG/${g.dir}/settings.ini" Settings ${sq s.k} ${sq s.v}'')
+          (common.gtkSettings { inherit lib cfg; decorationLayout = g.dec; })
+      ) [ { dir = "gtk-3.0"; dec = ":minimize,maximize,close"; } { dir = "gtk-4.0"; dec = ""; } ]}
       write_file "$XDG_CFG/gtk-2.0/gtkrc" ${sq gtk2Rc}; write_file "$HOME/.gtkrc-2.0" ${sq gtk2Rc}
       ${shSyncGtkCss}
     ''}
@@ -298,9 +298,7 @@ let
   writeGreeterConfigScript = pkgs.writeShellScript "aerospace-write-greeter-config" ''
     set -euo pipefail; export PATH="${lib.makeBinPath [ pkgs.coreutils ]}:$PATH"; XDG_CFG="''${XDG_CONFIG_HOME:-$HOME/.config}"; CFG="$XDG_CFG/cosmic"
     "${migrateLegacyConfigScript}"; ${shHelpers}
-    install_theme_v2; mkdir -p "$CFG/com.system76.CosmicSettings/v1"
-    install -m 0644 "${accentPaletteLightRon}" "$CFG/com.system76.CosmicSettings/v1/accent_palette_light"
-    install -m 0644 "${accentPaletteDarkRon}" "$CFG/com.system76.CosmicSettings/v1/accent_palette_dark"
+    install_theme_v2; install_accent_palettes
     write_file "$CFG/com.system76.CosmicTheme.Mode/v1/auto_switch" 'false'; write_file "$CFG/com.system76.CosmicTheme.Mode/v1/is_dark" 'false'
     write_file "$CFG/com.system76.CosmicComp/v1/active_hint" 'false'; write_file "$CFG/com.system76.CosmicComp/v1/cursor_size" 'Some(${toString cfg.cursorSize})'
   '';

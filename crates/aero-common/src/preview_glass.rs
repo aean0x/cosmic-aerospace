@@ -11,12 +11,12 @@ use ::image as image_crate;
 use cosmic::iced::ContentFit;
 
 /// Matches `AERO_CORNER_GLOW_INTENSITY` in the compositor shader and the Start menu.
-const AERO_CORNER_GLOW_INTENSITY: f32 = 0.62;
-const AERO_CORNER_GLOW_ACTIVE_ALPHA: f32 = 0.80;
+pub const AERO_CORNER_GLOW_INTENSITY: f32 = 0.62;
+pub const AERO_CORNER_GLOW_ACTIVE_ALPHA: f32 = 0.80;
 
-pub struct CornerGlowSprite { top_left: image::Handle, tex_w: f32, tex_h: f32 }
+pub struct CornerGlowSprites { pub top_left: image::Handle, pub top_right: image::Handle, pub tex_w: f32, pub tex_h: f32 }
 
-static CORNER_GLOW: LazyLock<CornerGlowSprite> = LazyLock::new(load_corner_glow_sprite);
+static CORNER_GLOW: LazyLock<CornerGlowSprites> = LazyLock::new(load_corner_glow_sprites);
 
 fn glass_key(key: &str) -> Option<String> {
     std::fs::read_to_string(xdg_config_dir().join("cosmic/com.aerospace.AeroGlass/v1").join(key)).ok().map(|s| s.trim().to_string())
@@ -39,7 +39,7 @@ fn corner_glow_enabled() -> bool {
     glass_key("enable_corner_glow").map_or(true, |s| s != "false")
 }
 
-fn corner_glow_opacity(is_dark: bool) -> f32 {
+pub fn corner_glow_opacity(is_dark: bool) -> f32 {
     AERO_CORNER_GLOW_INTENSITY * if is_dark { 0.70 } else { AERO_CORNER_GLOW_ACTIVE_ALPHA }
 }
 
@@ -48,21 +48,23 @@ fn preview_glass_background(accent: Option<[f32; 3]>) -> Background {
     ui::vgrad(&glass_overlay_stops(accent).map(|(o, c)| (o, Color::from_rgba(c[0], c[1], c[2], c[3]))))
 }
 
-fn mask_top_left_corner_rgba(src: &[u8], w: u32, h: u32, r: f32) -> Vec<u8> {
-    let mut l = vec![0u8; (w * h * 4) as usize];
+pub fn mask_and_mirror_corner_rgba(src: &[u8], w: u32, h: u32, r: f32) -> (Vec<u8>, Vec<u8>) {
+    let (mut l, mut rt) = (vec![0u8; (w * h * 4) as usize], vec![0u8; (w * h * 4) as usize]);
     for y in 0..h {
         let yf = y as f32 + 0.5;
         for x in 0..w {
             let xf = x as f32 + 0.5;
-            let mask = if xf < r && yf < r { let t = ((xf - r).hypot(yf - r) - (r - 0.5)).clamp(0.0, 1.0); 1.0 - t * t * (3.0 - 2.0 * t) } else { 1.0 };
-            let li = ((y * w + x) * 4) as usize;
-            l[li..li + 4].copy_from_slice(&[src[li], src[li + 1], src[li + 2], (src[li + 3] as f32 * mask).round() as u8]);
+            let mask = if xf < r && yf < r { 1.0 - crate::animation::smoothstep((xf - r).hypot(yf - r) - (r - 0.5)) } else { 1.0 };
+            let (li, ri) = (((y * w + x) * 4) as usize, ((y * w + (w - 1 - x)) * 4) as usize);
+            let px = [src[li], src[li + 1], src[li + 2], (src[li + 3] as f32 * mask).round() as u8];
+            l[li..li + 4].copy_from_slice(&px);
+            rt[ri..ri + 4].copy_from_slice(&px);
         }
     }
-    l
+    (l, rt)
 }
 
-fn build_procedural_corner_glow_rgba(w: u32, h: u32, r: f32) -> Vec<u8> {
+pub fn build_procedural_corner_glow_rgba(w: u32, h: u32, r: f32) -> (Vec<u8>, Vec<u8>) {
     let (mut base, wf, hf) = (vec![0u8; (w * h * 4) as usize], w.max(1) as f32, h.max(1) as f32);
     for y in 0..h {
         let ny = (y as f32 + 0.5) / hf;
@@ -76,15 +78,15 @@ fn build_procedural_corner_glow_rgba(w: u32, h: u32, r: f32) -> Vec<u8> {
             base[i..i + 4].copy_from_slice(&[(116.0 + 130.0 * m).round() as u8, (184.0 + 67.0 * m).round() as u8, 255, ((bloom * 0.85 + rib).clamp(0.0, 1.0) * fade * 255.0).round() as u8]);
         }
     }
-    mask_top_left_corner_rgba(&base, w, h, r)
+    mask_and_mirror_corner_rgba(&base, w, h, r)
 }
 
-fn load_corner_glow_sprite() -> CornerGlowSprite {
-    let (w, h, l) = crate::find_asset("framecornereffect.png").and_then(|p| image_crate::open(&p).ok())
+pub fn load_corner_glow_sprites() -> CornerGlowSprites {
+    let (w, h, l, r) = crate::find_asset("framecornereffect.png").and_then(|p| image_crate::open(&p).ok())
         .map(|im| im.to_rgba8()).filter(|im| im.width() > 0 && im.height() > 0)
-        .map(|im| { let (w, h) = im.dimensions(); let l = mask_top_left_corner_rgba(im.as_raw(), w, h, 7.0); (w, h, l) })
-        .unwrap_or_else(|| { let l = build_procedural_corner_glow_rgba(220, 96, 7.0); (220, 96, l) });
-    CornerGlowSprite { top_left: image::Handle::from_rgba(w, h, l), tex_w: w as f32, tex_h: h as f32 }
+        .map(|im| { let (w, h) = im.dimensions(); let (l, r) = mask_and_mirror_corner_rgba(im.as_raw(), w, h, 7.0); (w, h, l, r) })
+        .unwrap_or_else(|| { let (l, r) = build_procedural_corner_glow_rgba(220, 96, 7.0); (220, 96, l, r) });
+    CornerGlowSprites { top_left: image::Handle::from_rgba(w, h, l), top_right: image::Handle::from_rgba(w, h, r), tex_w: w as f32, tex_h: h as f32 }
 }
 
 /// `(inner, outer)` lengths: fixed height fills the frame; `None` shrinks to fit the content.
@@ -138,7 +140,7 @@ mod tests {
     fn top_left_mask_only_clips_top_left_corner() {
         let (w, h) = (16u32, 16u32);
         let src = vec![255u8; (w * h * 4) as usize];
-        let masked = mask_top_left_corner_rgba(&src, w, h, 7.0);
+        let (masked, _) = mask_and_mirror_corner_rgba(&src, w, h, 7.0);
         assert_eq!(masked[3], 0, "top-left corner pixel (0,0) should be clipped");
         let tr_alpha = masked[((w - 1) * 4 + 3) as usize];
         assert_eq!(tr_alpha, 255, "top-right pixel should remain unmasked");

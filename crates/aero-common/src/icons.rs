@@ -59,11 +59,6 @@ fn scan_content_names(themes: &[PathBuf]) -> HashSet<String> {
 
 static CONTENT_NAMES: LazyLock<HashSet<String>> = LazyLock::new(|| scan_content_names(&theme_dirs()));
 
-/// Win7 app-id overrides shared by the taskbar and the Start menu.
-pub fn win7_app_icon_override(app_id: &str) -> Option<&'static str> {
-    crate::color::win7_icon_override(app_id)
-}
-
 /// Map an icon name to the equivalent Aero icon name when one exists.
 pub fn aero_icon_name(name: &str) -> String {
     aero_icon_name_in(name, &CONTENT_NAMES)
@@ -108,7 +103,7 @@ pub fn icon_handle(name: &str, size: u16, fallbacks: &[&str]) -> icon::Handle {
 
 /// Resolve an application icon from its app id, applying Win7 overrides first.
 pub fn app_icon_name(app_id: &str, desktop_icon: Option<&str>) -> String {
-    if let Some(o) = win7_app_icon_override(app_id) {
+    if let Some(o) = crate::color::win7_icon_override(app_id) {
         return o.to_string();
     }
     let base = desktop_icon.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(app_id);
