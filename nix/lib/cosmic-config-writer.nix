@@ -4,7 +4,9 @@ let
   common = import ./common.nix;
   cosmicThemeV2Src = common.assetPath "config/cosmic-theme" "aerospace-cosmic-theme-v2";
   qtScrollbarsQss = common.assetPath "config/qt-aero-scrollbars.qss" "aerospace-qt-scrollbars.qss";
-  qtWin7PaletteConf = common.assetPath "config/qt-win7-aero-palette.conf" "aerospace-qt-win7-aero-palette.conf";
+  qtGlobalQss = common.assetPath "config/qt-aero-global.qss" "aerospace-qt-global.qss";
+  qtAccentAwk = ../../scripts/qt-aero-accent.awk;
+  gtk3AeroPaletteCss = common.cssAssets.gtk3AeroPalette;
   resolveCaptions = name: src: pkgs.writeText name (builtins.replaceStrings [ "@AERO_CAPTIONS_DIR@" ] [ "${assetsDir}/captions" ] (builtins.readFile src));
   gtkCsdGlassCss = resolveCaptions "aerospace-gtk-csd-glass-resolved.css" common.cssAssets.gtkCsdGlass;
   firefoxUserChromeCss = resolveCaptions "aerospace-firefox-userChrome-resolved.css" common.cssAssets.firefoxUserChrome;
@@ -83,11 +85,12 @@ let
     }
   '';
 
+
   shSyncGtkCss = ''
     for t in "$XDG_CFG"/gtk-{3,4}.0/cosmic/{light,dark}.css "$XDG_CFG"/gtk-{3,4}.0/gtk.css; do
       [ -f "$t" ] || continue; rt="$(readlink -f "$t" 2>/dev/null || printf '%s' "$t")"
-      if grep -qE 'AERO-WIN7-(SCROLLBARS|CSD-GLASS|CSD-NATIVE|GTK4-SSD)' "$rt"; then
-        ${pkgs.gawk}/bin/awk '/\/\* AERO-WIN7-(CSD-GLASS|SCROLLBARS|CSD-NATIVE|GTK4-SSD) \*\//{s=1;next}/\/\* END AERO-WIN7-(CSD-GLASS|SCROLLBARS|CSD-NATIVE|GTK4-SSD) \*\//{s=0;next}!s' "$rt" > "$rt.tmp" && mv "$rt.tmp" "$rt"
+      if grep -qE 'AERO-WIN7-(CSD-GLASS|SCROLLBARS|CSD-NATIVE|GTK4-SSD|GTK3-PALETTE)' "$rt"; then
+        ${pkgs.gawk}/bin/awk '/\/\* AERO-WIN7-(CSD-GLASS|SCROLLBARS|CSD-NATIVE|GTK4-SSD|GTK3-PALETTE) \*\//{s=1;next}/\/\* END AERO-WIN7-(CSD-GLASS|SCROLLBARS|CSD-NATIVE|GTK4-SSD|GTK3-PALETTE) \*\//{s=0;next}!s' "$rt" > "$rt.tmp" && mv "$rt.tmp" "$rt"
       fi
     done
     inject_css() {
@@ -97,23 +100,55 @@ let
         if [ -w "$rt" ] && ! grep -q "$2" "$rt"; then printf '\n' >> "$rt"; cat "$3" >> "$rt"; fi
       done
     }
+    # Append the GTK 3 palette (light rules + a prefers-color-scheme dark block that GTK 3 ignores)
+    # to every GTK stylesheet COSMIC maintains, including the one gtk-3.0/gtk.css links to.
+    inject_gtk3_palette() {
+      local rt
+
+      for t in "$XDG_CFG/gtk-3.0/gtk.css" "$XDG_CFG/gtk-4.0/cosmic/light.css" "$XDG_CFG/gtk-4.0/cosmic/dark.css" "$XDG_CFG/gtk-4.0/gtk.css"; do
+        [ -f "$t" ] || continue; rt="$(readlink -f "$t" 2>/dev/null || printf '%s' "$t")"
+        [ -w "$rt" ] || continue
+        if grep -q 'AERO-WIN7-GTK3-PALETTE' "$rt"; then continue; fi
+
+        printf '\n' >> "$rt"
+        cat "${gtk3AeroPaletteCss}" >> "$rt"
+      done
+    }
     inject_css gtk-3.0 AERO-WIN7-CSD-GLASS "${gtkCsdGlassCss}"
     inject_css gtk-4.0 AERO-WIN7-GTK4-SSD "${gtk4AeroSsdCss}"
+    inject_gtk3_palette
   '';
 
+  # Qt palette + global QSS rendered from the live COSMIC accent (scripts/qt-aero-accent.awk).
   shSyncQtAppearance = reqEx: ''
+    CFG="$XDG_CFG/cosmic"; qt_mode=light; qt_accent="$CFG/com.system76.CosmicTheme.Light/v2/accent"
+    if grep -q true "$CFG/com.system76.CosmicTheme.Mode/v1/is_dark" 2>/dev/null; then qt_mode=dark; qt_accent="$CFG/com.system76.CosmicTheme.Dark/v2/accent"; fi
+    qt_tmp="$(mktemp -d)"
+    ${pkgs.gawk}/bin/awk -f "${qtAccentAwk}" "$qt_accent" "$qt_mode" "${qtScrollbarsQss}" "$qt_tmp/palette.conf" "$qt_tmp/global.qss" "${qtGlobalQss}"
+    install_changed() { if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi; install -m 0644 "$1" "$2"; }
     for ct in qt6ct qt5ct; do
       conf="$XDG_CFG/$ct/$ct.conf"; mkdir -p "$XDG_CFG/$ct/colors" "$XDG_CFG/$ct/qss"
-      install -m 0644 "${qtWin7PaletteConf}" "$XDG_CFG/$ct/colors/Win7Aero.conf"
-      install -m 0644 "${qtScrollbarsQss}" "$XDG_CFG/$ct/qss/win7-aero-scrollbars.qss"
+      install_changed "$qt_tmp/palette.conf" "$XDG_CFG/$ct/colors/Win7Aero.conf"
+      install_changed "$qt_tmp/global.qss" "$XDG_CFG/$ct/qss/win7-aero.qss"
       ${lib.optionalString reqEx ''if [ -f "$conf" ]; then''}
       set_ini_key "$conf" Appearance cosmic_qt_version 2; set_ini_key "$conf" Appearance style Fusion
       set_ini_key "$conf" Appearance custom_palette true; set_ini_key "$conf" Appearance color_scheme_path "$XDG_CFG/$ct/colors/Win7Aero.conf"
       set_ini_key "$conf" Appearance icon_theme "Windows 7 Aero"
       ${lib.optionalString (!reqEx) ''set_ini_key "$conf" Appearance standard_dialogs xdgdesktopportal''}
-      set_ini_key "$conf" Appearance stylesheets "$XDG_CFG/$ct/qss/win7-aero-scrollbars.qss"
+      set_ini_key "$conf" Appearance stylesheets "$XDG_CFG/$ct/qss/win7-aero.qss"
       ${lib.optionalString reqEx "fi"}
     done
+    # Qt 4 fallback: Qt 4 has no qt5ct/QSS hook, but qtconfig writes the palette to
+    # ~/.config/Trolltech.conf, which every Qt 4 app reads. Only touch an existing file.
+    if [ -f "$XDG_CFG/Trolltech.conf" ]; then
+      for grp in active disabled inactive; do
+        vals="$(${pkgs.gawk}/bin/awk -v key="$grp" '$0 ~ "^" key "_colors=" { sub(/^[^=]*=/, ""); n = split($0, c, /, */); out = ""; for (i = 1; i <= n; i++) { v = c[i]; sub(/^[[:space:]]*#ff/, "#", v); out = out (i > 1 ? ", " : "") v } print out }' "$qt_tmp/palette.conf")"
+        if [ -n "$vals" ] && grep -q "^Palette\\\\$grp=" "$XDG_CFG/Trolltech.conf"; then
+          ${pkgs.gnused}/bin/sed -i "s|^Palette\\\\$grp=.*|Palette\\\\$grp=$vals|" "$XDG_CFG/Trolltech.conf"
+        fi
+      done
+    fi
+    rm -rf "$qt_tmp"
   '';
 
   cosmicWrites = [
@@ -158,7 +193,7 @@ let
   '';
 
   writeCosmicConfigScript = pkgs.writeShellScript "aerospace-write-config" ''
-    set -euo pipefail; export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.gawk pkgs.glib ]}:$PATH"
+    set -euo pipefail; export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.gawk pkgs.glib pkgs.diffutils ]}:$PATH"
     XDG_CFG="''${XDG_CONFIG_HOME:-$HOME/.config}"; CFG="$XDG_CFG/cosmic"; "${migrateLegacyConfigScript}"
     ${shHelpers}
     rm -rf "$CFG"/com.system76.CosmicTheme.{Light,Dark}{,.Builder}/v1 "$CFG/com.system76.CosmicTk/v1"/{interface_font,icon_theme} "$CFG/com.system76.CosmicPanel.Panel/v1"/{padding,border_radius}
@@ -222,7 +257,7 @@ let
   '';
 
   qtIconRestoreScript = pkgs.writeShellScript "aerospace-qt-icon-restore" ''
-    set -euo pipefail; export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.gawk ]}:$PATH"; XDG_CFG="''${XDG_CONFIG_HOME:-$HOME/.config}"
+    set -euo pipefail; export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.gawk pkgs.diffutils ]}:$PATH"; XDG_CFG="''${XDG_CONFIG_HOME:-$HOME/.config}"
     ${shHelpers}
     for _ in $(seq 1 60); do if [ -f "$XDG_CFG/qt6ct/qt6ct.conf" ] && grep -q '^cosmic_qt_version=2$' "$XDG_CFG/qt6ct/qt6ct.conf"; then break; fi; sleep 0.5; done
     ${shSyncQtAppearance true}
