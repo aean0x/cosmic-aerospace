@@ -8,13 +8,13 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 | --- | --- |
 | `crates/aero-common/` | Shared DWM colorization math (`dwm.rs`, `color.rs`), config & pins (`config.rs`, `tasks_config.rs`, `pins.rs`, `panel.rs`), shared context menu (`context_menu.rs`), radial hover glow (`radial_glow.rs`), Aero Peek IPC (`peek.rs`), minimize button origins (`minimize.rs`) |
 | `crates/aero-start/` | Distro Start orb (300ms fade, click-close grace), Cinnamon-inspired 3-column Evolved Aero Start Menu v2, `pop-launcher` IPC search, XDG catalog/places/recent files, `--toggle` socket, power rail |
-| `crates/aero-tasks/` | Superbar task pills, `CombineWhenFull` grouping, 1:1 smooth drag-to-reorder (`reorder.rs`), live thumbnail strip (`thumbnail.rs`), Wayland toplevel management (`wayland.rs`) |
+| `crates/aero-tasks/` | Superbar task pills, `CombineWhenFull` grouping, 1:1 smooth drag-to-reorder (`reorder.rs`), live thumbnail strip (shared `aero_common::preview_layout`), Wayland toplevel management (`wayland.rs`, capture via `aero_common::screencopy`) |
 | `crates/aero-clock/` | Tray clock & calendar popup |
 | `crates/aero-show-desktop/` | Right-edge Show Desktop / Aero Peek sliver with native `wlr-layer-shell` bottom-right Fitts corner hitbox (`corner_hitbox.rs`) |
 
 ## Non-negotiables for `crates/`
 
-1. **Reuse `aero-common` first:** Never duplicate DWM colorization math, accent parsing, context-menu styling, radial glow rendering, or Peek signaling in an individual applet.
+1. **Reuse `aero-common` first:** Never duplicate DWM colorization math, accent parsing, context-menu styling, radial glow rendering, Peek signaling, animation easing, preview glass frames, preview card layout/styling, or screencopy thumbnail capture in an individual applet. Follow `reference/PERFORMANCE_GUIDE.md`.
 2. **Inherit DPI, density, and context-menu colors from COSMIC:** Never hardcode fixed pixel assumptions that break HiDPI scaling, and never override COSMIC's context-menu surface/text tokens with static mismatched colors.
 3. **Never fork `libcosmic`:** Work within upstream `libcosmic` / `CosmicTheme/v2` APIs. Note missing theme tokens (e.g., 2-stop gradients, hover borders) as upstream contribution candidates in the PR body.
 4. **Live accent & dark-mode parity:** Prefer `aero_common::dwm::glass_overlay_stops(accent)` and live COSMIC theme tokens over hardcoded static blue-teal flyout gradients.
