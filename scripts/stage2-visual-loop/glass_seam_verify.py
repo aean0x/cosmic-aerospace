@@ -11,6 +11,10 @@ Checks (all sample positions are offsets from the detected outer frame corners
   caption-glow     hovered: top border row y0 above the hovered caption button must be
                    illuminated by the glow.  idle: no stray box/glow below the caption
                    strip (y0+22 .. y0+28, kept inside the glass titlebar).
+  glass-border     does the frame (window, popup, flyout, jump list, launcher) carry an
+                   Aero glass border: inward from the outer stroke, a specular highlight
+                   at +1 px and a tinted glass rim band at +2..+6 px that is darker than
+                   the highlight. Auto-detected, or limited by --roi / given by --bbox.
   freshness        refuse captures older than --min-mtime.
 
 Exit status: 0 pass, 1 fail, 2 inconclusive / usage error.
@@ -544,10 +548,337 @@ def annotate(path: str, img: np.ndarray, fr: dict, checks: dict, out: str):
     return out
 
 
+
+
+# ---------------------------------------------------------------- glass-border presence
+# Inward offsets from the outer stroke (0): +1 specular highlight, +2..+6 translucent
+# glass rim band, +7/+8 inner border, +12..+20 content interior.
+GB_RIM = (2, 7)
+GB_INNER = (12, 21)
+GB = {
+    "highlight_jump": 60.0,   # L(+1) - L(0): specular line right inside the outer stroke
+    "highlight_rim": 20.0,    # L(+1) - median L(+2..+6): the highlight is a thin line, then tinted rim
+    "rim_interior": 25.0,     # |median L(rim) - median L(interior)|: rim is distinct from content
+}
+
+
+def _roi_bounds(img, roi):
+    H, W = img.shape[:2]
+    if roi is None:
+        return 0, 0, W, H
+    x, y, w, h = roi
+    return max(0, x), max(0, y), min(W, x + w), min(H, y + h)
+
+
+def _edge_runs(L, roi, min_run=40):
+    """Candidate outer-stroke lines on each side inside roi.
+
+    Glass edge: dark stroke followed inward by a bright specular line.
+    Plain edge (fallback, for frames without glass): any strong straight step.
+    Returns dict side -> list of (pos, a, b, kind, strength).
+    """
+    rx0, ry0, rx1, ry1 = roi
+    sub = L[ry0:ry1, rx0:rx1]
+    h, w = sub.shape
+    out = {"top": [], "bottom": [], "left": [], "right": []}
+    if h < 30 or w < 30:
+        return out
+
+    def collect(side, glass_mask, plain_mask, offset_pos):
+        for kind, mask in (("glass", glass_mask), ("plain", plain_mask)):
+            for i in range(mask.shape[0]):
+                run, a, b = _longest_run(mask[i])
+                if run >= min_run:
+                    out[side].append((offset_pos(i), a, b, kind, run))
+
+    # rows: mask index y refers to row y (top) ; for bottom, stroke row y with specular at y-1
+    top_g = np.zeros((h, w), bool)
+    bot_g = np.zeros((h, w), bool)
+    top_p = np.zeros((h, w), bool)
+    bot_p = np.zeros((h, w), bool)
+    for y in range(h):
+        if y + 1 < h:
+            top_g[y] = (sub[y] < 125) & (sub[y + 1] - sub[y] > 45) & (sub[y + 1] > 130)
+        if y - 1 >= 0:
+            bot_g[y] = (sub[y] < 125) & (sub[y - 1] - sub[y] > 45) & (sub[y - 1] > 130)
+        if y - 1 >= 0:
+            step = np.abs(sub[y] - sub[y - 1]) > 30
+            top_p[y] = step
+            bot_p[y] = step
+    collect("top", top_g, top_p, lambda i: i + ry0)
+    collect("bottom", bot_g, bot_p, lambda i: i + ry0)
+
+    left_g = np.zeros((w, h), bool)
+    right_g = np.zeros((w, h), bool)
+    left_p = np.zeros((w, h), bool)
+    right_p = np.zeros((w, h), bool)
+    for x in range(w):
+        if x + 1 < w:
+            left_g[x] = (sub[:, x] < 125) & (sub[:, x + 1] - sub[:, x] > 45) & (sub[:, x + 1] > 130)
+        if x - 1 >= 0:
+            right_g[x] = (sub[:, x] < 125) & (sub[:, x - 1] - sub[:, x] > 45) & (sub[:, x - 1] > 130)
+        if x - 1 >= 0:
+            step = np.abs(sub[:, x] - sub[:, x - 1]) > 30
+            left_p[x] = step
+            right_p[x] = step
+    collect("left", left_g, left_p, lambda i: i + rx0)
+    collect("right", right_g, right_p, lambda i: i + rx0)
+    for side in out:
+        # shift run extents back to image coordinates
+        base = rx0 if side in ("top", "bottom") else ry0
+        out[side] = [(p, a + base, b + base, k, s) for (p, a, b, k, s) in out[side]]
+    return out
+
+
+def detect_border_frame(img, roi=None, bbox=None):
+    """Outer boundary of a frame (window, popup, flyout, jump list, launcher).
+
+    Prefers the dark outer stroke + specular highlight signature of an Aero frame;
+    falls back to the strongest straight step edges so a frame that lost its glass
+    border is still located and can fail numerically.
+    """
+    L = L_of(img)
+    H, W = L.shape
+    if bbox is not None:
+        x0, y0, x1, y1 = bbox
+        return {"x0": x0, "y0": y0, "x1": x1, "y1": y1, "source": "bbox", "edge_kind": "given"}
+    rb = _roi_bounds(img, roi)
+    tb = find_taskbar_top(L)
+    if tb is not None and tb - 2 > 40:
+        rb = (rb[0], rb[1], rb[2], min(rb[3], tb - 1))   # the Superbar is not the frame under test
+    runs = _edge_runs(L, rb)
+    frame = {"source": "roi" if roi else "auto"}
+
+    def pick(side, kind, lo=None, hi=None, span=None):
+        cands = [c for c in runs[side] if c[3] == kind]
+        if lo is not None:
+            cands = [c for c in cands if c[0] >= lo]
+        if hi is not None:
+            cands = [c for c in cands if c[0] <= hi]
+        if span is not None:
+            a, b = span
+            cands = [c for c in cands if min(c[2], b) - max(c[1], a) >= 0.5 * max(1, b - a)]
+        if not cands:
+            return None
+        # glass: strongest run; plain: outermost strong run
+        if kind == "glass":
+            return max(cands, key=lambda c: c[4])
+        strong = [c for c in cands if c[4] >= 0.6 * max(c[4] for c in cands)]
+        if side in ("top", "left"):
+            return min(strong, key=lambda c: c[0])
+        return max(strong, key=lambda c: c[0])
+
+    kind = "glass"
+    top = pick("top", "glass")
+    if top is None:
+        kind = "plain"
+        top = pick("top", "plain")
+    if top is None:
+        return {"x0": None, "y0": None, "x1": None, "y1": None, "source": "undetected"}
+    y0, a, b = top[0], top[1], top[2]
+    span = (a, b)
+    bottom = pick("bottom", kind, lo=y0 + 24, span=span)
+    left = pick("left", kind, hi=a + 12, span=None)
+    right = pick("right", kind, lo=b - 12, span=None)
+    # sides: restrict to vertical extent of the frame when bottom known
+    frame.update({
+        "x0": None if left is None else int(left[0]),
+        "y0": int(y0),
+        "x1": None if right is None else int(right[0]),
+        "y1": None if bottom is None else int(bottom[0]),
+        "edge_kind": kind,
+        "top_run": [int(a), int(b)],
+    })
+    return frame
+
+
+def _inward_profile(img, side, frame, a, b):
+    """Median RGB profile inward from the outer edge; index i == offset i (0 = outer stroke)."""
+    H, W = img.shape[:2]
+    vals = []
+    n = 22
+    for off in range(0, n):
+        if side == "top":
+            y = frame["y0"] + off
+            if y >= H:
+                break
+            vals.append(np.median(img[y, a:b], axis=0))
+        elif side == "bottom":
+            y = frame["y1"] - off
+            if y < 0:
+                break
+            vals.append(np.median(img[y, a:b], axis=0))
+        elif side == "left":
+            x = frame["x0"] + off
+            if x >= W:
+                break
+            vals.append(np.median(img[a:b, x], axis=0))
+        else:
+            x = frame["x1"] - off
+            if x < 0:
+                break
+            vals.append(np.median(img[a:b, x], axis=0))
+    return np.asarray(vals)
+
+
+def _outside_rgb(img, side, frame, a, b):
+    H, W = img.shape[:2]
+    pts = []
+    for off in (2, 3, 4):
+        if side == "top":
+            y = frame["y0"] - off
+            if y >= 0:
+                pts.append(np.median(img[y, a:b], axis=0))
+        elif side == "bottom":
+            y = frame["y1"] + off
+            if y < H:
+                pts.append(np.median(img[y, a:b], axis=0))
+        elif side == "left":
+            x = frame["x0"] - off
+            if x >= 0:
+                pts.append(np.median(img[a:b, x], axis=0))
+        else:
+            x = frame["x1"] + off
+            if x < W:
+                pts.append(np.median(img[a:b, x], axis=0))
+    return None if not pts else np.median(np.asarray(pts), axis=0)
+
+
+def check_glass_border(img, frame):
+    if frame.get("y0") is None:
+        return {"status": "inconclusive", "note": "no frame boundary found"}
+    x0, y0, x1, y1 = frame.get("x0"), frame["y0"], frame.get("x1"), frame.get("y1")
+    sides = {}
+    ta, tb = frame.get("top_run", [None, None])
+    if ta is None:
+        ta, tb = (x0 or 0) + 12, (x1 or img.shape[1]) - 12
+    # sample the middle of each side, away from rounded corners
+    if x0 is not None and x1 is not None:
+        mx0, mx1 = x0 + int((x1 - x0) * 0.25), x0 + int((x1 - x0) * 0.75)
+    else:
+        mx0, mx1 = ta + 12, tb - 12
+    if y1 is not None:
+        my0, my1 = y0 + int((y1 - y0) * 0.25), y0 + int((y1 - y0) * 0.75)
+    else:
+        my0, my1 = y0 + 20, y0 + 60
+    specs = [("top", mx0, mx1)]
+    if y1 is not None:
+        specs.append(("bottom", mx0, mx1))
+    if x0 is not None:
+        specs.append(("left", my0, my1))
+    if x1 is not None:
+        specs.append(("right", my0, my1))
+    findings = []
+    passed = 0
+    for side, a, b in specs:
+        if b - a < 8:
+            continue
+        prof = _inward_profile(img, side, frame, a, b)
+        if len(prof) < GB_INNER[1]:
+            continue
+        pl = L_of(prof)
+        stroke = float(pl[0])
+        highlight = float(pl[1])
+        rim = float(np.median(pl[GB_RIM[0]:GB_RIM[1]]))
+        interior = float(np.median(pl[GB_INNER[0]:GB_INNER[1]]))
+        rim_rgb = np.median(prof[GB_RIM[0]:GB_RIM[1]], axis=0)
+        int_rgb = np.median(prof[GB_INNER[0]:GB_INNER[1]], axis=0)
+        outside = _outside_rgb(img, side, frame, a, b)
+        jump = highlight - stroke
+        h_rim = highlight - rim
+        r_int = rim - interior
+        ok_jump = jump >= GB["highlight_jump"]
+        ok_hr = h_rim >= GB["highlight_rim"]
+        ok_ri = abs(r_int) >= GB["rim_interior"]
+        # rim-vs-interior is reported as a diagnostic only: on a window's top edge the
+        # interior (+12..+20) is still titlebar glass, so it cannot gate the verdict.
+        ok = ok_jump and ok_hr
+        passed += int(ok)
+        entry = {
+            "stroke_luma": r2(stroke),
+            "highlight_luma": r2(highlight),
+            "rim_luma": r2(rim),
+            "interior_luma": r2(interior),
+            "highlight_jump": r2(jump),
+            "highlight_minus_rim": r2(h_rim),
+            "rim_minus_interior": r2(r_int),
+            "rim_vs_interior": tone(rim_rgb, int_rgb),
+            "profile_luma": [r2(v) for v in pl],
+            "glass_border": bool(ok),
+        }
+        if outside is not None:
+            entry["outside_rgb"] = [int(round(v)) for v in outside]
+            entry["rim_vs_outside"] = tone(rim_rgb, outside)
+        sides[side] = entry
+        if not ok:
+            why = []
+            if not ok_jump:
+                why.append(f"highlight jump {r2(jump)} < {GB['highlight_jump']}")
+            if not ok_hr:
+                why.append(f"highlight-rim {r2(h_rim)} < {GB['highlight_rim']}")
+            findings.append(f"{side}: no Aero glass border ({'; '.join(why)})")
+    if not sides:
+        return {"status": "inconclusive", "note": "frame sides too small to sample", "frame": frame}
+    status = "pass" if not findings else "fail"
+    return {"status": status, "edge_kind": frame.get("edge_kind"), "sides_passed": passed,
+            "sides_checked": len(sides), "sides": sides, "findings": findings}
+
+
+
+
+def annotate_border(path, bf, checks, out):
+    """4x nearest-neighbour crops of each failing glass-border side, outer edge marked."""
+    gb = checks.get("glass-border", {})
+    x0, y0, x1, y1 = bf.get("x0"), bf.get("y0"), bf.get("x1"), bf.get("y1")
+    if y0 is None:
+        return None
+    im = Image.open(path).convert("RGB")
+    W, H = im.size
+    cx0 = x0 if x0 is not None else bf.get("top_run", [0, W])[0]
+    cx1 = x1 if x1 is not None else bf.get("top_run", [0, W])[1]
+    cy1 = y1 if y1 is not None else y0 + 80
+    mx, my = (cx0 + cx1) // 2, (y0 + cy1) // 2
+    tiles = []
+    for side, e in gb.get("sides", {}).items():
+        if e.get("glass_border"):
+            continue
+        if side == "top":
+            box = (mx - 20, y0 - 4, mx + 20, y0 + 24)
+        elif side == "bottom":
+            box = (mx - 20, cy1 - 24, mx + 20, cy1 + 5)
+        elif side == "left":
+            box = (cx0 - 4, my - 20, cx0 + 24, my + 20)
+        else:
+            box = (cx1 - 24, my - 20, cx1 + 5, my + 20)
+        c = crop_scale(im, box, 4)
+        tiles.append((side, box, c, e))
+    if not tiles:
+        return None
+    Wt = sum(c.width for _, _, c, _ in tiles) + 8 * (len(tiles) - 1)
+    Ht = max(c.height for _, _, c, _ in tiles) + 18
+    cv = Image.new("RGB", (Wt, Ht), (20, 20, 24))
+    dr = ImageDraw.Draw(cv)
+    ox = 0
+    for side, box, c, e in tiles:
+        cv.paste(c, (ox, 18))
+        dr.text((ox + 4, 3), f"{side} 4x jump {e['highlight_jump']} h-rim {e['highlight_minus_rim']}", fill=(255, 120, 120))
+        if side in ("top", "bottom"):
+            edge = y0 if side == "top" else cy1
+            yy = 18 + (edge - box[1]) * 4
+            dr.line([(ox, yy), (ox + c.width, yy)], fill=(255, 40, 40), width=1)
+        else:
+            edge = cx0 if side == "left" else cx1
+            xx = ox + (edge - box[0]) * 4
+            dr.line([(xx, 18), (xx, 18 + c.height)], fill=(255, 40, 40), width=1)
+        ox += c.width + 8
+    cv.save(out)
+    return out
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("image")
-    ap.add_argument("--check", default="seam", help="comma list of seam,taskbar-parity,caption-glow,freshness or all")
+    ap.add_argument("--check", default="seam", help="comma list of seam,taskbar-parity,caption-glow,glass-border,freshness or all")
+    ap.add_argument("--roi", help="x,y,w,h region that contains the frame to test (glass-border)")
     ap.add_argument("--bbox", help="x0,y0,x1[,y1] outer frame corners if auto-detection is not possible")
     ap.add_argument("--caption-state", choices=["hover", "idle"], default="idle")
     ap.add_argument("--idle", help="idle (no hover) capture of the same window for caption-glow hover comparison")
@@ -578,6 +909,14 @@ def main() -> int:
         report["checks"]["seam"] = check_seam(img, fr)
     if "taskbar-parity" in checks:
         report["checks"]["taskbar-parity"] = check_taskbar(img, fr)
+    if "glass-border" in checks:
+        roi = tuple(int(v) for v in a.roi.split(",")) if a.roi else None
+        gb_bbox = None
+        if bbox:
+            gb_bbox = bbox if len(bbox) == 4 else (bbox[0], bbox[1], bbox[2], None)
+        bf = detect_border_frame(img, roi, gb_bbox)
+        report["border_frame"] = bf
+        report["checks"]["glass-border"] = check_glass_border(img, bf)
     if "caption-glow" in checks:
         idle = load(a.idle) if a.idle else None
         report["checks"]["caption-glow"] = check_caption(img, fr, a.caption_state, idle)
@@ -588,12 +927,16 @@ def main() -> int:
         rc = 2
     report["status"] = {0: "pass", 1: "fail", 2: "inconclusive"}[rc]
     if rc == 1 and a.annotate:
-        report["annotated"] = annotate(a.image, img, fr, report["checks"], a.annotate)
+        if "glass-border" in report["checks"] and report["checks"]["glass-border"]["status"] == "fail":
+            report["annotated"] = annotate_border(a.image, report["border_frame"], report["checks"], a.annotate)
+        elif fr.get("y0") is not None:
+            report["annotated"] = annotate(a.image, img, fr, report["checks"], a.annotate)
     txt = json.dumps(report, indent=2)
     if a.json:
         with open(a.json, "w") as f:
             f.write(txt + "\n")
-    print(f"glass-seam-verify: {report['status']}  frame={fr}")
+    shown = report.get("border_frame", fr) if "glass-border" in report["checks"] and not need_frame else fr
+    print(f"glass-seam-verify: {report['status']}  frame={shown}")
     for name, c in report["checks"].items():
         print(f"  {name}: {c['status']}")
         for fnd in c.get("findings", []):

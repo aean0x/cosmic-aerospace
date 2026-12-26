@@ -157,5 +157,67 @@ class FreshnessTests(unittest.TestCase):
             self.assertEqual(fresh.returncode, 0, fresh.stdout + fresh.stderr)
 
 
+
+def synth_popup(kind="glass"):
+    """Popup on wallpaper. kind: glass (Aero rim), flat (opaque fill), flat1px (1 px grey border)."""
+    im = np.zeros((H, W, 3), dtype=np.uint8)
+    im[:, :] = (20, 90, 170)
+    px0, py0, px1, py1 = 520, 300, 860, 540
+    if kind == "glass":
+        im[py0:py1 + 1, px0:px1 + 1] = (30, 34, 52)
+        im[py0 + 1:py1, px0 + 1:px1] = (200, 214, 228)          # specular highlight
+        im[py0 + 2:py1 - 1, px0 + 2:px1 - 1] = (60, 90, 120)    # tinted glass rim band
+        im[py0 + 9:py1 - 8, px0 + 9:px1 - 8] = (226, 230, 234)  # content
+    else:
+        im[py0:py1 + 1, px0:px1 + 1] = (236, 238, 242)
+        if kind == "flat1px":
+            im[py0, px0:px1 + 1] = (120, 120, 120)
+            im[py1, px0:px1 + 1] = (120, 120, 120)
+            im[py0:py1 + 1, px0] = (120, 120, 120)
+            im[py0:py1 + 1, px1] = (120, 120, 120)
+    im[TB_TOP:H, :] = TASK
+    im[TB_TOP, :] = BEVEL
+    im[TB_TOP - 1, :] = STROKE
+    return im.astype(np.float64), (px0, py0, px1, py1)
+
+
+class GlassBorderTests(unittest.TestCase):
+    def test_detects_glass_popup(self):
+        img, (px0, py0, px1, py1) = synth_popup("glass")
+        fr = g.detect_border_frame(img)
+        self.assertEqual((fr["x0"], fr["y0"], fr["x1"], fr["y1"]), (px0, py0, px1, py1))
+
+    def test_glass_popup_passes_on_all_sides(self):
+        img, _ = synth_popup("glass")
+        res = g.check_glass_border(img, g.detect_border_frame(img))
+        self.assertEqual(res["status"], "pass", res["findings"])
+        self.assertEqual(res["sides_passed"], 4)
+
+    def test_flat_opaque_popup_fails(self):
+        img, _ = synth_popup("flat")
+        res = g.check_glass_border(img, g.detect_border_frame(img))
+        self.assertEqual(res["status"], "fail")
+        self.assertEqual(res["sides_passed"], 0)
+        self.assertTrue(all("no Aero glass border" in f for f in res["findings"]))
+
+    def test_flat_popup_with_one_px_border_fails(self):
+        img, _ = synth_popup("flat1px")
+        res = g.check_glass_border(img, g.detect_border_frame(img))
+        self.assertEqual(res["status"], "fail")
+        self.assertEqual(res["sides_passed"], 0)
+
+    def test_bbox_and_roi(self):
+        img, box = synth_popup("glass")
+        res = g.check_glass_border(img, g.detect_border_frame(img, bbox=box))
+        self.assertEqual(res["status"], "pass", res["findings"])
+        fr = g.detect_border_frame(img, roi=(480, 260, 420, 300))
+        self.assertEqual((fr["x0"], fr["y0"], fr["x1"], fr["y1"]), box)
+        flat, _ = synth_popup("flat")
+        self.assertEqual(g.check_glass_border(flat, g.detect_border_frame(flat, roi=(480, 260, 420, 300)))["status"], "fail")
+
+    def test_window_frame_passes(self):
+        res = g.check_glass_border(synth().astype(np.float64), g.detect_border_frame(synth().astype(np.float64)))
+        self.assertEqual(res["status"], "pass", res["findings"])
+
 if __name__ == "__main__":
     unittest.main()
