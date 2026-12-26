@@ -1,0 +1,11 @@
+--- a/src/app/cosmic.rs
++++ b/src/app/cosmic.rs
+@@ -1759,7 +1759,7 @@
+                 view,
+             ),
+         );
+-        live_settings_task.chain(get_layer_surface(settings))
++        get_layer_surface(settings).chain(live_settings_task)
+     }
+ 
+     #[cfg(wayland_platform)]
