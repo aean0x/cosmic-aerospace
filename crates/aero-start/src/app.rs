@@ -385,13 +385,20 @@ impl AeroStart {
     fn on_frame_tick(&mut self, now: Instant) -> app::Task<Message> {
         let Some(id) = self.popup else { return Task::none() };
         let mut blur_dirty = false;
+        let mut refocus_search = false;
         if self.drawer.is_animating() {
-            if !self.drawer.advance(now) { self.sync_cursor_track(); }
+            if !self.drawer.advance(now) {
+                self.sync_cursor_track();
+                if self.search_query.is_empty() && !self.customizer_open && self.action_menu.is_none() && !self.power_overflow_open {
+                    refocus_search = true;
+                }
+            }
             blur_dirty = true;
         }
         let drag_task = if self.drag_mode.is_some() { self.apply_drag_position(id) } else { Task::none() };
         let blur_task = if blur_dirty { self.commit_blur_now(id) } else { Task::none() };
-        Task::batch([drag_task, blur_task])
+        let foc_task = if refocus_search { self.focus_search() } else { Task::none() };
+        Task::batch([drag_task, blur_task, foc_task])
     }
     fn arm_category_hover_expand(&mut self, c: CategoryId) -> app::Task<Message> {
         match self.category_hover_expand.on_enter(c, self.drawer_open, self.config.category_hover) {
@@ -983,7 +990,7 @@ impl Application for AeroStart {
             },
             Message::WindowEvent(id, e) => if self.core.main_window_id() == Some(id) { self.orb.on_window_hover(true, self.popup.is_some(), e); self.sync_bleed_render(); }
             Message::PopupFocused(id) if self.popup == Some(id) && !self.customizer_open && self.action_menu.is_none() && !self.power_overflow_open => {
-                if !self.search_query.is_empty() { return self.focus_search(); }
+                return self.focus_search();
             }
             Message::PopupFocused(_) => {}
             Message::PopupResized(id, s) if self.popup == Some(id) => {
@@ -1075,7 +1082,7 @@ impl Application for AeroStart {
                 let dr = self.sync_drawer();
                 let sc = if self.scroll_y[2] > 0.0 { self.scroll_results_top() } else { Task::none() };
                 // Preserve keyboard focus in the search input when clearing via Ctrl+A + Backspace.
-                let foc = if was_non_empty && self.search_query.is_empty() && !self.customizer_open { self.focus_search() } else { Task::none() };
+                let foc = if should_refocus_search_on_change(was_non_empty, self.search_query.is_empty(), self.customizer_open) { self.focus_search() } else { Task::none() };
                 return Task::batch([cc, sc, dr, foc]);
             }
             Message::SelectAllSearch => if self.popup.is_some() && !self.customizer_open && !self.search_query.is_empty() { let id = self.search_input_id.clone(); return Task::batch([widget::text_input::focus(id.clone()), widget::text_input::select_all(id)]); }
@@ -1086,7 +1093,8 @@ impl Application for AeroStart {
                 self.search_pending = false; self.send_launcher(LauncherRequest::Interrupt); self.nav.reset_for_search();
                 self.sync_cursor_track();
                 let dr = self.sync_drawer();
-                return Task::batch([self.scroll_results_top(), dr]);
+                let foc = if !self.customizer_open { self.focus_search() } else { Task::none() };
+                return Task::batch([self.scroll_results_top(), dr, foc]);
             }
             Message::KeyCharFallback(ch) => { self.action_menu = None; self.power_overflow_open = false; let n = format!("{}{ch}", self.search_query); return Task::batch([self.update(Message::SearchChanged(n)), self.focus_search()]); }
             Message::KeyBackspaceFallback { word } => {
@@ -1316,5 +1324,22 @@ mod tests {
         assert_eq!(pop_search_query("foo/", true), "");
         assert_eq!(pop_search_query("a/b/", true), "a/");
         assert_eq!(pop_search_query("/", true), "");
+    }
+}
+
+fn should_refocus_search_on_change(was_non_empty: bool, now_empty: bool, customizer_open: bool) -> bool {
+    was_non_empty && now_empty && !customizer_open
+}
+
+#[cfg(test)]
+mod search_focus_tests {
+    use super::*;
+
+    #[test]
+    fn clearing_non_empty_search_to_empty_retains_focus() {
+        assert!(should_refocus_search_on_change(true, true, false));
+        assert!(!should_refocus_search_on_change(false, true, false));
+        assert!(!should_refocus_search_on_change(true, false, false));
+        assert!(!should_refocus_search_on_change(true, true, true));
     }
 }

@@ -24,7 +24,7 @@ pub const BLOOM_STEPS: u8 = 12;
 /// click sparkle peaks at 1 and subsides only a little to the settled active level.
 pub const HOVER_MINOR_GLOW: f32 = 0.36;
 pub const ACTIVE_SETTLED_GLOW: f32 = 0.86;
-pub const CLICK_PEAK_GLOW: f32 = 1.0;
+pub const CLICK_PEAK_GLOW: f32 = 1.15;
 /// Extra lift when hovering an already active tile (hover stays a little brighter than active idle).
 pub const ACTIVE_HOVER_LIFT: f32 = 0.08;
 
@@ -49,8 +49,21 @@ pub fn resting_glow(state: GlassTileState, hover: f32) -> f32 {
 /// currently shows (e.g. the minor hover glow) with no dip: the front expands from the centre and
 /// the interior rises to the peak over 150 ms, then the whole tile settles slightly below the peak.
 pub fn click_sparkle_at(elapsed_ms: f32, start: f32) -> TileGlow {
-    let start = start.clamp(0.0, 1.0);
+    let start = start.clamp(0.0, CLICK_PEAK_GLOW);
     if elapsed_ms <= 0.0 { return TileGlow::uniform(start); }
+    // Already-active tile re-click: smoothly lift the entire tile uniformly from its idle active
+    // peak up to CLICK_PEAK_GLOW (+15%) and settle back down to that idle active peak with no
+    // radial wipe underneath and no dip below idle active.
+    if start >= ACTIVE_SETTLED_GLOW - 1e-4 {
+        let base = start.max(ACTIVE_SETTLED_GLOW);
+        if elapsed_ms < CLICK_GLOW_IN_MS {
+            let t = elapsed_ms / CLICK_GLOW_IN_MS;
+            let e = 1.0 - (1.0 - t).powi(3);
+            return TileGlow::uniform(base + (CLICK_PEAK_GLOW - base).max(0.0) * e);
+        }
+        let s = ((elapsed_ms - CLICK_GLOW_IN_MS) / CLICK_SETTLE_MS).clamp(0.0, 1.0);
+        return TileGlow::uniform(CLICK_PEAK_GLOW + (base - CLICK_PEAK_GLOW) * smoothstep(s));
+    }
     if elapsed_ms < CLICK_GLOW_IN_MS {
         let t = elapsed_ms / CLICK_GLOW_IN_MS;
         let e = 1.0 - (1.0 - t).powi(3); // ease-out: snappy start, soft arrival at the edges
@@ -155,7 +168,7 @@ pub fn render_glass_tile_rgba_ex(tile: u32, pad: u32, scale: f32, state: GlassTi
     let side = (((tile + 2 * pad) as f32) * scale).round().max(1.0) as u32;
     let mut out = vec![0u8; (side * side * 4) as usize];
     let br = glow.radius.clamp(0.0, 1.0);
-    let (g_in, g_out) = (glow.inner.clamp(0.0, 1.0), glow.outer.clamp(0.0, 1.0));
+    let (g_in, g_out) = (glow.inner.clamp(0.0, CLICK_PEAK_GLOW), glow.outer.clamp(0.0, CLICK_PEAK_GLOW));
     let (t, p) = (tile as f32, pad as f32);
     let g = [p, p, p + t, p + t];
     let r = 1.5;
@@ -199,11 +212,16 @@ pub fn render_glass_tile_rgba_ex(tile: u32, pad: u32, scale: f32, state: GlassTi
             } else {
                 // Flat glass fill with the classic Aero top/bottom sheen split, brightened by the glow level
                 // from subtle inactive glass toward the bright jewel peak.
-                let f = lerp(stops(&dim.fill, v), stops(&jewel.fill, v), level);
+                let level_base = level.min(1.0);
+                let overdrive = (level - 1.0).max(0.0);
+                let f = lerp(stops(&dim.fill, v), stops(&jewel.fill, v), level_base);
                 over(&mut o, with_a(f, inside));
                 if v < 0.5 {
-                    let sheen = dim.sheen + (jewel.sheen - dim.sheen) * level;
-                    over(&mut o, c8(WHITE, sheen * (1.0 - v / 0.5) * 0.6 * inside));
+                    let sheen = dim.sheen + (jewel.sheen - dim.sheen) * level_base;
+                    over(&mut o, c8(WHITE, (sheen * (1.0 - v / 0.5) * 0.6 + overdrive * 0.95 * (1.0 - v / 0.5)) * inside));
+                }
+                if overdrive > 0.0 {
+                    over(&mut o, c8(WHITE, (overdrive * 1.15).min(0.45) * inside));
                 }
                 // Real cut-glass variance (subtle, not skeuomorphic): a soft diagonal reflection
                 // band running from the upper-left toward the lower-right, a brighter upper-left
@@ -221,7 +239,7 @@ pub fn render_glass_tile_rgba_ex(tile: u32, pad: u32, scale: f32, state: GlassTi
                     let clip = cov(sd_rrect(px, py, inset(g, 2.0), (r - 1.0).max(0.0)), scale);
                     let nd = (px - cx).hypot(py - cy) / corner;
                     let core = (1.0 - nd).max(0.0).powf(1.2);
-                    over(&mut o, with_a(jewel.bloom, level * level * core * 0.55 * clip));
+                    over(&mut o, with_a(jewel.bloom, (level * level * core * 0.55).min(1.0) * clip));
                 }
             }
 
@@ -540,5 +558,38 @@ mod tests {
         // Above four the lower-right slot holds a white plus instead of a pane.
         assert_ne!(five, four);
         assert!(px(&five, 48, 12, 12)[3] > 40 && px(&five, 48, 36, 12)[3] > 40 && px(&five, 48, 12, 36)[3] > 40);
+    }
+
+    #[test]
+    fn active_reclick_rises_from_idle_peak_to_115_and_settles_without_dip() {
+        assert!((CLICK_PEAK_GLOW - 1.15).abs() < 1e-6);
+        let idle = ACTIVE_SETTLED_GLOW;
+        let g0 = click_sparkle_at(0.0, idle);
+        assert_eq!(g0, TileGlow::uniform(idle));
+        let mut prev = idle;
+        for step in 1..=15 {
+            let ms = step as f32 * (CLICK_GLOW_IN_MS / 15.0);
+            let g = click_sparkle_at(ms, idle);
+            assert!((g.inner - g.outer).abs() < 1e-6, "active re-click must be uniform (no radial wipe flicker)");
+            assert!(g.inner >= prev - 1e-6, "must rise monotonically during glow-in");
+            prev = g.inner;
+        }
+        let peak = click_sparkle_at(CLICK_GLOW_IN_MS, idle);
+        assert!((peak.inner - CLICK_PEAK_GLOW).abs() < 1e-5);
+        for step in 1..=15 {
+            let ms = CLICK_GLOW_IN_MS + step as f32 * (CLICK_SETTLE_MS / 15.0);
+            let g = click_sparkle_at(ms, idle);
+            assert!(g.inner >= idle - 1e-5, "must never dip below idle active peak");
+            assert!(g.inner <= CLICK_PEAK_GLOW + 1e-5);
+        }
+        let settled = click_sparkle_at(CLICK_GLOW_IN_MS + CLICK_SETTLE_MS, idle);
+        assert!((settled.inner - idle).abs() < 1e-5);
+        // Rendered pixel brightness at CLICK_PEAK_GLOW must exceed ACTIVE_SETTLED_GLOW.
+        let idle_px = render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Active, TileGlow::uniform(idle), SKY).2;
+        let peak_px = render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Active, peak, SKY).2;
+        let mean_luma = |px: &[u8]| -> f64 {
+            px.chunks_exact(4).map(|c| 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64).sum::<f64>() / (px.len() / 4) as f64
+        };
+        assert!(mean_luma(&peak_px) > mean_luma(&idle_px) + 5.0, "press peak must render visibly brighter than idle active");
     }
 }

@@ -16,6 +16,7 @@ in
   aero-glass-assets = final.callPackage ./pkgs/aero-glass-assets.nix { };
   atp-assets = final.callPackage ./pkgs/atp-assets.nix { };
   aero-applets = final.callPackage ./pkgs/aero-applets.nix { };
+  openxplorer = final.callPackage ./pkgs/openxplorer.nix { };
 
   cosmic-comp = prev.cosmic-comp.overrideAttrs (old: {
     CARGO_PROFILE_RELEASE_LTO = "thin";

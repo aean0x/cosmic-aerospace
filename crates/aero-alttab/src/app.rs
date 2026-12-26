@@ -5,7 +5,8 @@
 //! inside a glossy accent-tinted selection frame. Only real windows are listed.
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+use aero_common::peek::{send_peek_clear, send_peek_window};
 
 use aero_common::prelude::*;
 use aero_common::preview_glass::{preview_glass_accent, preview_glass_frame};
@@ -33,6 +34,8 @@ const FRAME_PAD_V: f32 = 10.0;
 const HEADER_ICON: u16 = 16;
 /// Soft outer shadow margin around the glass frame.
 const SHADOW_PAD: f32 = 14.0;
+/// Dwell before hovering an Alt-Tab tile triggers Aero Peek on that window.
+const HOVER_PEEK_DELAY_MS: u64 = 200;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -41,6 +44,7 @@ pub enum Message {
     /// The overlay layer surface exists; safe to commit the compositor blur rect.
     SurfaceReady(window::Id),
     Hover(Option<usize>),
+    PeekTick(Instant),
     Click(usize),
 }
 
@@ -49,6 +53,34 @@ pub enum KeyEvent { Press(Key, keyboard::Modifiers), AltReleased }
 
 struct Overlay { id: window::Id, windows: Vec<String>, selected: usize, opened: Instant, blurred: bool }
 
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct HoverPeekState {
+    pending: Option<(Instant, usize)>,
+    active: bool,
+}
+
+impl HoverPeekState {
+    fn on_enter(&mut self, idx: usize, now: Instant) {
+        self.pending = Some((now, idx));
+    }
+
+    fn on_leave_or_cancel(&mut self) -> bool {
+        self.pending = None;
+        std::mem::take(&mut self.active)
+    }
+
+    fn poll(&mut self, now: Instant) -> Option<usize> {
+        let (since, idx) = self.pending?;
+        if now.saturating_duration_since(since) >= Duration::from_millis(HOVER_PEEK_DELAY_MS) {
+            self.pending = None;
+            self.active = true;
+            return Some(idx);
+        }
+        None
+    }
+}
+
 pub struct AeroAltTab {
     core: app::Core,
     tx: Option<Sender>,
@@ -56,6 +88,7 @@ pub struct AeroAltTab {
     mru: Mru,
     overlay: Option<Overlay>,
     hovered: Option<usize>,
+    peek: HoverPeekState,
     thumbnails: HashMap<String, image::Handle>,
     accent: [f32; 3],
     follow_cosmic_accent: bool,
@@ -67,11 +100,13 @@ type Sender = cosmic::cctk::sctk::reexports::calloop::channel::Sender<WaylandReq
 
 impl AeroAltTab {
     fn send(&self, req: WaylandRequest) { if let Some(tx) = &self.tx { let _ = tx.send(req); } }
+    fn clear_peek(&mut self) { if self.peek.on_leave_or_cancel() { send_peek_clear(); } }
 
     fn trigger(&mut self, dir: Dir) -> app::Task<Message> {
         if let Some(o) = self.overlay.as_mut() {
             o.selected = mru::cycle(o.selected, o.windows.len(), dir);
             self.hovered = None;
+            self.clear_peek();
             return Task::none();
         }
         let windows: Vec<String> = self.mru.order().to_vec();
@@ -108,6 +143,7 @@ impl AeroAltTab {
     fn step(&mut self, dir: Dir) {
         if let Some(o) = self.overlay.as_mut() { o.selected = mru::cycle(o.selected, o.windows.len(), dir); }
         self.hovered = None;
+        self.clear_peek();
     }
 
     /// Compositor background blur behind the glass frame (inset by the transparent shadow margin),
@@ -126,7 +162,7 @@ impl AeroAltTab {
 
     fn close(&mut self) -> app::Task<Message> {
         match self.overlay.take() {
-            Some(o) => { self.hovered = None; self.blur_rect = None; destroy_layer_surface(o.id) }
+            Some(o) => { self.hovered = None; self.clear_peek(); self.blur_rect = None; destroy_layer_surface(o.id) }
             None => Task::none(),
         }
     }
@@ -257,7 +293,7 @@ impl cosmic::Application for AeroAltTab {
 
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
         let accent = system_accent_rgb(cosmic::theme::active().cosmic());
-        (Self { core, tx: None, windows: HashMap::new(), mru: Mru::default(), overlay: None, hovered: None, thumbnails: HashMap::new(), accent, follow_cosmic_accent: load_follow_cosmic_accent(), blur_rect: None }, Task::none())
+        (Self { core, tx: None, windows: HashMap::new(), mru: Mru::default(), overlay: None, hovered: None, peek: HoverPeekState::default(), thumbnails: HashMap::new(), accent, follow_cosmic_accent: load_follow_cosmic_accent(), blur_rect: None }, Task::none())
     }
 
     fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
@@ -270,15 +306,20 @@ impl cosmic::Application for AeroAltTab {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
+        let mut subs = vec![
             wayland::subscription().map(Message::Wayland),
             cosmic::iced::event::listen_with(|ev, _, id| match ev {
                 Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => Some(Message::Key(KeyEvent::Press(key, modifiers))),
                 Event::Keyboard(keyboard::Event::KeyReleased { key: Key::Named(Named::Alt), .. }) => Some(Message::Key(KeyEvent::AltReleased)),
                 Event::Window(window::Event::Opened { .. }) => Some(Message::SurfaceReady(id)),
+                Event::Mouse(mouse::Event::CursorLeft) => Some(Message::Hover(None)),
                 _ => None,
             }),
-        ])
+        ];
+        if self.peek.pending.is_some() {
+            subs.push(cosmic::iced::time::every(Duration::from_millis(25)).map(Message::PeekTick));
+        }
+        Subscription::batch(subs)
     }
 
     fn update(&mut self, msg: Message) -> app::Task<Message> {
@@ -318,9 +359,24 @@ impl cosmic::Application for AeroAltTab {
             Message::SurfaceReady(id) => {
                 if self.overlay.as_ref().is_some_and(|o| o.id == id) { return self.commit_blur(); }
             }
-            Message::Hover(h) => {
-                self.hovered = h;
-                if let (Some(i), Some(o)) = (h, self.overlay.as_mut()) && i < o.windows.len() { o.selected = i; }
+            Message::Hover(Some(idx)) if self.overlay.is_some() => {
+                if let Some(o) = self.overlay.as_mut() && idx < o.windows.len() { o.selected = idx; }
+                if self.hovered == Some(idx) { return Task::none(); }
+                self.hovered = Some(idx);
+                self.peek.on_enter(idx, Instant::now());
+            }
+            Message::Hover(_) => {
+                self.hovered = None;
+                self.clear_peek();
+            }
+            Message::PeekTick(now) => {
+                if let Some(idx) = self.peek.poll(now)
+                    && self.hovered == Some(idx)
+                    && let Some(id) = self.overlay.as_ref().and_then(|o| o.windows.get(idx))
+                    && let Some(w) = self.windows.get(id)
+                {
+                    send_peek_window(&w.id, &w.app_id, &w.title);
+                }
             }
             Message::Click(i) => {
                 if let Some(o) = self.overlay.as_mut() && i < o.windows.len() { o.selected = i; }
@@ -332,4 +388,28 @@ impl cosmic::Application for AeroAltTab {
 
     fn view(&self) -> Element<'_, Message> { widget::space::horizontal().into() }
     fn view_window(&self, _: window::Id) -> Element<'_, Message> { self.view_overlay() }
+}
+
+#[cfg(test)]
+mod hover_peek_tests {
+    use super::*;
+
+    #[test]
+    fn hover_peek_waits_200ms_and_clears_on_leave() {
+        let mut p = HoverPeekState::default();
+        let t0 = Instant::now();
+        p.on_enter(0, t0);
+        assert_eq!(p.poll(t0 + Duration::from_millis(199)), None, "must not peek before 200ms");
+        assert!(!p.active);
+        // Moving to tile 1 resets the 200ms dwell timer.
+        p.on_enter(1, t0 + Duration::from_millis(150));
+        assert_eq!(p.poll(t0 + Duration::from_millis(349)), None);
+        assert_eq!(p.poll(t0 + Duration::from_millis(350)), Some(1));
+        assert!(p.active);
+        // Leaving clears active peek once.
+        assert!(p.on_leave_or_cancel());
+        assert!(!p.active);
+        assert!(!p.on_leave_or_cancel(), "second clear is a no-op");
+        assert_eq!(p.poll(t0 + Duration::from_millis(600)), None);
+    }
 }
