@@ -1,6 +1,6 @@
 diff -ruN ang118-comp-orig/src/backend/render/shaders/aero_caption_glow.frag ang118-comp-src/src/backend/render/shaders/aero_caption_glow.frag
---- a/src/backend/render/shaders/aero_caption_glow.frag
-+++ b/src/backend/render/shaders/aero_caption_glow.frag
+--- ang118-comp-orig/src/backend/render/shaders/aero_caption_glow.frag	1970-01-01 01:00:00.000000000 +0100
++++ ang118-comp-src/src/backend/render/shaders/aero_caption_glow.frag	2026-12-26 14:37:38.000000000 +0100
 @@ -0,0 +1,51 @@
 +#version 100
 +
@@ -54,8 +54,8 @@ diff -ruN ang118-comp-orig/src/backend/render/shaders/aero_caption_glow.frag ang
 +    gl_FragColor = texture2D(tex, newUV) * alpha;
 +}
 diff -ruN ang118-comp-orig/src/backend/render/wayland/blur_effect.rs ang118-comp-src/src/backend/render/wayland/blur_effect.rs
---- a/src/backend/render/wayland/blur_effect.rs
-+++ b/src/backend/render/wayland/blur_effect.rs
+--- ang118-comp-orig/src/backend/render/wayland/blur_effect.rs	2026-12-26 14:28:58.574743577 +0100
++++ ang118-comp-src/src/backend/render/wayland/blur_effect.rs	2026-12-26 14:38:39.000000000 +0100
 @@ -49,6 +49,7 @@
  pub static AERO_GLASS_SHADER: &str = include_str!("../shaders/aero_glass.frag");
  pub static AERO_REFLECT_SHADER: &str = include_str!("../shaders/aero_reflect.frag");
@@ -112,8 +112,8 @@ diff -ruN ang118-comp-orig/src/backend/render/wayland/blur_effect.rs ang118-comp
      }
  
 diff -ruN ang118-comp-orig/src/shell/element/aero_decorations.rs ang118-comp-src/src/shell/element/aero_decorations.rs
---- a/src/shell/element/aero_decorations.rs
-+++ b/src/shell/element/aero_decorations.rs
+--- ang118-comp-orig/src/shell/element/aero_decorations.rs	2026-12-26 14:28:58.575863409 +0100
++++ ang118-comp-src/src/shell/element/aero_decorations.rs	2026-12-26 14:38:10.000000000 +0100
 @@ -711,3 +711,158 @@
  
      area.into()
@@ -274,8 +274,8 @@ diff -ruN ang118-comp-orig/src/shell/element/aero_decorations.rs ang118-comp-src
 +    ]
 +}
 diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell/element/window.rs
---- a/src/shell/element/window.rs
-+++ b/src/shell/element/window.rs
+--- ang118-comp-orig/src/shell/element/window.rs	2026-12-26 14:28:58.575891401 +0100
++++ ang118-comp-src/src/shell/element/window.rs	2026-12-26 15:15:44.351084553 +0100
 @@ -31,7 +31,7 @@
          renderer::{
              ImportAll, ImportMem, Renderer,
@@ -327,13 +327,15 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
                  last_title,
                  tiled: false,
                  theme,
-@@ -1034,6 +1055,96 @@
-             );
-         });
- 
-+        // 0. AeroThemePlasma smodglow caption hover glow, pushed before the titlebar so it
-+        //    lands above the glass frame, bevels and the caption sprites (glow centre is
-+        //    transparent, so the button face stays visible while the halo spills outside).
+@@ -884,6 +905,98 @@
+                 push_below(CosmicWindowRenderElement::FrameBlur(blur_elem));
+             }
+         }
++        // 0. AeroThemePlasma smodglow caption hover glow. Window elements are collected
++        //    front-to-back, so this is emitted BEFORE the Win7 bevel rings and the caption
++        //    sprites: the halo then paints over the outer black border stroke and the inner
++        //    white bevel, as smodglow does on Windows 7. The glow centre is transparent, so
++        //    the button face stays visible while the halo spills outside.
 +        if has_ssd {
 +            use smithay::backend::renderer::{
 +                Texture,
@@ -421,10 +423,10 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
 +            }
 +        }
 +
-         // 4. Transparent Iced titlebar UI on top of top glass strip
-         if has_ssd {
-             let title_radii = [radii[0], radii[1], 0, 0];
-@@ -1486,6 +1597,7 @@
+         // 2. Win7 1px bevel rings (4 distinct IndicatorShader Usage keys -> zero cache collisions)
+         if has_ssd && !is_maximized {
+             let window_key =
+@@ -1486,6 +1599,7 @@
                      if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
                          caption_changed = true;
                      }
@@ -432,7 +434,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
                      return;
                  };
  
-@@ -1512,6 +1624,7 @@
+@@ -1512,6 +1626,7 @@
                      p.pressed_caption = None;
                      caption_changed = true;
                  }
@@ -440,7 +442,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
  
                  let cursor_state = seat.user_data().get::<CursorState>().unwrap();
                  cursor_state.lock().unwrap().set_shape(next.cursor_shape());
-@@ -1641,6 +1754,7 @@
+@@ -1641,6 +1756,7 @@
              if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
                  cleared_hover = true;
              }
@@ -448,7 +450,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
          });
          if cleared_hover {
              self.0.force_update();
-@@ -1919,6 +2033,8 @@
+@@ -1919,6 +2035,8 @@
  
  pub enum CosmicWindowRenderElement<R: AsGlowRenderer + ImportAll + ImportMem> {
      Header(IcedRenderElement<R>),
@@ -457,7 +459,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
      FrameBlur(BlurElement),
      Shadow(PixelShaderElement),
      Border(PixelShaderElement),
-@@ -1949,6 +2065,7 @@
+@@ -1949,6 +2067,7 @@
      fn id(&self) -> &RendererId {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.id(),
@@ -465,7 +467,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => elem.id(),
              CosmicWindowRenderElement::Shadow(elem) => elem.id(),
              CosmicWindowRenderElement::Border(elem) => elem.id(),
-@@ -1959,6 +2076,7 @@
+@@ -1959,6 +2078,7 @@
      fn current_commit(&self) -> CommitCounter {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.current_commit(),
@@ -473,7 +475,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => elem.current_commit(),
              CosmicWindowRenderElement::Shadow(elem) => elem.current_commit(),
              CosmicWindowRenderElement::Border(elem) => elem.current_commit(),
-@@ -1969,6 +2087,7 @@
+@@ -1969,6 +2089,7 @@
      fn src(&self) -> Rectangle<f64, Buffer> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.src(),
@@ -481,7 +483,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => elem.src(),
              CosmicWindowRenderElement::Shadow(elem) => elem.src(),
              CosmicWindowRenderElement::Border(elem) => elem.src(),
-@@ -1979,6 +2098,7 @@
+@@ -1979,6 +2100,7 @@
      fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.geometry(scale),
@@ -489,7 +491,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => elem.geometry(scale),
              CosmicWindowRenderElement::Shadow(elem) => elem.geometry(scale),
              CosmicWindowRenderElement::Border(elem) => elem.geometry(scale),
-@@ -1989,6 +2109,7 @@
+@@ -1989,6 +2111,7 @@
      fn location(&self, scale: Scale<f64>) -> Point<i32, Physical> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.location(scale),
@@ -497,7 +499,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => elem.location(scale),
              CosmicWindowRenderElement::Shadow(elem) => elem.location(scale),
              CosmicWindowRenderElement::Border(elem) => elem.location(scale),
-@@ -1999,6 +2120,7 @@
+@@ -1999,6 +2122,7 @@
      fn transform(&self) -> Transform {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.transform(),
@@ -505,7 +507,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => elem.transform(),
              CosmicWindowRenderElement::Shadow(elem) => elem.transform(),
              CosmicWindowRenderElement::Border(elem) => elem.transform(),
-@@ -2013,6 +2135,7 @@
+@@ -2013,6 +2137,7 @@
      ) -> DamageSet<i32, Physical> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.damage_since(scale, commit),
@@ -513,7 +515,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => elem.damage_since(scale, commit),
              CosmicWindowRenderElement::Shadow(elem) => elem.damage_since(scale, commit),
              CosmicWindowRenderElement::Border(elem) => elem.damage_since(scale, commit),
-@@ -2023,6 +2146,7 @@
+@@ -2023,6 +2148,7 @@
      fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.opaque_regions(scale),
@@ -521,7 +523,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => elem.opaque_regions(scale),
              CosmicWindowRenderElement::Shadow(elem) => elem.opaque_regions(scale),
              CosmicWindowRenderElement::Border(elem) => elem.opaque_regions(scale),
-@@ -2033,6 +2157,7 @@
+@@ -2033,6 +2159,7 @@
      fn alpha(&self) -> f32 {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.alpha(),
@@ -529,7 +531,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => elem.alpha(),
              CosmicWindowRenderElement::Shadow(elem) => elem.alpha(),
              CosmicWindowRenderElement::Border(elem) => elem.alpha(),
-@@ -2043,6 +2168,7 @@
+@@ -2043,6 +2170,7 @@
      fn kind(&self) -> Kind {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.kind(),
@@ -537,7 +539,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => elem.kind(),
              CosmicWindowRenderElement::Shadow(elem) => elem.kind(),
              CosmicWindowRenderElement::Border(elem) => elem.kind(),
-@@ -2053,6 +2179,7 @@
+@@ -2053,6 +2181,7 @@
      fn is_framebuffer_effect(&self) -> bool {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.is_framebuffer_effect(),
@@ -545,7 +547,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => elem.is_framebuffer_effect(),
              CosmicWindowRenderElement::Shadow(elem) => elem.is_framebuffer_effect(),
              CosmicWindowRenderElement::Border(elem) => elem.is_framebuffer_effect(),
-@@ -2079,6 +2206,18 @@
+@@ -2079,6 +2208,18 @@
              CosmicWindowRenderElement::Header(elem) => {
                  elem.draw(frame, src, dst, damage, opaque_regions, cache)
              }
@@ -564,7 +566,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => {
                  <BlurElement as RenderElement<R>>::draw(
                      elem,
-@@ -2111,6 +2250,9 @@
+@@ -2111,6 +2252,9 @@
      fn underlying_storage(&self, renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.underlying_storage(renderer),
@@ -574,7 +576,7 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
              CosmicWindowRenderElement::FrameBlur(elem) => elem.underlying_storage(renderer),
              CosmicWindowRenderElement::Shadow(elem) | CosmicWindowRenderElement::Border(elem) => {
                  elem.underlying_storage(renderer.glow_renderer_mut())
-@@ -2130,6 +2272,16 @@
+@@ -2130,6 +2274,16 @@
              CosmicWindowRenderElement::Header(elem) => {
                  elem.capture_framebuffer(frame, src, dst, cache)
              }
@@ -592,8 +594,8 @@ diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell
                  <BlurElement as RenderElement<R>>::capture_framebuffer(elem, frame, src, dst, cache)
              }
 diff -ruN ang118-comp-orig/src/shell/mod.rs ang118-comp-src/src/shell/mod.rs
---- a/src/shell/mod.rs
-+++ b/src/shell/mod.rs
+--- ang118-comp-orig/src/shell/mod.rs	2026-12-26 14:28:58.576087467 +0100
++++ ang118-comp-src/src/shell/mod.rs	2026-12-26 14:39:42.000000000 +0100
 @@ -2461,6 +2461,7 @@
              })
              || crate::backend::render::wayland::aero_peek::is_peek_animating()

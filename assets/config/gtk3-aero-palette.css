@@ -218,19 +218,19 @@ headerbar windowcontrols button,
 .titlebar button.titlebutton {
   transition: box-shadow 100ms cubic-bezier(0.333, 0.667, 0.667, 1);
 }
-headerbar button.titlebutton.minimize,
-headerbar button.titlebutton.maximize,
-headerbar windowcontrols button.minimize,
-headerbar windowcontrols button.maximize,
-.titlebar button.titlebutton.minimize,
+headerbar button.titlebutton.minimize:hover,
+headerbar button.titlebutton.maximize:hover,
+headerbar windowcontrols button.minimize:hover,
+headerbar windowcontrols button.maximize:hover,
+.titlebar button.titlebutton.minimize:hover,
 .titlebar button.titlebutton.maximize:hover {
   box-shadow:
     0 0 3px 1px rgba(97, 206, 251, 0.85),
     0 0 7px 3px rgba(97, 206, 251, 0.45),
     0 0 10px 5px rgba(93, 202, 254, 0.18);
 }
-headerbar button.titlebutton.close,
-headerbar windowcontrols button.close,
+headerbar button.titlebutton.close:hover,
+headerbar windowcontrols button.close:hover,
 .titlebar button.titlebutton.close:hover {
   box-shadow:
     0 0 3px 1px rgba(251, 128, 99, 0.80),
