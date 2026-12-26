@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,8 @@ use crate::task_button::{ButtonSpec, TilePosition, view_task_button, view_task_b
 use aero_common::preview_layout::*;
 use crate::urgency::{UrgencyTracker, WindowObservation, WindowStateFlags};
 use crate::wayland::{WaylandRequest, WaylandUpdate};
+
+static LEFT_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
 
 const JL_PIN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M9.7 2.3l4 4-1.2 1.2-.8-.5-2.5 2.5.4 1.6-1 1-2.5-2.5-3.4 3.4-.7-.7 3.4-3.4L3 6.4l1-1 1.6.4 2.5-2.5-.5-.8 1.2-1.2z" fill="#46729c" stroke="#244463" stroke-width="0.9" stroke-linejoin="round"/></svg>"##;
 const JL_UNPIN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M9.7 2.3l4 4-1.2 1.2-.8-.5-2.5 2.5.4 1.6-1 1-2.5-2.5-3.4 3.4-.7-.7 3.4-3.4L3 6.4l1-1 1.6.4 2.5-2.5-.5-.8 1.2-1.2z" fill="#7a93ad" stroke="#42586e" stroke-width="0.9" stroke-linejoin="round"/><path d="M2.5 2.5l11 11" stroke="#b5332a" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
@@ -677,7 +680,9 @@ impl AeroTasks {
             }
             Message::HoverEnter { slot_idx, group_idx, anchor_x, btn_w } if self.drag_state.is_none() => { self.hovered = Some((slot_idx, 0.5)); return self.schedule_preview(group_idx, anchor_x, btn_w); }
             Message::HoverMove { slot_idx, group_idx, anchor_x, btn_w, x_norm, local_x } if self.drag_state.is_none() => {
-                if self.last_pointer_x.is_none() { self.last_pointer_x = Some(anchor_x as f32 + local_x); }
+                // Track the latest pointer so a press can anchor the drag grab without the
+                // global `CursorMoved` listener waking the applet on every hover motion.
+                self.last_pointer_x = Some(anchor_x as f32 + local_x);
                 self.hovered = Some((slot_idx, (x_norm * 15.0).round() / 15.0));
                 if self.preview_popup.is_none() && self.jump_list.is_none() && self.pending_preview_gen.is_none() && self.groups.get(group_idx).is_some_and(|g| !g.visible_windows(&self.active_ws).is_empty()) {
                     return self.schedule_preview(group_idx, anchor_x, btn_w);
@@ -814,8 +819,12 @@ impl cosmic::Application for AeroTasks {
             cosmic::iced::event::listen_with(|ev, _, id| match ev {
                 Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Unfocused) => Some(Message::PointerSurfaceEvent { id, entered: false }),
                 Event::Mouse(mouse::Event::CursorEntered) => Some(Message::PointerSurfaceEvent { id, entered: true }),
-                Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::PointerMoved { id, x: position.x }),
-                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::LeftMouseReleased),
+                // Pointer motion only matters while the left button is held (drag reorder).
+                // Hover glow is driven by the per-button `HoverMove`, which also records the
+                // pointer position, so idle hover motion does not rebuild the view.
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => { LEFT_BUTTON_DOWN.store(true, Ordering::Relaxed); None }
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => { LEFT_BUTTON_DOWN.store(false, Ordering::Relaxed); Some(Message::LeftMouseReleased) }
+                Event::Mouse(mouse::Event::CursorMoved { position }) if LEFT_BUTTON_DOWN.load(Ordering::Relaxed) => Some(Message::PointerMoved { id, x: position.x }),
                 Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::ModifiersChanged(m)),
                 _ => None,
             }),

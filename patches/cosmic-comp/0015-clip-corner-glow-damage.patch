@@ -1,0 +1,104 @@
+diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
+--- a/src/backend/render/wayland/blur_effect.rs	2026-12-26 10:18:10.106275659 +0100
++++ b/backend/render/wayland/blur_effect.rs	2026-12-26 10:23:55.727628926 +0100
+@@ -1121,12 +1121,22 @@
+                             Uniform::new("glow_tex_size", (gsize.w as f32, gsize.h as f32)),
+                             Uniform::new("strip_to_win", strip_to_win),
+                         ];
++                        let glow_damage = corner_glow_damage(
++                            &damage,
++                            src_log,
++                            scale,
++                            self.extended_offset,
++                            self.window_geometry.size,
++                            strip_to_win,
++                            gsize,
++                            gles_frame.transformation(),
++                        );
+                         gles_frame
+                             .render_texture_from_to(
+                                 glow_tex,
+                                 scale_src(gsize),
+                                 dst,
+-                                &damage,
++                                &glow_damage,
+                                 &[],
+                                 Transform::Normal,
+                                 balances.corner_glow_opacity,
+@@ -1142,6 +1152,76 @@
+     }
+ }
+ 
++/// Damage restricted to the two top-corner regions where `aero_corner_glow.frag` can be
++/// non-transparent. The shader discards fragments whose window-space `win_px.y` exceeds the
++/// glow texture height or whose distance to the nearer left/right window edge exceeds the glow
++/// texture width, so shading the rest of the strip only rasterizes discarded fragments.
++/// Rectangles are padded by 2 logical px so rounding never clips a visible glow pixel; if the
++/// mapping is degenerate the original damage is returned unchanged.
++#[allow(clippy::too_many_arguments)]
++fn corner_glow_damage(
++    damage: &[Rectangle<i32, Physical>],
++    src_log: Rectangle<f64, Logical>,
++    scale: Scale<f64>,
++    extended_offset: Point<f64, Logical>,
++    strip_size: Size<f64, Logical>,
++    strip_to_win: [f32; 4],
++    glow: Size<i32, Buffer>,
++    transform: Transform,
++) -> Vec<Rectangle<i32, Physical>> {
++    // Damage is only element-local and axis-aligned for untransformed outputs.
++    if transform != Transform::Normal {
++        return damage.to_vec();
++    }
++    const PAD: f64 = 2.0;
++    let (gw, gh) = (glow.w as f64, glow.h as f64);
++    let (sx, sy, full_w) = (
++        strip_to_win[0] as f64,
++        strip_to_win[1] as f64,
++        strip_to_win[2] as f64,
++    );
++    if gw <= 0.0
++        || gh <= 0.0
++        || full_w <= 0.0
++        || strip_size.w <= 0.0
++        || strip_size.h <= 0.0
++        || !(scale.x.is_finite() && scale.y.is_finite())
++        || scale.x <= 0.0
++        || scale.y <= 0.0
++    {
++        return damage.to_vec();
++    }
++    // Visible band in strip-local logical px.
++    let y0 = (0.0 - sy - PAD).max(0.0);
++    let y1 = (gh - sy + PAD).min(strip_size.h);
++    if y1 <= y0 {
++        return Vec::new();
++    }
++    let left_x1 = (gw - sx + PAD).min(strip_size.w);
++    let right_x0 = (full_w - gw - sx - PAD).max(0.0);
++    let spans: Vec<(f64, f64)> = if left_x1 >= right_x0 {
++        vec![(0.0, strip_size.w)]
++    } else {
++        vec![(0.0, left_x1), (right_x0, strip_size.w)]
++    };
++    let mut out = Vec::new();
++    for (x0, x1) in spans {
++        if x1 <= x0 {
++            continue;
++        }
++        let lx0 = ((extended_offset.x + x0 - PAD.max(0.0) - src_log.loc.x) * scale.x).floor() as i32 - 1;
++        let lx1 = ((extended_offset.x + x1 + PAD - src_log.loc.x) * scale.x).ceil() as i32 + 1;
++        let ly0 = ((extended_offset.y + y0 - src_log.loc.y) * scale.y).floor() as i32 - 1;
++        let ly1 = ((extended_offset.y + y1 - src_log.loc.y) * scale.y).ceil() as i32 + 1;
++        let clip = Rectangle::<i32, Physical>::new(
++            Point::from((lx0, ly0)),
++            Size::from(((lx1 - lx0).max(0), (ly1 - ly0).max(0))),
++        );
++        out.extend(damage.iter().filter_map(|d| d.intersection(clip)));
++    }
++    out
++}
++
+ fn subrect_guard_rects(
+     active: Size<i32, Physical>,
+     cap: Size<i32, Physical>,
