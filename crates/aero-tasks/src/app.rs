@@ -159,22 +159,39 @@ fn render_closing_group<'a>(gh: &'a ClosingGroupGhost, pm: &PanelMetrics, sx: f3
 }
 
 fn menu_row<'a>(icon: Element<'a, Message>, label: impl ui::StrArg<'a>, en: bool, msg: Message) -> Element<'a, Message> {
-    let b = cosmic::applet::menu_button(row::with_children(vec![icon, widget::text::body(label.into_cow()).into()]).spacing(8).align_y(Vertical::Center)).width(Length::Fill);
+    let b = cosmic::applet::menu_button(row::with_children(vec![icon, widget::text::body(label.into_cow()).wrapping(cosmic::iced::core::text::Wrapping::None).into()]).spacing(8).align_y(Vertical::Center)).width(Length::Fill);
     if en { b.on_press(msg).into() } else { b.into() }
 }
 
-/// Standard COSMIC applet popup surface (theme background, divider border, medium radius).
-fn cosmic_menu_popup<'a>(content: impl Into<Element<'a, Message>>, id: widget::Id, width: f32, max_h: f32) -> Element<'a, Message> {
-    let card = container(content).width(Length::Fixed(width)).padding(4).class(ContainerClass::custom(|theme| {
-        let cosmic = theme.cosmic();
-        let bg = cosmic.background(theme.transparent);
-        container::Style {
-            text_color: Some(bg.on.into()), background: Some(Color::from(bg.base).into()),
-            border: Border { radius: cosmic.corner_radii.radius_m.into(), width: 1.0, color: bg.divider.into() },
-            icon_color: Some(bg.on.into()), shadow: Shadow::default(), snap: true,
-        }
-    }));
-    widget::autosize::autosize(card, id).limits(Limits::NONE.min_width(width).max_width(width).min_height(1.0).max_height(max_h)).into()
+/// Jump list popup width. Wide enough that "Unpin this program from taskbar" stays on one line
+/// inside the inner card, so the row-count popup height stays exact.
+const JL_POPUP_W: f32 = 320.0;
+const WM_POPUP_W: f32 = 178.0;
+/// Applet menu button: 21 px body line + `space_xxs` (8 px) vertical padding on each side.
+const MENU_ROW_H: f32 = 37.0;
+/// "Tasks" caption: 17 px line + 2 px vertical padding on each side.
+const MENU_HEADER_H: f32 = 21.0;
+const MENU_DIVIDER_H: f32 = 1.0;
+const MENU_CARD_PAD: f32 = 4.0;
+/// `preview_glass_frame`: 1 px outer padding + 7 px glass rim, on each side.
+const MENU_GLASS_RIM: f32 = 8.0;
+
+/// Exact glass popup height for a menu column: every row, divider and header, the column spacing,
+/// the inner card padding and the Aero glass rim on both sides.
+fn menu_popup_height(items: &[f32], spacing: f32) -> f32 {
+    items.iter().sum::<f32>() + spacing * items.len().saturating_sub(1) as f32 + 2.0 * (MENU_GLASS_RIM + MENU_CARD_PAD)
+}
+
+/// Right-click task menus (jump list and window menu) use the same shared Aero glass
+/// flyout frame as the hover preview, clock calendar and other applet popups, with the
+/// rows on an opaque light inner card (as in the clock calendar and clipboard flyouts).
+/// The frame gets a fixed height: a shrink-to-fit `preview_glass_frame` is sized by its
+/// corner-glow sprite (the stack base layer), which clipped the lower menu rows.
+fn glass_menu_popup<'a>(content: impl Into<Element<'a, Message>>, id: widget::Id, width: f32, height: f32, accent: Option<[f32; 3]>) -> Element<'a, Message> {
+    let card = container(content).width(Length::Fill).padding(MENU_CARD_PAD)
+        .class(ui::box_class(Some(Background::Color(Color::WHITE)), Color::from_rgb8(75, 100, 120), 1.0, 4.0));
+    let frame = preview_glass_frame(card, accent, Padding::from(7), width, Some(height));
+    widget::autosize::autosize(frame, id).limits(Limits::NONE.min_width(width).max_width(width).min_height(height).max_height(height)).into()
 }
 
 
@@ -601,6 +618,8 @@ impl AeroTasks {
         preview_glass_frame(row::with_children(cards).spacing(l.card_gap), preview_glass_accent(self.follow_cosmic_accent, self.system_accent_rgb), Padding { top: l.inner_pad_v, right: l.inner_pad_h, bottom: l.inner_pad_v, left: l.inner_pad_h }, l.popup_w, Some(l.popup_h))
     }
 
+    fn menu_glass_accent(&self) -> Option<[f32; 3]> { preview_glass_accent(self.follow_cosmic_accent, self.system_accent_rgb) }
+
     fn view_jl(&self, jl: &JumpListPopup) -> Element<'_, Message> {
         let Some(g) = self.groups.get(jl.group_idx) else { return widget::space::horizontal().into() };
         if jl.mode == PopupMenuMode::WindowMenu {
@@ -611,22 +630,27 @@ impl AeroTasks {
                 menu_row(ui::svg_icon(WM_MINIMIZE_SVG, 16), "Minimize", !min, Message::WindowAction(WaylandRequest::Minimize(h.clone()))),
                 menu_row(ui::svg_icon(WM_MAXIMIZE_SVG, 16), "Maximize", !max, Message::WindowAction(WaylandRequest::Maximize(h.clone()))),
                 widget::divider::horizontal::default().into(), menu_row(ui::svg_icon(JL_CLOSE_SVG, 16), "Close", true, Message::CloseWindow(h.clone())),
-            ]).spacing(2).width(Length::Fill)).width(Length::Fixed(178.0));
-            return cosmic_menu_popup(card, WM_ID.clone(), 178.0, 320.0);
+            ]).spacing(2).width(Length::Fill)).width(Length::Fixed(WM_POPUP_W));
+            let h = menu_popup_height(&[MENU_ROW_H, MENU_ROW_H, MENU_ROW_H, MENU_DIVIDER_H, MENU_ROW_H], 2.0);
+            return glass_menu_popup(card, WM_ID.clone(), WM_POPUP_W, h, self.menu_glass_accent());
         }
         let mut rows = Vec::new();
+        let mut items = Vec::new();
         if let Some(e) = &g.desktop_entry && !e.desktop_actions.is_empty() {
             rows.push(container(widget::text::caption("Tasks")).padding([2, 8]).into());
-            for a in e.desktop_actions.iter().take(6) { rows.push(menu_row(ui::svg_icon(JL_TASK_SVG, 16), &a.name, true, Message::LaunchDesktopAction(a.exec.clone()))); }
+            items.push(MENU_HEADER_H);
+            for a in e.desktop_actions.iter().take(6) { rows.push(menu_row(ui::svg_icon(JL_TASK_SVG, 16), &a.name, true, Message::LaunchDesktopAction(a.exec.clone()))); items.push(MENU_ROW_H); }
             rows.push(widget::divider::horizontal::default().into());
+            items.push(MENU_DIVIDER_H);
         }
         rows.push(menu_row(widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), 16, &["application-x-executable"])).into(), &g.display_name, true, Message::LaunchNewInstance(jl.group_idx)));
         let (ps, pl) = if g.pinned { (JL_UNPIN_SVG, "Unpin this program from taskbar") } else { (JL_PIN_SVG, "Pin this program to taskbar") };
         rows.push(menu_row(ui::svg_icon(ps, 16), pl, true, Message::TogglePinApp(g.app_id.clone())));
+        items.extend([MENU_ROW_H, MENU_ROW_H]);
         let vc = g.visible_windows(&self.active_ws).len();
-        if vc > 0 { rows.push(menu_row(ui::svg_icon(JL_CLOSE_SVG, 16), if jl.win_idx.is_some() || vc == 1 { "Close window" } else { "Close all windows" }, true, Message::CloseGroupWindows(jl.group_idx, jl.win_idx))); }
+        if vc > 0 { rows.push(menu_row(ui::svg_icon(JL_CLOSE_SVG, 16), if jl.win_idx.is_some() || vc == 1 { "Close window" } else { "Close all windows" }, true, Message::CloseGroupWindows(jl.group_idx, jl.win_idx))); items.push(MENU_ROW_H); }
         let card = container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill);
-        cosmic_menu_popup(card, JL_ID.clone(), 242.0, 600.0)
+        glass_menu_popup(card, JL_ID.clone(), JL_POPUP_W, menu_popup_height(&items, 3.0), self.menu_glass_accent())
     }
 
     fn handle_message(&mut self, msg: Message) -> app::Task<Message> {
@@ -733,7 +757,7 @@ impl AeroTasks {
                 let Some(g) = self.groups.get(gi) else { return Task::batch([c1, c2]) };
                 let vc = g.visible_windows(&self.active_ws).len();
                 let mode = if self.modifiers.shift() && vc > 0 { PopupMenuMode::WindowMenu } else { PopupMenuMode::JumpList };
-                let (pw, eh) = match mode { PopupMenuMode::WindowMenu => (178u32, 134u32), PopupMenuMode::JumpList => { let a = g.desktop_entry.as_ref().map_or(0, |e| e.desktop_actions.len().min(6)); (242, (116 + a * 29 + usize::from(a > 0) * 22 + usize::from(vc > 0) * 29) as u32) } };
+                let (pw, eh) = match mode { PopupMenuMode::WindowMenu => (178u32, 134u32), PopupMenuMode::JumpList => { let a = g.desktop_entry.as_ref().map_or(0, |e| e.desktop_actions.len().min(6)); (JL_POPUP_W as u32, (116 + a * 29 + usize::from(a > 0) * 22 + usize::from(vc > 0) * 29) as u32) } };
                 let bh = PanelMetrics::for_height(self.panel_height).bar_h.round() as i32;
                 let open = surface::surface_task(surface::action::app_popup(
                     |_| surface::action::LiveSettings { blur: Some(false), ..Default::default() },
