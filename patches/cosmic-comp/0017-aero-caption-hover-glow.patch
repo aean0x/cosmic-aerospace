@@ -1,0 +1,604 @@
+diff -ruN ang118-comp-orig/src/backend/render/shaders/aero_caption_glow.frag ang118-comp-src/src/backend/render/shaders/aero_caption_glow.frag
+--- a/src/backend/render/shaders/aero_caption_glow.frag
++++ b/src/backend/render/shaders/aero_caption_glow.frag
+@@ -0,0 +1,51 @@
++#version 100
++
++//_DEFINES_
++
++#if defined(EXTERNAL)
++#extension GL_OES_EGL_image_external : require
++#endif
++
++precision highp float;
++#if defined(EXTERNAL)
++uniform samplerExternalOES tex;
++#else
++uniform sampler2D tex;
++#endif
++
++uniform float alpha;
++varying vec2 v_coords;
++
++// AeroThemePlasma smodglow nine-slice parameters (shader_core.frag):
++// borderleft = MINMAXGLOW_SML / CLOSEGLOW_SML = 9, bordertop = MINMAXGLOW_SMT / CLOSEGLOW_SMT = 8.
++uniform float bordertop;
++uniform float borderleft;
++uniform vec2 targetrect;
++uniform vec2 texturerect;
++
++float map_range(float value, float originalMin, float originalMax, float newMin, float newMax) {
++    return (value - originalMin) / (originalMax - originalMin) * (newMax - newMin) + newMin;
++}
++
++float process_axis(float coord, float textureBorder, float windowBorder) {
++    if (coord < windowBorder)
++        return map_range(coord, 0.0, windowBorder, 0.0, textureBorder);
++    else if (coord < 1.0 - windowBorder)
++        return map_range(coord, windowBorder, 1.0 - windowBorder, textureBorder, 1.0 - textureBorder);
++    else
++        return map_range(coord, 1.0 - windowBorder, 1.0, 1.0 - textureBorder, 1.0);
++}
++
++void main() {
++    // Borders normalized for the scaled target and for the original texture.
++    vec2 u_dimensions = vec2(borderleft / targetrect.x, bordertop / targetrect.y);
++    vec2 u_borders = vec2(borderleft / texturerect.x, bordertop / texturerect.y);
++    vec2 newUV = vec2(
++        process_axis(v_coords.x, u_borders.x, u_dimensions.x),
++        process_axis(v_coords.y, u_borders.y, u_dimensions.y)
++    );
++    // Premultiplied texture * opacity (hover_progress * window alpha), as in smodglow.
++    // smodglow's colorMatrix(brightness, saturation) is identity at the default
++    // brightness = 1.0 / saturation = 1.0, so it is omitted.
++    gl_FragColor = texture2D(tex, newUV) * alpha;
++}
+diff -ruN ang118-comp-orig/src/backend/render/wayland/blur_effect.rs ang118-comp-src/src/backend/render/wayland/blur_effect.rs
+--- a/src/backend/render/wayland/blur_effect.rs
++++ b/src/backend/render/wayland/blur_effect.rs
+@@ -49,6 +49,7 @@
+ pub static AERO_GLASS_SHADER: &str = include_str!("../shaders/aero_glass.frag");
+ pub static AERO_REFLECT_SHADER: &str = include_str!("../shaders/aero_reflect.frag");
+ pub static AERO_CORNER_GLOW_SHADER: &str = include_str!("../shaders/aero_corner_glow.frag");
++pub static AERO_CAPTION_GLOW_SHADER: &str = include_str!("../shaders/aero_caption_glow.frag");
+ 
+ const NOISE: f32 = 0.03;
+ const MAX_STEPS: usize = 15;
+@@ -165,6 +166,10 @@
+     pub reflection_tex: Option<GlesTexture>,
+     pub corner_glow_active: Option<GlesTexture>,
+     pub corner_glow_inactive: Option<GlesTexture>,
++    /// AeroThemePlasma smodglow nine-slice caption hover glow shader.
++    pub aero_caption_glow: GlesTexProgram,
++    /// smodglow textures: minimize, maximize, close (from Aero.smod.rcc).
++    pub caption_glow_textures: [Option<GlesTexture>; 3],
+ }
+ 
+ fn load_png_premultiplied_rgba(path: &str) -> Option<(Vec<u8>, i32, i32)> {
+@@ -288,6 +293,26 @@
+         let corner_glow_active = import_optional_png(renderer, &cfg.corner_glow_active_path);
+         let corner_glow_inactive = import_optional_png(renderer, &cfg.corner_glow_inactive_path);
+ 
++        let aero_caption_glow = renderer.compile_custom_texture_shader(
++            AERO_CAPTION_GLOW_SHADER,
++            &[
++                UniformName::new("bordertop", UniformType::_1f),
++                UniformName::new("borderleft", UniformType::_1f),
++                UniformName::new("targetrect", UniformType::_2f),
++                UniformName::new("texturerect", UniformType::_2f),
++            ],
++        )?;
++        let glow_dir = std::path::Path::new(&cfg.reflection_path)
++            .parent()
++            .map(|p| p.to_path_buf())
++            .unwrap_or_else(|| std::path::PathBuf::from("/run/current-system/sw/share/aerospace"));
++        let caption_glow_textures = [
++            "caption-glow-minimize.png",
++            "caption-glow-maximize.png",
++            "caption-glow-close.png",
++        ]
++        .map(|name| import_optional_png(renderer, &glow_dir.join(name).to_string_lossy()));
++
+         Ok(AeroAssets {
+             aero_glass,
+             aero_reflect,
+@@ -295,6 +320,8 @@
+             reflection_tex,
+             corner_glow_active,
+             corner_glow_inactive,
++            aero_caption_glow,
++            caption_glow_textures,
+         })
+     }
+ 
+diff -ruN ang118-comp-orig/src/shell/element/aero_decorations.rs ang118-comp-src/src/shell/element/aero_decorations.rs
+--- a/src/shell/element/aero_decorations.rs
++++ b/src/shell/element/aero_decorations.rs
+@@ -711,3 +711,158 @@
+ 
+     area.into()
+ }
++
++
++// ---------------------------------------------------------------------------
++// AeroThemePlasma smodglow caption-button hover glow (ported parameters).
++//
++// Nine-slice margins: MINMAXGLOW_SML = 9, MINMAXGLOW_SMT = 8, CLOSEGLOW_SML = 9,
++// CLOSEGLOW_SMT = 8. Glow rect = button origin - (SML, SMT), size =
++// button + (2*SML + 1, 2*SMT) for minimize/maximize and + (2*SML, 2*SMT) for close.
++// Hover animation: QEasingCurve::OutQuad, duration = (int)(0.75 + qRound(100 * |progress - end|)) ms.
++// ---------------------------------------------------------------------------
++
++/// Horizontal nine-slice border of the minimize/maximize/close glow textures.
++pub const CAPTION_GLOW_SML: f64 = 9.0;
++/// Vertical nine-slice border of the minimize/maximize/close glow textures.
++pub const CAPTION_GLOW_SMT: f64 = 8.0;
++/// smodglow shifts the glow origin 2px left on maximized windows.
++pub const CAPTION_GLOW_MAXIMIZED_DX: f64 = -2.0;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum CaptionGlowSlot {
++    Minimize = 0,
++    Maximize = 1,
++    Close = 2,
++}
++
++impl CaptionGlowSlot {
++    pub fn of(kind: CaptionKind) -> Self {
++        match kind {
++            CaptionKind::Minimize => Self::Minimize,
++            CaptionKind::Maximize | CaptionKind::Restore => Self::Maximize,
++            CaptionKind::Close => Self::Close,
++        }
++    }
++}
++
++/// One caption button's hover-glow animation, mirroring smodglow's
++/// GlowAnimationHandler (QPropertyAnimation on hoverProgress).
++#[derive(Debug, Clone, Copy)]
++pub struct CaptionGlowAnim {
++    from: f32,
++    to: f32,
++    start: std::time::Instant,
++    duration_ms: f32,
++}
++
++impl Default for CaptionGlowAnim {
++    fn default() -> Self {
++        Self {
++            from: 0.0,
++            to: 0.0,
++            start: std::time::Instant::now(),
++            duration_ms: 0.0,
++        }
++    }
++}
++
++impl CaptionGlowAnim {
++    pub fn progress(&self, now: std::time::Instant) -> f32 {
++        if self.duration_ms <= 0.0 {
++            return self.to;
++        }
++        let elapsed_ms = now.saturating_duration_since(self.start).as_secs_f32() * 1000.0;
++        let t = (elapsed_ms / self.duration_ms).clamp(0.0, 1.0);
++        // QEasingCurve::OutQuad
++        let eased = 1.0 - (1.0 - t) * (1.0 - t);
++        self.from + (self.to - self.from) * eased
++    }
++
++    pub fn is_animating(&self, now: std::time::Instant) -> bool {
++        self.duration_ms > 0.0
++            && (now.saturating_duration_since(self.start).as_secs_f32() * 1000.0) < self.duration_ms
++    }
++
++    /// startHoverAnimation(endValue): restart from the current progress toward target.
++    pub fn retarget(&mut self, target: f32, now: std::time::Instant) {
++        if self.to == target {
++            return;
++        }
++        let current = self.progress(now);
++        if current == target && !self.is_animating(now) {
++            self.from = target;
++            self.to = target;
++            self.duration_ms = 0.0;
++            return;
++        }
++        // duration = (int)(0.75 + qRound(100 * |progress - end|))
++        let duration = (0.75 + (100.0 * (current - target).abs()).round()) as i32;
++        self.from = current;
++        self.to = target;
++        self.start = now;
++        self.duration_ms = duration.max(0) as f32;
++        note_caption_glow_animation_end(now + std::time::Duration::from_millis(duration.max(0) as u64));
++    }
++}
++
++static CAPTION_GLOW_ANIM_UNTIL: Mutex<Option<std::time::Instant>> = Mutex::new(None);
++
++fn note_caption_glow_animation_end(end: std::time::Instant) {
++    let mut until = CAPTION_GLOW_ANIM_UNTIL.lock().unwrap();
++    if until.is_none_or(|prev| end > prev) {
++        *until = Some(end);
++    }
++}
++
++/// True while any caption hover glow is fading in or out, so the compositor keeps
++/// scheduling frames only during the transition (zero idle cost once settled).
++pub fn caption_glow_animating() -> bool {
++    let mut until = CAPTION_GLOW_ANIM_UNTIL.lock().unwrap();
++    match *until {
++        Some(end) if std::time::Instant::now() < end => true,
++        Some(_) => {
++            *until = None;
++            false
++        }
++        None => false,
++    }
++}
++
++/// Glow quad for a caption button rect (header-local logical coordinates),
++/// returning (x, y, w, h) of the expanded nine-slice glow.
++pub fn caption_glow_rect(
++    slot: CaptionGlowSlot,
++    button_x: f64,
++    button_y: f64,
++    button_w: f64,
++    button_h: f64,
++    maximized: bool,
++) -> (f64, f64, f64, f64) {
++    let extra_w = match slot {
++        // min_size += QSize(MINMAXGLOW_SML*2+1, MINMAXGLOW_SMT*2)
++        CaptionGlowSlot::Minimize | CaptionGlowSlot::Maximize => CAPTION_GLOW_SML * 2.0 + 1.0,
++        // close_size += QSize(CLOSEGLOW_SML*2, CLOSEGLOW_SMT*2)
++        CaptionGlowSlot::Close => CAPTION_GLOW_SML * 2.0,
++    };
++    let dx = if maximized { CAPTION_GLOW_MAXIMIZED_DX } else { 0.0 };
++    (
++        button_x - CAPTION_GLOW_SML + dx,
++        button_y - CAPTION_GLOW_SMT,
++        button_w + extra_w,
++        button_h + CAPTION_GLOW_SMT * 2.0,
++    )
++}
++
++/// Caption button rects (header-local), matching hit_test_caption / view_aero_titlebar.
++pub fn caption_button_rects(total_w: f64, maximized: bool) -> [(CaptionGlowSlot, f64, f64, f64, f64); 3] {
++    let right_edge = total_w - caption_inset(maximized);
++    let close_left = right_edge - CAPTION_CLOSE_W;
++    let max_left = close_left - CAPTION_MAX_W;
++    let min_left = max_left - CAPTION_MIN_W;
++    [
++        (CaptionGlowSlot::Minimize, min_left, CAPTION_TOP_PAD, CAPTION_MIN_W, CAPTION_H),
++        (CaptionGlowSlot::Maximize, max_left, CAPTION_TOP_PAD, CAPTION_MAX_W, CAPTION_H),
++        (CaptionGlowSlot::Close, close_left, CAPTION_TOP_PAD, CAPTION_CLOSE_W, CAPTION_H),
++    ]
++}
+diff -ruN ang118-comp-orig/src/shell/element/window.rs ang118-comp-src/src/shell/element/window.rs
+--- a/src/shell/element/window.rs
++++ b/src/shell/element/window.rs
+@@ -31,7 +31,7 @@
+         renderer::{
+             ImportAll, ImportMem, Renderer,
+             element::{Element, Id as RendererId, Kind, RenderElement, UnderlyingStorage},
+-            gles::element::PixelShaderElement,
++            gles::{Uniform, element::PixelShaderElement, element::TextureShaderElement},
+             glow::GlowRenderer,
+             utils::{CommitCounter, DamageSet, OpaqueRegions},
+         },
+@@ -144,6 +144,9 @@
+     pointer_entered: Option<Focus>,
+     hovered_caption: Option<super::aero_decorations::CaptionKind>,
+     pressed_caption: Option<super::aero_decorations::CaptionKind>,
++    /// Per-button (minimize, maximize/restore, close) smodglow hover-glow animation.
++    caption_glow: [super::aero_decorations::CaptionGlowAnim; 3],
++    caption_glow_ids: [smithay::backend::renderer::element::Id; 3],
+     last_title: String,
+     tiled: bool,
+     theme: cosmic::Theme,
+@@ -294,6 +297,22 @@
+         &self.last_title
+     }
+ 
++    /// Retarget the three smodglow hover-glow animations to the currently hovered caption.
++    fn sync_caption_glow(&mut self) {
++        let now = std::time::Instant::now();
++        let hovered = self
++            .hovered_caption
++            .map(super::aero_decorations::CaptionGlowSlot::of);
++        for (idx, anim) in self.caption_glow.iter_mut().enumerate() {
++            let target = if hovered.is_some_and(|slot| slot as usize == idx) {
++                1.0
++            } else {
++                0.0
++            };
++            anim.retarget(target, now);
++        }
++    }
++
+     pub fn hovered_caption(&self) -> Option<super::aero_decorations::CaptionKind> {
+         self.hovered_caption
+     }
+@@ -356,6 +375,8 @@
+                 pointer_entered: None,
+                 hovered_caption: None,
+                 pressed_caption: None,
++                caption_glow: Default::default(),
++                caption_glow_ids: std::array::from_fn(|_| smithay::backend::renderer::element::Id::new()),
+                 last_title,
+                 tiled: false,
+                 theme,
+@@ -1034,6 +1055,96 @@
+             );
+         });
+ 
++        // 0. AeroThemePlasma smodglow caption hover glow, pushed before the titlebar so it
++        //    lands above the glass frame, bevels and the caption sprites (glow centre is
++        //    transparent, so the button face stays visible while the halo spills outside).
++        if has_ssd {
++            use smithay::backend::renderer::{
++                Texture,
++                element::{Id, Kind, texture::TextureRenderElement},
++            };
++            let now = std::time::Instant::now();
++            let glows = self.0.with_program(|p| {
++                let maximized = p.window.is_maximized(false);
++                let m = p.ssd_margins(false);
++                let total_w = (p.window.geometry().size.w + m.horizontal()) as f64;
++                let frame_loc = location.to_f64().to_logical(scale)
++                    + p.window.geometry().loc.to_f64();
++                let mut out = Vec::new();
++                for (slot, bx, by, bw, bh) in
++                    super::aero_decorations::caption_button_rects(total_w, maximized)
++                {
++                    let idx = slot as usize;
++                    let progress = p.caption_glow[idx].progress(now);
++                    if progress <= 0.001 {
++                        continue;
++                    }
++                    let (gx, gy, gw, gh) = super::aero_decorations::caption_glow_rect(
++                        slot, bx, by, bw, bh, maximized,
++                    );
++                    out.push((
++                        idx,
++                        progress,
++                        p.caption_glow_ids[idx].clone(),
++                        frame_loc + Point::<f64, Logical>::from((gx, gy)),
++                        (gw, gh),
++                    ));
++                }
++                out
++            });
++            if !glows.is_empty() {
++                let assets =
++                    crate::backend::render::wayland::blur_effect::AeroAssets::get(renderer);
++                let context_id = renderer.glow_renderer().context_id();
++                for (idx, progress, id, loc, (gw, gh)) in glows {
++                    let Some(tex) = assets.caption_glow_textures[idx].as_ref() else {
++                        continue;
++                    };
++                    let tsize = tex.size();
++                    let phys = loc.to_physical(scale);
++                    let inner = TextureRenderElement::from_static_texture(
++                        id,
++                        context_id.clone(),
++                        phys,
++                        tex.clone(),
++                        1,
++                        smithay::utils::Transform::Normal,
++                        Some((progress * alpha).clamp(0.0, 1.0)),
++                        None,
++                        Some(Size::<i32, Logical>::from((
++                            gw.round() as i32,
++                            gh.round() as i32,
++                        ))),
++                        None,
++                        Kind::Unspecified,
++                    );
++                    let elem = TextureShaderElement::new(
++                        inner,
++                        assets.aero_caption_glow.clone(),
++                        vec![
++                            Uniform::new(
++                                "bordertop",
++                                super::aero_decorations::CAPTION_GLOW_SMT as f32,
++                            ),
++                            Uniform::new(
++                                "borderleft",
++                                super::aero_decorations::CAPTION_GLOW_SML as f32,
++                            ),
++                            Uniform::new(
++                                "targetrect",
++                                ((gw * scale.x) as f32, (gh * scale.y) as f32),
++                            ),
++                            Uniform::new(
++                                "texturerect",
++                                (tsize.w as f32, tsize.h as f32),
++                            ),
++                        ],
++                    );
++                    push_above(CosmicWindowRenderElement::CaptionGlow(elem));
++                }
++            }
++        }
++
+         // 4. Transparent Iced titlebar UI on top of top glass strip
+         if has_ssd {
+             let title_radii = [radii[0], radii[1], 0, 0];
+@@ -1486,6 +1597,7 @@
+                     if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
+                         caption_changed = true;
+                     }
++                    p.sync_caption_glow();
+                     return;
+                 };
+ 
+@@ -1512,6 +1624,7 @@
+                     p.pressed_caption = None;
+                     caption_changed = true;
+                 }
++                p.sync_caption_glow();
+ 
+                 let cursor_state = seat.user_data().get::<CursorState>().unwrap();
+                 cursor_state.lock().unwrap().set_shape(next.cursor_shape());
+@@ -1641,6 +1754,7 @@
+             if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
+                 cleared_hover = true;
+             }
++            p.sync_caption_glow();
+         });
+         if cleared_hover {
+             self.0.force_update();
+@@ -1919,6 +2033,8 @@
+ 
+ pub enum CosmicWindowRenderElement<R: AsGlowRenderer + ImportAll + ImportMem> {
+     Header(IcedRenderElement<R>),
++    /// smodglow caption hover glow, drawn above the Aero glass frame and titlebar.
++    CaptionGlow(TextureShaderElement),
+     FrameBlur(BlurElement),
+     Shadow(PixelShaderElement),
+     Border(PixelShaderElement),
+@@ -1949,6 +2065,7 @@
+     fn id(&self) -> &RendererId {
+         match self {
+             CosmicWindowRenderElement::Header(elem) => elem.id(),
++            CosmicWindowRenderElement::CaptionGlow(elem) => elem.id(),
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.id(),
+             CosmicWindowRenderElement::Shadow(elem) => elem.id(),
+             CosmicWindowRenderElement::Border(elem) => elem.id(),
+@@ -1959,6 +2076,7 @@
+     fn current_commit(&self) -> CommitCounter {
+         match self {
+             CosmicWindowRenderElement::Header(elem) => elem.current_commit(),
++            CosmicWindowRenderElement::CaptionGlow(elem) => elem.current_commit(),
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.current_commit(),
+             CosmicWindowRenderElement::Shadow(elem) => elem.current_commit(),
+             CosmicWindowRenderElement::Border(elem) => elem.current_commit(),
+@@ -1969,6 +2087,7 @@
+     fn src(&self) -> Rectangle<f64, Buffer> {
+         match self {
+             CosmicWindowRenderElement::Header(elem) => elem.src(),
++            CosmicWindowRenderElement::CaptionGlow(elem) => elem.src(),
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.src(),
+             CosmicWindowRenderElement::Shadow(elem) => elem.src(),
+             CosmicWindowRenderElement::Border(elem) => elem.src(),
+@@ -1979,6 +2098,7 @@
+     fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
+         match self {
+             CosmicWindowRenderElement::Header(elem) => elem.geometry(scale),
++            CosmicWindowRenderElement::CaptionGlow(elem) => elem.geometry(scale),
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.geometry(scale),
+             CosmicWindowRenderElement::Shadow(elem) => elem.geometry(scale),
+             CosmicWindowRenderElement::Border(elem) => elem.geometry(scale),
+@@ -1989,6 +2109,7 @@
+     fn location(&self, scale: Scale<f64>) -> Point<i32, Physical> {
+         match self {
+             CosmicWindowRenderElement::Header(elem) => elem.location(scale),
++            CosmicWindowRenderElement::CaptionGlow(elem) => elem.location(scale),
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.location(scale),
+             CosmicWindowRenderElement::Shadow(elem) => elem.location(scale),
+             CosmicWindowRenderElement::Border(elem) => elem.location(scale),
+@@ -1999,6 +2120,7 @@
+     fn transform(&self) -> Transform {
+         match self {
+             CosmicWindowRenderElement::Header(elem) => elem.transform(),
++            CosmicWindowRenderElement::CaptionGlow(elem) => elem.transform(),
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.transform(),
+             CosmicWindowRenderElement::Shadow(elem) => elem.transform(),
+             CosmicWindowRenderElement::Border(elem) => elem.transform(),
+@@ -2013,6 +2135,7 @@
+     ) -> DamageSet<i32, Physical> {
+         match self {
+             CosmicWindowRenderElement::Header(elem) => elem.damage_since(scale, commit),
++            CosmicWindowRenderElement::CaptionGlow(elem) => elem.damage_since(scale, commit),
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.damage_since(scale, commit),
+             CosmicWindowRenderElement::Shadow(elem) => elem.damage_since(scale, commit),
+             CosmicWindowRenderElement::Border(elem) => elem.damage_since(scale, commit),
+@@ -2023,6 +2146,7 @@
+     fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+         match self {
+             CosmicWindowRenderElement::Header(elem) => elem.opaque_regions(scale),
++            CosmicWindowRenderElement::CaptionGlow(elem) => elem.opaque_regions(scale),
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.opaque_regions(scale),
+             CosmicWindowRenderElement::Shadow(elem) => elem.opaque_regions(scale),
+             CosmicWindowRenderElement::Border(elem) => elem.opaque_regions(scale),
+@@ -2033,6 +2157,7 @@
+     fn alpha(&self) -> f32 {
+         match self {
+             CosmicWindowRenderElement::Header(elem) => elem.alpha(),
++            CosmicWindowRenderElement::CaptionGlow(elem) => elem.alpha(),
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.alpha(),
+             CosmicWindowRenderElement::Shadow(elem) => elem.alpha(),
+             CosmicWindowRenderElement::Border(elem) => elem.alpha(),
+@@ -2043,6 +2168,7 @@
+     fn kind(&self) -> Kind {
+         match self {
+             CosmicWindowRenderElement::Header(elem) => elem.kind(),
++            CosmicWindowRenderElement::CaptionGlow(elem) => elem.kind(),
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.kind(),
+             CosmicWindowRenderElement::Shadow(elem) => elem.kind(),
+             CosmicWindowRenderElement::Border(elem) => elem.kind(),
+@@ -2053,6 +2179,7 @@
+     fn is_framebuffer_effect(&self) -> bool {
+         match self {
+             CosmicWindowRenderElement::Header(elem) => elem.is_framebuffer_effect(),
++            CosmicWindowRenderElement::CaptionGlow(elem) => elem.is_framebuffer_effect(),
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.is_framebuffer_effect(),
+             CosmicWindowRenderElement::Shadow(elem) => elem.is_framebuffer_effect(),
+             CosmicWindowRenderElement::Border(elem) => elem.is_framebuffer_effect(),
+@@ -2079,6 +2206,18 @@
+             CosmicWindowRenderElement::Header(elem) => {
+                 elem.draw(frame, src, dst, damage, opaque_regions, cache)
+             }
++            CosmicWindowRenderElement::CaptionGlow(elem) => {
++                RenderElement::<GlowRenderer>::draw(
++                    elem,
++                    R::glow_frame_mut(frame),
++                    src,
++                    dst,
++                    damage,
++                    opaque_regions,
++                    cache,
++                )
++                .map_err(R::from_gles_error)
++            }
+             CosmicWindowRenderElement::FrameBlur(elem) => {
+                 <BlurElement as RenderElement<R>>::draw(
+                     elem,
+@@ -2111,6 +2250,9 @@
+     fn underlying_storage(&self, renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
+         match self {
+             CosmicWindowRenderElement::Header(elem) => elem.underlying_storage(renderer),
++            CosmicWindowRenderElement::CaptionGlow(elem) => {
++                elem.underlying_storage(renderer.glow_renderer_mut())
++            }
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.underlying_storage(renderer),
+             CosmicWindowRenderElement::Shadow(elem) | CosmicWindowRenderElement::Border(elem) => {
+                 elem.underlying_storage(renderer.glow_renderer_mut())
+@@ -2130,6 +2272,16 @@
+             CosmicWindowRenderElement::Header(elem) => {
+                 elem.capture_framebuffer(frame, src, dst, cache)
+             }
++            CosmicWindowRenderElement::CaptionGlow(elem) => {
++                RenderElement::<GlowRenderer>::capture_framebuffer(
++                    elem,
++                    R::glow_frame_mut(frame),
++                    src,
++                    dst,
++                    cache,
++                )
++                .map_err(R::from_gles_error)
++            }
+             CosmicWindowRenderElement::FrameBlur(elem) => {
+                 <BlurElement as RenderElement<R>>::capture_framebuffer(elem, frame, src, dst, cache)
+             }
+diff -ruN ang118-comp-orig/src/shell/mod.rs ang118-comp-src/src/shell/mod.rs
+--- a/src/shell/mod.rs
++++ b/src/shell/mod.rs
+@@ -2461,6 +2461,7 @@
+             })
+             || crate::backend::render::wayland::aero_peek::is_peek_animating()
+             || crate::backend::render::wayland::aero_popup_fade::is_popup_fade_animating()
++            || crate::shell::element::aero_decorations::caption_glow_animating()
+     }
+     pub fn update_animations(&mut self) -> HashMap<ClientId, Client> {
+         let mut clients = HashMap::new();
