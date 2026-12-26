@@ -1,0 +1,52 @@
+--- a/src/shell/mod.rs
++++ b/src/shell/mod.rs
+@@ -425,7 +425,8 @@
+         WorkspaceCapabilities::Activate
+             | WorkspaceCapabilities::SetTilingState
+             | WorkspaceCapabilities::Pin
+-            | WorkspaceCapabilities::Move,
++            | WorkspaceCapabilities::Move
++            | WorkspaceCapabilities::Rename,
+     );
+     Workspace::new(
+         workspace_handle,
+@@ -465,7 +466,8 @@
+         WorkspaceCapabilities::Activate
+             | WorkspaceCapabilities::SetTilingState
+             | WorkspaceCapabilities::Pin
+-            | WorkspaceCapabilities::Move,
++            | WorkspaceCapabilities::Move
++            | WorkspaceCapabilities::Rename,
+     );
+ 
+     if let Some(ref name) = pinned.name {
+--- a/src/wayland/handlers/workspace.rs
++++ b/src/wayland/handlers/workspace.rs
+@@ -108,6 +108,27 @@
+                         true,
+                     );
+                 }
++                Request::Rename { workspace, name } => {
++                    // cosmic-workspaces sends zcosmic_workspace_handle_v2::rename for inline
++                    // workspace renaming. Store the custom name on the workspace so index
++                    // refreshes keep it, publish it to clients, and persist it for pinned
++                    // workspaces.
++                    let name = name.trim().to_string();
++                    if name.is_empty() {
++                        continue;
++                    }
++                    let mut shell = self.common.shell.write();
++                    if let Some(space) = shell.workspaces.space_for_handle_mut(&workspace) {
++                        space.name = Some(name.clone());
++                        let pinned = space.pinned;
++                        let mut update = self.common.workspace_state.update();
++                        update.set_workspace_name(&workspace, name);
++                        drop(update);
++                        if pinned {
++                            shell.workspaces.persist(&self.common.config);
++                        }
++                    }
++                }
+                 _ => {}
+             }
+         }

@@ -42,6 +42,7 @@ in
       "0017-aero-caption-hover-glow.patch"
       "0018-config-driven-glass-layer-frames.patch"
       "0019-unify-caption-glow-shadow-cutout-browser-halo.patch"
+      "0020-honor-workspace-rename.patch"
     ];
   });
 
@@ -60,6 +61,7 @@ in
     doCheck = false; separateDebugInfo = false;
     patches = (old.patches or [ ]) ++ map (mkPatch "cosmic-workspaces") [
       "0001-aero-glass-overview.patch"
+      "0002-inline-workspace-rename.patch"
     ];
   });
 
