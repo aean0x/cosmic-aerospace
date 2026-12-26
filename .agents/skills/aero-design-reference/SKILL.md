@@ -37,6 +37,8 @@ Intensity slider (`alpha` in `[10%, 85%]`): `balance = clamp((240 * alpha - 1530
 
 **Active vs. inactive:** `effectiveColorBalance = colorBalance * colorizationOpacity`; `effectiveBlurBalance = 1.0 - (1.0 - blurBalance * (1.0 - baseColor.a)) * colorizationOpacity`. Active `colorizationOpacity = 1.00` (Sky `0.080` / `0.490`); inactive `0.40` (Sky `0.032` / `0.796`). Inactive frames look lighter because `blurBalance` rises, not because of a gray overlay. Keep the transparent maximized base `0x00000000`.
 
+**Tint source:** Client-side glass overlays (Start menu, taskbar previews, flyouts, workspace overview) take their hue from the live COSMIC theme accent (`theme.cosmic().accent_color()`), converted with `aero_common::dwm::glass_overlay_stops(Some(accent))`. The Sky row above is the stock Win7 preset reference, not a color to hardcode into new surfaces.
+
 **Blur:** Gaussian `σ = 3.0 px`, radius `ceil(σ × 2.3) = 7 px`, separable H + V passes, `CLAMP`/`MIRROR` edges, expand damage rects by `+7 px`.
 
 **Reflection:** Stretch one reflection texture to virtual-screen size and clip it to the whole glass frame (titlebar + `8 px` side/bottom borders). Never paint per-widget shimmer. Horizontal parallax `13%`; reflection opacity `90%` active, `75%` inactive.
