@@ -3,6 +3,11 @@
 //! the shared Aero preview glass frame with compositor background blur, live thumbnails, and a
 //! per-window header row (small app icon + window title) matching the Superbar hover preview cards,
 //! inside a glossy accent-tinted selection frame. Only real windows are listed.
+//!
+//! While the switcher is open, Aero Peek is live automatically: the keyboard-selected window stays
+//! solid while every other window is glassed out. Hovering a tile overrides the preview with that
+//! tile's window after a short dwell; leaving the tile, or stepping the keyboard selection, returns
+//! the preview to the keyboard-selected window. Committing or canceling always clears Aero Peek.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -54,30 +59,84 @@ pub enum KeyEvent { Press(Key, keyboard::Modifiers), AltReleased }
 struct Overlay { id: window::Id, windows: Vec<String>, selected: usize, opened: Instant, blurred: bool }
 
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct HoverPeekState {
+/// Live Aero Peek session for the open Alt-Tab overlay.
+///
+/// The preview target is the hovered tile once its dwell elapsed (hover override), otherwise the
+/// keyboard-selected tile.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct AltTabPeekState {
+    /// Hover dwell in progress: (entered at, tile index).
     pending: Option<(Instant, usize)>,
-    active: bool,
+    /// Tile whose hover currently overrides the keyboard selection for the preview.
+    hover_override: Option<usize>,
+    /// Window id currently previewed through Aero Peek, if a peek was sent.
+    shown: Option<String>,
+    /// Keyboard-selected window id saved while a hover moved the tile selection, restored when the
+    /// pointer leaves so the keyboard position survives a hover override.
+    keyboard_before_hover: Option<String>,
 }
 
-impl HoverPeekState {
+impl AltTabPeekState {
     fn on_enter(&mut self, idx: usize, now: Instant) {
         self.pending = Some((now, idx));
     }
 
-    fn on_leave_or_cancel(&mut self) -> bool {
+    /// Pointer left the tile or the overlay: drop any hover override.
+    fn on_leave(&mut self) {
         self.pending = None;
-        std::mem::take(&mut self.active)
+        self.hover_override = None;
     }
 
-    fn poll(&mut self, now: Instant) -> Option<usize> {
-        let (since, idx) = self.pending?;
-        if now.saturating_duration_since(since) >= Duration::from_millis(HOVER_PEEK_DELAY_MS) {
-            self.pending = None;
-            self.active = true;
-            return Some(idx);
+    /// Keyboard selection changed: drop the hover override until the pointer moves to a tile again.
+    fn on_keyboard_step(&mut self) {
+        self.on_leave();
+    }
+
+    /// Promote a finished hover dwell to the active override. Returns true when the override changed.
+    fn poll(&mut self, now: Instant, hovered: Option<usize>) -> bool {
+        let Some((since, idx)) = self.pending else { return false };
+        if now.saturating_duration_since(since) < Duration::from_millis(HOVER_PEEK_DELAY_MS) {
+            return false;
         }
-        None
+        self.pending = None;
+        if hovered != Some(idx) {
+            return false;
+        }
+        let changed = self.hover_override != Some(idx);
+        self.hover_override = Some(idx);
+        changed
+    }
+
+    /// Tile index the live preview should show.
+    fn target(&self, selected: usize, hovered: Option<usize>, len: usize) -> Option<usize> {
+        if len == 0 {
+            return None;
+        }
+        match self.hover_override {
+            Some(h) if hovered == Some(h) && h < len => Some(h),
+            _ => Some(selected.min(len - 1)),
+        }
+    }
+
+    /// Remember the keyboard selection when a hover starts moving the tile selection.
+    fn note_hover_selection(&mut self, keyboard_id: Option<&str>) {
+        if self.keyboard_before_hover.is_none() {
+            self.keyboard_before_hover = keyboard_id.map(str::to_string);
+        }
+    }
+
+    /// Take back the saved keyboard selection (pointer left, or keyboard stepped).
+    fn take_keyboard_selection(&mut self) -> Option<String> {
+        self.keyboard_before_hover.take()
+    }
+
+    /// Record that a window is now previewed. Returns false when it already was.
+    fn note_shown(&mut self, id: &str) -> bool {
+        if self.shown.as_deref() == Some(id) {
+            return false;
+        }
+        self.shown = Some(id.to_string());
+        true
     }
 }
 
@@ -88,7 +147,7 @@ pub struct AeroAltTab {
     mru: Mru,
     overlay: Option<Overlay>,
     hovered: Option<usize>,
-    peek: HoverPeekState,
+    peek: AltTabPeekState,
     thumbnails: HashMap<String, image::Handle>,
     accent: [f32; 3],
     follow_cosmic_accent: bool,
@@ -99,14 +158,54 @@ pub struct AeroAltTab {
 type Sender = cosmic::cctk::sctk::reexports::calloop::channel::Sender<WaylandRequest>;
 
 impl AeroAltTab {
+    /// Put the tile selection back on the keyboard-selected window after a hover moved it.
+    fn restore_keyboard_selection(&mut self) {
+        let Some(id) = self.peek.take_keyboard_selection() else { return };
+        if let Some(o) = self.overlay.as_mut() && let Some(i) = o.windows.iter().position(|w| *w == id) {
+            o.selected = i;
+        }
+    }
+
     fn send(&self, req: WaylandRequest) { if let Some(tx) = &self.tx { let _ = tx.send(req); } }
-    fn clear_peek(&mut self) { if self.peek.on_leave_or_cancel() { send_peek_clear(); } }
+    /// Index of the tile the live preview currently targets (hover override or keyboard selection).
+    fn preview_target(&self) -> Option<usize> {
+        let o = self.overlay.as_ref()?;
+        self.peek.target(o.selected, self.hovered, o.windows.len())
+    }
+
+    /// Bring the compositor's Aero Peek in line with the current preview target while the overlay is open.
+    fn sync_peek(&mut self) {
+        if self.overlay.is_none() { return; }
+        let target = self.preview_target()
+            .and_then(|idx| self.overlay.as_ref().and_then(|o| o.windows.get(idx)).cloned())
+            .and_then(|id| self.windows.get(&id).map(|w| (w.id.clone(), w.app_id.clone(), w.title.clone())));
+        match target {
+            Some((id, app_id, title)) => {
+                if self.peek.note_shown(&id) {
+                    send_peek_window(&id, &app_id, &title);
+                    tracing::debug!("aero-alttab: live preview -> {id}");
+                }
+            }
+            None => {
+                if self.peek.shown.take().is_some() { send_peek_clear(); }
+            }
+        }
+    }
+
+    /// Always end Aero Peek when the switcher closes, so no window is left glassed out.
+    fn end_peek(&mut self) {
+        self.hovered = None;
+        self.peek = AltTabPeekState::default();
+        send_peek_clear();
+    }
 
     fn trigger(&mut self, dir: Dir) -> app::Task<Message> {
-        if let Some(o) = self.overlay.as_mut() {
-            o.selected = mru::cycle(o.selected, o.windows.len(), dir);
+        if self.overlay.is_some() {
+            self.restore_keyboard_selection();
+            if let Some(o) = self.overlay.as_mut() { o.selected = mru::cycle(o.selected, o.windows.len(), dir); }
             self.hovered = None;
-            self.clear_peek();
+            self.peek.on_keyboard_step();
+            self.sync_peek();
             return Task::none();
         }
         let windows: Vec<String> = self.mru.order().to_vec();
@@ -118,6 +217,8 @@ impl AeroAltTab {
         self.blur_rect = Some((w, h));
         self.overlay = Some(Overlay { id, windows, selected, opened: Instant::now(), blurred: false });
         self.hovered = None;
+        self.peek = AltTabPeekState::default();
+        self.sync_peek();
         self.send(WaylandRequest::Capture(ids));
         surface::surface_task(surface::action::app_layer_shell::<Self>(
             // Blur is requested explicitly once the layer surface exists (see `commit_blur`);
@@ -141,9 +242,11 @@ impl AeroAltTab {
     }
 
     fn step(&mut self, dir: Dir) {
+        self.restore_keyboard_selection();
         if let Some(o) = self.overlay.as_mut() { o.selected = mru::cycle(o.selected, o.windows.len(), dir); }
         self.hovered = None;
-        self.clear_peek();
+        self.peek.on_keyboard_step();
+        self.sync_peek();
     }
 
     /// Compositor background blur behind the glass frame (inset by the transparent shadow margin),
@@ -162,7 +265,7 @@ impl AeroAltTab {
 
     fn close(&mut self) -> app::Task<Message> {
         match self.overlay.take() {
-            Some(o) => { self.hovered = None; self.clear_peek(); self.blur_rect = None; destroy_layer_surface(o.id) }
+            Some(o) => { self.end_peek(); self.blur_rect = None; destroy_layer_surface(o.id) }
             None => Task::none(),
         }
     }
@@ -180,7 +283,14 @@ impl AeroAltTab {
         let prev = o.windows.get(o.selected).cloned();
         o.windows = self.mru.order().to_vec();
         o.selected = mru::reselect_after_change(prev.as_ref(), &o.windows, o.selected);
-        if o.windows.is_empty() { return; }
+        if let Some(h) = self.hovered && h >= o.windows.len() { self.hovered = None; self.peek.on_leave(); }
+        if o.windows.is_empty() {
+            self.hovered = None;
+            self.peek = AltTabPeekState::default();
+            send_peek_clear();
+            return;
+        }
+        self.sync_peek();
     }
 
     fn title_of(&self, id: &str) -> String {
@@ -293,7 +403,7 @@ impl cosmic::Application for AeroAltTab {
 
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
         let accent = system_accent_rgb(cosmic::theme::active().cosmic());
-        (Self { core, tx: None, windows: HashMap::new(), mru: Mru::default(), overlay: None, hovered: None, peek: HoverPeekState::default(), thumbnails: HashMap::new(), accent, follow_cosmic_accent: load_follow_cosmic_accent(), blur_rect: None }, Task::none())
+        (Self { core, tx: None, windows: HashMap::new(), mru: Mru::default(), overlay: None, hovered: None, peek: AltTabPeekState::default(), thumbnails: HashMap::new(), accent, follow_cosmic_accent: load_follow_cosmic_accent(), blur_rect: None }, Task::none())
     }
 
     fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
@@ -360,6 +470,10 @@ impl cosmic::Application for AeroAltTab {
                 if self.overlay.as_ref().is_some_and(|o| o.id == id) { return self.commit_blur(); }
             }
             Message::Hover(Some(idx)) if self.overlay.is_some() => {
+                if self.hovered != Some(idx) {
+                    let kbd = self.overlay.as_ref().and_then(|o| o.windows.get(o.selected)).cloned();
+                    self.peek.note_hover_selection(kbd.as_deref());
+                }
                 if let Some(o) = self.overlay.as_mut() && idx < o.windows.len() { o.selected = idx; }
                 if self.hovered == Some(idx) { return Task::none(); }
                 self.hovered = Some(idx);
@@ -367,16 +481,12 @@ impl cosmic::Application for AeroAltTab {
             }
             Message::Hover(_) => {
                 self.hovered = None;
-                self.clear_peek();
+                self.restore_keyboard_selection();
+                self.peek.on_leave();
+                self.sync_peek();
             }
             Message::PeekTick(now) => {
-                if let Some(idx) = self.peek.poll(now)
-                    && self.hovered == Some(idx)
-                    && let Some(id) = self.overlay.as_ref().and_then(|o| o.windows.get(idx))
-                    && let Some(w) = self.windows.get(id)
-                {
-                    send_peek_window(&w.id, &w.app_id, &w.title);
-                }
+                if self.peek.poll(now, self.hovered) { self.sync_peek(); }
             }
             Message::Click(i) => {
                 if let Some(o) = self.overlay.as_mut() && i < o.windows.len() { o.selected = i; }
@@ -391,25 +501,70 @@ impl cosmic::Application for AeroAltTab {
 }
 
 #[cfg(test)]
-mod hover_peek_tests {
+mod alt_tab_peek_tests {
     use super::*;
 
     #[test]
-    fn hover_peek_waits_200ms_and_clears_on_leave() {
-        let mut p = HoverPeekState::default();
+    fn keyboard_selection_is_previewed_without_hover() {
+        let p = AltTabPeekState::default();
+        assert_eq!(p.target(1, None, 3), Some(1), "opening previews the keyboard-selected window");
+        assert_eq!(p.target(2, None, 3), Some(2), "stepping Tab moves the preview with the keyboard selection");
+        assert_eq!(p.target(0, None, 0), None);
+    }
+
+    #[test]
+    fn hover_overrides_after_dwell_and_leaving_returns_to_keyboard_selection() {
+        let mut p = AltTabPeekState::default();
         let t0 = Instant::now();
-        p.on_enter(0, t0);
-        assert_eq!(p.poll(t0 + Duration::from_millis(199)), None, "must not peek before 200ms");
-        assert!(!p.active);
-        // Moving to tile 1 resets the 200ms dwell timer.
-        p.on_enter(1, t0 + Duration::from_millis(150));
-        assert_eq!(p.poll(t0 + Duration::from_millis(349)), None);
-        assert_eq!(p.poll(t0 + Duration::from_millis(350)), Some(1));
-        assert!(p.active);
-        // Leaving clears active peek once.
-        assert!(p.on_leave_or_cancel());
-        assert!(!p.active);
-        assert!(!p.on_leave_or_cancel(), "second clear is a no-op");
-        assert_eq!(p.poll(t0 + Duration::from_millis(600)), None);
+        p.on_enter(2, t0);
+        assert!(!p.poll(t0 + Duration::from_millis(199), Some(2)), "must not peek before 200ms");
+        assert_eq!(p.target(1, Some(2), 3), Some(1), "keyboard selection stays live during the dwell");
+        // Moving to another tile resets the 200ms dwell timer.
+        p.on_enter(0, t0 + Duration::from_millis(150));
+        assert!(!p.poll(t0 + Duration::from_millis(349), Some(0)));
+        assert!(p.poll(t0 + Duration::from_millis(350), Some(0)));
+        assert_eq!(p.target(1, Some(0), 3), Some(0), "hover overrides the keyboard position");
+        p.on_leave();
+        assert_eq!(p.target(1, None, 3), Some(1), "leaving the tile returns to the keyboard selection");
+    }
+
+    #[test]
+    fn keyboard_step_cancels_hover_override_until_pointer_moves_again() {
+        let mut p = AltTabPeekState::default();
+        let t0 = Instant::now();
+        p.on_enter(2, t0);
+        assert!(p.poll(t0 + Duration::from_millis(200), Some(2)));
+        assert_eq!(p.target(0, Some(2), 3), Some(2));
+        p.on_keyboard_step();
+        assert_eq!(p.target(1, Some(2), 3), Some(1), "Tab returns the preview to the keyboard selection");
+        p.on_enter(2, t0 + Duration::from_millis(500));
+        assert!(p.poll(t0 + Duration::from_millis(700), Some(2)));
+        assert_eq!(p.target(1, Some(2), 3), Some(2));
+    }
+
+    #[test]
+    fn stale_dwell_for_a_tile_no_longer_hovered_is_ignored() {
+        let mut p = AltTabPeekState::default();
+        let t0 = Instant::now();
+        p.on_enter(1, t0);
+        assert!(!p.poll(t0 + Duration::from_millis(250), None));
+        assert_eq!(p.target(0, None, 2), Some(0));
+    }
+
+    #[test]
+    fn shown_window_is_deduplicated() {
+        let mut p = AltTabPeekState::default();
+        assert!(p.note_shown("a"));
+        assert!(!p.note_shown("a"), "same target is not re-sent");
+        assert!(p.note_shown("b"));
+    }
+
+    #[test]
+    fn keyboard_selection_is_saved_once_across_hover_moves_and_restored() {
+        let mut p = AltTabPeekState::default();
+        p.note_hover_selection(Some("kbd"));
+        p.note_hover_selection(Some("hovered-a"), );
+        assert_eq!(p.take_keyboard_selection().as_deref(), Some("kbd"), "moving between tiles keeps the original keyboard selection");
+        assert_eq!(p.take_keyboard_selection(), None);
     }
 }
