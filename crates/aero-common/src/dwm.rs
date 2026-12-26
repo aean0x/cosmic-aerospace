@@ -38,16 +38,6 @@ pub fn glass_overlay_stops(accent_rgb: Option<[f32; 3]>) -> [(f32, [f32; 4]); 3]
     [(0.00, [top[0], top[1], top[2], 0.24]), (0.12, [mid[0], mid[1], mid[2], 0.30]), (1.00, [bot[0], bot[1], bot[2], 0.36])]
 }
 
-pub fn flyout_glass_background(accent_rgb: Option<[f32; 3]>) -> cosmic::iced::Background {
-    use cosmic::iced::Color;
-    let s = glass_overlay_stops(accent_rgb);
-    crate::ui::vgrad(&[
-        (s[0].0, Color::from_rgba(s[0].1[0], s[0].1[1], s[0].1[2], 0.76)),
-        (0.25, Color::from_rgba(s[1].1[0], s[1].1[1], s[1].1[2], 0.82)),
-        (s[2].0, Color::from_rgba(s[2].1[0], s[2].1[1], s[2].1[2], 0.84)),
-    ])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

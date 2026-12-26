@@ -420,7 +420,7 @@ impl AeroWorkspaces {
             rest = tail;
         }
         let grid = column::with_children(rows).spacing(l.gap);
-        let frame = ui::flyout_glass_frame(grid, Some(self.tint), Padding::from(l.pad), l.popup_w, Some(l.popup_h));
+        let frame = aero_common::preview_glass::preview_glass_frame(grid, Some(self.tint), Padding::from(l.pad), l.popup_w, Some(l.popup_h));
         mouse_area(frame).on_enter(Message::PopupPointer(p.id, true)).on_exit(Message::PopupPointer(p.id, false)).into()
     }
 

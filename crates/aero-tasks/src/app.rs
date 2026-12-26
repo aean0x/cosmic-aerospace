@@ -595,7 +595,7 @@ impl AeroTasks {
                 .on_press(Message::ActivateWindow(w.foreign_toplevel.clone()))
                 .on_middle_press(Message::CloseWindow(w.foreign_toplevel.clone())).into()
         }).collect();
-        preview_glass_frame(row::with_children(cards).spacing(l.card_gap), preview_glass_accent(self.follow_cosmic_accent, self.system_accent_rgb), Padding { top: l.inner_pad_v, right: l.inner_pad_h, bottom: l.inner_pad_v, left: l.inner_pad_h }, l.popup_w, l.popup_h)
+        preview_glass_frame(row::with_children(cards).spacing(l.card_gap), preview_glass_accent(self.follow_cosmic_accent, self.system_accent_rgb), Padding { top: l.inner_pad_v, right: l.inner_pad_h, bottom: l.inner_pad_v, left: l.inner_pad_h }, l.popup_w, Some(l.popup_h))
     }
 
     fn view_jl(&self, jl: &JumpListPopup) -> Element<'_, Message> {
