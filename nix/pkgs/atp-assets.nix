@@ -350,10 +350,10 @@ PYEOF
     ox_link() { # ox_link <context> <ox-name> <relative target>
       if [ -e "$THEME/scalable/$1/$3" ]; then ln -sfn "$3" "$THEME/scalable/$1/$2.svg"; else echo "missing Aero icon $1/$3 for $2" >&2; exit 1; fi
     }
-    for p in places:ox-file-folder-flat:folder.svg places:ox-home-20-color:user-home.svg places:ox-desktop-20-color:user-desktop.svg places:ox-downloads-20-color:folder-downloads.svg places:ox-music-20-color:folder-music.svg places:ox-network-20-color:network-workgroup.svg places:ox-laptop-20-color:../devices/computer.svg actions:ox-mail-20-color:../apps/mail.svg; do
+    for p in places:ox-file-folder-flat:folder.svg places:ox-home-20-color:user-home.svg places:ox-desktop-20-color:folder-desktop.svg places:ox-downloads-20-color:folder-downloads.svg places:ox-music-20-color:folder-sound.svg places:ox-network-20-color:network-workgroup.svg places:ox-laptop-20-color:../devices/computer.svg actions:ox-mail-20-color:../apps/mail.svg; do
       IFS=: read -r c n t <<< "$p"; ox_link "$c" "$n" "$t"
     done
-    for z in 20 32 48; do for p in document:text-x-generic document-text:text-plain headphones:audio-x-generic image:image-x-generic table:libreoffice-oasis-spreadsheet video:video-x-generic; do ox_link mimetypes "ox-''${p%%:*}-$z-color" "''${p#*:}.svg"; done; done
+    for z in 20 32 48; do for p in document:text-x-generic document-text:text-plain headphones:audio-x-generic image:image-jpeg table:libreoffice-oasis-spreadsheet video:video-x-generic; do ox_link mimetypes "ox-''${p%%:*}-$z-color" "''${p#*:}.svg"; done; done
     for z in 20 24; do ox_link mimetypes "ox-code-$z-color" text-x-script.svg; done
     mirror_pngs() { # mirror_pngs <ctx> <name> <tctx> <tb>
       for z in 16 22 24 32 48; do
