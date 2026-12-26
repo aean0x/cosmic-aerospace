@@ -33,7 +33,7 @@ new file mode 100644
 index 0000000..0764eb5
 --- /dev/null
 +++ b/src/shell/element/aero_decorations.rs
-@@ -0,0 +1,601 @@
+@@ -0,0 +1,732 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +use std::collections::HashMap;
@@ -319,9 +319,131 @@ index 0000000..0764eb5
 +        .on_press(msg)
 +        .into()
 +}
++/// Desktop-entry icon for an app id, matching the taskbar's lookup
++/// (desktop id or StartupWMClass, case-insensitive). Cached per app id.
++fn aero_desktop_icon(app_id: &str) -> Option<String> {
++    static CACHE: LazyLock<Mutex<HashMap<String, Option<String>>>> =
++        LazyLock::new(|| Mutex::new(HashMap::new()));
++    let key = app_id.to_lowercase();
++    if let Some(hit) = CACHE.lock().unwrap().get(&key) {
++        return hit.clone();
++    }
++    let mut dirs: Vec<PathBuf> = Vec::new();
++    if let Some(home) = std::env::var_os("XDG_DATA_HOME") {
++        dirs.push(PathBuf::from(home).join("applications"));
++    } else if let Some(home) = std::env::var_os("HOME") {
++        dirs.push(PathBuf::from(home).join(".local/share/applications"));
++    }
++    if let Some(home) = std::env::var_os("HOME") {
++        dirs.push(PathBuf::from(home).join(".local/share/flatpak/exports/share/applications"));
++    }
++    let data = std::env::var("XDG_DATA_DIRS")
++        .unwrap_or_else(|_| "/usr/local/share:/usr/share".to_string());
++    dirs.extend(
++        data.split(':')
++            .filter(|d| !d.is_empty())
++            .map(|d| PathBuf::from(d).join("applications")),
++    );
++    dirs.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
++    let mut found = None;
++    'outer: for dir in dirs {
++        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
++        for entry in rd.flatten() {
++            let path = entry.path();
++            if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
++                continue;
++            }
++            let stem = path
++                .file_stem()
++                .and_then(|s| s.to_str())
++                .unwrap_or("")
++                .to_lowercase();
++            let Ok(text) = std::fs::read_to_string(&path) else { continue };
++            let mut in_entry = false;
++            let mut icon = None;
++            let mut wm = None;
++            for line in text.lines() {
++                let line = line.trim();
++                if line.starts_with('[') {
++                    in_entry = line == "[Desktop Entry]";
++                    continue;
++                }
++                if !in_entry {
++                    continue;
++                }
++                if let Some(v) = line.strip_prefix("Icon=") {
++                    icon = Some(v.trim().to_string());
++                } else if let Some(v) = line.strip_prefix("StartupWMClass=") {
++                    wm = Some(v.trim().to_lowercase());
++                }
++            }
++            if stem == key || wm.as_deref() == Some(key.as_str()) {
++                found = icon.filter(|i| !i.is_empty());
++                break 'outer;
++            }
++        }
++    }
++    CACHE.lock().unwrap().insert(key, found.clone());
++    found
++}
++
++/// Names of Aero content icons (apps, places, categories, mimetypes, devices,
++/// navigation actions). Preferences and status are excluded so function and
++/// menu buttons keep their symbolic art.
++fn aero_content_icon_names() -> &'static std::collections::HashSet<String> {
++    static NAMES: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
++    NAMES.get_or_init(|| {
++        let mut roots: Vec<PathBuf> = Vec::new();
++        if let Some(home) = std::env::var_os("HOME") {
++            roots.push(PathBuf::from(&home).join(".icons"));
++            roots.push(PathBuf::from(home).join(".local/share/icons"));
++        }
++        let data = std::env::var("XDG_DATA_DIRS")
++            .unwrap_or_else(|_| "/usr/local/share:/usr/share".to_string());
++        roots.extend(
++            data.split(':')
++                .filter(|d| !d.is_empty())
++                .map(|d| PathBuf::from(d).join("icons")),
++        );
++        let mut names = std::collections::HashSet::new();
++        for root in roots {
++            let theme = root.join("Windows 7 Aero");
++            for ctx in ["apps", "places", "categories", "mimetypes", "devices", "actions", "emblems"] {
++                let mut dirs = vec![theme.join("scalable").join(ctx)];
++                dirs.extend(["16", "22", "24", "32", "48"].iter().map(|s| theme.join(ctx).join(s)));
++                for dir in dirs {
++                    let Ok(rd) = std::fs::read_dir(&dir) else { continue };
++                    for e in rd.flatten() {
++                        let fname = e.file_name();
++                        let Some(fname) = fname.to_str() else { continue };
++                        if let Some(stem) = fname
++                            .strip_suffix(".svg")
++                            .or_else(|| fname.strip_suffix(".png"))
++                        {
++                            names.insert(stem.to_string());
++                        }
++                    }
++                }
++            }
++        }
++        names
++    })
++}
++
++/// Map a symbolic content icon name to the Aero icon of the same base name.
++fn aero_unify_icon_name(name: String) -> String {
++    if let Some(base) = name.strip_suffix("-symbolic") {
++        let names = aero_content_icon_names();
++        if !base.is_empty() && !names.contains(&name) && names.contains(base) {
++            return base.to_string();
++        }
++    }
++    name
++}
++
 +fn aero_icon_name(app_id: &str) -> String {
 +    let lower = app_id.to_lowercase();
-+    if lower.is_empty() {
++    let name = if lower.is_empty() {
 +        "application-x-executable".to_string()
 +    } else if lower.contains("foot")
 +        || lower.contains("cosmicterm")
@@ -343,8 +465,10 @@ index 0000000..0764eb5
 +    } else if lower.contains("firefox") {
 +        "firefox".to_string()
 +    } else {
-+        app_id.to_string()
-+    }
++        // Same source as the taskbar: the desktop entry's Icon=, else the app id.
++        aero_desktop_icon(app_id).unwrap_or_else(|| app_id.to_string())
++    };
++    aero_unify_icon_name(name)
 +}
 +
 +/// Proportional advance width estimator for Segoe UI at 12px logical size.
@@ -487,14 +611,21 @@ index 0000000..0764eb5
 +    let button_h: f32 = CAPTION_H as f32;
 +    let app_id = win.window.app_id();
 +    let icon_name = aero_icon_name(&app_id);
-+    let app_icon: cosmic::Element<'static, Message> = widget::button::custom(
-+        widget::icon::from_name(icon_name)
-+            .size(16)
-+            .fallback(Some(widget::icon::IconFallback::Names(vec![
-+                "application-x-executable".into(),
-+                "window".into(),
-+            ]))),
-+    )
++    let icon_widget: cosmic::Element<'static, Message> =
++        if icon_name.contains('/') && std::path::Path::new(&icon_name).is_file() {
++            widget::icon::icon(widget::icon::from_path(PathBuf::from(&icon_name)))
++                .size(16)
++                .into()
++        } else {
++            widget::icon::from_name(icon_name)
++                .size(16)
++                .fallback(Some(widget::icon::IconFallback::Names(vec![
++                    "application-x-executable".into(),
++                    "window".into(),
++                ])))
++                .into()
++        };
++    let app_icon: cosmic::Element<'static, Message> = widget::button::custom(icon_widget)
 +    .padding(0)
 +    .width(Length::Fixed(16.0))
 +    .height(Length::Fixed(16.0))

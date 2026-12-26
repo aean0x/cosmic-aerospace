@@ -5,6 +5,7 @@ pub mod config;
 pub mod context_menu;
 pub mod dwm;
 pub mod glass_tile;
+pub mod icons;
 pub mod panel;
 pub mod minimize;
 pub mod peek;

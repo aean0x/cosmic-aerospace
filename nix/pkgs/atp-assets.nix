@@ -1,6 +1,7 @@
-{ lib, stdenvNoCC, fetchFromGitLab, fetchFromGitHub, fetchurl, gtk3, librsvg, python3 }:
+{ lib, stdenvNoCC, fetchFromGitLab, fetchFromGitHub, fetchurl, gtk3, librsvg, cairo, glib, python3 }:
 
 let
+  renderIconPngs = ./render-icon-pngs.py;
   cursorsRepo = fetchFromGitHub { owner = "yeyushengfan258"; repo = "Win7OS-cursors"; rev = "69a53654b8ad2a33b0c7e7f837b86a72684dbe0f"; hash = "sha256-2KGiV/mc94ejgylTIqMaE2qAIh+zYgh8Y9LnFF0sp10="; };
   win7SvgRepo = fetchFromGitLab { owner = "blackcrack"; repo = "windows-7-svg-with-extras"; rev = "ec62dfd5a8d12a5e2f36e5ce0f6cccffcee7cd2f"; hash = "sha256-JgJWSv2cIMRHZy2kL9ZfurDh3CUTOnkxzw7plPUje2g="; };
   soundsRepo = fetchFromGitLab { domain = "gitgud.io"; owner = "aeroshell"; repo = "atp/aerothemeplasma-sounds"; rev = "55d2f5fd15f53cccbbb13388941b930442db1159"; hash = "sha256-z73owMl2+mAQJKGgjuJAmPIYOYuoVug0nWZ3WqWY0DY="; forceFetchGit = true; };
@@ -43,13 +44,17 @@ let
     "apps/system-software-update" = [ "preferences-updates-and-recovery-symbolic" ];
   };
   pref32Cmds = lib.concatStringsSep "\n" (lib.flatten (lib.mapAttrsToList (src: dsts: map (d: ''render_32 "$THEME/scalable/${src}.svg" "$THEME/preferences/32/${d}.png"'') dsts) pref32Groups));
+  pngContexts = { actions = "Actions"; apps = "Applications"; categories = "Categories"; devices = "Devices"; emblems = "Emblems"; emotes = "Emotes"; mimetypes = "MimeTypes"; places = "Places"; preferences = "Categories"; status = "Status"; };
+  pngSizes = [ [ 16 8 18 ] [ 22 19 22 ] [ 24 23 28 ] [ 32 29 40 ] [ 48 41 64 ] ];
+  existingDirs = [ "preferences/32" "devices/32" "mimetypes/32" "status/16" "status/22" "status/24" "status/32" "status/48" ];
+  pngDirs = lib.filter (d: !(builtins.elem (builtins.elemAt d 0) existingDirs)) (lib.concatMap (c: map (z: [ "${c}/${toString (builtins.elemAt z 0)}" (builtins.elemAt z 0) pngContexts.${c} (builtins.elemAt z 1) (builtins.elemAt z 2) "Fixed" ]) pngSizes) (builtins.attrNames pngContexts));
   indexDirs = [
     [ "status/16" 16 "Status" 8 18 "Fixed" ] [ "status/22" 22 "Status" 19 22 "Fixed" ] [ "status/24" 24 "Status" 23 28 "Fixed" ] [ "status/32" 32 "Status" 29 40 "Fixed" ] [ "status/48" 48 "Status" 41 64 "Fixed" ]
     [ "preferences/32" 32 "Categories" 16 64 "Scalable" ] [ "devices/32" 32 "Devices" 16 64 "Scalable" ] [ "mimetypes/32" 32 "MimeTypes" 16 64 "Scalable" ]
     [ "scalable/apps" 128 "Applications" 8 256 "Scalable" ] [ "scalable/places" 128 "Places" 8 256 "Scalable" ] [ "scalable/categories" 128 "Categories" 8 256 "Scalable" ]
     [ "scalable/preferences" 128 "Categories" 8 256 "Scalable" ] [ "scalable/devices" 128 "Devices" 8 256 "Scalable" ] [ "scalable/mimetypes" 128 "MimeTypes" 8 256 "Scalable" ]
     [ "scalable/emblems" 128 "Emblems" 8 256 "Scalable" ] [ "scalable/emotes" 128 "Emotes" 8 256 "Scalable" ] [ "scalable/status" 128 "Status" 8 256 "Scalable" ] [ "scalable/actions" 128 "Actions" 8 256 "Scalable" ]
-  ];
+  ] ++ pngDirs;
   indexThemeText = "[Icon Theme]\nName=Windows 7 Aero\nComment=Windows 7 SVG with extras (blackcrack / blackysgate.de) curated for COSMIC Aerospace\nInherits=Cosmic,Adwaita,breeze,hicolor\nExample=folder\nDirectories=${lib.concatMapStringsSep "," (d: builtins.elemAt d 0) indexDirs}\n"
     + lib.concatMapStrings (d: "\n[${builtins.elemAt d 0}]\nSize=${toString (builtins.elemAt d 1)}\nContext=${builtins.elemAt d 2}\nMinSize=${toString (builtins.elemAt d 3)}\nMaxSize=${toString (builtins.elemAt d 4)}\nType=${builtins.elemAt d 5}\n") indexDirs;
 in
@@ -437,6 +442,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 os.unlink(link)
             os.symlink(f"{src_name}.png", link)
 PYEOF
+    AERO_LIBRSVG="${lib.getLib librsvg}/lib/librsvg-2.so.2" AERO_CAIRO="${lib.getLib cairo}/lib/libcairo.so.2" AERO_GIO="${lib.getLib glib}/lib/libgio-2.0.so.0" AERO_GOBJECT="${lib.getLib glib}/lib/libgobject-2.0.so.0" python3 "${renderIconPngs}" "$THEME"
     printf '%s' ${lib.escapeShellArg indexThemeText} > "$THEME/index.theme"; find -L "$THEME" -type l -delete; gtk-update-icon-cache --force "$THEME"
     runHook postInstall
   '';

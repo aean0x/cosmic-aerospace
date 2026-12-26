@@ -74,7 +74,10 @@ impl Catalog {
             let raw_cats: Vec<String> = de.categories().map(|c| c.into_iter().map(str::to_string).collect()).unwrap_or_default();
             let cats = classify_xdg_categories(&raw_cats);
             let entry = DesktopEntryData::from_desktop_entry(locales, de);
-            let ih = entry.icon.as_cosmic_icon();
+            let ih = match &entry.icon {
+                fde::IconSource::Name(n) => aero_common::icons::icon_handle(n, 128, &["application-default", "application-x-executable"]),
+                _ => entry.icon.as_cosmic_icon(),
+            };
             let is_new = if mark_new { !known.contains(&id) } else { known.insert(id.clone()); false };
             by_key.insert(key, AppItem { id, name, generic_name: gn, comment: cm, keywords: kw, categories: cats, is_new, icon_handle: ih, entry });
         }
