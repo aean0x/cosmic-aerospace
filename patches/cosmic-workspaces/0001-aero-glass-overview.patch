@@ -1,7 +1,7 @@
-diff -ruN a/src/main.rs b/src/main.rs
---- a/src/main.rs	2026-12-26 15:40:17.694635960 +0100
-+++ b/src/main.rs	2026-12-26 15:30:29.152496050 +0100
-@@ -484,16 +484,17 @@
+diff -ruN ang131-orig/src/main.rs ang131-src/src/main.rs
+--- ang131-orig/src/main.rs	2026-12-26 20:58:08.238692496 +0100
++++ ang131-src/src/main.rs	2026-12-26 21:01:17.788520559 +0100
+@@ -484,21 +484,20 @@
                          return None;
                      }
  
@@ -27,11 +27,89 @@ diff -ruN a/src/main.rs b/src/main.rs
 +                        bottom_right: card_rad as u32,
                      };
  
-                     Some(cosmic::surface::corner_radius::rounded_rect_strips(
-diff -ruN a/src/view/mod.rs b/src/view/mod.rs
---- a/src/view/mod.rs	2026-12-26 15:40:17.694883593 +0100
-+++ b/src/view/mod.rs	2026-12-26 15:40:11.218640218 +0100
-@@ -160,13 +160,252 @@
+-                    Some(cosmic::surface::corner_radius::rounded_rect_strips(
+-                        *rect, rad,
+-                    ))
++                    Some(aero_blur_strips(*rect, rad.top_left))
+                 })
+                 .flatten()
+                 .collect();
+@@ -516,6 +515,71 @@
+     }
+ }
+ 
++
++/// Rounded-rect blur strips that tile the card without overlapping.
++///
++/// libcosmic rounded_rect_strips emits 2 px tall corner strips shifted by 1 px,
++/// so adjacent strips overlap. The compositor draws each blur rect separately,
++/// and the overlap double-blends the Aero glass. That shows up as a lighter
++/// horizontal band just above the bottom rounded border.
++fn aero_blur_strips(rect: Rectangle, radius: u32) -> Vec<Rectangle> {
++    let w = rect.width.max(0.0);
++    let h = rect.height.max(0.0);
++    if w <= 0.0 || h <= 0.0 {
++        return Vec::new();
++    }
++    let rad = (radius as f32).min(w / 2.0).min(h / 2.0).floor().max(0.0) as i32;
++    let inset = |y: i32| -> i32 {
++        if rad <= 0 {
++            return 0;
++        }
++        let fy = y as f32 + 0.5;
++        let r = rad as f32;
++        let d = (r * r - (r - fy) * (r - fy)).max(0.0).sqrt();
++        (r - d).floor() as i32
++    };
++    let mut out = Vec::new();
++    let top = rad;
++    let bottom = rad;
++    let center_h = (h - top as f32 - bottom as f32).max(0.0);
++    if center_h > 0.0 {
++        out.push(Rectangle {
++            x: rect.x,
++            y: rect.y + top as f32,
++            width: w,
++            height: center_h,
++        });
++    }
++    for y in 0..top {
++        let left = inset(y);
++        let right = inset(y);
++        let strip_w = (w as i32 - left - right).max(0) as f32;
++        if strip_w > 0.0 {
++            out.push(Rectangle {
++                x: rect.x + left as f32,
++                y: rect.y + y as f32,
++                width: strip_w,
++                height: 1.0,
++            });
++        }
++    }
++    for y in 0..bottom {
++        let cy = bottom - 1 - y;
++        let left = inset(cy);
++        let right = inset(cy);
++        let strip_w = (w as i32 - left - right).max(0) as f32;
++        if strip_w > 0.0 {
++            out.push(Rectangle {
++                x: rect.x + left as f32,
++                y: rect.y + h - bottom as f32 + y as f32,
++                width: strip_w,
++                height: 1.0,
++            });
++        }
++    }
++    out
++}
++
+ impl Application for App {
+     type Message = Msg;
+     type Executor = cosmic::SingleThreadExecutor;
+diff -ruN ang131-orig/src/view/mod.rs ang131-src/src/view/mod.rs
+--- ang131-orig/src/view/mod.rs	2026-12-26 20:58:08.242188030 +0100
++++ ang131-src/src/view/mod.rs	2026-12-26 20:58:01.679149168 +0100
+@@ -160,53 +160,343 @@
          .into()
  }
  
@@ -163,9 +241,9 @@ diff -ruN a/src/view/mod.rs b/src/view/mod.rs
 +                ..Default::default()
 +            }
 +        }))
-         .into()
- }
- 
++        .into()
++}
++
 +fn aero_shadow_title(title: String) -> cosmic::Element<'static, Msg> {
 +    let font = cosmic::iced::Font {
 +        family: cosmic::iced::font::Family::Name("Segoe UI"),
@@ -184,9 +262,12 @@ diff -ruN a/src/view/mod.rs b/src/view/mod.rs
 +        .width(Length::Fill);
 +    cosmic::iced::widget::stack![shadow, mk(iced::Color::WHITE)]
 +        .width(Length::Fill)
-+        .into()
-+}
-+
+         .into()
+ }
+ 
+-fn pin_button_style(theme: &cosmic::Theme, is_pinned: bool) -> cosmic::widget::button::Style {
+-    let bg_color = if is_pinned {
+-        theme.cosmic().accent.base.into()
 +fn aero_shadow_label(label: String) -> cosmic::Element<'static, Msg> {
 +    let font = cosmic::iced::Font {
 +        family: cosmic::iced::font::Family::Name("Segoe UI"),
@@ -285,10 +366,126 @@ diff -ruN a/src/view/mod.rs b/src/view/mod.rs
 +    .into()
 +}
 +
- fn pin_button_style(theme: &cosmic::Theme, is_pinned: bool) -> cosmic::widget::button::Style {
-     let bg_color = if is_pinned {
-         theme.cosmic().accent.base.into()
-@@ -221,23 +460,45 @@
++
++fn aero_pin_glass_style(
++    is_pinned: bool,
++    hover: bool,
++    pressed: bool,
++) -> cosmic::widget::button::Style {
++    let accent = aero_theme_accent_rgb();
++    let stops = aero_glass_stops(accent);
++    let tint = |c: [f32; 4], lift: f32, alpha: f32| {
++        iced::Color::from_rgba(
++            c[0] + (1.0 - c[0]) * lift,
++            c[1] + (1.0 - c[1]) * lift,
++            c[2] + (1.0 - c[2]) * lift,
++            alpha,
++        )
++    };
++    // Translucent accent glass with a glossy top-half specular sheen.
++    // Pinned reads stronger; hover brightens the sheen; pressed darkens and drops the sheen.
++    let (top_lift, mid_lift, bot_lift, alpha, rim) = if pressed {
++        if is_pinned {
++            (0.10, 0.0, 0.0, 0.62, 0.55)
++        } else {
++            (0.18, 0.02, 0.0, 0.46, 0.48)
++        }
++    } else if hover {
++        if is_pinned {
++            (0.72, 0.28, 0.08, 0.70, 0.95)
++        } else {
++            (0.78, 0.34, 0.12, 0.52, 0.90)
++        }
++    } else if is_pinned {
++        (0.55, 0.16, 0.02, 0.62, 0.78)
+     } else {
+-        theme.cosmic().primary(theme.transparent).base.into()
++        (0.62, 0.22, 0.06, 0.38, 0.62)
+     };
+-    let icon_color = if is_pinned {
+-        theme.cosmic().accent.on.into()
++    let bg = if pressed {
++        aero_vgrad(&[
++            (0.0, tint(stops[1].1, top_lift, alpha)),
++            (1.0, tint(stops[2].1, bot_lift, (alpha + 0.06).min(0.78))),
++        ])
+     } else {
+-        theme.cosmic().primary(theme.transparent).on.into()
++        aero_vgrad(&[
++            (0.0, tint(stops[0].1, top_lift, (alpha + 0.10).min(0.82))),
++            (0.46, tint(stops[0].1, top_lift * 0.55, alpha)),
++            (0.50, tint(stops[1].1, mid_lift, alpha)),
++            (1.0, tint(stops[2].1, bot_lift, (alpha + 0.08).min(0.80))),
++        ])
+     };
+     cosmic::widget::button::Style {
+-        icon_color: Some(icon_color),
+-        background: Some(iced::Background::Color(bg_color)),
+-        border_radius: theme.cosmic().corner_radii.radius_m.into(),
++        background: Some(bg),
++        border_color: iced::Color::from_rgba(1.0, 1.0, 1.0, rim),
++        border_width: 1.0,
++        border_radius: 4.0.into(),
++        icon_color: Some(iced::Color::WHITE),
++        text_color: Some(iced::Color::WHITE),
+         ..cosmic::widget::button::Style::new()
+     }
+ }
+ 
+ fn pin_button(workspace: &Workspace) -> cosmic::Element<'static, Msg> {
+     let is_pinned = workspace.is_pinned();
++    let button = widget::button::custom(
++        widget::icon::from_name("pin-symbolic")
++            .symbolic(true)
++            .size(16),
++    )
++    .padding([3, 7])
++    .class(cosmic::theme::Button::Custom {
++        active: Box::new(move |_, _| aero_pin_glass_style(is_pinned, false, false)),
++        disabled: Box::new(move |_| aero_pin_glass_style(is_pinned, false, false)),
++        hovered: Box::new(move |_, _| aero_pin_glass_style(is_pinned, true, false)),
++        pressed: Box::new(move |_, _| aero_pin_glass_style(is_pinned, false, true)),
++    })
++    .selected(workspace.is_pinned())
++    .on_press(Msg::TogglePinned(workspace.handle().clone()));
++    // 1 px dark outer hairline around the inner light rim.
++    let framed = widget::container(button)
++        .padding(1)
++        .class(cosmic::theme::Container::custom(|_| {
++            cosmic::iced::widget::container::Style {
++                border: Border {
++                    color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.62),
++                    width: 1.0,
++                    radius: 5.0.into(),
++                },
++                shadow: Shadow::default(),
++                ..Default::default()
++            }
++        }));
+     crate::widgets::visibility_wrapper(
+-        widget::button::custom(
+-            widget::icon::from_name("pin-symbolic")
+-                .symbolic(true)
+-                .size(16),
+-        )
+-        .padding([4, 8])
+-        .class(cosmic::theme::Button::Custom {
+-            // TODO adjust state for hover, etc.
+-            active: Box::new(move |_, theme| pin_button_style(theme, is_pinned)),
+-            disabled: Box::new(move |theme| pin_button_style(theme, is_pinned)),
+-            hovered: Box::new(move |_, theme| pin_button_style(theme, is_pinned)),
+-            pressed: Box::new(move |_, theme| pin_button_style(theme, is_pinned)),
+-        })
+-        // TODO style selected correctly
+-        .selected(workspace.is_pinned())
+-        .on_press(Msg::TogglePinned(workspace.handle().clone())),
+-        // Show pin button only if hovered or pinned; but allocate space the same way
+-        // regardless
++        framed,
+         (workspace.has_cursor || workspace.is_pinned())
+             && workspace
+                 .info
+@@ -221,23 +511,45 @@
      is_active: bool,
      hovered: bool,
  ) -> cosmic::widget::button::Style {
@@ -346,7 +543,7 @@ diff -ruN a/src/view/mod.rs b/src/view/mod.rs
  fn workspace_item(
      workspace: &Workspace,
      _output: &wl_output::WlOutput,
-@@ -287,8 +548,7 @@
+@@ -287,8 +599,7 @@
  
      let workspace_footer = row![
          widget::space::horizontal().width(Length::Fixed(32.0)),
@@ -356,7 +553,7 @@ diff -ruN a/src/view/mod.rs b/src/view/mod.rs
              .apply(widget::container)
              .center_x(Length::Fill),
          pin_button(workspace),
-@@ -499,29 +759,32 @@
+@@ -499,29 +810,32 @@
                  widget_id: None,
                  workspaces_id: None,
              },
@@ -409,7 +606,7 @@ diff -ruN a/src/view/mod.rs b/src/view/mod.rs
          ),
      )
      .padding(8)
-@@ -534,83 +797,89 @@
+@@ -534,83 +848,89 @@
      window_id: window::Id,
      rectangle_track: &rectangle_tracker::RectangleTracker<RectId>,
  ) -> cosmic::Element<'static, Msg> {
