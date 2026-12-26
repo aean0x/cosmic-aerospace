@@ -19,6 +19,7 @@ in
     gtkCsdGlass = assetPath "config/gtk-aero-csd-glass.css" "aerospace-gtk-csd-glass.css";
     gtkCsdNative = assetPath "config/gtk-aero-csd-native.css" "aerospace-gtk-csd-native.css";
     gtk4AeroSsd = assetPath "config/gtk4-aero-ssd.css" "aerospace-gtk4-aero-ssd.css";
+    gtk3AeroPalette = assetPath "config/gtk3-aero-palette.css" "aerospace-gtk3-aero-palette.css";
     firefoxUserChrome = assetPath "config/firefox-aero-userChrome.css" "aerospace-firefox-userChrome.css";
   };
 

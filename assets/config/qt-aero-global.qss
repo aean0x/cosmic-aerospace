@@ -1,0 +1,139 @@
+
+/* AERO-WIN7-QT-GLOBAL */
+/* Fluent 2 -> Aero homogenous surfaces for every Qt 5 / Qt 6 widget app that loads this
+ * stylesheet through qt5ct / qt6ct (see reference/FLUENT_AERO_DESIGN.md).
+ * QSS cannot compute mix()/alpha(), so the @AERO_*@ tokens are resolved from the live
+ * COSMIC accent by the COSMIC Aerospace config writer, which re-renders this file when
+ * the accent or the light/dark mode changes. No literal blue. */
+
+/* Menubar, toolbar and dock/sidebar chrome: accent-tinted Aero mist + 1px top specular. */
+QMenuBar,
+QToolBar,
+QDockWidget::title {
+    background: @AERO_MIST@;
+    border-bottom: 1px solid @AERO_LINE@;
+    border-top: 1px solid @AERO_SPECULAR@;
+}
+QToolBar::separator {
+    background: @AERO_LINE@;
+    width: 1px;
+    height: 1px;
+}
+QDockWidget {
+    background: @AERO_SIDEBAR@;
+    titlebar-close-icon: none;
+}
+QMainWindow::separator {
+    background: @AERO_LINE@;
+    width: 1px;
+    height: 1px;
+}
+QSplitter::handle {
+    background: @AERO_LINE@;
+}
+
+/* Sidebar / navigation panes (Vista/Win7 nav-pane wash). */
+QDockWidget > QTreeView,
+QDockWidget > QListView,
+QDockWidget > QTreeWidget,
+QDockWidget > QListWidget,
+QTreeView#sidebar,
+QListView#sidebar {
+    background-color: @AERO_SIDEBAR@;
+    border: none;
+    border-right: 1px solid @AERO_LINE_SOFT@;
+}
+
+/* Content canvas, barely accent-cooled. */
+QTreeView,
+QListView,
+QTableView,
+QColumnView,
+QTextEdit,
+QPlainTextEdit {
+    background-color: @AERO_CANVAS@;
+    alternate-background-color: @AERO_ALT@;
+}
+
+/* Aero glass hover / selection pills: 1px accent border + soft top highlight. */
+QTreeView::item:hover,
+QListView::item:hover,
+QTableView::item:hover,
+QColumnView::item:hover {
+    background: @AERO_HOVER@;
+    border: 1px solid @AERO_HOVER_BORDER@;
+    border-top-color: @AERO_GLOSS@;
+    color: @AERO_TEXT@;
+}
+QTreeView::item:selected,
+QListView::item:selected,
+QTableView::item:selected,
+QColumnView::item:selected,
+QTreeView::item:selected:active,
+QListView::item:selected:active,
+QTableView::item:selected:active {
+    background: @AERO_SELECTED@;
+    border: 1px solid @AERO_SELECTED_BORDER@;
+    border-top-color: @AERO_GLOSS@;
+    color: @AERO_TEXT@;
+}
+QTreeView::item:selected:!active,
+QListView::item:selected:!active,
+QTableView::item:selected:!active {
+    background: @AERO_SELECTED_INACTIVE@;
+    border: 1px solid @AERO_HOVER_BORDER@;
+    color: @AERO_TEXT@;
+}
+QMenu::item:selected {
+    background: @AERO_SELECTED@;
+    border: 1px solid @AERO_SELECTED_BORDER@;
+    color: @AERO_TEXT@;
+}
+
+/* Tabs: accent-tinted strip, selected tab merges into the canvas with a top accent line. */
+QTabWidget::pane {
+    border: 1px solid @AERO_LINE@;
+    background: @AERO_CANVAS@;
+}
+QTabBar::tab {
+    background: @AERO_MIST@;
+    border: 1px solid @AERO_LINE_SOFT@;
+    color: @AERO_TEXT@;
+}
+QTabBar::tab:hover {
+    background: @AERO_HOVER@;
+    border-color: @AERO_HOVER_BORDER@;
+}
+QTabBar::tab:selected {
+    background: @AERO_CANVAS@;
+    border-color: @AERO_LINE@;
+    border-top: 2px solid @AERO_ACCENT_LINE@;
+}
+
+/* Inputs, headers, statusbar. */
+QHeaderView::section {
+    background: @AERO_MIST@;
+    color: @AERO_TEXT@;
+    border: none;
+    border-right: 1px solid @AERO_LINE_SOFT@;
+    border-bottom: 1px solid @AERO_LINE@;
+}
+QLineEdit,
+QSpinBox,
+QDoubleSpinBox,
+QComboBox:editable {
+    background-color: @AERO_CANVAS@;
+    selection-background-color: @AERO_TEXT_SELECTION@;
+    selection-color: @AERO_TEXT_SELECTION_FG@;
+}
+QStatusBar {
+    background: @AERO_STATUS@;
+    border-top: 1px solid @AERO_LINE@;
+}
+QStatusBar::item {
+    border: none;
+}
+QGroupBox {
+    border: 1px solid @AERO_LINE@;
+}
+/* END AERO-WIN7-QT-GLOBAL */
