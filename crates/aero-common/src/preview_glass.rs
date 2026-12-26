@@ -87,21 +87,34 @@ fn load_corner_glow_sprite() -> CornerGlowSprite {
     CornerGlowSprite { top_left: image::Handle::from_rgba(w, h, l), tex_w: w as f32, tex_h: h as f32 }
 }
 
-/// Preview popup frame: translucent Start menu glass + shared top-left corner-glow sprite,
+/// `(inner, outer)` lengths: fixed height fills the frame; `None` shrinks to fit the content.
+fn frame_lengths(height: Option<f32>) -> (Length, Length) {
+    height.map_or((Length::Shrink, Length::Shrink), |h| (Length::Fill, Length::Fixed(h)))
+}
+
+/// Corner-glow sprite height. Fixed-height frames scale with the frame (capped by the sprite,
+/// floored at 48 px); shrink-to-fit frames use the sprite's native height capped at 96 px.
+fn corner_glow_height(height: Option<f32>, tex_h: f32) -> f32 {
+    height.map_or_else(|| tex_h.min(96.0), |h| (h * 0.45).min(tex_h).max(48.0))
+}
+
+/// Aero glass popup/flyout frame: translucent Start menu glass + shared 62% top-left corner-glow sprite,
 /// wrapped in the same 1 px white inner / 1 px dark outer borders as before.
-pub fn preview_glass_frame<'a, M: 'a>(content: impl Into<Element<'a, M>>, accent: Option<[f32; 3]>, pad: Padding, width: f32, height: f32) -> Element<'a, M> {
-    let body: Element<'a, M> = container(content).width(Length::Fill).height(Length::Fill).padding(pad).into();
+/// `height: Some(h)` fixes the frame height; `None` shrinks to fit (calendar and other autosized flyouts).
+pub fn preview_glass_frame<'a, M: 'a>(content: impl Into<Element<'a, M>>, accent: Option<[f32; 3]>, pad: Padding, width: f32, height: Option<f32>) -> Element<'a, M> {
+    let (inner_h, outer_h) = frame_lengths(height);
+    let body: Element<'a, M> = container(content).width(Length::Fill).height(inner_h).padding(pad).into();
     let inner: Element<'a, M> = if corner_glow_enabled() {
         let sprite = &*CORNER_GLOW;
-        let (ga, gw, gh) = (corner_glow_opacity(cosmic::theme::active().cosmic().is_dark), (width * 0.48).min(sprite.tex_w).max(64.0), (height * 0.45).min(sprite.tex_h).max(48.0));
+        let (ga, gw, gh) = (corner_glow_opacity(cosmic::theme::active().cosmic().is_dark), (width * 0.48).min(sprite.tex_w).max(64.0), corner_glow_height(height, sprite.tex_h));
         let glow: Element<'a, M> = container(
             image(sprite.top_left.clone()).width(Length::Fixed(gw)).height(Length::Fixed(gh)).content_fit(ContentFit::Fill).opacity(ga),
-        ).width(Length::Fill).height(Length::Fill).align_x(Horizontal::Left).align_y(Vertical::Top).into();
-        stack(vec![glow, body]).width(Length::Fill).height(Length::Fill).into()
+        ).width(Length::Fill).height(inner_h).align_x(Horizontal::Left).align_y(Vertical::Top).into();
+        stack(vec![glow, body]).width(Length::Fill).height(inner_h).into()
     } else { body };
-    let framed = container(inner).width(Length::Fill).height(Length::Fill)
+    let framed = container(inner).width(Length::Fill).height(inner_h)
         .class(ui::box_class(Some(preview_glass_background(accent)), Color::from_rgba(1.0, 1.0, 1.0, 0.58), 1.0, 6.0));
-    container(framed).width(Length::Fixed(width)).height(Length::Fixed(height)).padding(1)
+    container(framed).width(Length::Fixed(width)).height(outer_h).padding(1)
         .class(ContainerClass::custom(|_| container::Style {
             border: Border { color: Color::from_rgba(0.0, 0.0, 0.0, 0.62), width: 1.0, radius: Radius::from(7.0) },
             shadow: Shadow::default(), ..Default::default()
@@ -129,5 +142,20 @@ mod tests {
         assert_eq!(masked[3], 0, "top-left corner pixel (0,0) should be clipped");
         let tr_alpha = masked[((w - 1) * 4 + 3) as usize];
         assert_eq!(tr_alpha, 255, "top-right pixel should remain unmasked");
+    }
+    #[test]
+    fn fixed_height_frame_scales_corner_glow_with_frame() {
+        assert_eq!(frame_lengths(Some(200.0)), (Length::Fill, Length::Fixed(200.0)));
+        assert!((corner_glow_height(Some(200.0), 96.0) - 90.0).abs() < 1e-6);
+        assert!((corner_glow_height(Some(400.0), 96.0) - 96.0).abs() < 1e-6, "capped by sprite height");
+        assert!((corner_glow_height(Some(40.0), 96.0) - 48.0).abs() < 1e-6, "floored at 48 px");
+        let _: Element<'_, ()> = preview_glass_frame(widget::space::horizontal(), None, Padding::from(4), 300.0, Some(180.0));
+    }
+    #[test]
+    fn shrink_to_fit_frame_keeps_native_corner_glow() {
+        assert_eq!(frame_lengths(None), (Length::Shrink, Length::Shrink));
+        assert!((corner_glow_height(None, 120.0) - 96.0).abs() < 1e-6, "native sprite height capped at 96 px");
+        assert!((corner_glow_height(None, 80.0) - 80.0).abs() < 1e-6);
+        let _: Element<'_, ()> = preview_glass_frame(widget::space::horizontal(), Some([0.2, 0.5, 0.7]), Padding::from(7), 388.0, None);
     }
 }

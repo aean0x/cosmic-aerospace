@@ -29,6 +29,11 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | run nested visual captures and metrics | `scripts/stage1-validate.sh`; `scripts/stage2-visual-loop/` |
 | re-film the product demo | `scripts/demo-video/` |
 
+## Design standard (high precedence)
+
+- **Aero where possible, Fluent where not.** Read `reference/FLUENT_AERO_DESIGN.md` before styling any glass, popup, flyout, titlebar, or app surface.
+- **All Aero glass popups and flyouts must use `aero_common::preview_glass::preview_glass_frame`** (shared 62% `framecornereffect.png` corner glow + live accent tint; `Some(height)` for fixed frames, `None` to shrink to fit). Never render flat vertical linear-gradient glass frames.
+
 ## Performance rules (high precedence)
 
 Read `reference/PERFORMANCE_GUIDE.md` before changing rendering, redraw, animation, popup, blur, or shadow code in any applet or patch. Short form:
@@ -50,7 +55,7 @@ Read `reference/PERFORMANCE_GUIDE.md` before changing rendering, redraw, animati
 | `patches/` | Narrow numbered overlays for `cosmic-comp`, `cosmic-panel`, and `cosmic-apps`, applied by `nix/overlays.nix` (`cosmic-applets` runs stock from nixpkgs). Guide: `patches/AGENTS.md`. |
 | `assets/` | Theme RON, GTK/Qt/Firefox CSS, caption bitmaps, Start orbs, icons. |
 | `scripts/` | `proofread.sh` (doc gates), `stage1-validate.sh` (eval/build), `stage2-visual-loop/` (nested captures), `demo-video/` (demo filming). |
-| `reference/` | Windows 7 and AeroThemePlasma reference screenshots, `BENCHMARKS.md`, and `PERFORMANCE_GUIDE.md`. |
+| `reference/` | Windows 7 and AeroThemePlasma reference screenshots, `BENCHMARKS.md`, `PERFORMANCE_GUIDE.md`, and `FLUENT_AERO_DESIGN.md`. |
 
 ## Hard invariants
 
@@ -85,7 +90,7 @@ Demo video (`nix-pc`, isolated nested session): copy `scripts/demo-video/film_de
 ## Documentation rules
 
 - No `docs/` or `plans/` directories, and no committed RFCs, decision logs, design memos, changelogs, or runbooks.
-- Allowed `.md` files: `README.md`, `CLAUDE.md`, `AGENTS.md`, `*/AGENTS.md`, `reference/BENCHMARKS.md`, `reference/PERFORMANCE_GUIDE.md`, and `.agents/skills/*/SKILL.md`. Anything else fails `scripts/proofread.sh`.
+- Allowed `.md` files: `README.md`, `CLAUDE.md`, `AGENTS.md`, `*/AGENTS.md`, `reference/BENCHMARKS.md`, `reference/PERFORMANCE_GUIDE.md`, `reference/FLUENT_AERO_DESIGN.md`, and `.agents/skills/*/SKILL.md`. Anything else fails `scripts/proofread.sh`.
 - Line caps: `CLAUDE.md` <= 40; `README.md` <= 130; `AGENTS.md` and `*/AGENTS.md` <= 130; `.agents/skills/*/SKILL.md` <= 330.
 - No private coordination IDs, internal machine paths, or private network addresses in docs, commits, or PR bodies.
 - Write only what the code cannot say: a prohibition, a measured number, a primary-source constant, or an operational order. One home per fact.

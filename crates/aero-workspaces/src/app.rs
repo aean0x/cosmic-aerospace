@@ -6,11 +6,13 @@ use std::time::{Duration, Instant};
 use aero_common::glass_tile::{BLOOM_STEPS, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba_ex, render_workspaces_icon_rgba, resting_glow, step_hover_glow};
 use aero_common::prelude::*;
 use aero_common::radial_glow::render_tray_widget_hover_rgba;
-use aero_common::workspace_preview::{POPOVER_CLOSE_GRACE_MS, WorkspacePopoverLayout, hover_open_delay_ms, workspace_popover_layout};
+use aero_common::preview_layout::{preview_close_button, preview_corner_overlay};
+use aero_common::workspace_preview::{POPOVER_CLOSE_GRACE_MS, WorkspacePopoverLayout, hover_open_delay_ms, visible_count_label, workspace_popover_layout};
 use aero_common::{define_config_watch, write_atomic};
 use cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::ExtWorkspaceHandleV1;
 use cosmic::cosmic_config::ConfigGet;
 use cosmic::iced::widget::image::FilterMethod;
+use cosmic::iced::platform_specific::runtime::wayland::popup::{SctkPopupSettings, SctkPositioner};
 use cosmic::iced::{time, window};
 
 use crate::wayland::{self, WaylandRequest, WaylandUpdate, WorkspaceEntry};
@@ -25,13 +27,19 @@ const MAX_COUNT: u32 = 16;
 const COUNT_CHOICES: [u32; 7] = [0, 2, 3, 4, 5, 6, 8];
 /// Collapsed workspaces icon edge on the 40 px Superbar.
 const ICON_PX: f32 = 24.0;
-/// Right-click menu width: wide enough for "Workspaces: follow compositor" on one line.
-const MENU_WIDTH: u16 = 280;
+/// Right-click menu width: wide enough for "Workspaces visible" plus its expand arrow on one line.
+const MENU_WIDTH: u32 = 240;
+/// Right-click menu row height (libcosmic menu::menu_button) and the menu card padding.
+const MENU_ROW_H: u32 = 36;
+const MENU_PAD: u32 = 4;
 
 type TileKey = (u32, u32, GlassTileState, u8, u8, u8, [u8; 3], bool);
 static TILE_CACHE: LazyLock<Mutex<HashMap<TileKey, image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static ICON_CACHE: LazyLock<Mutex<HashMap<(u32, [u8; 3], bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static TRAY_HOVER_CACHE: LazyLock<Mutex<HashMap<(u32, u32), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Latest pointer position over the applet body, recorded without publishing a message so pointer motion never redraws.
+static POINTER: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
+static MAIN_WINDOW: Mutex<Option<window::Id>> = Mutex::new(None);
 
 define_config_watch!(WorkspaceCountWatch, "workspace_count", u32, |c| c.get::<u32>(COUNT_KEY).unwrap_or(0));
 define_config_watch!(HideInactiveWatch, "hide_inactive", bool, |c| c.get::<bool>(HIDE_KEY).unwrap_or(false));
@@ -107,7 +115,6 @@ pub enum Message {
     Activate(usize),
     Scroll(mouse::ScrollDelta),
     Frame(Instant),
-    Surface(surface::Action<Message>),
     /// Pointer entered/left the applet body (collapsed icon or tile strip).
     BodyHover(bool),
     CollapsedPress,
@@ -116,8 +123,19 @@ pub enum Message {
     PopupPointer(window::Id, bool),
     PopupClosed(window::Id),
     CardHover(Option<usize>),
+    /// Preview card `[x]`: close/remove that workspace.
+    CloseWorkspace(usize),
+    /// Right-click on the applet body: open the custom right-click menu popup.
+    OpenMenu,
+    /// "Workspaces visible" row: expand/collapse the "X visible" choices in place.
+    ToggleVisibleSection,
     CaptureTick,
 }
+
+/// Right-click menu popup: our own popup (not libcosmic's context_menu) so "Workspaces visible"
+/// can expand in place without the popup being dismissed.
+#[derive(Debug, Clone, Copy)]
+struct ContextMenuPopup { id: window::Id, anchor: (i32, i32) }
 
 /// Click sparkle in flight: tile, start time, and the glow level it started from (no dip).
 #[derive(Debug, Clone, Copy)]
@@ -152,6 +170,9 @@ pub struct AeroWorkspaces {
     hover_token: u64,
     pending_open: Option<Instant>,
     previews: HashMap<ExtWorkspaceHandleV1, image::Handle>,
+    context_menu: Option<ContextMenuPopup>,
+    /// Whether the "Workspaces visible" section of the right-click menu is expanded.
+    visible_expanded: bool,
 }
 
 impl AeroWorkspaces {
@@ -230,6 +251,72 @@ impl AeroWorkspaces {
     fn request_captures(&self) {
         let hs: Vec<_> = self.workspaces.iter().map(|w| w.handle.clone()).collect();
         if !hs.is_empty() { self.send(WaylandRequest::Capture(hs)); }
+    }
+
+    fn menu_height(&self) -> u32 {
+        let rows = 2 + if self.visible_expanded { COUNT_CHOICES.len() as u32 } else { 0 };
+        2 * MENU_PAD + rows * MENU_ROW_H
+    }
+
+    fn close_menu(&mut self) -> app::Task<Message> {
+        self.visible_expanded = false;
+        ui::destroy_popup(self.context_menu.take().map(|m| m.id))
+    }
+
+    /// Open (or re-open at a new height) the right-click menu popup at anchor, a point in the applet surface.
+    fn open_menu(&mut self, anchor: (i32, i32)) -> app::Task<Message> {
+        let Some(parent) = self.core.main_window_id() else { return Task::none() };
+        let close = ui::destroy_popup(self.context_menu.take().map(|m| m.id));
+        let (w, h, id) = (MENU_WIDTH, self.menu_height(), window::Id::unique());
+        self.context_menu = Some(ContextMenuPopup { id, anchor });
+        let (ax, ay) = anchor;
+        let open = surface::surface_task(surface::action::app_popup(
+            |_| surface::action::LiveSettings { blur: Some(false), ..Default::default() },
+            move |_: &mut Self| {
+                use cosmic::cctk::sctk::reexports::protocols::xdg::shell::client::xdg_positioner::ConstraintAdjustment;
+                let ca = (ConstraintAdjustment::FlipX | ConstraintAdjustment::FlipY | ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY).bits();
+                SctkPopupSettings {
+                    parent, id, parent_size: None, grab: true, close_with_children: false, input_zone: None,
+                    positioner: SctkPositioner {
+                        size: Some((w, h)), size_limits: Limits::NONE.min_width(w as f32).max_width(w as f32).min_height(h as f32).max_height(h as f32),
+                        anchor_rect: Rectangle { x: ax, y: ay, width: 1, height: 1 }, anchor: Anchor::None, gravity: Gravity::BottomRight,
+                        constraint_adjustment: ca, offset: (0, 0), reactive: true,
+                    },
+                }
+            },
+            None,
+        ));
+        Task::batch([close, open])
+    }
+
+    fn menu_row<'a>(&self, label: String, msg: Message, indent: bool) -> Element<'a, Message> {
+        let mut cells: Vec<Element<'a, Message>> = Vec::new();
+        if indent { cells.push(widget::space::horizontal().width(Length::Fixed(14.0)).into()); }
+        cells.push(widget::text::body(label).into());
+        widget::container(widget::menu::menu_button(cells).on_press(msg)).height(Length::Fixed(MENU_ROW_H as f32)).into()
+    }
+
+    fn view_context_menu(&self) -> Element<'_, Message> {
+        let arrow = if self.visible_expanded { "▾" } else { "▸" };
+        let mut rows: Vec<Element<'_, Message>> = vec![self.menu_row(format!("Workspaces visible   {arrow}"), Message::ToggleVisibleSection, false)];
+        if self.visible_expanded {
+            for n in COUNT_CHOICES {
+                let mark = if self.count == n { "● " } else { "   " };
+                rows.push(self.menu_row(format!("{mark}{}", visible_count_label(n)), Message::SetCount(n), true));
+            }
+        }
+        let check = if self.hide_inactive { "☑ " } else { "☐ " };
+        rows.push(self.menu_row(format!("{check}Hide Inactive"), Message::ToggleHideInactive, false));
+        container(column::with_children(rows)).width(Length::Fill).height(Length::Fill).padding(MENU_PAD as u16)
+            .class(ContainerClass::custom(|theme| {
+                let cosmic = theme.cosmic();
+                let component = &cosmic.background(theme.transparent).component;
+                container::Style {
+                    text_color: Some(component.on.into()), background: Some(Color::from(component.base).into()),
+                    border: Border { radius: cosmic.corner_radii.radius_s.into(), width: 1.0, color: component.divider.into() },
+                    icon_color: Some(component.on.into()), shadow: Shadow::default(), snap: true,
+                }
+            })).into()
     }
 
     fn close_popover(&mut self) -> app::Task<Message> {
@@ -333,7 +420,7 @@ impl AeroWorkspaces {
             rest = tail;
         }
         let grid = column::with_children(rows).spacing(l.gap);
-        let frame = ui::flyout_glass_frame(grid, Some(self.tint), Padding::from(l.pad), l.popup_w, Some(l.popup_h));
+        let frame = aero_common::preview_glass::preview_glass_frame(grid, Some(self.tint), Padding::from(l.pad), l.popup_w, Some(l.popup_h));
         mouse_area(frame).on_enter(Message::PopupPointer(p.id, true)).on_exit(Message::PopupPointer(p.id, false)).into()
     }
 
@@ -342,7 +429,6 @@ impl AeroWorkspaces {
         let active = ws.is_some_and(|w| w.active);
         let attention = ws.is_some_and(|w| w.attention || w.urgent);
         let hovered = self.card_hovered == Some(idx);
-        let name = ws.map(|w| w.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Workspace {}", idx + 1));
         let media: Element<'a, Message> = match ws.and_then(|w| self.previews.get(&w.handle)) {
             Some(h) => image(h.clone()).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).content_fit(cosmic::iced::ContentFit::Cover).into(),
             // Fallback when no live capture is available: clean miniature glass desktop with a window silhouette.
@@ -359,10 +445,12 @@ impl AeroWorkspaces {
                     .class(ui::box_class(Some(ui::vgrad(&[(0.0, Color::from_rgba(0.55, 0.75, 0.95, 0.55)), (1.0, Color::from_rgba(0.20, 0.40, 0.66, 0.55))])), Color::TRANSPARENT, 0.0, 1.0)).into()
             }
         };
-        let tf = container(media).padding(1).class(ui::box_class(Some(Background::Color(Color::from_rgba(0.03, 0.08, 0.14, 0.45))), Color::from_rgba(1.0, 1.0, 1.0, 0.36), 1.0, 2.0));
-        // Header sits on a soft dark glass strip so the label stays legible over whatever shows through the popover glass.
-        let hdr = container(ui::shadow_txt1(name, 10.0, true, (1.0, 1.0), 0.8, true)).width(Length::Fill).height(Length::Fixed(l.header_h)).align_y(Vertical::Center).padding([0, 4])
-            .class(ui::box_class(Some(Background::Color(Color::from_rgba(0.02, 0.06, 0.12, 0.42))), Color::TRANSPARENT, 0.0, 2.0));
+        // No header bar: the workspace number (top-left) and the shared small red [x] (top-right) overlay the frame.
+        let num = preview_corner_overlay(ui::shadow_txt1((idx + 1).to_string(), 11.0, true, (1.0, 1.0), 0.9, false), l.thumb_w, l.thumb_h, false);
+        let mut layers: Vec<Element<'a, Message>> = vec![media, num];
+        if ws.is_some() { layers.push(preview_corner_overlay(preview_close_button(Message::CloseWorkspace(idx)), l.thumb_w, l.thumb_h, true)); }
+        let tf = container(stack(layers).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)))
+            .padding(1).class(ui::box_class(Some(Background::Color(Color::from_rgba(0.03, 0.08, 0.14, 0.45))), Color::from_rgba(1.0, 1.0, 1.0, 0.36), 1.0, 2.0));
         // Activity / urgency shades the preview card border orange; the active workspace gets the lit Aero card.
         let (bg, border) = if attention {
             (ui::vgrad(&[(0.0, Color::from_rgba(1.0, 0.86, 0.62, 0.30)), (1.0, Color::from_rgba(1.0, 0.62, 0.22, 0.26))]), Color::from_rgba(1.0, 0.58, 0.12, 0.95))
@@ -373,7 +461,7 @@ impl AeroWorkspaces {
         } else {
             (ui::vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.07)), (1.0, Color::from_rgba(0.88, 0.94, 1.0, 0.03))]), Color::from_rgba(1.0, 1.0, 1.0, 0.16))
         };
-        let card = container(column::with_children(vec![hdr.into(), tf.into()]).spacing(4))
+        let card = container(tf)
             .width(Length::Fixed(l.card_w)).height(Length::Fixed(l.card_h)).padding(4)
             .class(ContainerClass::custom(move |_| container::Style { background: Some(bg), border: Border { color: border, width: if attention { 1.5 } else { 1.0 }, radius: Radius::from(4.0) }, shadow: Shadow::default(), ..Default::default() }));
         mouse_area(card)
@@ -400,6 +488,7 @@ impl cosmic::Application for AeroWorkspaces {
             hovered: None, hover_t: Vec::new(), last_frame: None, last_scroll: None, pending_activate: None, pulse: None, last_active: None, scale,
             tint: aero_common::dwm::system_accent_rgb(cosmic::theme::system_preference().cosmic()),
             body_hovered: false, collapsed_hovered: false, popover: None, popup_hovered: false, card_hovered: None, hover_token: 0, pending_open: None, previews: HashMap::new(),
+            context_menu: None, visible_expanded: false,
         }, app::Task::none())
     }
 
@@ -422,6 +511,12 @@ impl cosmic::Application for AeroWorkspaces {
         if self.animating() { subs.push(time::every(Duration::from_millis(16)).map(Message::Frame)); }
         if self.popover.is_some() { subs.push(time::every(Duration::from_millis(700)).map(|_| Message::CaptureTick)); }
         if self.pending_open.is_some() { subs.push(time::every(Duration::from_millis(25)).map(Message::HoverOpenElapsed)); }
+        subs.push(cosmic::iced::event::listen_with(|ev, _, id| {
+            if let Event::Mouse(mouse::Event::CursorMoved { position }) = ev && Some(id) == MAIN_WINDOW.lock().unwrap_or_else(|e| e.into_inner()).as_ref().copied() {
+                *POINTER.lock().unwrap_or_else(|e| e.into_inner()) = (position.x, position.y);
+            }
+            None
+        }));
         Subscription::batch(subs)
     }
 
@@ -460,12 +555,26 @@ impl cosmic::Application for AeroWorkspaces {
                 save_count(self.count);
                 self.hover_t.resize(self.shown(), 0.0);
                 self.settle_pending();
+                if self.context_menu.is_some() { return self.close_menu(); }
             }
             Message::ToggleHideInactive => {
                 self.hide_inactive = !self.hide_inactive;
                 save_hide_inactive(self.hide_inactive);
                 self.hovered = None;
-                return self.close_popover();
+                let close_menu = if self.context_menu.is_some() { self.close_menu() } else { Task::none() };
+                return Task::batch([close_menu, self.close_popover()]);
+            }
+            Message::OpenMenu => {
+                let p = *POINTER.lock().unwrap_or_else(|e| e.into_inner());
+                let anchor = (p.0.round().max(0.0) as i32, p.1.round().max(0.0) as i32);
+                self.visible_expanded = false;
+                let close_preview = self.close_popover();
+                return Task::batch([close_preview, self.open_menu(anchor)]);
+            }
+            Message::ToggleVisibleSection => {
+                let Some(m) = self.context_menu else { return Task::none() };
+                self.visible_expanded = !self.visible_expanded;
+                return self.open_menu(m.anchor);
             }
             Message::Hover(h) => {
                 self.hovered = h;
@@ -506,7 +615,6 @@ impl cosmic::Application for AeroWorkspaces {
                     *t = step_hover_glow(*t, target > 0.5, dt * 1000.0);
                 }
             }
-            Message::Surface(a) => return surface::surface_task(a),
             Message::BodyHover(h) => {
                 self.body_hovered = h;
                 if self.hide_inactive { self.collapsed_hovered = h; }
@@ -538,8 +646,16 @@ impl cosmic::Application for AeroWorkspaces {
                     else if !self.body_hovered { return self.schedule_close(); }
                 }
             }
-            Message::PopupClosed(id) => { if self.popover.is_some_and(|p| p.id == id) { self.popover = None; self.popup_hovered = false; } }
+            Message::PopupClosed(id) => {
+                if self.popover.is_some_and(|p| p.id == id) { self.popover = None; self.popup_hovered = false; }
+                if self.context_menu.is_some_and(|m| m.id == id) { self.context_menu = None; self.visible_expanded = false; }
+            }
             Message::CardHover(c) => self.card_hovered = c,
+            Message::CloseWorkspace(i) => {
+                if let Some(ws) = self.workspaces.get(i) { self.send(WaylandRequest::Remove(ws.handle.clone())); }
+                self.card_hovered = None;
+                if self.popover.is_some() { self.request_captures(); }
+            }
             Message::CaptureTick => if self.popover.is_some() { self.request_captures(); },
         }
         app::Task::none()
@@ -562,21 +678,15 @@ impl cosmic::Application for AeroWorkspaces {
                 .on_exit(Message::BodyHover(false))
                 .into()
         };
-        let body = mouse_area(body).on_scroll(Message::Scroll);
-        let mut items = Vec::with_capacity(COUNT_CHOICES.len() + 1);
-        for n in COUNT_CHOICES {
-            let mark = if self.count == n { "● " } else { "   " };
-            let label = if n == 0 { format!("{mark}Workspaces: follow compositor") } else { format!("{mark}Workspaces: at least {n}") };
-            items.push(context_menu_item(label, Message::SetCount(n)));
-        }
-        let check = if self.hide_inactive { "☑ " } else { "☐ " };
-        items.push(context_menu_item(format!("{check}Hide Inactive"), Message::ToggleHideInactive));
-        let menu = win7_context_menu(body, items, self.core.main_window_id(), MENU_WIDTH, |a| Message::Surface(a));
-        self.core.applet.autosize_window(menu).into()
+        *MAIN_WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = self.core.main_window_id();
+        let body = mouse_area(body).on_scroll(Message::Scroll)
+            .on_right_press(Message::OpenMenu);
+        self.core.applet.autosize_window(body).into()
     }
 
     fn view_window(&self, id: window::Id) -> Element<'_, Message> {
         if let Some(p) = &self.popover && p.id == id { return self.view_popover(p); }
+        if self.context_menu.is_some_and(|m| m.id == id) { return self.view_context_menu(); }
         widget::space::horizontal().into()
     }
 }

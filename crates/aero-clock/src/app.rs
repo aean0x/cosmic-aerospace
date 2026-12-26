@@ -126,7 +126,7 @@ impl AeroClock {
         let card = container(column::with_children(vec![hdr.into(), ui::hline(Color::from_rgb8(214, 229, 245)), cal.into()]).spacing(4).width(Length::Fill))
             .width(Length::Fill).height(Length::Shrink).padding([8, 2, 6, 2])
             .class(ui::box_class(Some(Background::Color(Color::WHITE)), Color::from_rgb8(75, 100, 120), 1.0, 4.0));
-        let frame = ui::flyout_glass_frame(card, self.follow_cosmic_accent.then_some(self.system_accent_rgb), 7, POPUP_W as f32, None);
+        let frame = aero_common::preview_glass::preview_glass_frame(card, self.follow_cosmic_accent.then_some(self.system_accent_rgb), Padding::from(7), POPUP_W as f32, None);
         widget::autosize::autosize(frame, CLOCK_POPUP_AUTOSIZE_ID.clone())
             .limits(Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(520.0)).into()
     }
