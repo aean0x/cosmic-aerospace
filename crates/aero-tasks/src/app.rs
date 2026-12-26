@@ -36,7 +36,6 @@ const JL_TASK_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1
 const WM_RESTORE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="5" y="3" width="8" height="7" rx="0.6" stroke="#2a3f54" stroke-width="1.2"/><rect x="3" y="6" width="8" height="7" rx="0.6" fill="#ffffff" stroke="#2a3f54" stroke-width="1.2"/><line x1="3.5" y1="8" x2="10.5" y2="8" stroke="#2a3f54" stroke-width="1.2"/></svg>"##;
 const WM_MINIMIZE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="3.5" y1="11.5" x2="12.5" y2="11.5" stroke="#2a3f54" stroke-width="1.8" stroke-linecap="round"/></svg>"##;
 const WM_MAXIMIZE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="3" y="3.5" width="10" height="9" rx="0.8" stroke="#2a3f54" stroke-width="1.3"/><line x1="3.5" y1="6" x2="12.5" y2="6" stroke="#2a3f54" stroke-width="1.5"/></svg>"##;
-const PREVIEW_CLOSE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7" viewBox="0 0 7 7" fill="none"><path d="M1.4 1.4l4.2 4.2M5.6 1.4l-4.2 4.2" stroke="#ffffff" stroke-width="1.35" stroke-linecap="round"/></svg>"##;
 
 static JL_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("aero-tasks-jump-list-autosize"));
 static WM_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("aero-tasks-window-menu-autosize"));
@@ -585,9 +584,7 @@ impl AeroTasks {
                 .width(Length::Fill).height(Length::Fixed(PREVIEW_HEADER_H)).align_y(Vertical::Center);
             let media: Element<'_, Message> = if let Some(h) = self.thumbnails.get(&w.foreign_toplevel) { image(h.clone()).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).into() }
                 else { container(widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), fb_sz, &["application-x-executable"]))).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).align_x(Horizontal::Center).align_y(Vertical::Center).into() };
-            let cbtn = widget::button::custom(ui::centered(ui::svg_icon(PREVIEW_CLOSE_SVG, PREVIEW_CLOSE_ICON_SIZE)))
-                .width(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).height(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).padding(0).class(preview_close_btn_style()).on_press(Message::CloseWindow(w.foreign_toplevel.clone()));
-            let cov = container(cbtn).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).padding(Padding::new(0.0).top(PREVIEW_CLOSE_INSET_PX).right(PREVIEW_CLOSE_INSET_PX)).align_x(Horizontal::Right).align_y(Vertical::Top);
+            let cov = preview_corner_overlay(preview_close_button(Message::CloseWindow(w.foreign_toplevel.clone())), l.thumb_w, l.thumb_h, true);
             let tf = container(stack(vec![media, cov.into()]).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)))
                 .padding(1).class(ui::box_class(Some(Background::Color(Color::from_rgba(0.03, 0.08, 0.14, 0.45))), tc, 1.0, 2.0));
             mouse_area(container(column::with_children(vec![hdr.into(), tf.into()]).spacing(PREVIEW_HEADER_SPACING))

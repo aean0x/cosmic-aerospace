@@ -20,6 +20,8 @@ pub const PREVIEW_CARD_GAP_RATIO: f32 = 0.075;
 pub const PREVIEW_CLOSE_BTN_SIZE: f32 = 13.0;
 pub const PREVIEW_CLOSE_ICON_SIZE: u16 = 7;
 pub const PREVIEW_CLOSE_INSET_PX: f32 = 3.0;
+/// White "x" glyph drawn inside the small red preview close button.
+pub const PREVIEW_CLOSE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7" viewBox="0 0 7 7" fill="none"><path d="M1.4 1.4l4.2 4.2M5.6 1.4l-4.2 4.2" stroke="#ffffff" stroke-width="1.35" stroke-linecap="round"/></svg>"##;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PreviewLayout {
@@ -122,6 +124,21 @@ pub fn preview_close_btn_style() -> ButtonClass {
             else { (ui::vgrad(&[(0.0, Color::from_rgba(0.88, 0.54, 0.48, 0.82)), (0.48, Color::from_rgba(0.81, 0.34, 0.25, 0.86)), (1.0, Color::from_rgba(0.76, 0.24, 0.16, 0.84))]), Color::from_rgba(0.32, 0.06, 0.04, 0.72)) };
         ui::btn_style(Some(bg), bc, 1.0, 2.5, Some(Color::WHITE))
     })
+}
+
+/// Small red Aero `[x]` button for preview cards; place it with [`preview_corner_overlay`] in the top-right.
+pub fn preview_close_button<'a, M: Clone + 'static>(on_press: M) -> Element<'a, M> {
+    widget::button::custom(ui::centered(ui::svg_icon(PREVIEW_CLOSE_SVG, PREVIEW_CLOSE_ICON_SIZE)))
+        .width(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).height(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).padding(0)
+        .class(preview_close_btn_style()).on_press(on_press).into()
+}
+
+/// Overlay `child` in the top-right (`right`) or top-left corner of a `w` x `h` preview frame,
+/// inset by [`PREVIEW_CLOSE_INSET_PX`].
+pub fn preview_corner_overlay<'a, M: 'a>(child: impl Into<Element<'a, M>>, w: f32, h: f32, right: bool) -> Element<'a, M> {
+    let pad = if right { Padding::new(0.0).top(PREVIEW_CLOSE_INSET_PX).right(PREVIEW_CLOSE_INSET_PX) } else { Padding::new(0.0).top(PREVIEW_CLOSE_INSET_PX).left(PREVIEW_CLOSE_INSET_PX) };
+    container(child).width(Length::Fixed(w)).height(Length::Fixed(h)).padding(pad)
+        .align_x(if right { Horizontal::Right } else { Horizontal::Left }).align_y(Vertical::Top).into()
 }
 
 /// Preview card fill, border, and thumbnail-frame border for each card visual state.

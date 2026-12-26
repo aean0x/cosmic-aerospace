@@ -39,6 +39,9 @@ pub enum WaylandRequest {
     Activate(ExtWorkspaceHandleV1),
     /// Pin a workspace so the compositor keeps it and appends a fresh empty one after it.
     Pin(ExtWorkspaceHandleV1),
+    /// Close a workspace from its preview card: ask the compositor to remove it and unpin it so an
+    /// emptied, unpinned workspace is auto-removed.
+    Remove(ExtWorkspaceHandleV1),
     /// Capture live workspace previews (workspace screencopy) for the preview popover.
     Capture(Vec<ExtWorkspaceHandleV1>),
 }
@@ -52,7 +55,7 @@ pub enum WaylandUpdate {
 
 const CAPTURE_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
 
-#[derive(Default)] struct SessionInner { formats: Option<Formats>, res: Option<Result<(), WEnum<FailureReason>>> }
+#[derive(Default)] struct SessionInner { formats: Option<Formats>, res: Option<Result<(), WEnum<FailureReason>>>, transform: Option<WEnum<cctk::wayland_client::protocol::wl_output::Transform>> }
 #[derive(Default)] struct Session { cv: Condvar, inner: Mutex<SessionInner> }
 #[derive(Default)] struct SessionData { session: Arc<Session>, data: ScreencopySessionData }
 struct FrameData { data: ScreencopyFrameData, session: Arc<Session> }
@@ -104,7 +107,10 @@ impl CaptureData {
         drop(cl);
         if res.is_err() { return None; }
         let mmap = unsafe { memmap2::Mmap::map(&fd.as_fd()).ok()? };
-        downscale_rgba_fit(&mmap, w, h, 320, 200)
+        // Workspace captures carry the output transform (Flipped180 on the winit/nested backend), so upright them first.
+        let transform = session.inner.lock().unwrap().transform;
+        let (w, h, upright) = aero_common::screencopy::upright_rgba_for_transform(&mmap, w, h, transform.unwrap_or(WEnum::Value(cctk::wayland_client::protocol::wl_output::Transform::Normal)))?;
+        downscale_rgba_fit(&upright, w, h, 320, 200)
     }
 }
 
@@ -188,7 +194,7 @@ impl ShmHandler for AppData { fn shm_state(&mut self) -> &mut Shm { self.shm.as_
 impl ScreencopyHandler for AppData {
     fn screencopy_state(&mut self) -> &mut ScreencopyState { &mut self.screencopy }
     fn init_done(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &CaptureSession, f: &Formats) { if let Some(d) = s.data::<SessionData>() { d.session.update(|x| x.formats = Some(f.clone())); } }
-    fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, _: Frame) { if let Some(d) = f.data::<FrameData>() { d.session.update(|x| x.res = Some(Ok(()))); } }
+    fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, frame: Frame) { if let Some(d) = f.data::<FrameData>() { d.session.update(|x| { x.transform = Some(frame.transform); x.res = Some(Ok(())); }); } }
     fn failed(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, r: WEnum<FailureReason>) { if let Some(d) = f.data::<FrameData>() { d.session.update(|x| x.res = Some(Err(r))); } }
     fn stopped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &CaptureSession) {}
 }
@@ -263,6 +269,10 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
             match req {
                 WaylandRequest::Activate(ws) => ws.activate(),
                 WaylandRequest::Pin(ws) => if let Some(c) = st.workspace.workspace_info(&ws).and_then(|w| w.cosmic_handle.clone()) { c.pin(); },
+                WaylandRequest::Remove(ws) => {
+                    ws.remove();
+                    if let Some(c) = st.workspace.workspace_info(&ws).and_then(|w| w.cosmic_handle.clone()) { c.unpin(); }
+                }
                 WaylandRequest::Capture(list) => {
                     let Some(shm) = st.shm.as_ref() else { return };
                     for ws in list {
