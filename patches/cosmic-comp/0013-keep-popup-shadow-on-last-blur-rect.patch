@@ -1,0 +1,113 @@
+--- a/src/backend/render/mod.rs
++++ b/src/backend/render/mod.rs
+@@ -1036,6 +1036,31 @@
+                     crate::backend::render::wayland::aero_config::current_aero_config()
+                         .0
+                         .enabled;
++                // A large popup that declares an inset blur rect shadows that rect. If the rect is
++                // absent on some frame (before the first blur commit, or on the close commit that
++                // drops the effect while the buffer is still mapped), reuse the last rect this
++                // surface declared. Never fall back to the full max-size surface: that fallback
++                // flashed a 792x942 shadow border on rapid open/close.
++                let large_inset_popup = aero_enabled
++                    && matches!(popup, PopupKind::Xdg(_))
++                    && matches!(layer.layer(), Layer::Top | Layer::Overlay)
++                    && local_geo.size.w >= 700
++                    && local_geo.size.h >= 700;
++                let shadow_blur_rect = if let Some(br) = inset_blur_rect {
++                    if large_inset_popup {
++                        crate::backend::render::wayland::aero_popup_fade::note_popup_blur_rect(
++                            popup.wl_surface(),
++                            br,
++                        );
++                    }
++                    Some(br)
++                } else if large_inset_popup {
++                    crate::backend::render::wayland::aero_popup_fade::last_popup_blur_rect(
++                        popup.wl_surface(),
++                    )
++                } else {
++                    None
++                };
+                 let radii = match radii.unwrap_or([0; 4]) {
+                     r if r.iter().any(|&v| v > 0) => r,
+                     _ if aero_enabled => match inset_blur_rect {
+@@ -1106,16 +1131,9 @@
+                     && matches!(popup, PopupKind::Xdg(_))
+                     && matches!(layer.layer(), Layer::Top | Layer::Overlay)
+                     && aero_enabled
+-                    && (inset_blur_rect.is_some()
+-                        || local_geo.size.w < 700
+-                        || local_geo.size.h < 700
+-                        || !matches!(popup, PopupKind::Xdg(_))
+-                        || !matches!(layer.layer(), Layer::Top | Layer::Overlay)
+-                        || !crate::backend::render::wayland::aero_popup_fade::popup_awaiting_blur(
+-                            popup.wl_surface(),
+-                        ))
++                    && (shadow_blur_rect.is_some() || !large_inset_popup)
+                     && let Some((shadow_geo, shadow_radii)) =
+-                        resolve_layer_popup_shadow(local_geo, surface_loc, inset_blur_rect, radii)
++                        resolve_layer_popup_shadow(local_geo, surface_loc, shadow_blur_rect, radii)
+                 {
+                     let shadow_elem = ShadowShader::popup_element(
+                         renderer,
+diff -ruN before/src/backend/render/wayland/aero_popup_fade.rs src-tree/src/backend/render/wayland/aero_popup_fade.rs
+--- a/src/backend/render/wayland/aero_popup_fade.rs
++++ b/src/backend/render/wayland/aero_popup_fade.rs
+@@ -14,6 +14,8 @@
+     time::{Duration, Instant},
+ };
+ 
++use smithay::utils::{Logical, Rectangle};
++
+ use smithay::reexports::wayland_server::{
+     Resource, Weak, backend::ObjectId, protocol::wl_surface::WlSurface,
+ };
+@@ -33,6 +35,10 @@
+     entries: HashMap<ObjectId, FadeEntry>,
+     awaiting: HashMap<ObjectId, (Weak<WlSurface>, Instant)>,
+     seen_blur: HashMap<ObjectId, Weak<WlSurface>>,
++    /// Last inset blur rect committed by each large popup, kept so a frame whose blur region
++    /// is momentarily absent (e.g. the close commit that drops the effect) still shadows the
++    /// real glass rect instead of the full max-size surface.
++    last_blur: HashMap<ObjectId, (Weak<WlSurface>, Rectangle<i32, Logical>)>,
+     animating: bool,
+     final_frame_pending: bool,
+ }
+@@ -42,6 +48,7 @@
+         entries: HashMap::new(),
+         awaiting: HashMap::new(),
+         seen_blur: HashMap::new(),
++        last_blur: HashMap::new(),
+         animating: false,
+         final_frame_pending: false,
+     })
+@@ -76,6 +83,28 @@
+     false
+ }
+ 
++/// Records the inset blur rect a popup currently declares.
++pub fn note_popup_blur_rect(
++    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
++    rect: Rectangle<i32, Logical>,
++) {
++    if rect.size.w <= 0 || rect.size.h <= 0 {
++        return;
++    }
++    let mut st = STATE.lock().unwrap();
++    st.last_blur.retain(|_, (w, _)| w.upgrade().is_ok());
++    st.last_blur.insert(surface.id(), (surface.downgrade(), rect));
++}
++
++/// Last inset blur rect recorded for a popup, if its surface is still alive.
++pub fn last_popup_blur_rect(
++    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
++) -> Option<Rectangle<i32, Logical>> {
++    let mut st = STATE.lock().unwrap();
++    st.last_blur.retain(|_, (w, _)| w.upgrade().is_ok());
++    st.last_blur.get(&surface.id()).map(|(_, r)| *r)
++}
++
+ /// Returns (alpha, just_settled) for a glass popup on this frame.
+ /// Only starts the fade clock once the popup surface has an attached buffer (enabled),
+ /// so client CPU rasterization latency never consumes the fade window or flashes glass first.
