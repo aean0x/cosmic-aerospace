@@ -1,4 +1,4 @@
-{ lib, stdenvNoCC, fetchFromGitLab, adw-gtk3 }:
+{ lib, stdenvNoCC, fetchFromGitLab, adw-gtk3, python3 }:
 
 let
   common = import ../lib/common.nix;
@@ -11,7 +11,7 @@ let
   captionsSrc = common.assetPath "captions" "aerospace-captions-v2";
   orbsSrc = common.assetPath "orbs" "aerospace-orbs";
   userFrameSrc = common.assetPath "start-user-frame.png" "aerospace-start-user-frame.png";
-  css = common.cssAssets;
+  configSrc = common.configSrc;
 in
 stdenvNoCC.mkDerivation {
   pname = "aerospace-glass-assets";
@@ -28,9 +28,7 @@ stdenvNoCC.mkDerivation {
     done
     cp "${atpSrc}/plasma/plasmoids/io.gitgud.wackyideas.win7showdesktop/contents/ui/svgs/showdesktop.svg" "$out/share/aerospace/showdesktop.svg"
     cp "${userFrameSrc}" "$out/share/aerospace/start-user-frame.png"
-    substitute "${css.gtkCsdGlass}" "$out/share/aerospace/gtk-aero-csd-glass.css" --replace-fail "@AERO_CAPTIONS_DIR@" "$out/share/aerospace/captions"
-    substitute "${css.gtk4AeroSsd}" "$out/share/aerospace/gtk4-aero-ssd.css" --replace-fail "@AERO_CAPTIONS_DIR@" "$out/share/aerospace/captions"
-    substitute "${css.firefoxUserChrome}" "$out/share/aerospace/firefox-aero-userChrome.css" --replace-fail "@AERO_CAPTIONS_DIR@" "$out/share/aerospace/captions"
+    ${python3}/bin/python3 "${configSrc}/render-assets.py" --captions-dir "$out/share/aerospace/captions" --out "$out/share/aerospace"
     cat > "$out/share/themes/Win7Aero/index.theme" <<'EOF'
 [Desktop Entry]
 Type=X-GNOME-Metatheme
@@ -43,12 +41,11 @@ GtkTheme=Win7Aero
 IconTheme=Windows 7 Aero
 CursorTheme=Win7OS-cursors
 EOF
-    for pair in "gtk-3.0:${css.gtkCsdNative}" "gtk-4.0:${css.gtk4AeroSsd}"; do
+    for pair in "gtk-3.0:gtk-aero-csd-native.css" "gtk-4.0:gtk4-aero-ssd.css"; do
       gd="''${pair%%:*}"; extra="''${pair#*:}"
-      { printf '@import url("file://${adw-gtk3}/share/themes/adw-gtk3/%s/gtk.css");\n\n' "$gd"; cat "${css.gtkScrollbars}"; printf '\n'; cat "$extra"; } > "$out/share/themes/Win7Aero/$gd/gtk.css"
+      { printf '@import url("file://${adw-gtk3}/share/themes/adw-gtk3/%s/gtk.css");\n\n' "$gd"; cat "$out/share/aerospace/gtk-aero-scrollbars.css"; printf '\n'; cat "$out/share/aerospace/$extra"; } > "$out/share/themes/Win7Aero/$gd/gtk.css"
       printf '@import url("file://${adw-gtk3}/share/themes/adw-gtk3-dark/%s/gtk.css");\n' "$gd" > "$out/share/themes/Win7Aero/$gd/gtk-dark.css"
     done
-    substituteInPlace "$out/share/themes/Win7Aero/gtk-4.0/gtk.css" --replace-fail "@AERO_CAPTIONS_DIR@" "$out/share/aerospace/captions"
     runHook postInstall
   '';
   meta = {

@@ -2,15 +2,14 @@
 
 let
   common = import ./common.nix;
-  cosmicThemeV2Src = common.assetPath "config/cosmic-theme" "aerospace-cosmic-theme-v2";
-  qtScrollbarsQss = common.assetPath "config/qt-aero-scrollbars.qss" "aerospace-qt-scrollbars.qss";
-  qtGlobalQss = common.assetPath "config/qt-aero-global.qss" "aerospace-qt-global.qss";
+  cosmicThemeV2Src = "${assetsDir}/cosmic-theme";
+  qtScrollbarsQss = "${assetsDir}/qt-aero-scrollbars.qss";
+  qtGlobalQss = "${assetsDir}/qt-aero-global.qss";
   qtAccentAwk = ../../scripts/qt-aero-accent.awk;
-  gtk3AeroPaletteCss = common.cssAssets.gtk3AeroPalette;
-  resolveCaptions = name: src: pkgs.writeText name (builtins.replaceStrings [ "@AERO_CAPTIONS_DIR@" ] [ "${assetsDir}/captions" ] (builtins.readFile src));
-  gtkCsdGlassCss = resolveCaptions "aerospace-gtk-csd-glass-resolved.css" common.cssAssets.gtkCsdGlass;
-  firefoxUserChromeCss = resolveCaptions "aerospace-firefox-userChrome-resolved.css" common.cssAssets.firefoxUserChrome;
-  gtk4AeroSsdCss = resolveCaptions "aerospace-gtk4-aero-ssd-resolved.css" common.cssAssets.gtk4AeroSsd;
+  gtk3AeroPaletteCss = "${assetsDir}/gtk3-aero-palette.css";
+  gtkCsdGlassCss = "${assetsDir}/gtk-aero-csd-glass.css";
+  firefoxUserChromeCss = "${assetsDir}/firefox-aero-userChrome.css";
+  gtk4AeroSsdCss = "${assetsDir}/gtk4-aero-ssd.css";
 
   mkPalette = name: sw: pkgs.writeText name ("[\n" + lib.concatMapStrings (s: "    (red: ${builtins.elemAt s 0}, green: ${builtins.elemAt s 1}, blue: ${builtins.elemAt s 2}, alpha: 1.0),\n") sw + "]\n");
   accentPaletteLightRon = mkPalette "aerospace-accent-palette-light.ron" [

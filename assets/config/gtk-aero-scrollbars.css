@@ -174,52 +174,52 @@ spinbutton:disabled {
 }
 
 /* Push Buttons (45% split-gloss, excluding headerbar/titlebar/flat/circular/semantic buttons) */
-button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action) {
+@BTN@ {
   min-height: 23px;
   padding: 2px 10px;
   border-radius: 3px;
   border: 1px solid #8e8f8f;
   background-color: #ebebeb;
-  background-image: linear-gradient(to bottom, #f2f2f2 0%, #f2f2f2 45%, #ebebeb 45%, #cfcfcf 100%);
+  background-image: @GTK_REST@;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
   color: #222222;
 }
 
-.dialog-action-box button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action),
-messagedialog .dialog-action-box button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action) {
+.dialog-action-box @BTN@,
+messagedialog .dialog-action-box @BTN@ {
   min-width: 75px;
   padding: 2px 12px;
 }
 
-button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):hover {
+@BTN@:hover {
   background-color: #bee6fd;
-  background-image: linear-gradient(to bottom, #eaf6fd 0%, #eaf6fd 45%, #bee6fd 45%, #a7d9f5 100%);
+  background-image: @GTK_HOVER@;
   border-color: #3c7fb1;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
   color: #000000;
 }
 
-button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):focus,
+@BTN@:focus,
 button.default:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action) {
   background-color: #bee6fd;
-  background-image: linear-gradient(to bottom, #eaf6fd 0%, #eaf6fd 45%, #bee6fd 45%, #a7d9f5 100%);
+  background-image: @GTK_HOVER@;
   border-color: #5586a3;
   box-shadow: inset 0 0 0 2px #98d1ef;
   outline-style: none;
   color: #000000;
 }
 
-button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):active,
-button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):checked,
-button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):focus:active {
+@BTN@:active,
+@BTN@:checked,
+@BTN@:focus:active {
   background-color: #98d1ef;
-  background-image: linear-gradient(to bottom, #e5f4fc 0%, #c4e5f6 30%, #c4e5f6 50%, #98d1ef 50%, #68b3db 100%);
+  background-image: @GTK_PRESS@;
   border-color: #6d91ab;
   box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.2), inset -1px 1px 0 rgba(0, 0, 0, 0.1);
   color: #000000;
 }
 
-button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):disabled {
+@BTN@:disabled {
   background-color: #f4f4f4;
   background-image: none;
   border-color: #adb2b5;
@@ -227,15 +227,15 @@ button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-bu
   color: #838383;
 }
 
-spinbutton button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action) {
+spinbutton @BTN@ {
   min-width: 18px;
   min-height: 18px;
   padding: 0 4px;
 }
 
 /* Keep headerbar and titlebar controls clean without touching .titlebutton */
-headerbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised),
-.titlebar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised) {
+headerbar @BTN@:not(.raised),
+.titlebar @BTN@:not(.raised) {
   min-width: 0;
   min-height: 24px;
   padding: 2px 6px;
@@ -246,21 +246,21 @@ headerbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.dis
   color: #000000;
 }
 
-headerbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised):hover,
-.titlebar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised):hover {
+headerbar @BTN@:not(.raised):hover,
+.titlebar @BTN@:not(.raised):hover {
   background-color: rgba(234, 246, 253, 0.85);
-  background-image: linear-gradient(to bottom, #eaf6fd 0%, #eaf6fd 45%, #bee6fd 45%, #a7d9f5 100%);
+  background-image: @GTK_HOVER@;
   border-color: #3c7fb1;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
   color: #000000;
 }
 
-headerbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised):active,
-headerbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised):checked,
-.titlebar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised):active,
-.titlebar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised):checked {
+headerbar @BTN@:not(.raised):active,
+headerbar @BTN@:not(.raised):checked,
+.titlebar @BTN@:not(.raised):active,
+.titlebar @BTN@:not(.raised):checked {
   background-color: #98d1ef;
-  background-image: linear-gradient(to bottom, #e5f4fc 0%, #c4e5f6 30%, #c4e5f6 50%, #98d1ef 50%, #68b3db 100%);
+  background-image: @GTK_PRESS@;
   border-color: #6d91ab;
   box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.2), inset -1px 1px 0 rgba(0, 0, 0, 0.1);
   color: #000000;
@@ -303,7 +303,7 @@ notebook > header > tabs > tab {
   padding: 2px 8px;
   border: 1px solid #8e8f8f;
   background-color: #ebebeb;
-  background-image: linear-gradient(to bottom, #f2f2f2 0%, #f2f2f2 45%, #ebebeb 45%, #cfcfcf 100%);
+  background-image: @GTK_REST@;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
   color: #222222;
 }
@@ -320,7 +320,7 @@ notebook > header.bottom > tabs > tab {
 
 notebook > header > tabs > tab:hover {
   background-color: #bee6fd;
-  background-image: linear-gradient(to bottom, #eaf6fd 0%, #eaf6fd 45%, #bee6fd 45%, #a7d9f5 100%);
+  background-image: @GTK_HOVER@;
   border-color: #3c7fb1;
   color: #000000;
 }
@@ -366,7 +366,7 @@ notebook > header.right > tabs > tab:checked:hover {
   border-left: 1px solid #ffffff;
 }
 
-notebook > header > tabs > tab button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action) {
+notebook > header > tabs > tab @BTN@ {
   min-width: 16px;
   min-height: 16px;
   padding: 1px;
@@ -455,8 +455,8 @@ menubar > item:selected {
   color: #ffffff;
 }
 
-toolbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised),
-.toolbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised) {
+toolbar @BTN@:not(.raised),
+.toolbar @BTN@:not(.raised) {
   min-width: 0;
   min-height: 22px;
   padding: 2px 6px;
@@ -467,29 +467,29 @@ toolbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.discl
   color: #000000;
 }
 
-toolbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised):hover,
-.toolbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised):hover {
+toolbar @BTN@:not(.raised):hover,
+.toolbar @BTN@:not(.raised):hover {
   background-color: #bee6fd;
-  background-image: linear-gradient(to bottom, #eaf6fd 0%, #eaf6fd 45%, #bee6fd 45%, #a7d9f5 100%);
+  background-image: @GTK_HOVER@;
   border-color: #3c7fb1;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
   color: #000000;
 }
 
-toolbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised):active,
-toolbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised):checked,
-.toolbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised):active,
-.toolbar button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):not(.raised):checked {
+toolbar @BTN@:not(.raised):active,
+toolbar @BTN@:not(.raised):checked,
+.toolbar @BTN@:not(.raised):active,
+.toolbar @BTN@:not(.raised):checked {
   background-color: #98d1ef;
-  background-image: linear-gradient(to bottom, #e5f4fc 0%, #c4e5f6 30%, #c4e5f6 50%, #98d1ef 50%, #68b3db 100%);
+  background-image: @GTK_PRESS@;
   border-color: #6d91ab;
   box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.2), inset -1px 1px 0 rgba(0, 0, 0, 0.1);
   color: #000000;
 }
 
 /* ListView / TreeView / ColumnView Column Headers */
-treeview.view header button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action),
-columnview > header > button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action) {
+treeview.view header @BTN@,
+columnview > header > @BTN@ {
   min-width: 0;
   min-height: 20px;
   padding: 0 6px;
@@ -503,12 +503,12 @@ columnview > header > button:not(.flat):not(.circular):not(.titlebutton):not(.li
   color: #000000;
 }
 
-treeview.view header button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):hover,
-treeview.view header button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):active,
-treeview.view header button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action).sorted,
-columnview > header > button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):hover,
-columnview > header > button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action):active,
-columnview > header > button:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action).sorted {
+treeview.view header @BTN@:hover,
+treeview.view header @BTN@:active,
+treeview.view header @BTN@.sorted,
+columnview > header > @BTN@:hover,
+columnview > header > @BTN@:active,
+columnview > header > @BTN@.sorted {
   border-color: #a7d8f5;
   background-color: #d9eaf5;
   background-image: linear-gradient(to bottom, #f3f9fc 0%, #f3f9fc 45%, #e4f0f8 45%, #d9eaf5 100%);
@@ -552,7 +552,7 @@ scrollbar slider {
 }
 
 scrollbar.horizontal slider {
-  background-image: linear-gradient(to bottom, #f2f2f2 0%, #f2f2f2 45%, #ebebeb 45%, #cfcfcf 100%);
+  background-image: @GTK_REST@;
 }
 
 scrollbar slider:hover {
@@ -668,13 +668,13 @@ switch slider {
   border-radius: 2px;
   border: 1px solid #8e8f8f;
   background-color: #ebebeb;
-  background-image: linear-gradient(to bottom, #f2f2f2 0%, #f2f2f2 45%, #ebebeb 46%, #cfcfcf 100%);
+  background-image: @GTK_REST46@;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
 }
 
 switch:hover slider {
   border-color: #3c7fb1;
-  background-image: linear-gradient(to bottom, #eaf6fd 0%, #eaf6fd 45%, #bee6fd 46%, #a7d9f5 100%);
+  background-image: @GTK_HOVER46@;
 }
 
 switch:disabled slider {
@@ -711,7 +711,7 @@ scale slider {
   border: 1px solid #8e8f8f;
   border-radius: 2px;
   background-color: #ebebeb;
-  background-image: linear-gradient(to bottom, #f2f2f2 0%, #f2f2f2 45%, #ebebeb 46%, #cfcfcf 100%);
+  background-image: @GTK_REST46@;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
 }
 
@@ -729,7 +729,7 @@ scale.vertical slider {
 
 scale slider:hover {
   border-color: #3c7fb1;
-  background-image: linear-gradient(to bottom, #eaf6fd 0%, #eaf6fd 45%, #bee6fd 46%, #a7d9f5 100%);
+  background-image: @GTK_HOVER46@;
 }
 
 scale slider:active {
