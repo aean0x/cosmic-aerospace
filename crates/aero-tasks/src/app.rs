@@ -146,15 +146,7 @@ fn render_closing_group<'a>(gh: &'a ClosingGroupGhost, pm: &PanelMetrics, sx: f3
     if !gh.anim.is_active(now) { return None; }
     let w = gh.anim.current_width(now);
     let gap_px = GROUP_GAP * gh.anim.gap_factor(now);
-    let sp = ButtonSpec {
-        slot_idx: 0, group_idx: 0, win_idx: None, tile_pos: TilePosition::Single,
-        anchor_x: sx.round() as i32, btn_width: w, btn_height: pm.bar_h,
-        content_width: Some(gh.from_w), pin_compact_w: None, interactive: false,
-        icon_size: pm.task_icon_size, label_font_size: pm.task_label_font_size,
-        label: gh.label.clone(), running: true, active: gh.was_active,
-        left_neighbor_active: false, right_neighbor_active: false, grouped_sliver: gh.grouped_sliver,
-        hovered_cursor_x: None, launching: false, flash_intensity: 0.0, urgent_intensity: 0.0, is_dragging: false,
-    };
+    let sp = ButtonSpec::ghost(0, TilePosition::Single, sx, w, gh.from_w, pm, gh.label.clone(), gh.was_active, false, false, gh.grouped_sliver);
     Some((w, gap_px, view_task_button_parts(gh.icon_name.as_str(), gh.dominant_rgb, sp)))
 }
 
@@ -849,17 +841,20 @@ impl cosmic::Application for AeroTasks {
         let (mut cg_idx, mut si, mut cur_x, mut last_gap_px) = (0usize, 0usize, 0.0_f32, 0.0_f32);
         let mut rendered: Vec<(Option<usize>, String, f32, f32, f32, Element<'_, Message>)> =
             Vec::with_capacity(self.groups.len() + closing_groups.len());
-
-        for (gi, g) in self.groups.iter().enumerate() {
-            while cg_idx < closing_groups.len() && closing_groups[cg_idx].group_pos <= gi {
+        let mut push_closing = |limit: usize, rendered: &mut Vec<_>, cur_x: &mut f32, last_gap_px: &mut f32| {
+            while cg_idx < closing_groups.len() && closing_groups[cg_idx].group_pos <= limit {
                 let gh = &closing_groups[cg_idx];
-                if let Some((w, gap_px, el)) = render_closing_group(gh, &pm, cur_x, now) {
-                    rendered.push((None, gh.app_key.clone(), cur_x, w, gap_px, el));
-                    cur_x += w + gap_px;
-                    last_gap_px = gap_px;
+                if let Some((w, gap_px, el)) = render_closing_group(gh, &pm, *cur_x, now) {
+                    rendered.push((None, gh.app_key.clone(), *cur_x, w, gap_px, el));
+                    *cur_x += w + gap_px;
+                    *last_gap_px = gap_px;
                 }
                 cg_idx += 1;
             }
+        };
+
+        for (gi, g) in self.groups.iter().enumerate() {
+            push_closing(gi, &mut rendered, &mut cur_x, &mut last_gap_px);
             let sx = cur_x;
             let (key, vis, col) = (g.app_id.to_lowercase(), g.visible_windows(&self.active_ws), l.collapsed_groups.get(gi).copied().unwrap_or(true));
             let (fl, lnch, drag) = (
@@ -879,6 +874,11 @@ impl cosmic::Application for AeroTasks {
                 launching: lnch, flash_intensity: fl, urgent_intensity: urg, is_dragging: drag,
             };
 
+            let anim_dims = |steady: f32| match group_anim {
+                Some(GroupWidthAnim { kind: GroupAnimKind::NewGroup, anim }) => (anim.current_width_to(steady, now), Some(steady), None, anim.gap_factor(now)),
+                Some(GroupWidthAnim { kind: GroupAnimKind::PinExpand { compact_w }, anim }) => (anim.current_width_to(steady, now), Some(steady), Some(*compact_w), 1.0),
+                _ => (steady, None, None, 1.0),
+            };
             let (item_w, gap_factor, el): (f32, f32, Element<'_, Message>) = if vis.is_empty() {
                 si += 1;
                 let urg = self.urgency.group_urgent_intensity(g.windows.iter().map(|w| &w.foreign_toplevel), now);
@@ -890,12 +890,7 @@ impl cosmic::Application for AeroTasks {
                     (pm.task_compact_w, 1.0, view_task_button(g, mk(si - 1, None, TilePosition::Single, sx, pm.task_compact_w, None, None, None, false, false, urg)))
                 }
             } else if col || !l.labeled {
-                let steady = if l.labeled { l.button_width } else { pm.task_compact_w };
-                let (w, cw, pin_cw, gf) = match group_anim {
-                    Some(GroupWidthAnim { kind: GroupAnimKind::NewGroup, anim }) => (anim.current_width_to(steady, now), Some(steady), None, anim.gap_factor(now)),
-                    Some(GroupWidthAnim { kind: GroupAnimKind::PinExpand { compact_w }, anim }) => (anim.current_width_to(steady, now), Some(steady), Some(*compact_w), 1.0),
-                    _ => (steady, None, None, 1.0),
-                };
+                let (w, cw, pin_cw, gf) = anim_dims(if l.labeled { l.button_width } else { pm.task_compact_w });
                 let urg = self.urgency.group_urgent_intensity(g.windows.iter().map(|w| &w.foreign_toplevel), now);
                 let lbl = l.labeled.then(|| g.foremost(&self.active_ws).map(|(_, w)| w.title.as_str()).filter(|t| !t.is_empty()).unwrap_or(&g.display_name).to_string());
                 let mut sp = mk(si, None, TilePosition::Single, sx, w, cw, pin_cw, lbl, true, g.is_active_on(&self.active_ws), urg);
@@ -903,12 +898,7 @@ impl cosmic::Application for AeroTasks {
                 si += 1;
                 (w, gf, view_task_button(g, sp))
             } else if vis.len() == 1 && tile_ghosts.is_empty() {
-                let steady = l.button_width;
-                let (w, cw, pin_cw, gf) = match group_anim {
-                    Some(GroupWidthAnim { kind: GroupAnimKind::NewGroup, anim }) => (anim.current_width_to(steady, now), Some(steady), None, anim.gap_factor(now)),
-                    Some(GroupWidthAnim { kind: GroupAnimKind::PinExpand { compact_w }, anim }) => (anim.current_width_to(steady, now), Some(steady), Some(*compact_w), 1.0),
-                    _ => (steady, None, None, 1.0),
-                };
+                let (w, cw, pin_cw, gf) = anim_dims(l.button_width);
                 let (wi, win) = vis[0];
                 let urg = self.urgency.window_urgent_intensity(&win.foreign_toplevel, now);
                 let lbl = Some(if win.title.is_empty() { g.display_name.clone() } else { win.title.clone() });
@@ -948,15 +938,7 @@ impl cosmic::Application for AeroTasks {
                             (w, 1.0, view_task_button(g, mk(si - 1, Some(wi), TilePosition::Single, sx, w, cw, None, lbl, true, active, urg)))
                         }
                         VTile::Ghost { gh, w } => {
-                            let sp = ButtonSpec {
-                                slot_idx: 0, group_idx: gi, win_idx: None, tile_pos: TilePosition::Single,
-                                anchor_x: sx.round() as i32, btn_width: w, btn_height: pm.bar_h,
-                                content_width: Some(gh.from_w), pin_compact_w: None, interactive: false,
-                                icon_size: pm.task_icon_size, label_font_size: pm.task_label_font_size,
-                                label: Some(gh.label.clone()), running: true, active: gh.was_active,
-                                left_neighbor_active: false, right_neighbor_active: false, grouped_sliver: false,
-                                hovered_cursor_x: None, launching: false, flash_intensity: 0.0, urgent_intensity: 0.0, is_dragging: false,
-                            };
+                            let sp = ButtonSpec::ghost(gi, TilePosition::Single, sx, w, gh.from_w, &pm, Some(gh.label.clone()), gh.was_active, false, false, false);
                             (w, 1.0, view_task_button(g, sp))
                         }
                     }
@@ -978,15 +960,7 @@ impl cosmic::Application for AeroTasks {
                                 view_task_button(g, sp)
                             }
                             VTile::Ghost { gh, w } => {
-                                let sp = ButtonSpec {
-                                    slot_idx: 0, group_idx: gi, win_idx: None, tile_pos: tp,
-                                    anchor_x: tile_x.round() as i32, btn_width: w, btn_height: pm.bar_h,
-                                    content_width: Some(gh.from_w), pin_compact_w: None, interactive: false,
-                                    icon_size: pm.task_icon_size, label_font_size: pm.task_label_font_size,
-                                    label: Some(gh.label.clone()), running: true, active: gh.was_active,
-                                    left_neighbor_active: l_act, right_neighbor_active: r_act, grouped_sliver: false,
-                                    hovered_cursor_x: None, launching: false, flash_intensity: 0.0, urgent_intensity: 0.0, is_dragging: false,
-                                };
+                                let sp = ButtonSpec::ghost(gi, tp, tile_x, w, gh.from_w, &pm, Some(gh.label.clone()), gh.was_active, l_act, r_act, false);
                                 tile_x += w; total_w += w;
                                 view_task_button(g, sp)
                             }
@@ -1000,15 +974,7 @@ impl cosmic::Application for AeroTasks {
             cur_x += item_w + gap_px;
             last_gap_px = gap_px;
         }
-        while cg_idx < closing_groups.len() {
-            let gh = &closing_groups[cg_idx];
-            if let Some((w, gap_px, el)) = render_closing_group(gh, &pm, cur_x, now) {
-                rendered.push((None, gh.app_key.clone(), cur_x, w, gap_px, el));
-                cur_x += w + gap_px;
-                last_gap_px = gap_px;
-            }
-            cg_idx += 1;
-        }
+        push_closing(usize::MAX, &mut rendered, &mut cur_x, &mut last_gap_px);
 
         let tx = cur_x;
         let gtw = (cur_x - last_gap_px).max(0.0);

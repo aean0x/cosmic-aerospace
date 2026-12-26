@@ -65,9 +65,7 @@ pub fn click_sparkle_done(elapsed_ms: f32) -> bool { elapsed_ms >= CLICK_GLOW_IN
 /// Advance a hover glow progress toward hovered (1) or idle (0) at a constant rate, so hover-out
 /// retraces the hover-in glow over the same `HOVER_GLOW_MS`.
 pub fn step_hover_glow(progress: f32, hovered: bool, dt_ms: f32) -> f32 {
-    let target = if hovered { 1.0 } else { 0.0 };
-    let step = (dt_ms.max(0.0) / HOVER_GLOW_MS).clamp(0.0, 1.0);
-    if progress < target { (progress + step).min(target) } else { (progress - step).max(target) }
+    crate::animation::step_toward(progress, hovered, dt_ms, HOVER_GLOW_MS)
 }
 
 type Rgba = [f32; 4];
@@ -84,7 +82,7 @@ fn over(dst: &mut Rgba, src: Rgba) {
     dst[3] = oa;
 }
 fn with_a(mut c: Rgba, k: f32) -> Rgba { c[3] *= k; c }
-fn smoothstep(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+use crate::animation::smoothstep;
 /// Piecewise-linear vertical gradient through `s` (offsets ascending).
 fn stops(s: &[(f32, Rgba)], t: f32) -> Rgba {
     let t = t.clamp(0.0, 1.0);
@@ -268,9 +266,7 @@ pub fn render_glass_tile_rgba_ex(tile: u32, pad: u32, scale: f32, state: GlassTi
                 over(&mut o, with_a(st.hairline, hair * inside.max(hair) * (1.0 - graze)));
             }
 
-            let i = ((y * side + x) * 4) as usize;
-            for k in 0..3 { out[i + k] = o[k].round().clamp(0.0, 255.0) as u8; }
-            out[i + 3] = (o[3] * 255.0).round().clamp(0.0, 255.0) as u8;
+            crate::radial_glow::put_px(&mut out, ((y * side + x) * 4) as usize, o[0], o[1], o[2], o[3]);
         }
     }
     (side, side, out)
@@ -327,9 +323,7 @@ pub fn render_workspaces_icon_rgba(size: u32, scale: f32, tint: [f32; 3], activi
                     over(&mut o, c8(WHITE, glint * 0.7 * dot));
                 }
             }
-            let i = ((y * side + x) * 4) as usize;
-            for k in 0..3 { out[i + k] = o[k].round().clamp(0.0, 255.0) as u8; }
-            out[i + 3] = (o[3] * 255.0).round().clamp(0.0, 255.0) as u8;
+            crate::radial_glow::put_px(&mut out, ((y * side + x) * 4) as usize, o[0], o[1], o[2], o[3]);
         }
     }
     (side, side, out)

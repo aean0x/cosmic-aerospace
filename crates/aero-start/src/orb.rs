@@ -237,8 +237,7 @@ pub fn load_orb_sprites() -> Option<OrbSprites> {
 pub fn settle_orb_hover_after_click_close(h: &mut bool, p: &mut f32, t: &mut Option<Instant>) { *h = true; *p = 1.0; *t = None; }
 pub fn orb_hover_is_animating(p: f32, tgt: bool) -> bool { (p - if tgt { 1.0 } else { 0.0 }).abs() > 0.001 }
 pub fn step_orb_hover_progress(p: &mut f32, tgt: bool, dt: f32) -> bool {
-    let st = (dt.max(0.0) / ORB_HOVER_FADE_MS).clamp(0.0, 1.0);
-    *p = if tgt { (*p + st).min(1.0) } else { (*p - st).max(0.0) };
+    *p = aero_common::animation::step_toward(*p, tgt, dt, ORB_HOVER_FADE_MS);
     orb_hover_is_animating(*p, tgt)
 }
 

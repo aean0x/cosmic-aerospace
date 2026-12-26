@@ -61,6 +61,53 @@ macro_rules! define_config_watch {
     };
 }
 
+#[macro_export]
+macro_rules! init_tracing {
+    () => {{
+        let filter = ::tracing_subscriber::EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| ::tracing_subscriber::EnvFilter::new("info"));
+        ::tracing_subscriber::fmt().with_env_filter(filter).init();
+    }};
+}
+
+#[macro_export]
+macro_rules! impl_layer_shell_boilerplate {
+    ($app:ty) => {
+        impl ::cosmic::cctk::sctk::compositor::CompositorHandler for $app {
+            fn scale_factor_changed(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, _: &::cosmic::cctk::wayland_client::protocol::wl_surface::WlSurface, _: i32) {}
+            fn transform_changed(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, _: &::cosmic::cctk::wayland_client::protocol::wl_surface::WlSurface, _: ::cosmic::cctk::wayland_client::protocol::wl_output::Transform) {}
+            fn frame(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, _: &::cosmic::cctk::wayland_client::protocol::wl_surface::WlSurface, _: u32) {}
+            fn surface_enter(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, _: &::cosmic::cctk::wayland_client::protocol::wl_surface::WlSurface, _: &::cosmic::cctk::wayland_client::protocol::wl_output::WlOutput) {}
+            fn surface_leave(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, _: &::cosmic::cctk::wayland_client::protocol::wl_surface::WlSurface, _: &::cosmic::cctk::wayland_client::protocol::wl_output::WlOutput) {}
+        }
+        impl ::cosmic::cctk::sctk::seat::SeatHandler for $app {
+            fn seat_state(&mut self) -> &mut ::cosmic::cctk::sctk::seat::SeatState { &mut self.seat }
+            fn new_seat(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, _: ::cosmic::cctk::wayland_client::protocol::wl_seat::WlSeat) {}
+            fn new_capability(&mut self, _: &::cosmic::cctk::wayland_client::Connection, qh: &::cosmic::cctk::wayland_client::QueueHandle<Self>, seat: ::cosmic::cctk::wayland_client::protocol::wl_seat::WlSeat, cap: ::cosmic::cctk::sctk::seat::Capability) {
+                if cap == ::cosmic::cctk::sctk::seat::Capability::Pointer && let Ok(p) = self.seat.get_pointer(qh, &seat) { self.ptrs.push(p); }
+            }
+            fn remove_capability(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, _: ::cosmic::cctk::wayland_client::protocol::wl_seat::WlSeat, cap: ::cosmic::cctk::sctk::seat::Capability) {
+                if cap == ::cosmic::cctk::sctk::seat::Capability::Pointer { for p in self.ptrs.drain(..) { p.release(); } }
+            }
+            fn remove_seat(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, _: ::cosmic::cctk::wayland_client::protocol::wl_seat::WlSeat) {}
+        }
+        impl ::cosmic::cctk::sctk::shm::ShmHandler for $app {
+            fn shm_state(&mut self) -> &mut ::cosmic::cctk::sctk::shm::Shm { &mut self.shm }
+        }
+        impl ::cosmic::cctk::sctk::registry::ProvidesRegistryState for $app {
+            fn registry(&mut self) -> &mut ::cosmic::cctk::sctk::registry::RegistryState { &mut self.reg }
+            ::cosmic::cctk::sctk::registry_handlers![OutputState, SeatState];
+        }
+        ::cosmic::cctk::sctk::delegate_compositor!($app);
+        ::cosmic::cctk::sctk::delegate_output!($app);
+        ::cosmic::cctk::sctk::delegate_shm!($app);
+        ::cosmic::cctk::sctk::delegate_seat!($app);
+        ::cosmic::cctk::sctk::delegate_pointer!($app);
+        ::cosmic::cctk::sctk::delegate_layer!($app);
+        ::cosmic::cctk::sctk::delegate_registry!($app);
+    };
+}
+
 pub fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
     if let Some(p) = path.parent() { fs::create_dir_all(p)?; }
     let tmp = path.with_extension("tmp");
@@ -99,6 +146,39 @@ pub fn connect_host_wayland() -> Option<cosmic::cctk::wayland_client::Connection
     let d = PathBuf::from(std::env::var_os("WAYLAND_DISPLAY")?);
     let sock = if d.is_absolute() { d } else { PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(d) };
     cosmic::cctk::wayland_client::Connection::from_socket(UnixStream::connect(sock).ok()?).ok()
+}
+
+pub fn panel_output_name() -> Option<String> {
+    std::env::var("COSMIC_PANEL_OUTPUT").ok().filter(|s| !s.trim().is_empty())
+}
+
+pub fn matches_output_name(target: &str, candidate: Option<&str>) -> bool {
+    target.is_empty() || candidate == Some(target)
+}
+
+pub fn spawn_wayland_subscription<Id: 'static, Req: Send + 'static, Ev: Send + 'static>(
+    cap: usize,
+    make_ready: fn(cosmic::cctk::sctk::reexports::calloop::channel::Sender<Req>) -> Ev,
+    run: fn(
+        cosmic::iced::futures::channel::mpsc::Sender<Ev>,
+        cosmic::cctk::sctk::reexports::calloop::channel::Channel<Req>,
+    ),
+) -> cosmic::iced::Subscription<Ev> {
+    use cosmic::iced::futures::SinkExt;
+    cosmic::iced::Subscription::run_with(
+        (std::any::TypeId::of::<Id>(), cap, make_ready, run),
+        |&(_, cap, make_ready, run)| {
+            cosmic::iced::stream::channel(
+                cap,
+                move |mut out: cosmic::iced::futures::channel::mpsc::Sender<Ev>| async move {
+                    let (tx, rx) = cosmic::cctk::sctk::reexports::calloop::channel::channel::<Req>();
+                    let _ = out.send(make_ready(tx)).await;
+                    std::thread::spawn(move || run(out, rx));
+                    cosmic::iced::futures::future::pending::<()>().await;
+                },
+            )
+        },
+    )
 }
 
 #[cfg(test)]

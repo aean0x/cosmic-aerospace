@@ -72,27 +72,21 @@ impl PlacesConfig {
 pub enum BuiltinPlace { Home, Desktop, Downloads, Documents, Music, Pictures, Videos }
 impl BuiltinPlace {
     pub const ALL: [Self; 7] = [Self::Home, Self::Desktop, Self::Downloads, Self::Documents, Self::Music, Self::Pictures, Self::Videos];
-    pub const fn id(self) -> &'static str {
-        match self { Self::Home => "home", Self::Desktop => "desktop", Self::Downloads => "downloads", Self::Documents => "documents", Self::Music => "music", Self::Pictures => "pictures", Self::Videos => "videos" }
-    }
-    pub const fn label(self) -> &'static str {
-        match self { Self::Home => "Home", Self::Desktop => "Desktop", Self::Downloads => "Downloads", Self::Documents => "Documents", Self::Music => "Music", Self::Pictures => "Pictures", Self::Videos => "Videos" }
-    }
-    pub const fn icon_name(self) -> &'static str {
+    const fn meta(self) -> (&'static str, &'static str, &'static str, Option<(&'static str, &'static str)>) {
         match self {
-            Self::Home => "user-home-symbolic", Self::Desktop => "user-desktop-symbolic",
-            Self::Downloads => "folder-download-symbolic", Self::Documents => "folder-documents-symbolic",
-            Self::Music => "folder-music-symbolic", Self::Pictures => "folder-pictures-symbolic", Self::Videos => "folder-videos-symbolic",
+            Self::Home => ("home", "Home", "user-home-symbolic", None),
+            Self::Desktop => ("desktop", "Desktop", "user-desktop-symbolic", Some(("XDG_DESKTOP_DIR", "Desktop"))),
+            Self::Downloads => ("downloads", "Downloads", "folder-download-symbolic", Some(("XDG_DOWNLOAD_DIR", "Downloads"))),
+            Self::Documents => ("documents", "Documents", "folder-documents-symbolic", Some(("XDG_DOCUMENTS_DIR", "Documents"))),
+            Self::Music => ("music", "Music", "folder-music-symbolic", Some(("XDG_MUSIC_DIR", "Music"))),
+            Self::Pictures => ("pictures", "Pictures", "folder-pictures-symbolic", Some(("XDG_PICTURES_DIR", "Pictures"))),
+            Self::Videos => ("videos", "Videos", "folder-videos-symbolic", Some(("XDG_VIDEOS_DIR", "Videos"))),
         }
     }
-    pub const fn xdg_key_and_fallback(self) -> Option<(&'static str, &'static str)> {
-        match self {
-            Self::Home => None,
-            Self::Desktop => Some(("XDG_DESKTOP_DIR", "Desktop")), Self::Downloads => Some(("XDG_DOWNLOAD_DIR", "Downloads")),
-            Self::Documents => Some(("XDG_DOCUMENTS_DIR", "Documents")), Self::Music => Some(("XDG_MUSIC_DIR", "Music")),
-            Self::Pictures => Some(("XDG_PICTURES_DIR", "Pictures")), Self::Videos => Some(("XDG_VIDEOS_DIR", "Videos")),
-        }
-    }
+    pub const fn id(self) -> &'static str { self.meta().0 }
+    pub const fn label(self) -> &'static str { self.meta().1 }
+    pub const fn icon_name(self) -> &'static str { self.meta().2 }
+    pub const fn xdg_key_and_fallback(self) -> Option<(&'static str, &'static str)> { self.meta().3 }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,6 +142,7 @@ pub fn shortcuts_from_places(places: &PlacesConfig) -> Vec<SidebarShortcut> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerRailAction { Lock, Suspend, Reboot, LogOff, Settings, PowerOff }
 impl PowerRailAction {
+    pub const ALL: [Self; 6] = [Self::Lock, Self::Suspend, Self::Reboot, Self::LogOff, Self::Settings, Self::PowerOff];
     pub const SECONDARY_COLLAPSE_ORDER: [Self; 5] = [Self::Lock, Self::Suspend, Self::Reboot, Self::LogOff, Self::Settings];
     pub const fn meta(self) -> (&'static str, &'static str) {
         match self {

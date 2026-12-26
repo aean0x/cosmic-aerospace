@@ -5,14 +5,12 @@ use std::time::{Duration, Instant};
 
 use aero_common::glass_tile::{BLOOM_STEPS, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba_ex, render_workspaces_icon_rgba, resting_glow, step_hover_glow};
 use aero_common::prelude::*;
-use aero_common::radial_glow::render_tray_widget_hover_rgba;
 use aero_common::preview_layout::{preview_close_button, preview_corner_overlay};
 use aero_common::workspace_preview::{POPOVER_CLOSE_GRACE_MS, WorkspacePopoverLayout, hover_open_delay_ms, visible_count_label, workspace_popover_layout};
 use aero_common::{define_config_watch, write_atomic};
 use cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::ExtWorkspaceHandleV1;
 use cosmic::cosmic_config::ConfigGet;
 use cosmic::iced::widget::image::FilterMethod;
-use cosmic::iced::platform_specific::runtime::wayland::popup::{SctkPopupSettings, SctkPositioner};
 use cosmic::iced::{time, window};
 
 use crate::wayland::{self, WaylandRequest, WaylandUpdate, WorkspaceEntry};
@@ -36,7 +34,6 @@ const MENU_PAD: u32 = 4;
 type TileKey = (u32, u32, GlassTileState, u8, u8, u8, [u8; 3], bool);
 static TILE_CACHE: LazyLock<Mutex<HashMap<TileKey, image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static ICON_CACHE: LazyLock<Mutex<HashMap<(u32, [u8; 3], bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static TRAY_HOVER_CACHE: LazyLock<Mutex<HashMap<(u32, u32), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Latest pointer position over the applet body, recorded without publishing a message so pointer motion never redraws.
 static POINTER: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 static MAIN_WINDOW: Mutex<Option<window::Id>> = Mutex::new(None);
@@ -50,22 +47,16 @@ fn env_flag(name: &str) -> Option<bool> {
     std::env::var(name).ok().map(|s| matches!(s.trim(), "1" | "true" | "yes" | "on"))
 }
 
+fn save_key(key: &str, v: impl std::fmt::Display) {
+    if let Err(e) = write_atomic(&config_dir().join(key), &format!("{v}\n")) { tracing::warn!("aero-workspaces: failed to save {key}: {e}"); }
+}
 fn load_count() -> u32 {
-    if let Some(v) = std::env::var("AERO_WORKSPACES_COUNT").ok().and_then(|s| s.trim().parse::<u32>().ok()) { return v.min(MAX_COUNT); }
-    std::fs::read_to_string(config_dir().join(COUNT_KEY)).ok().and_then(|s| ron::from_str::<u32>(s.trim()).ok()).unwrap_or(0).min(MAX_COUNT)
+    std::env::var("AERO_WORKSPACES_COUNT").ok().and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or_else(|| aero_common::load_ron_or_default(&config_dir().join(COUNT_KEY))).min(MAX_COUNT)
 }
-
-fn save_count(n: u32) {
-    if let Err(e) = write_atomic(&config_dir().join(COUNT_KEY), &format!("{n}\n")) { tracing::warn!("aero-workspaces: failed to save workspace_count: {e}"); }
-}
-
 fn load_hide_inactive() -> bool {
-    if let Some(v) = env_flag("AERO_WORKSPACES_HIDE_INACTIVE") { return v; }
-    std::fs::read_to_string(config_dir().join(HIDE_KEY)).ok().and_then(|s| ron::from_str::<bool>(s.trim()).ok()).unwrap_or(false)
-}
-
-fn save_hide_inactive(v: bool) {
-    if let Err(e) = write_atomic(&config_dir().join(HIDE_KEY), &format!("{v}\n")) { tracing::warn!("aero-workspaces: failed to save hide_inactive: {e}"); }
+    env_flag("AERO_WORKSPACES_HIDE_INACTIVE")
+        .unwrap_or_else(|| aero_common::load_ron_or_default(&config_dir().join(HIDE_KEY)))
 }
 
 /// Tile edge for a panel height: 28 px on the 40 px Superbar, proportional otherwise.
@@ -96,10 +87,6 @@ fn tile_handle(tile_px: u32, scale_q: u32, state: GlassTileState, glow: TileGlow
 
 fn icon_handle(px: u32, tint: [f32; 3], activity: bool) -> image::Handle {
     ui::cached_rgba(&ICON_CACHE, (px, tq(tint), activity), 32, px * 4, px * 4, || render_workspaces_icon_rgba(px, 4.0, tint, activity).2)
-}
-
-fn tray_hover_handle(w: u32, h: u32) -> image::Handle {
-    ui::cached_rgba(&TRAY_HOVER_CACHE, (w, h), 16, w, h, || render_tray_widget_hover_rgba(w, h, false, 1.0))
 }
 
 #[derive(Debug, Clone)]
@@ -225,7 +212,7 @@ impl AeroWorkspaces {
 
     fn tile_glow(&self, idx: usize, now: Instant) -> TileGlow {
         match self.pulse {
-            Some(p) if p.idx == idx => click_sparkle_at(now.duration_since(p.t0).as_secs_f32() * 1000.0, p.start),
+            Some(p) if p.idx == idx => click_sparkle_at(aero_common::animation::elapsed_ms_f32(p.t0, now), p.start),
             _ => TileGlow::uniform(self.resting(idx)),
         }
     }
@@ -272,18 +259,7 @@ impl AeroWorkspaces {
         let (ax, ay) = anchor;
         let open = surface::surface_task(surface::action::app_popup(
             |_| surface::action::LiveSettings { blur: Some(false), ..Default::default() },
-            move |_: &mut Self| {
-                use cosmic::cctk::sctk::reexports::protocols::xdg::shell::client::xdg_positioner::ConstraintAdjustment;
-                let ca = (ConstraintAdjustment::FlipX | ConstraintAdjustment::FlipY | ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY).bits();
-                SctkPopupSettings {
-                    parent, id, parent_size: None, grab: true, close_with_children: false, input_zone: None,
-                    positioner: SctkPositioner {
-                        size: Some((w, h)), size_limits: Limits::NONE.min_width(w as f32).max_width(w as f32).min_height(h as f32).max_height(h as f32),
-                        anchor_rect: Rectangle { x: ax, y: ay, width: 1, height: 1 }, anchor: Anchor::None, gravity: Gravity::BottomRight,
-                        constraint_adjustment: ca, offset: (0, 0), reactive: true,
-                    },
-                }
-            },
+            move |_: &mut Self| ui::anchored_popup_settings(parent, id, w, h, ax, ay),
             None,
         ));
         Task::batch([close, open])
@@ -398,7 +374,7 @@ impl AeroWorkspaces {
         let body = container(icon).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).align_x(Horizontal::Center).align_y(Vertical::Center);
         let content: Element<'a, Message> = if self.collapsed_hovered || self.popover.is_some() {
             // Same light side borders and bottom underglow as the tray applets on hover.
-            let glow = image(tray_hover_handle(slot_w.round() as u32, bar_h.round() as u32))
+            let glow = image(ui::tray_hover_handle(slot_w.round() as u32, bar_h.round() as u32, false))
                 .width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).filter_method(FilterMethod::Nearest);
             stack(vec![glow.into(), body.into()]).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).into()
         } else { body.into() };
@@ -552,14 +528,14 @@ impl cosmic::Application for AeroWorkspaces {
             }
             Message::SetCount(n) => {
                 self.count = n.min(MAX_COUNT);
-                save_count(self.count);
+                save_key(COUNT_KEY, self.count);
                 self.hover_t.resize(self.shown(), 0.0);
                 self.settle_pending();
                 if self.context_menu.is_some() { return self.close_menu(); }
             }
             Message::ToggleHideInactive => {
                 self.hide_inactive = !self.hide_inactive;
-                save_hide_inactive(self.hide_inactive);
+                save_key(HIDE_KEY, self.hide_inactive);
                 self.hovered = None;
                 let close_menu = if self.context_menu.is_some() { self.close_menu() } else { Task::none() };
                 return Task::batch([close_menu, self.close_popover()]);

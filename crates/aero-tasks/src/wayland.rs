@@ -53,7 +53,7 @@ impl AppData {
     fn emit(&mut self, u: WaylandUpdate) { let _ = futures::executor::block_on(self.tx.send(u)); }
     fn cosmic_tl(&self, h: &ExtForeignToplevelHandleV1) -> Option<ZcosmicToplevelHandleV1> { self.toplevel_info.info(h)?.cosmic_toplevel.clone() }
     fn emit_output_width(&mut self) {
-        let tgt = std::env::var("COSMIC_PANEL_OUTPUT").ok().filter(|s| !s.trim().is_empty());
+        let tgt = aero_common::panel_output_name();
         let mut chosen: Option<u32> = None;
         for out in self.output.outputs() {
             let Some(i) = self.output.info(&out) else { continue };
@@ -105,7 +105,7 @@ impl ShmHandler for AppData { fn shm_state(&mut self) -> &mut Shm { &mut self.sh
 impl ScreencopyHandler for AppData {
     fn screencopy_state(&mut self) -> &mut ScreencopyState { &mut self.screencopy }
     fn init_done(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &CaptureSession, f: &Formats) { if let Some(d) = s.data::<CaptureSessionData>() { d.note_formats(f); } }
-    fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, _: Frame) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_ready(); } }
+    fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, frame: Frame) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_ready(frame.transform); } }
     fn failed(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, r: WEnum<FailureReason>) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_failed(r); } }
     fn stopped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &CaptureSession) {}
 }
@@ -116,14 +116,7 @@ cctk::sctk::delegate_registry!(AppData); cctk::delegate_workspace!(AppData); cct
 cctk::delegate_toplevel_manager!(AppData); cctk::delegate_screencopy!(AppData); delegate_noop!(AppData: ignore wl_buffer::WlBuffer);
 
 pub fn subscription() -> cosmic::iced::Subscription<WaylandUpdate> {
-    cosmic::iced::Subscription::run_with(std::any::TypeId::of::<AppData>(), |_| {
-        cosmic::iced::stream::channel(64, |mut out: mpsc::Sender<WaylandUpdate>| async move {
-            let (tx, rx) = calloop::channel::channel();
-            let _ = out.send(WaylandUpdate::Ready(tx)).await;
-            std::thread::spawn(move || run_wayland_loop(out, rx));
-            futures::future::pending::<()>().await;
-        })
-    })
+    aero_common::spawn_wayland_subscription::<AppData, _, _>(64, WaylandUpdate::Ready, run_wayland_loop)
 }
 
 fn handle_slot_client(stream: UnixStream, st: &mut AppData) {

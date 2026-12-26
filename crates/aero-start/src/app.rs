@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
+use aero_common::animation::EasedTransition;
 use aero_common::define_config_watch;
 use aero_common::panel::{AERO_START_CONFIG_ID, SMALL_PANEL_HEIGHT, STANDARD_PANEL_HEIGHT, set_small_icons_mode};
 use aero_common::pins::{is_pinned_task, load_pinned_tasks, toggle_pinned_task};
@@ -19,7 +20,6 @@ use cosmic::iced::event::Status as EventStatus;
 use cosmic::iced::futures::SinkExt;
 use cosmic::iced::keyboard::{self, Key, key::Named};
 use cosmic::iced::platform_specific::runtime::wayland::CornerRadius;
-use cosmic::iced::platform_specific::runtime::wayland::popup::{SctkPopupSettings, SctkPositioner};
 use cosmic::iced::platform_specific::shell::commands::{activation::request_token, blur as wayland_blur};
 use cosmic::iced::widget::{operation, scrollable::AbsoluteOffset};
 use cosmic::iced::{Point, Size, stream};
@@ -131,14 +131,10 @@ impl IconCache {
         ] {
             categories.insert(id, aero_common::icons::icon_handle(id.icon_name(), 16, &[]));
         }
-        let power = [
-            widget::icon::from_name(PowerRailAction::Lock.icon_name()).size(15).handle(),
-            widget::icon::from_name(PowerRailAction::Suspend.icon_name()).size(15).handle(),
-            widget::icon::from_name(PowerRailAction::Reboot.icon_name()).size(15).handle(),
-            widget::icon::from_name(PowerRailAction::LogOff.icon_name()).size(15).handle(),
-            widget::icon::from_svg_bytes(COGWHEEL_SVG),
-            widget::icon::from_name(PowerRailAction::PowerOff.icon_name()).size(15).handle(),
-        ];
+        let power = PowerRailAction::ALL.map(|a| {
+            if a == PowerRailAction::Settings { widget::icon::from_svg_bytes(COGWHEEL_SVG) }
+            else { widget::icon::from_name(a.icon_name()).size(15).handle() }
+        });
         Self {
             categories, power,
             default_app: aero_common::icons::icon_handle("application-x-executable", 32, &[]),
@@ -151,32 +147,23 @@ impl IconCache {
     pub fn category(&self, id: CategoryId) -> widget::icon::Handle {
         self.categories.get(&id).cloned().unwrap_or_else(|| self.default_app.clone())
     }
-    pub fn power(&self, a: PowerRailAction) -> widget::icon::Handle {
-        let i = match a {
-            PowerRailAction::Lock => 0, PowerRailAction::Suspend => 1, PowerRailAction::Reboot => 2,
-            PowerRailAction::LogOff => 3, PowerRailAction::Settings => 4, PowerRailAction::PowerOff => 5,
-        };
-        self.power[i].clone()
-    }
+    pub fn power(&self, a: PowerRailAction) -> widget::icon::Handle { self.power[a as usize].clone() }
     pub fn search_glass(&self, is_dark: bool) -> widget::icon::Handle {
         if is_dark { self.search_glass_dark.clone() } else { self.search_glass_light.clone() }
     }
 }
 
-pub fn resolve_named_icon(name: &str, sz: u16, fallbacks: &[&str]) -> widget::icon::Handle {
-    aero_common::icons::icon_handle(name, sz, fallbacks)
-}
 fn resolve_shortcut_icons(shortcuts: &[ResolvedShortcut], catalog: &Catalog, default_app: &widget::icon::Handle) -> Vec<widget::icon::Handle> {
     shortcuts.iter().map(|s| {
         if let ResolvedShortcutTarget::DesktopEntry(id) = &s.target && s.icon_name.is_empty() {
             return catalog.find_by_id(id).or_else(|| catalog.find_by_path(Path::new(id)))
                 .map_or_else(|| default_app.clone(), |a| a.icon_handle.clone());
         }
-        resolve_named_icon(&s.icon_name, 24, &["folder-symbolic", "application-x-executable"])
+        aero_common::icons::icon_handle(&s.icon_name, 24, &["folder-symbolic", "application-x-executable"])
     }).collect()
 }
 fn resolve_recent_file_icons(files: &[RecentFile]) -> Vec<widget::icon::Handle> {
-    files.iter().map(|f| resolve_named_icon(&f.mime_type.replace('/', "-"), 32, &["text-x-generic", "application-x-executable"])).collect()
+    files.iter().map(|f| aero_common::icons::icon_handle(&f.mime_type.replace('/', "-"), 32, &["text-x-generic", "application-x-executable"])).collect()
 }
 pub fn pop_search_query(q: &str, word: bool) -> String {
     if q.is_empty() { return String::new(); }
@@ -278,7 +265,7 @@ pub struct AeroStart {
     /// Collapsible third column: true while a category click has revealed it.
     drawer_open: bool,
     /// Unified width animation position: 0.0 = compact 2-col (405 px), ~0.499 = search (598 px), 1.0 = expanded 3-col (792 px).
-    drawer_progress: f32, drawer_from: f32, drawer_to: f32, drawer_started: Option<Instant>,
+    drawer: EasedTransition,
     /// Pending 200 ms category hover-over auto-expand.
     category_hover_expand: CategoryHoverExpand,
 }
@@ -320,26 +307,15 @@ impl AeroStart {
         }
         if self.drawer_open { 1.0 } else { 0.0 }
     }
-    fn drawer_animating(&self) -> bool { self.drawer_started.is_some() }
-    /// Evaluate width animation position at timestamp `now` using ease-out cubic over `DRAWER_SWEEP_MS`.
-    fn eval_drawer_progress(&self, now: Instant) -> (f32, bool) {
-        let Some(st) = self.drawer_started else { return (self.drawer_progress, true) };
-        let elapsed_ms = now.saturating_duration_since(st).as_secs_f32() * 1000.0;
-        let t = elapsed_ms / DRAWER_SWEEP_MS as f32;
-        if t >= 1.0 {
-            (self.drawer_to, true)
-        } else {
-            (self.drawer_from + (self.drawer_to - self.drawer_from) * ease_out_cubic(t), false)
-        }
-    }
+    fn drawer_animating(&self) -> bool { self.drawer.is_animating() }
     /// Current visible glass width matching the atomic Wayland blur rect for this commit.
     pub fn visible_menu_width(&self) -> u32 {
         let g = self.target_geometry();
-        sweep_width(compact_width_for(&g), g.width, self.drawer_progress)
+        sweep_width(compact_width_for(&g), g.width, self.drawer.current)
     }
     /// True while the menu is settled in its compact 2-column state.
     pub fn drawer_compact_settled(&self) -> bool {
-        !self.customizer_open && !self.drawer_animating() && self.drawer_target_progress() <= 0.001 && self.drawer_progress <= 0.001
+        !self.customizer_open && !self.drawer_animating() && self.drawer_target_progress() <= 0.001 && self.drawer.current <= 0.001
     }
     /// Top-right vertical height resize handle is only available when the 3rd column is collapsed.
     pub fn can_resize_height(&self) -> bool {
@@ -369,19 +345,8 @@ impl AeroStart {
     /// Unified width animation launcher for all transitions (405<->792, 405<->598, 792<->598).
     fn sync_drawer(&mut self) -> app::Task<Message> {
         let want = self.drawer_target_progress();
-        let now = Instant::now();
-        if self.drawer_started.is_some() {
-            if (self.drawer_to - want).abs() < 0.001 { return Task::none(); }
-            let (cur, _) = self.eval_drawer_progress(now);
-            self.drawer_progress = cur;
-        } else if (self.drawer_progress - want).abs() < 0.001 {
-            self.drawer_to = want;
-            self.sync_cursor_track();
-            return self.popup.map_or(Task::none(), |id| self.commit_blur_now(id));
-        }
-        self.drawer_from = self.drawer_progress;
-        self.drawer_to = want;
-        self.drawer_started = Some(now);
+        if self.drawer.is_animating() && (self.drawer.to - want).abs() < 0.001 { return Task::none(); }
+        self.drawer.retarget(want, Instant::now());
         self.sync_cursor_track();
         self.popup.map_or(Task::none(), |id| self.commit_blur_now(id))
     }
@@ -420,13 +385,8 @@ impl AeroStart {
     fn on_frame_tick(&mut self, now: Instant) -> app::Task<Message> {
         let Some(id) = self.popup else { return Task::none() };
         let mut blur_dirty = false;
-        if self.drawer_started.is_some() {
-            let (next_p, done) = self.eval_drawer_progress(now);
-            self.drawer_progress = next_p;
-            if done {
-                self.drawer_started = None;
-                self.sync_cursor_track();
-            }
+        if self.drawer.is_animating() {
+            if !self.drawer.advance(now) { self.sync_cursor_track(); }
             blur_dirty = true;
         }
         let drag_task = if self.drag_mode.is_some() { self.apply_drag_position(id) } else { Task::none() };
@@ -441,7 +401,7 @@ impl AeroStart {
     }
     fn on_category_clicked(&mut self, c: CategoryId) -> app::Task<Message> {
         self.category_hover_expand.cancel();
-        let revealed = self.drawer_open && (self.drawer_to > 0.5 || !self.drawer_animating());
+        let revealed = self.drawer_open && (self.drawer.to > 0.5 || !self.drawer_animating());
         match drawer_click(revealed, c == self.active_category) {
             DrawerClick::Collapse => { self.drawer_open = false; self.sync_drawer() }
             DrawerClick::Expand => { self.drawer_open = true; let sc = self.select_cat(c); Task::batch([sc, self.sync_drawer()]) }
@@ -506,9 +466,12 @@ impl AeroStart {
         self.rebuild_favorites_cache();
         self.rebuild_browse_cache();
         self.rebuild_local_search_cache();
+        self.reload_recent_files();
+        self.nav.clamp(self.nav_counts());
+    }
+    fn reload_recent_files(&mut self) {
         self.recent_files = if self.config.show_recent_files { load_recent_files() } else { Vec::new() };
         self.recent_file_icons = resolve_recent_file_icons(&self.recent_files);
-        self.nav.clamp(self.nav_counts());
     }
     fn refresh_avatar(&mut self) -> app::Task<Message> {
         self.avatar.refresh_sync();
@@ -599,19 +562,10 @@ impl AeroStart {
         let Some(parent) = self.popup else { self.action_menu = Some(menu); self.sync_cursor_track(); return cp };
         let (w, h, id) = (232u32, (8 + if menu.title.is_empty() { 0 } else { 28 } + menu.items.len() as u32 * 29).clamp(36, 480), window::Id::unique());
         self.action_menu = Some(menu); self.context_popup = Some(id); self.sync_cursor_track();
-        let (ax, ay, ca) = (origin.x.round().max(0.0) as i32, origin.y.round().max(0.0) as i32, (ConstraintAdjustment::FlipX | ConstraintAdjustment::FlipY | ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY).bits());
+        let (ax, ay) = (origin.x.round().max(0.0) as i32, origin.y.round().max(0.0) as i32);
         let open = surface::surface_task(surface::action::app_popup(
             |_| surface::action::LiveSettings { corners: Some(CornerRadius { top_left: 6, top_right: 6, bottom_right: 6, bottom_left: 6 }), ..Default::default() },
-            move |app: &mut Self| {
-                app.context_popup = Some(id);
-                SctkPopupSettings {
-                    parent, id, parent_size: None, grab: true, close_with_children: false, input_zone: None,
-                    positioner: SctkPositioner {
-                        size: Some((w, h)), size_limits: Limits::NONE.min_width(w as f32).max_width(w as f32).min_height(h as f32).max_height(h as f32),
-                        anchor_rect: Rectangle { x: ax, y: ay, width: 1, height: 1 }, anchor: Anchor::None, gravity: Gravity::BottomRight, constraint_adjustment: ca, offset: (0, 0), reactive: true,
-                    },
-                }
-            },
+            move |app: &mut Self| { app.context_popup = Some(id); ui::anchored_popup_settings(parent, id, w, h, ax, ay) },
             Some(Box::new(|app: &Self| Element::from(view_context_menu_popup(app)).map(cosmic::Action::App))),
         ));
         Task::batch([cp, open])
@@ -647,10 +601,7 @@ impl AeroStart {
         let open_h = MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX;
         self.surface_width = open_w;
         self.surface_total_h = open_h;
-        self.drawer_progress = self.drawer_target_progress();
-        self.drawer_from = self.drawer_progress;
-        self.drawer_to = self.drawer_progress;
-        self.drawer_started = None;
+        self.drawer.snap(self.drawer_target_progress());
         let g = self.target_geometry();
         let vis_w = self.visible_menu_width();
         let y_off = if self.bleed_anchor() == BleedAnchor::Top {
@@ -685,9 +636,9 @@ impl AeroStart {
         self.search_results.clear(); self.search_icons.clear(); self.search_category_icons.clear();
         self.search_pending = false; self.search_seq = self.search_seq.wrapping_add(1);
         self.pending_context_result = None; self.action_menu = None;
-        self.drawer_open = false; self.drawer_started = None;
+        self.drawer_open = false;
+        self.drawer.snap(0.0);
         self.category_hover_expand.cancel();
-        self.drawer_progress = 0.0; self.drawer_from = 0.0; self.drawer_to = 0.0;
         if self.active_category != CategoryId::All { self.active_category = CategoryId::All; self.rebuild_browse_cache(); }
         self.nav.reset_for_open(); reset_tracked_hover_aim(); self.sync_cursor_track(); self.send_launcher(LauncherRequest::Interrupt);
     }
@@ -813,8 +764,7 @@ impl AeroStart {
             SettingChange::ShowRecentFiles => {
                 self.config.show_recent_files = !self.config.show_recent_files;
                 self.categories = self.catalog.categories(self.config.show_recent_files);
-                self.recent_files = if self.config.show_recent_files { load_recent_files() } else { Vec::new() };
-                self.recent_file_icons = resolve_recent_file_icons(&self.recent_files);
+                self.reload_recent_files();
                 if !self.config.show_recent_files && self.active_category == CategoryId::RecentFiles { self.active_category = CategoryId::All; self.rebuild_browse_cache(); }
                 self.nav.clamp(self.nav_counts());
             }
@@ -824,8 +774,7 @@ impl AeroStart {
                 self.shortcut_editor = None; self.shortcuts_gen = self.shortcuts_gen.wrapping_add(1);
                 self.rebuild_shortcuts(); self.rebuild_favorites_cache(); self.rebuild_browse_cache();
                 self.categories = self.catalog.categories(self.config.show_recent_files);
-                self.recent_files = if self.config.show_recent_files { load_recent_files() } else { Vec::new() };
-                self.recent_file_icons = resolve_recent_file_icons(&self.recent_files);
+                self.reload_recent_files();
                 self.power_overflow_open = false; self.nav.clamp(self.nav_counts());
                 rsz = (self.config.sidebar_width, self.config.popup_height, self.config.avatar_overhang) != prev;
             }
@@ -878,7 +827,7 @@ impl Application for AeroStart {
             launch_env: LaunchEnv::default(), customizer_open: false, shortcut_editor: None, shortcuts_gen: 0, panel_height: panel_height_px(),
             tasks_config: load_tasks_config(), is_dark: sys.cosmic().is_dark, system_accent_rgb: system_accent_rgb(sys.cosmic()),
             follow_cosmic_accent: load_follow_cosmic_accent(),
-            drawer_open: false, drawer_progress: 0.0, drawer_from: 0.0, drawer_to: 0.0, drawer_started: None,
+            drawer_open: false, drawer: EasedTransition::new(Duration::from_millis(DRAWER_SWEEP_MS)),
             category_hover_expand: CategoryHoverExpand::default(),
             last_settings_nonce: cosmic_config::Config::new(AERO_START_CONFIG_ID, 1).ok().and_then(|c| c.get::<u64>("open_settings_nonce").ok()).unwrap_or(0),
         };

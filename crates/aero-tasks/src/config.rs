@@ -57,14 +57,10 @@ pub fn urgent_flash_intensity(ms: u64) -> f32 {
 }
 pub fn urgent_flash_is_animating(ms: u64) -> bool { ms < URGENT_FLASH_DURATION_MS }
 pub fn reorder_snap_remaining(ms: u64) -> f32 {
-    if ms >= REORDER_SNAP_DURATION_MS { return 0.0; }
-    let inv = (1.0 - ms as f32 / REORDER_SNAP_DURATION_MS as f32).clamp(0.0, 1.0);
-    inv * inv * inv
+    1.0 - aero_common::animation::ease_out_cubic(ms as f32 / REORDER_SNAP_DURATION_MS as f32)
 }
 pub fn task_width_anim_progress(ms: u64) -> f32 {
-    if ms >= TASK_WIDTH_ANIM_DURATION_MS { return 1.0; }
-    let inv = (1.0 - ms as f32 / TASK_WIDTH_ANIM_DURATION_MS as f32).clamp(0.0, 1.0);
-    1.0 - inv * inv * inv
+    aero_common::animation::ease_out_cubic(ms as f32 / TASK_WIDTH_ANIM_DURATION_MS as f32)
 }
 
 #[derive(Debug, Clone, Default)]

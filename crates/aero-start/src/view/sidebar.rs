@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use aero_common::prelude::*;
 use aero_common::ui::bg_class;
-use cosmic::iced::widget::scrollable::{Direction, Scrollbar, Viewport};
-use cosmic::widget::scrollable;
+use cosmic::iced::widget::scrollable::Scrollbar;
 use pop_launcher::GpuPreference;
-use super::{power_action_icon, power_action_message, view_avatar_tile};
+use super::{pane_scroll, power_action_icon, power_action_message, view_avatar_tile};
 use crate::app::{AeroStart, Message, ScrollPane};
 use crate::avatar::{AVATAR_OVERHANG_PX, AVATAR_OVERHANG_SIZE_PX};
 use crate::config::{PowerRailAction, SidebarMetrics};
@@ -48,10 +47,8 @@ pub fn view_sidebar(app: &AeroStart, p: AeroPalette, width: f32) -> Element<'_, 
         let icon = show_icons.then(|| widget::icon::icon(it.icon_handle.clone()).size(sm.fav_icon_px).into());
         items.push(sb_row(icon, it.name.clone(), tip, sm, row_h, p, sel, 3, Message::LaunchCatalogApp { id: it.id.clone(), gpu: GpuPreference::Default, action: None }, Message::OpenFavoriteContext(fi, it.id.clone())));
     }
-    let mut mid = scrollable(column::with_children(items).spacing(2).padding([2, 2, 4, 2])).id(app.scroll_id(ScrollPane::Sidebar))
-        .direction(Direction::Vertical(Scrollbar::hidden())).width(Length::Fill).height(Length::Fill);
-    if !app.is_surface_resizing() { mid = mid.on_scroll(|v: Viewport| Message::ScrollChanged(ScrollPane::Sidebar, v.absolute_offset().y, v.bounds().height)); }
-    container(column::with_children(vec![user_hdr(app, sm, p, width), container(glass_etched_separator()).width(Length::Fill).padding([4, 4]).into(), mid.into(), power_rail(app, p)]).spacing(2).height(Length::Fill))
+    let mid = pane_scroll(app, ScrollPane::Sidebar, Scrollbar::hidden(), column::with_children(items).spacing(2).padding([2, 2, 4, 2]));
+    container(column::with_children(vec![user_hdr(app, sm, p, width), container(glass_etched_separator()).width(Length::Fill).padding([4, 4]).into(), mid, power_rail(app, p)]).spacing(2).height(Length::Fill))
         .width(Length::Fixed(width)).height(Length::Fill).padding(Padding::from([2.0, 2.0])).into()
 }
 

@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aero_common::prelude::*;
-use aero_common::radial_glow::render_tray_widget_hover_rgba;
 use cosmic::cosmic_config::{self, ConfigGet, CosmicConfigEntry};
 use cosmic::iced::core::text::{LineHeight, Wrapping};
 use cosmic::iced::futures::{SinkExt, channel::mpsc};
@@ -86,11 +84,6 @@ impl CosmicConfigEntry for CosmicTimeConfig {
         }
         (Vec::new(), ch)
     }
-}
-
-fn tray_hover_handle(w: u32, h: u32, pressed: bool) -> image::Handle {
-    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-    ui::cached_rgba(&CACHE, (w, h, pressed), 32, w, h, || render_tray_widget_hover_rgba(w, h, pressed, 1.0))
 }
 
 #[derive(Debug, Clone)]
@@ -246,7 +239,7 @@ impl cosmic::Application for AeroClock {
             .on_press(Message::TogglePopup);
         let btn_box = container(btn).width(Length::Fixed(slot_w)).height(Length::Fixed(pm.bar_h)).align_x(Horizontal::Center).align_y(Vertical::Center);
         let slot: Element<'_, Message> = if self.hovered || self.pressed || open {
-            let glow = image(tray_hover_handle(slot_w.round().max(1.0) as u32, pm.bar_h.round().max(1.0) as u32, self.pressed || open))
+            let glow = image(ui::tray_hover_handle(slot_w.round().max(1.0) as u32, pm.bar_h.round().max(1.0) as u32, self.pressed || open))
                 .width(Length::Fixed(slot_w)).height(Length::Fixed(pm.bar_h)).filter_method(image::FilterMethod::Nearest);
             stack(vec![glow.into(), btn_box.into()]).width(Length::Fixed(slot_w)).height(Length::Fixed(pm.bar_h)).into()
         } else { btn_box.into() };

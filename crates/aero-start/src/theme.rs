@@ -10,54 +10,11 @@ use cosmic::theme::TextInput as TextInputClass;
 use cosmic::widget::button::Style as ButtonStyle;
 use crate::app::Message;
 
-pub const AERO_CORNER_GLOW_INTENSITY: f32 = 0.62;
-pub const AERO_CORNER_GLOW_ACTIVE_ALPHA: f32 = 0.80;
+pub use aero_common::preview_glass::{CornerGlowSprites, corner_glow_opacity, load_corner_glow_sprites};
 pub const COGWHEEL_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6.8 1.4h2.4l.4 1.8a5.1 5.1 0 0 1 1.2.5l1.6-1 1.7 1.7-1 1.6c.2.4.4.8.5 1.2l1.8.4v2.4l-1.8.4c-.1.4-.3.8-.5 1.2l1 1.6-1.7 1.7-1.6-1c-.4.2-.8.4-1.2.5l-.4 1.8H6.8l-.4-1.8a5.1 5.1 0 0 1-1.2-.5l-1.6 1-1.7-1.7 1-1.6a5.1 5.1 0 0 1-.5-1.2L.6 9.2V6.8l1.8-.4c.1-.4.3-.8.5-1.2l-1-1.6 1.7-1.7 1.6 1c.4-.2.8-.4 1.2-.5l.4-1.8ZM8 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2Z" fill="#eef5fc" fill-rule="evenodd" stroke="#18222c" stroke-opacity="0.45" stroke-width="0.65" stroke-linejoin="round"/></svg>"##;
 pub const SEARCH_GLASS_LIGHT_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="10" cy="6.5" r="4" fill="#74B8FC" fill-opacity="0.28" stroke="#3C7FB1" stroke-width="1.6"/><path d="M7 9.5L2.5 14" stroke="#2C628B" stroke-width="2" stroke-linecap="round"/></svg>"##;
 pub const SEARCH_GLASS_DARK_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="10" cy="6.5" r="4" fill="#74B8FC" fill-opacity="0.22" stroke="#88C4F8" stroke-width="1.6"/><path d="M7 9.5L2.5 14" stroke="#A4D2FB" stroke-width="2" stroke-linecap="round"/></svg>"##;
 
-pub struct CornerGlowSprites { pub top_left: image::Handle, pub top_right: image::Handle, pub tex_w: f32, pub tex_h: f32 }
-pub fn corner_glow_opacity(is_dark: bool) -> f32 { AERO_CORNER_GLOW_INTENSITY * if is_dark { 0.70 } else { AERO_CORNER_GLOW_ACTIVE_ALPHA } }
-
-pub fn mask_and_mirror_corner_rgba(src: &[u8], w: u32, h: u32, r: f32) -> (Vec<u8>, Vec<u8>) {
-    let (mut l, mut rt) = (vec![0u8; (w * h * 4) as usize], vec![0u8; (w * h * 4) as usize]);
-    for y in 0..h {
-        let yf = y as f32 + 0.5;
-        for x in 0..w {
-            let xf = x as f32 + 0.5;
-            let mask = if xf < r && yf < r { let t = ((xf - r).hypot(yf - r) - (r - 0.5)).clamp(0.0, 1.0); 1.0 - t * t * (3.0 - 2.0 * t) } else { 1.0 };
-            let (li, ri) = (((y * w + x) * 4) as usize, ((y * w + (w - 1 - x)) * 4) as usize);
-            let px = [src[li], src[li + 1], src[li + 2], (src[li + 3] as f32 * mask).round() as u8];
-            l[li..li + 4].copy_from_slice(&px); rt[ri..ri + 4].copy_from_slice(&px);
-        }
-    }
-    (l, rt)
-}
-
-pub fn build_procedural_corner_glow_rgba(w: u32, h: u32, r: f32) -> (Vec<u8>, Vec<u8>) {
-    let (mut base, wf, hf) = (vec![0u8; (w * h * 4) as usize], w.max(1) as f32, h.max(1) as f32);
-    for y in 0..h {
-        let ny = (y as f32 + 0.5) / hf;
-        for x in 0..w {
-            let (nx, d) = ((x as f32 + 0.5) / wf, ((x as f32 + 0.5) / wf * 1.15).hypot(ny * 1.35));
-            let bloom = (1.0 - d).clamp(0.0, 1.0).powf(2.2);
-            let rib = (1.0 - ny * 2.8).clamp(0.0, 1.0).powf(2.0) * (1.0 - nx * 1.1).clamp(0.0, 1.0).powf(1.5) * 0.42;
-            let fade = ((1.0 - nx) * 5.0).clamp(0.0, 1.0) * ((1.0 - ny) * 5.0).clamp(0.0, 1.0);
-            let m = (1.0 - d).clamp(0.0, 1.0);
-            let i = ((y * w + x) * 4) as usize;
-            base[i..i + 4].copy_from_slice(&[(116.0 + 130.0 * m).round() as u8, (184.0 + 67.0 * m).round() as u8, 255, ((bloom * 0.85 + rib).clamp(0.0, 1.0) * fade * 255.0).round() as u8]);
-        }
-    }
-    mask_and_mirror_corner_rgba(&base, w, h, r)
-}
-
-pub fn load_corner_glow_sprites() -> CornerGlowSprites {
-    let (w, h, l, r) = aero_common::find_asset("framecornereffect.png").and_then(|p| ::image::open(&p).ok())
-        .map(|im| im.to_rgba8()).filter(|im| im.width() > 0 && im.height() > 0)
-        .map(|im| { let (w, h) = im.dimensions(); let (l, r) = mask_and_mirror_corner_rgba(im.as_raw(), w, h, 7.0); (w, h, l, r) })
-        .unwrap_or_else(|| { let (l, r) = build_procedural_corner_glow_rgba(220, 96, 7.0); (220, 96, l, r) });
-    CornerGlowSprites { top_left: image::Handle::from_rgba(w, h, l), top_right: image::Handle::from_rgba(w, h, r), tex_w: w as f32, tex_h: h as f32 }
-}
 
 #[derive(Debug, Clone, Copy)]
 pub struct AeroPalette {
@@ -210,16 +167,27 @@ fn power_btn(p: AeroPalette, dest: bool, foc: bool, rad: Radius, tile: bool) -> 
     })
 }
 
+fn light_control_btn(h: bool, pr: bool, rest_border: Color) -> ButtonStyle {
+    let (bg, bc) = if pr {
+        let (p0, p1, p2, p3) = aero_palette::CONTROL_PRESSED_STOPS_RGB;
+        (vgrad(&[(0.0, rgb8(p0)), (0.45, rgb8(p1)), (0.50, rgb8(p2)), (1.0, rgb8(p3))]), rgb8(aero_palette::CONTROL_PRESSED_BORDER_RGB))
+    } else if h {
+        let (h0, h1, h2) = aero_palette::CONTROL_HOVER_STOPS_RGB;
+        (vgrad(&[(0.0, rgb8(h0)), (0.45, rgb8(h1)), (1.0, rgb8(h2))]), rgb8(aero_palette::CONTROL_HOVER_BORDER_RGB))
+    } else {
+        let (r0, r1, r2) = aero_palette::CONTROL_REST_STOPS_RGB;
+        (vgrad(&[(0.0, rgb8(r0)), (0.45, rgb8(r1)), (1.0, rgb8(r2))]), rest_border)
+    };
+    btn_style(Some(bg), bc, 1.0, 3.0, Some(rgb8(aero_palette::TEXT_CONTROL_RGB)))
+}
+
 pub fn settings_pill_btn_style(p: AeroPalette, sel: bool) -> ButtonClass {
     btn_class(move |h, pr| {
         if p.is_dark {
             let (bg, bc) = if pr || sel { (p.accent(0.34), p.accent(0.80)) } else if h { (Color::from_rgba(1.0, 1.0, 1.0, 0.14), Color::from_rgba(1.0, 1.0, 1.0, 0.32)) } else { (Color::from_rgba(1.0, 1.0, 1.0, 0.06), Color::from_rgba(1.0, 1.0, 1.0, 0.20)) };
             return btn_style(Some(Background::Color(bg)), bc, 1.0, 3.0, Some(p.text_primary));
         }
-        let (bg, bc) = if pr { let (p0, p1, p2, p3) = aero_palette::CONTROL_PRESSED_STOPS_RGB; (vgrad(&[(0.0, rgb8(p0)), (0.45, rgb8(p1)), (0.50, rgb8(p2)), (1.0, rgb8(p3))]), rgb8(aero_palette::CONTROL_PRESSED_BORDER_RGB)) }
-            else if sel || h { let (h0, h1, h2) = aero_palette::CONTROL_HOVER_STOPS_RGB; (vgrad(&[(0.0, rgb8(h0)), (0.45, rgb8(h1)), (1.0, rgb8(h2))]), rgb8(aero_palette::CONTROL_HOVER_BORDER_RGB)) }
-            else { let (r0, r1, r2) = aero_palette::CONTROL_REST_STOPS_RGB; (vgrad(&[(0.0, rgb8(r0)), (0.45, rgb8(r1)), (1.0, rgb8(r2))]), rgb8(aero_palette::CONTROL_REST_BORDER_RGB)) };
-        btn_style(Some(bg), bc, 1.0, 3.0, Some(rgb8(aero_palette::TEXT_CONTROL_RGB)))
+        light_control_btn(sel || h, pr, rgb8(aero_palette::CONTROL_REST_BORDER_RGB))
     })
 }
 
@@ -294,10 +262,7 @@ pub fn settings_icon_btn_style(p: AeroPalette, enabled: bool) -> ButtonClass {
             let (bg, bc) = if pr { (p.accent(0.40), p.accent(0.80)) } else if h { (Color::from_rgba(1.0, 1.0, 1.0, 0.14), Color::from_rgba(1.0, 1.0, 1.0, 0.30)) } else { (Color::from_rgba(1.0, 1.0, 1.0, 0.05), Color::from_rgba(1.0, 1.0, 1.0, 0.16)) };
             return btn_style(Some(Background::Color(bg)), bc, 1.0, 3.0, Some(p.text_primary));
         }
-        let (bg, bc) = if pr { let (p0, p1, p2, p3) = aero_palette::CONTROL_PRESSED_STOPS_RGB; (vgrad(&[(0.0, rgb8(p0)), (0.45, rgb8(p1)), (0.50, rgb8(p2)), (1.0, rgb8(p3))]), rgb8(aero_palette::CONTROL_PRESSED_BORDER_RGB)) }
-            else if h { let (h0, h1, h2) = aero_palette::CONTROL_HOVER_STOPS_RGB; (vgrad(&[(0.0, rgb8(h0)), (0.45, rgb8(h1)), (1.0, rgb8(h2))]), rgb8(aero_palette::CONTROL_HOVER_BORDER_RGB)) }
-            else { let (r0, r1, r2) = aero_palette::CONTROL_REST_STOPS_RGB; (vgrad(&[(0.0, rgb8(r0)), (0.45, rgb8(r1)), (1.0, rgb8(r2))]), Color::from_rgba(0.44, 0.50, 0.56, 0.55)) };
-        btn_style(Some(bg), bc, 1.0, 3.0, Some(rgb8(aero_palette::TEXT_CONTROL_RGB)))
+        light_control_btn(h, pr, Color::from_rgba(0.44, 0.50, 0.56, 0.55))
     })
 }
 pub fn settings_danger_btn_style(p: AeroPalette) -> ButtonClass {
@@ -312,6 +277,7 @@ pub fn settings_danger_btn_style(p: AeroPalette) -> ButtonClass {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aero_common::preview_glass::build_procedural_corner_glow_rgba;
     #[test] fn procedural_corner_glow_is_horizontally_symmetric_and_respects_corner_mask() {
         let (w, h) = (64u32, 32u32);
         let (l, r) = build_procedural_corner_glow_rgba(w, h, 7.0);

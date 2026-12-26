@@ -14,7 +14,7 @@ pub const MIN_ANIM_OFFSET_PX: f32 = 0.5;
 pub struct ReorderSnapAnim { pub offset_px: f32, pub started: Instant }
 impl ReorderSnapAnim {
     pub fn new(offset_px: f32, started: Instant) -> Self { Self { offset_px, started } }
-    pub fn elapsed_ms(&self, now: Instant) -> u64 { now.saturating_duration_since(self.started).as_millis() as u64 }
+    pub fn elapsed_ms(&self, now: Instant) -> u64 { aero_common::animation::elapsed_ms_u64(self.started, now) }
     pub fn is_active(&self, now: Instant) -> bool { self.elapsed_ms(now) < REORDER_SNAP_DURATION_MS }
     pub fn current_offset(&self, now: Instant) -> f32 { self.offset_px * reorder_snap_remaining(self.elapsed_ms(now)) }
 }
@@ -27,7 +27,7 @@ pub struct TaskWidthAnim {
 }
 impl TaskWidthAnim {
     pub fn new(from_w: f32, to_w: f32, started: Instant) -> Self { Self { from_w, to_w, started } }
-    pub fn elapsed_ms(&self, now: Instant) -> u64 { now.saturating_duration_since(self.started).as_millis() as u64 }
+    pub fn elapsed_ms(&self, now: Instant) -> u64 { aero_common::animation::elapsed_ms_u64(self.started, now) }
     pub fn is_active(&self, now: Instant) -> bool { self.elapsed_ms(now) < TASK_WIDTH_ANIM_DURATION_MS }
     pub fn progress(&self, now: Instant) -> f32 { task_width_anim_progress(self.elapsed_ms(now)) }
     pub fn current_width(&self, now: Instant) -> f32 { (self.from_w + (self.to_w - self.from_w) * self.progress(now)).max(0.0) }
