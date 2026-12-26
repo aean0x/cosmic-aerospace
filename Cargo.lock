@@ -122,8 +122,12 @@ dependencies = [
 name = "aero-common"
 version = "0.1.0"
 dependencies = [
+ "cosmic-client-toolkit",
+ "image",
  "libcosmic",
+ "memmap2 0.9.12",
  "ron",
+ "rustix 1.1.6",
  "serde",
 ]
 
@@ -172,8 +176,6 @@ dependencies = [
  "futures",
  "image",
  "libcosmic",
- "memmap2 0.9.12",
- "rustix 1.1.6",
  "tokio",
  "tracing",
  "tracing-subscriber",

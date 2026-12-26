@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
-use std::os::fd::AsFd;
+
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use aero_common::peek::aero_tasks_slot_socket_path;
-use cctk::screencopy::{CaptureFrame, CaptureOptions, CaptureSession, CaptureSource, Capturer, FailureReason, Formats, Frame, ScreencopyFrameData, ScreencopyFrameDataExt, ScreencopyHandler, ScreencopySessionData, ScreencopySessionDataExt, ScreencopyState};
+use cctk::screencopy::{CaptureFrame, CaptureSession, FailureReason, Formats, Frame, ScreencopyHandler, ScreencopyState};
 use cctk::sctk::output::{OutputHandler, OutputState};
 use cctk::sctk::reexports::calloop::generic::Generic;
 use cctk::sctk::reexports::{calloop, calloop_wayland_source::WaylandSource};
@@ -16,7 +16,7 @@ use cctk::sctk::seat::{SeatHandler, SeatState};
 use cctk::sctk::shm::{Shm, ShmHandler};
 use cctk::toplevel_info::{ToplevelInfo, ToplevelInfoHandler, ToplevelInfoState};
 use cctk::toplevel_management::{ToplevelManagerHandler, ToplevelManagerState};
-use cctk::wayland_client::protocol::{wl_buffer, wl_output::WlOutput, wl_seat::WlSeat, wl_shm, wl_shm::WlShm, wl_shm_pool};
+use cctk::wayland_client::protocol::{wl_buffer, wl_output::WlOutput, wl_seat::WlSeat, wl_shm_pool};
 use cctk::wayland_client::{Connection, Dispatch, QueueHandle, WEnum, delegate_noop, globals::registry_queue_init};
 use cctk::wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
 use cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1};
@@ -24,9 +24,7 @@ use cctk::workspace::{WorkspaceHandler, WorkspaceState};
 use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1::ZcosmicToplevelHandleV1;
 use cosmic_protocols::toplevel_management::v1::client::zcosmic_toplevel_manager_v1;
 use futures::{SinkExt, channel::mpsc};
-use crate::thumbnail::downscale_rgba_fit;
-
-const CAPTURE_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
+use aero_common::screencopy::{CaptureFrameData, CaptureSessionData, ThumbnailCapturer};
 
 #[derive(Debug, Clone)]
 pub enum WaylandRequest {
@@ -45,62 +43,6 @@ pub enum WaylandUpdate {
     ActivateSlot(usize),
     InitialSyncDone,
 }
-
-#[derive(Default)] struct SessionInner { formats: Option<Formats>, res: Option<Result<(), WEnum<FailureReason>>> }
-#[derive(Default)] struct Session { cv: Condvar, inner: Mutex<SessionInner> }
-#[derive(Default)] struct SessionData { session: Arc<Session>, data: ScreencopySessionData }
-struct FrameData { data: ScreencopyFrameData, session: Arc<Session> }
-impl ScreencopySessionDataExt for SessionData { fn screencopy_session_data(&self) -> &ScreencopySessionData { &self.data } }
-impl ScreencopyFrameDataExt for FrameData { fn screencopy_frame_data(&self) -> &ScreencopyFrameData { &self.data } }
-
-impl Session {
-    fn update(&self, f: impl FnOnce(&mut SessionInner)) { f(&mut self.inner.lock().unwrap()); self.cv.notify_all(); }
-    fn wait_while(&self, mut f: impl FnMut(&SessionInner) -> bool) -> Option<MutexGuard<'_, SessionInner>> {
-        let (deadline, mut g) = (Instant::now() + CAPTURE_WAIT_TIMEOUT, self.inner.lock().unwrap());
-        while f(&g) {
-            let rem = deadline.saturating_duration_since(Instant::now());
-            if rem.is_zero() { return None; }
-            g = self.cv.wait_timeout(g, rem).unwrap().0;
-        }
-        Some(g)
-    }
-}
-
-struct CaptureCleanup { session: Option<CaptureSession>, pool: Option<wl_shm_pool::WlShmPool>, buffer: Option<wl_buffer::WlBuffer>, conn: Connection }
-impl Drop for CaptureCleanup {
-    fn drop(&mut self) {
-        if let Some(b) = self.buffer.take() { b.destroy(); }
-        if let Some(p) = self.pool.take() { p.destroy(); }
-        drop(self.session.take());
-        let _ = self.conn.flush();
-    }
-}
-
-struct CaptureData { qh: QueueHandle<AppData>, conn: Connection, wl_shm: WlShm, capturer: Capturer }
-impl CaptureData {
-    fn capture_thumbnail(&self, handle: ExtForeignToplevelHandleV1) -> Option<(u32, u32, Vec<u8>)> {
-        let fd = rustix::fs::memfd_create(c"aero-tasks-thumb", rustix::fs::MemfdFlags::CLOEXEC).ok()?;
-        let (session, mut cl) = (Arc::new(Session::default()), CaptureCleanup { session: None, pool: None, buffer: None, conn: self.conn.clone() });
-        let cs = self.capturer.create_session(&CaptureSource::Toplevel(handle), CaptureOptions::empty(), &self.qh, SessionData { session: session.clone(), data: ScreencopySessionData::default() }).ok()?;
-        cl.session = Some(cs.clone()); let _ = self.conn.flush();
-        let formats = session.wait_while(|d| d.formats.is_none())?.formats.take()?;
-        let (w, h) = formats.buffer_size;
-        if w == 0 || h == 0 || !formats.shm_formats.contains(&wl_shm::Format::Abgr8888) { return None; }
-        let len = w.checked_mul(h)?.checked_mul(4)?;
-        rustix::fs::ftruncate(&fd, len.into()).ok()?;
-        let pool = self.wl_shm.create_pool(fd.as_fd(), len as i32, &self.qh, ());
-        let buffer = pool.create_buffer(0, w as i32, h as i32, (w * 4) as i32, wl_shm::Format::Abgr8888, &self.qh, ());
-        cl.pool = Some(pool); cl.buffer = Some(buffer.clone());
-        cs.capture(&buffer, &[], &self.qh, FrameData { data: ScreencopyFrameData::default(), session: session.clone() });
-        let _ = self.conn.flush();
-        let res = session.wait_while(|d| d.res.is_none())?.res.take()?;
-        drop(cl);
-        if res.is_err() { return None; }
-        let mmap = unsafe { memmap2::Mmap::map(&fd.as_fd()).ok()? };
-        downscale_rgba_fit(&mmap, w, h, 220, 140)
-    }
-}
-
 struct AppData {
     exit: bool, tx: mpsc::Sender<WaylandUpdate>, qh: QueueHandle<Self>, conn: Connection,
     screencopy: ScreencopyState, shm: Shm, output: OutputState, workspace: WorkspaceState,
@@ -162,9 +104,9 @@ impl ToplevelManagerHandler for AppData {
 impl ShmHandler for AppData { fn shm_state(&mut self) -> &mut Shm { &mut self.shm } }
 impl ScreencopyHandler for AppData {
     fn screencopy_state(&mut self) -> &mut ScreencopyState { &mut self.screencopy }
-    fn init_done(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &CaptureSession, f: &Formats) { if let Some(d) = s.data::<SessionData>() { d.session.update(|x| x.formats = Some(f.clone())); } }
-    fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, _: Frame) { if let Some(d) = f.data::<FrameData>() { d.session.update(|x| x.res = Some(Ok(()))); } }
-    fn failed(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, r: WEnum<FailureReason>) { if let Some(d) = f.data::<FrameData>() { d.session.update(|x| x.res = Some(Err(r))); } }
+    fn init_done(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &CaptureSession, f: &Formats) { if let Some(d) = s.data::<CaptureSessionData>() { d.note_formats(f); } }
+    fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, _: Frame) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_ready(); } }
+    fn failed(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, r: WEnum<FailureReason>) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_failed(r); } }
     fn stopped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &CaptureSession) {}
 }
 impl Dispatch<wl_shm_pool::WlShmPool, ()> for AppData { fn event(_: &mut Self, _: &wl_shm_pool::WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {} }
@@ -227,7 +169,7 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
         calloop::channel::Event::Closed => st.exit = true,
         calloop::channel::Event::Msg(req) => match req {
             WaylandRequest::CaptureOnce(hs) => for handle in hs {
-                let (mut tx, cap) = (st.tx.clone(), CaptureData { qh: st.qh.clone(), conn: st.conn.clone(), wl_shm: st.shm.wl_shm().clone(), capturer: st.screencopy.capturer().clone() });
+                let (mut tx, cap) = (st.tx.clone(), ThumbnailCapturer { qh: st.qh.clone(), conn: st.conn.clone(), wl_shm: st.shm.wl_shm().clone(), capturer: st.screencopy.capturer().clone() });
                 std::thread::spawn(move || if let Some((width, height, rgba)) = cap.capture_thumbnail(handle.clone()) {
                     let _ = futures::executor::block_on(tx.send(WaylandUpdate::Thumbnail { handle, width, height, rgba: Arc::from(rgba) }));
                 });

@@ -313,6 +313,9 @@ pub fn search_width_for(g: &PopupGeometry) -> u32 {
     g.width.saturating_sub(cut).max(compact_width_for(g)).min(g.width)
 }
 
+/// Ease-out cubic and rounded width sweep shared with other applets.
+pub use aero_common::animation::{ease_out_cubic, sweep_width};
+
 /// Normalized drawer sweep position for search mode (between 0.0 compact and 1.0 full 3-column).
 pub fn search_progress_for(g: &PopupGeometry) -> f32 {
     let compact = compact_width_for(g);
@@ -321,18 +324,7 @@ pub fn search_progress_for(g: &PopupGeometry) -> f32 {
     (search_width_for(g).saturating_sub(compact) as f32 / span as f32).clamp(0.0, 1.0)
 }
 
-/// Ease-out cubic: fast start, gentle landing.
-pub fn ease_out_cubic(t: f32) -> f32 {
-    let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 1.0 };
-    1.0 - (1.0 - t).powi(3)
-}
 
-/// Visible glass width for a sweep position `p` (0 = compact 2-column, 1 = expanded 3-column).
-pub fn sweep_width(compact: u32, full: u32, p: f32) -> u32 {
-    if full <= compact { return full; }
-    let p = if p.is_finite() { p.clamp(0.0, 1.0) } else { 1.0 };
-    (compact as f32 + (full - compact) as f32 * p).round() as u32
-}
 
 /// What a category click does to the collapsible third column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

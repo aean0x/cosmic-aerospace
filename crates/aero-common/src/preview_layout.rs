@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Shared Aero window-preview card layout, thumbnail downscaling, and card styling.
+//! Used by the Superbar task grouping previews; reuse for Alt-Tab and workspace overview cards.
+use crate::prelude::*;
+use crate::ui;
 pub const DEFAULT_PREVIEW_THUMB_W: f32 = 200.0;
 pub const DEFAULT_PREVIEW_THUMB_H: f32 = 126.0;
 pub const MIN_PREVIEW_THUMB_W: f32 = 104.0;
@@ -107,5 +111,44 @@ mod tests {
         for ((a, h), w) in [((false, false), PreviewCardVisual::Normal), ((true, false), PreviewCardVisual::Active), ((false, true), PreviewCardVisual::Hovered), ((true, true), PreviewCardVisual::ActiveHovered)] {
             assert_eq!(preview_card_visual(a, h), w);
         }
+    }
+}
+
+/// Win7-style red Aero close button for preview cards (normal, hover, pressed).
+pub fn preview_close_btn_style() -> ButtonClass {
+    ui::btn_class(|h, p| {
+        let (bg, bc) = if p { (ui::vgrad(&[(0.0, Color::from_rgb8(204, 72, 46)), (0.48, Color::from_rgb8(168, 36, 18)), (1.0, Color::from_rgb8(186, 48, 24))]), Color::from_rgb8(102, 22, 12)) }
+            else if h { (ui::vgrad(&[(0.0, Color::from_rgb8(251, 157, 139)), (0.46, Color::from_rgb8(238, 109, 86)), (0.50, Color::from_rgb8(212, 40, 9)), (1.0, Color::from_rgb8(232, 72, 34))]), Color::from_rgba(1.0, 0.86, 0.78, 0.92)) }
+            else { (ui::vgrad(&[(0.0, Color::from_rgba(0.88, 0.54, 0.48, 0.82)), (0.48, Color::from_rgba(0.81, 0.34, 0.25, 0.86)), (1.0, Color::from_rgba(0.76, 0.24, 0.16, 0.84))]), Color::from_rgba(0.32, 0.06, 0.04, 0.72)) };
+        ui::btn_style(Some(bg), bc, 1.0, 2.5, Some(Color::WHITE))
+    })
+}
+
+/// Preview card fill, border, and thumbnail-frame border for each card visual state.
+pub fn preview_card_colors(v: PreviewCardVisual) -> (Background, Color, Color) {
+    match v {
+        PreviewCardVisual::ActiveHovered => (ui::vgrad(&[(0.0, Color::from_rgba(0.96, 0.99, 1.0, 0.42)), (0.48, Color::from_rgba(0.68, 0.86, 1.0, 0.25)), (1.0, Color::from_rgba(0.58, 0.81, 0.98, 0.33))]), Color::from_rgba(0.74, 0.90, 1.0, 0.95), Color::from_rgba(0.76, 0.91, 1.0, 0.84)),
+        PreviewCardVisual::Active => (ui::vgrad(&[(0.0, Color::from_rgba(0.90, 0.96, 1.0, 0.34)), (0.48, Color::from_rgba(0.55, 0.80, 1.0, 0.18)), (1.0, Color::from_rgba(0.45, 0.74, 0.98, 0.26))]), Color::from_rgba(0.56, 0.80, 1.0, 0.86), Color::from_rgba(0.66, 0.86, 1.0, 0.72)),
+        PreviewCardVisual::Hovered => (ui::vgrad(&[(0.0, Color::from_rgba(0.94, 0.95, 0.96, 0.28)), (0.48, Color::from_rgba(0.75, 0.78, 0.81, 0.17)), (1.0, Color::from_rgba(0.66, 0.69, 0.73, 0.23))]), Color::from_rgba(0.84, 0.86, 0.89, 0.82), Color::from_rgba(0.88, 0.90, 0.92, 0.66)),
+        PreviewCardVisual::Normal => (ui::vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.07)), (1.0, Color::from_rgba(0.88, 0.94, 1.0, 0.03))]), Color::from_rgba(1.0, 1.0, 1.0, 0.16), Color::from_rgba(1.0, 1.0, 1.0, 0.36)),
+    }
+}
+
+#[cfg(test)]
+mod card_style_tests {
+    use super::*;
+    #[test]
+    fn preview_card_colors_give_each_state_a_distinct_look() {
+        let states = [PreviewCardVisual::Normal, PreviewCardVisual::Active, PreviewCardVisual::Hovered, PreviewCardVisual::ActiveHovered];
+        let colors: Vec<_> = states.iter().map(|&v| preview_card_colors(v)).collect();
+        for i in 0..colors.len() { for j in i + 1..colors.len() { assert_ne!(colors[i], colors[j], "states {i} and {j} must look different"); } }
+    }
+    #[test]
+    fn downscale_rejects_empty_or_short_sources_and_never_upscales() {
+        assert!(downscale_rgba_fit(&[], 0, 10, 5, 5).is_none());
+        assert!(downscale_rgba_fit(&[0u8; 8], 4, 4, 2, 2).is_none());
+        let (w, h, out) = downscale_rgba_fit(&vec![7u8; 10 * 10 * 4], 10, 10, 50, 50).unwrap();
+        assert_eq!((w, h, out.len()), (10, 10, 10 * 10 * 4));
+        assert!(out.chunks(4).all(|p| p[3] == 255));
     }
 }

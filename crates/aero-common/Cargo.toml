@@ -8,3 +8,7 @@ license.workspace = true
 ron.workspace = true
 serde.workspace = true
 libcosmic.workspace = true
+cctk.workspace = true
+image.workspace = true
+memmap2.workspace = true
+rustix.workspace = true
