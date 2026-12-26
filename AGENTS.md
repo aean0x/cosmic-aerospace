@@ -27,6 +27,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | change GTK/Qt/Firefox CSS, theme RON, caption, orb, or icon assets | `assets/config/`; `assets/captions/`; `assets/orbs/`; `assets/icons/` |
 | look up Aero/DWM design constants and guardrails | `.agents/skills/aero-design-reference/SKILL.md` |
 | run nested visual captures and metrics | `scripts/stage1-validate.sh`; `scripts/stage2-visual-loop/` |
+| verify glass borders, GTK/browser titlebar seams, taskbar parity, or caption hover glows on a capture (mathematical pixel checks, corner-anchored) | `scripts/stage2-visual-loop/glass_seam_verify.py` (`--check seam,taskbar-parity,caption-glow,freshness`; tests: `scripts/stage2-visual-loop/test_glass_seam_verify.py`) |
 | re-film the product demo | `scripts/demo-video/` |
 
 ## Design standard (high precedence)
