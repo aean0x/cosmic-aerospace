@@ -38,6 +38,7 @@ in
       "0014-aero-minimize-button-origin.patch"
       "0015-clip-corner-glow-damage.patch"
       "0016-universal-aero-glass-parity.patch"
+      "0017-aero-caption-hover-glow.patch"
     ];
   });
 

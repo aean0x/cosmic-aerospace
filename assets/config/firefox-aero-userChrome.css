@@ -295,3 +295,47 @@ body {
   display: flex !important;
 }
 /* END AERO-WIN7-FIREFOX */
+
+/* ---- AeroThemePlasma smodglow caption-button hover glow (Firefox) ----
+ * Exact smodglow textures drawn on a ::after layer expanded by the smodglow
+ * nine-slice margins (9px left, 8px top, 10px right for min/max, 9px right for
+ * close, 8px bottom), above the button face (texture centre is transparent).
+ * Fade: opacity 100ms cubic-bezier(0.333, 0.667, 0.667, 1) == OutQuad, matching
+ * duration (int)(0.75 + qRound(100 * |progress - end|)) ms. */
+.titlebar-buttonbox-container,
+.titlebar-buttonbox {
+  overflow: visible !important;
+}
+.titlebar-button {
+  position: relative !important;
+  overflow: visible !important;
+}
+.titlebar-button::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  left: -9px;
+  top: -8px;
+  right: -10px;
+  bottom: -8px;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 100%;
+  opacity: 0;
+  transition: opacity 100ms cubic-bezier(0.333, 0.667, 0.667, 1);
+  z-index: 3;
+}
+.titlebar-min::after {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/../caption-glow-minimize.png");
+}
+.titlebar-max::after,
+.titlebar-restore::after {
+  background-image: url("file://@AERO_CAPTIONS_DIR@/../caption-glow-maximize.png");
+}
+.titlebar-close::after {
+  right: -9px;
+  background-image: url("file://@AERO_CAPTIONS_DIR@/../caption-glow-close.png");
+}
+.titlebar-button:hover::after {
+  opacity: 1;
+}

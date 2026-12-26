@@ -309,5 +309,33 @@ headerbar:not(.header-bar) separator.titlebutton:backdrop {
   opacity: 0;
 }
 
+
+/* ---- AeroThemePlasma smodglow caption-button hover glow (GTK) ----
+ * smodglow paints a nine-slice halo from caption-glow-{minimize,maximize,close}.png
+ * around the hovered caption button: 9px left/right (10px right for min/max) and 8px
+ * top/bottom beyond the button, fading with OutQuad over
+ * (int)(0.75 + qRound(100 * |progress - end|)) ms (100ms for a full hover).
+ * GTK CSS has no pseudo-elements, and border-image cannot be faded independently of
+ * the button face, so the halo is reproduced with layered outer box-shadows in the
+ * texture colours (blue rgb(97,206,251) for minimize/maximize, warm rgb(251,128,99)
+ * for close), spread to the same ~8-9px reach. box-shadow does not affect layout.
+ * Timing: 100ms cubic-bezier(0.333, 0.667, 0.667, 1) == quadratic OutQuad. */
+headerbar.header-bar.titlebar button.titlebutton {
+  transition: box-shadow 100ms cubic-bezier(0.333, 0.667, 0.667, 1);
+}
+headerbar.header-bar.titlebar button.titlebutton.minimize:hover,
+headerbar.header-bar.titlebar button.titlebutton.maximize:hover {
+  box-shadow:
+    0 0 3px 1px rgba(97, 206, 251, 0.85),
+    0 0 7px 3px rgba(97, 206, 251, 0.45),
+    0 0 10px 5px rgba(93, 202, 254, 0.18);
+}
+headerbar.header-bar.titlebar button.titlebutton.close:hover {
+  box-shadow:
+    0 0 3px 1px rgba(251, 128, 99, 0.80),
+    0 0 7px 3px rgba(252, 129, 97, 0.42),
+    0 0 10px 5px rgba(254, 130, 98, 0.16);
+}
+
 /* END AERO-WIN7-CSD-GLASS */
 
