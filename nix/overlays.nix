@@ -63,6 +63,14 @@ in
     ];
   });
 
+  # Stock COSMIC audio applet: middle-click on the tray icon toggles output mute.
+  cosmic-applets = prev.cosmic-applets.overrideAttrs (old: {
+    doCheck = false; separateDebugInfo = false;
+    patches = (old.patches or [ ]) ++ map (mkPatch "cosmic-applets") [
+      "0001-audio-middle-click-mute.patch"
+    ];
+  });
+
   cosmic-settings = patchVendoredLibcosmic "cosmic-settings" [ hideHeaderbarPatch ] prev.cosmic-settings;
   cosmic-files = patchVendoredLibcosmic "cosmic-files" [ hideHeaderbarPatch ] prev.cosmic-files;
 }
