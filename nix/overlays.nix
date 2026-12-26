@@ -39,6 +39,7 @@ in
       "0015-clip-corner-glow-damage.patch"
       "0016-universal-aero-glass-parity.patch"
       "0017-aero-caption-hover-glow.patch"
+      "0018-config-driven-glass-layer-frames.patch"
     ];
   });
 
