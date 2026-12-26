@@ -1,15 +1,25 @@
 diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
-index 4c2d7f2..021d3a9 100644
+index 4c2d7f2..2a07e21 100644
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
-@@ -1238,6 +1238,31 @@ where
+@@ -1238,6 +1238,41 @@ where
                      },
                      None,
                  );
-+                // Config-driven Aero glass frame for ad-hoc layer-shell overlays
-+                // (glass_layer_namespaces, e.g. cosmic-launcher's "launcher").
-+                if crate::backend::render::wayland::aero_layer_glass::is_glass_layer_namespace(
++                // Default Aero glass frame for floating layer-shell overlays (launcher, OSD,
++                // polkit, app library, dialogs, ...), minus the glass_layer_exclude_namespaces
++                // denylist. Panels/docks (exclusive zone), Bottom/Background layers and
++                // fullscreen overlays are never framed.
++                let reserves_exclusive_zone = matches!(
++                    layer.cached_state().exclusive_zone,
++                    smithay::wayland::shell::wlr_layer::ExclusiveZone::Exclusive(n) if n > 0
++                );
++                if crate::backend::render::wayland::aero_layer_glass::should_frame_layer(
 +                    layer.namespace(),
++                    matches!(layer.layer(), Layer::Top | Layer::Overlay),
++                    reserves_exclusive_zone,
++                    geometry.size,
++                    output.geometry().size.as_logical(),
 +                ) {
 +                    let client_blurred = with_states(layer.wl_surface(), |states| {
 +                        states
@@ -35,17 +45,17 @@ index 4c2d7f2..021d3a9 100644
              Stage::OverrideRedirect { surface, location } => {
                  if let Some(wl_surface) = surface.wl_surface() {
 diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
-index 1197c70..8815f91 100644
+index 1197c70..b614038 100644
 --- a/src/backend/render/wayland/aero_config.rs
 +++ b/src/backend/render/wayland/aero_config.rs
 @@ -38,6 +38,10 @@ pub struct AeroGlassConfig {
      /// decorations and get the compositor 8 px Aero glass rim with tabs in the titlebar.
      #[serde(default = "default_csd_glass_app_ids")]
      pub csd_glass_app_ids: Vec<String>,
-+    /// Layer-shell namespaces that get the compositor-drawn standardized Aero glass popup
-+    /// frame (blurred glass rim, outer dark / inner white bevel, corner glow).
-+    #[serde(default = "crate::backend::render::wayland::aero_layer_glass::default_glass_layer_namespaces")]
-+    pub glass_layer_namespaces: Vec<String>,
++    /// Layer-shell namespaces excluded from the default compositor-drawn standardized Aero
++    /// glass popup frame (blurred glass rim, outer dark / inner white bevel, corner glow).
++    #[serde(default = "crate::backend::render::wayland::aero_layer_glass::default_glass_layer_exclude_namespaces")]
++    pub glass_layer_exclude_namespaces: Vec<String>,
  }
  
  impl Default for AeroGlassConfig {
@@ -53,22 +63,22 @@ index 1197c70..8815f91 100644
              corner_glow_active_path: format!("{base_dir}/framecornereffect.png"),
              corner_glow_inactive_path: format!("{base_dir}/framecornereffect-unfocus.png"),
              csd_glass_app_ids: default_csd_glass_app_ids(),
-+            glass_layer_namespaces:
-+                crate::backend::render::wayland::aero_layer_glass::default_glass_layer_namespaces(),
++            glass_layer_exclude_namespaces:
++                crate::backend::render::wayland::aero_layer_glass::default_glass_layer_exclude_namespaces(),
          }
      }
  }
 diff --git b/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
 new file mode 100644
-index 0000000..a9f499b
+index 0000000..e5dea2f
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_layer_glass.rs
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,274 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +//! Config-driven Aero glass frames for ad-hoc layer-shell overlays.
 +//!
-+//! Any layer surface whose namespace is listed in `glass_layer_namespaces`
++//! Every floating layer-shell surface not listed in `glass_layer_exclude_namespaces`
 +//! (`com.aerospace.AeroGlass`) gets the standardized Aero glass popup frame drawn by
 +//! the compositor around it: an 8 px blurred Aero glass rim with corner glow, a 1 px dark
 +//! outer bevel, a 1 px white inner highlight and a 1 px inner content border, plus a
@@ -106,17 +116,64 @@ index 0000000..a9f499b
 +pub const GLASS_LAYER_FRAME_PAD: i32 = 8;
 +const GLASS_LAYER_FRAME_RADIUS: u8 = 7;
 +
-+pub fn default_glass_layer_namespaces() -> Vec<String> {
-+    vec!["launcher".to_string()]
++pub fn default_glass_layer_exclude_namespaces() -> Vec<String> {
++    [
++        // Panels / docks (also excluded by their exclusive zone).
++        "Panel",
++        "Dock",
++        "panel",
++        "dock",
++        "cosmic-panel",
++        "aero-panel",
++        // Aero surfaces that draw their own glass frame.
++        "aero-alttab",
++        "aero-start",
++        "aero-clock",
++        "aero-clipboard",
++        "aero-tasks",
++        "aero-workspaces",
++        "aero-show-desktop",
++        // Fullscreen / special COSMIC overlays and notification toasts.
++        "cosmic-workspaces",
++        "cosmic-workspace-overview",
++        "cosmic-greeter",
++        "notifications",
++        "cosmic_launcher_dummy",
++    ]
++    .into_iter()
++    .map(str::to_string)
++    .collect()
 +}
 +
-+pub fn is_glass_layer_namespace(namespace: &str) -> bool {
++/// Default-on rule: every floating layer-shell surface on the Top/Overlay layers with no
++/// exclusive zone and a non-fullscreen size gets the Aero glass frame, unless its namespace
++/// is in the `glass_layer_exclude_namespaces` denylist.
++pub fn should_frame_layer(
++    namespace: &str,
++    top_or_overlay: bool,
++    reserves_exclusive_zone: bool,
++    size: smithay::utils::Size<i32, Logical>,
++    output_size: smithay::utils::Size<i32, Logical>,
++) -> bool {
 +    let (cfg, _) = current_aero_config();
-+    cfg.enabled
-+        && cfg
-+            .glass_layer_namespaces
-+            .iter()
-+            .any(|n| n.trim() == namespace)
++    if !cfg.enabled || !top_or_overlay || reserves_exclusive_zone {
++        return false;
++    }
++    if size.w < 48 || size.h < 24 {
++        return false;
++    }
++    if size.w >= output_size.w || size.h >= output_size.h {
++        return false;
++    }
++    let ns = namespace.trim();
++    let lower = ns.to_ascii_lowercase();
++    if lower.starts_with("aero-") || lower.starts_with("aero_") {
++        return false;
++    }
++    !cfg
++        .glass_layer_exclude_namespaces
++        .iter()
++        .any(|n| n.trim().eq_ignore_ascii_case(ns))
 +}
 +
 +#[derive(Debug)]
@@ -254,6 +311,7 @@ index 0000000..a9f499b
 +                    enable_corner_glow: glow,
 +                    window_alpha: 1.0,
 +                    glass_gradient: true,
++                    popup_frame_glass: true,
 +                    browser_tab_frost_height: 0.0,
 +                },
 +            ) {
@@ -276,10 +334,11 @@ index 0000000..a9f499b
 +                AeroContext {
 +                    active: true,
 +                    maximized: false,
-+                    is_panel_or_popup: true,
++                    is_panel_or_popup: false,
 +                    enable_corner_glow: false,
 +                    window_alpha: 1.0,
 +                    glass_gradient: true,
++                    popup_frame_glass: true,
 +                    browser_tab_frost_height: 0.0,
 +                },
 +            ) {
@@ -289,6 +348,54 @@ index 0000000..a9f499b
 +    });
 +    out
 +}
+diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
+index a2eac52..2003d4f 100644
+--- a/src/backend/render/wayland/blur_effect.rs
++++ b/src/backend/render/wayland/blur_effect.rs
+@@ -318,6 +318,8 @@ pub struct AeroContext {
+     pub browser_tab_frost_height: f32,
+     /// Apply the shared Aero glass accent gradient (window frames and the Superbar).
+     pub glass_gradient: bool,
++    /// Use the panel-popup glass gradient strength and full-height mapping for compositor layer frames.
++    pub popup_frame_glass: bool,
+ }
+ 
+ impl Default for AeroContext {
+@@ -330,6 +332,7 @@ impl Default for AeroContext {
+             window_alpha: 1.0,
+             browser_tab_frost_height: 0.0,
+             glass_gradient: false,
++            popup_frame_glass: false,
+         }
+     }
+ }
+@@ -569,7 +572,13 @@ impl BlurElement {
+         let input_to_geo = Mat3::from(geo_scale * geo_translation);
+ 
+         let browser_lum = resolve_browser_luminescence(aero_ctx.browser_tab_frost_height);
+-        let grad_stops = aero_glass_gradient_stops(&aero_cfg);
++        let mut grad_stops = aero_glass_gradient_stops(&aero_cfg);
++        if aero_ctx.popup_frame_glass {
++            // Match the painted panel popup frame (light theme alphas 0.76 / 0.82 / 0.84).
++            grad_stops[0].1 = 0.76;
++            grad_stops[1].1 = 0.82;
++            grad_stops[2].1 = 0.84;
++        }
+         let strip_to_win = [
+             (window_geometry.loc.x - full_window_geometry.loc.x) as f32,
+             (window_geometry.loc.y - full_window_geometry.loc.y) as f32,
+@@ -656,9 +665,9 @@ impl BlurElement {
+                     ),
+                     Uniform::new(
+                         "glass_gradient",
+-                        UniformValue::_1f(if !aero_ctx.glass_gradient {
++                        UniformValue::_1f(if !aero_ctx.glass_gradient && !aero_ctx.popup_frame_glass {
+                             0.0
+-                        } else if aero_ctx.is_panel_or_popup {
++                        } else if aero_ctx.popup_frame_glass || aero_ctx.is_panel_or_popup {
+                             1.0
+                         } else {
+                             2.0
 diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
 index a682e55..acd7b2c 100644
 --- a/src/backend/render/wayland/mod.rs
@@ -301,3 +408,15 @@ index a682e55..acd7b2c 100644
  pub mod aero_minimize;
  pub mod aero_peek;
  pub mod aero_popup_fade;
+diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
+index 521dcee..2f0d0ec 100644
+--- a/src/shell/element/window.rs
++++ b/src/shell/element/window.rs
+@@ -868,6 +868,7 @@ impl CosmicWindow {
+                             enable_corner_glow,
+                             window_alpha: alpha,
+                             glass_gradient: true,
++                            popup_frame_glass: false,
+                             browser_tab_frost_height: if is_aero_csd_browser {
+                                 browser_tab_frost_height
+                             } else {

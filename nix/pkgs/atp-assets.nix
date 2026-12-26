@@ -347,6 +347,24 @@ def kbd_brightness_svg():
         '<rect x="5.8" y="17.3" width="12.4" height="1.7" rx="0.55" fill="#2a3138"/>'
     )
 
+def tiling_svg(on=True):
+    # Windows 7 Aero tray contrast for the stock COSMIC tiling applet glyphs
+    # (com.system76.CosmicAppletTiling.On / .Off / -symbolic): white tiles with the shared
+    # #2a3138 halo, on the 24x24 tray grid.
+    if on:
+        tiles = [(2.6, 5.2, 9.2, 13.6), (13.4, 5.2, 8.0, 6.0), (13.4, 12.8, 8.0, 6.0)]
+    else:
+        tiles = [(2.6, 4.6, 11.0, 11.0), (10.4, 9.4, 11.0, 10.0)]
+    halo = "".join(
+        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="1.4" fill="none" stroke="#2a3138" stroke-width="2.6" stroke-linejoin="round"/>'
+        for (x, y, w, h) in tiles
+    )
+    body = "".join(
+        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="1.4" fill="#ffffff" stroke="#ffffff" stroke-width="0.6" stroke-linejoin="round"/>'
+        for (x, y, w, h) in tiles
+    )
+    return svg_wrap(halo + body)
+
 def chevron_svg(direction):
     paths = {
         "up": "M4.6 15.6 L12.0 8.2 L19.4 15.6",
@@ -389,6 +407,9 @@ icons = {
     "cosmic-applet-battery-display-brightness-low-symbolic": brightness_svg("low"),
     "cosmic-applet-battery-display-brightness-off-symbolic": brightness_svg("off"),
     "keyboard-brightness-symbolic": kbd_brightness_svg(),
+    "com.system76.CosmicAppletTiling.On": tiling_svg(True),
+    "com.system76.CosmicAppletTiling.Off": tiling_svg(False),
+    "com.system76.CosmicAppletTiling-symbolic": tiling_svg(True),
     "go-up-symbolic": chevron_svg("up"),
     "go-down-symbolic": chevron_svg("down"),
     "go-previous-symbolic": chevron_svg("previous"),
