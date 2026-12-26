@@ -228,7 +228,7 @@ impl cosmic::Application for AeroClipboard {
     fn view(&self) -> Element<'_, Message> {
         let pm = PanelMetrics::for_height(self.panel_height);
         let (slot_w, bar_h, open) = (pm.tray_slot_w, pm.bar_h, self.popup.is_some());
-        let px = if pm.small_icons { 14.0 } else { 16.0 };
+        let px = if pm.small_icons { 14.0 } else { 18.0 };
         let icon = widget::icon::icon(widget::icon::from_svg_bytes(CLIPBOARD_SVG).symbolic(false)).size(px as u16);
         let btn = widget::button::custom(ui::centered(icon))
             .width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).padding(0)
