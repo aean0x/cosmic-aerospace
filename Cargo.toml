@@ -8,6 +8,7 @@ members = [
     "crates/aero-show-desktop",
     "crates/aero-workspaces",
     "crates/aero-alttab",
+    "crates/aero-clipboard",
 ]
 
 [workspace.package]
