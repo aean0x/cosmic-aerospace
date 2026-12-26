@@ -2,6 +2,8 @@
 
 let
   renderIconPngs = ./render-icon-pngs.py;
+  iconAliases = import ../lib/icon-aliases.nix;
+  iconAliasLines = lib.concatStringsSep "\n" (lib.concatLists (lib.mapAttrsToList (ctx: m: lib.mapAttrsToList (n: t: "${ctx} ${n} ${t}") m) iconAliases.aliases));
   cursorsRepo = fetchFromGitHub { owner = "yeyushengfan258"; repo = "Win7OS-cursors"; rev = "69a53654b8ad2a33b0c7e7f837b86a72684dbe0f"; hash = "sha256-2KGiV/mc94ejgylTIqMaE2qAIh+zYgh8Y9LnFF0sp10="; };
   win7SvgRepo = fetchFromGitLab { owner = "blackcrack"; repo = "windows-7-svg-with-extras"; rev = "ec62dfd5a8d12a5e2f36e5ce0f6cccffcee7cd2f"; hash = "sha256-JgJWSv2cIMRHZy2kL9ZfurDh3CUTOnkxzw7plPUje2g="; };
   soundsRepo = fetchFromGitLab { domain = "gitgud.io"; owner = "aeroshell"; repo = "atp/aerothemeplasma-sounds"; rev = "55d2f5fd15f53cccbbb13388941b930442db1159"; hash = "sha256-z73owMl2+mAQJKGgjuJAmPIYOYuoVug0nWZ3WqWY0DY="; forceFetchGit = true; };
@@ -442,7 +444,73 @@ with tempfile.TemporaryDirectory() as tmp:
                 os.unlink(link)
             os.symlink(f"{src_name}.png", link)
 PYEOF
+    # Restore Windows 7 SVG device media-* art and archive actions dropped by the curation
+    # step above (its media-*/document-* bans target monochrome playback/menu actions).
+    for rel in ${lib.escapeShellArgs iconAliases.restore}; do
+      src="${win7SvgRepo}/Source/''${rel%%/*}/svg/''${rel#*/}.svg"; dst="$THEME/scalable/$rel.svg"
+      if [ ! -e "$dst" ]; then
+        if [ -e "$src" ]; then cp -L "$src" "$dst"; chmod 644 "$dst"; else echo "missing Windows 7 source icon $rel" >&2; exit 1; fi
+      fi
+    done
     AERO_LIBRSVG="${lib.getLib librsvg}/lib/librsvg-2.so.2" AERO_CAIRO="${lib.getLib cairo}/lib/libcairo.so.2" AERO_GIO="${lib.getLib glib}/lib/libgio-2.0.so.0" AERO_GOBJECT="${lib.getLib glib}/lib/libgobject-2.0.so.0" python3 "${renderIconPngs}" "$THEME"
+    # OpenXplorer ox-* colour icons (folders, places, mimetypes) -> Windows 7 Aero art.
+    # OpenXplorer adds its bundled ox-* icons as an icon-theme resource path, which GTK
+    # searches after the active theme, so a theme entry of the same name wins.
+    # Monochrome ox-*-symbolic command-bar/menu glyphs are deliberately not mapped.
+    ox_link() { # ox_link <context> <ox-name> <relative target>
+      if [ -e "$THEME/scalable/$1/$3" ]; then ln -sfn "$3" "$THEME/scalable/$1/$2.svg"; else echo "missing Aero icon $1/$3 for $2" >&2; exit 1; fi
+    }
+    ox_link places ox-file-folder-flat folder.svg
+    ox_link places ox-home-20-color user-home.svg
+    ox_link places ox-desktop-20-color user-desktop.svg
+    ox_link places ox-downloads-20-color folder-downloads.svg
+    ox_link places ox-music-20-color folder-music.svg
+    ox_link places ox-network-20-color network-workgroup.svg
+    ox_link places ox-laptop-20-color ../devices/computer.svg
+    ox_link actions ox-mail-20-color ../apps/mail.svg
+    for z in 20 32 48; do
+      ox_link mimetypes "ox-document-$z-color" text-x-generic.svg
+      ox_link mimetypes "ox-document-text-$z-color" text-plain.svg
+      ox_link mimetypes "ox-headphones-$z-color" audio-x-generic.svg
+      ox_link mimetypes "ox-image-$z-color" image-x-generic.svg
+      ox_link mimetypes "ox-table-$z-color" libreoffice-oasis-spreadsheet.svg
+      ox_link mimetypes "ox-video-$z-color" video-x-generic.svg
+    done
+    for z in 20 24; do ox_link mimetypes "ox-code-$z-color" text-x-script.svg; done
+    # Cross-framework aliases (nix/lib/icon-aliases.nix): Freedesktop standard names,
+    # GNOME 2 / MATE / KDE / Xfce legacy names and toolkit-specific names -> Windows 7 Aero art.
+    # Linked in scalable/ and in every fixed-size PNG directory so GTK 3, GTK 4, Qt 5/6 and COSMIC
+    # resolve them inside this theme instead of falling through Inherits to Adwaita/Breeze/hicolor.
+    aero_alias() { # aero_alias <context> <alias> <target context/file.svg>
+      local ctx="$1" name="$2" tctx="''${3%%/*}" tfile="''${3#*/}" tb="''${3#*/}"
+      case "$name" in *-symbolic*) echo "refusing symbolic alias $name" >&2; exit 1 ;; esac
+      tb="''${tb%.svg}"
+      # A dangling source symlink (e.g. inode-symlink) does not count as present; replace it.
+      if [ -e "$THEME/scalable/$ctx/$name.svg" ]; then return 0; fi
+      if [ -L "$THEME/scalable/$ctx/$name.svg" ]; then rm "$THEME/scalable/$ctx/$name.svg"; fi
+      if [ ! -e "$THEME/scalable/$tctx/$tfile" ]; then echo "missing Aero icon $3 for $name" >&2; exit 1; fi
+      mkdir -p "$THEME/scalable/$ctx"
+      if [ "$ctx" = "$tctx" ]; then ln -s "$tfile" "$THEME/scalable/$ctx/$name.svg"; else ln -s "../../scalable/$tctx/$tfile" "$THEME/scalable/$ctx/$name.svg"; fi
+      for z in 16 22 24 32 48; do
+        if [ -e "$THEME/$tctx/$z/$tb.png" ] && [ ! -e "$THEME/$ctx/$z/$name.png" ]; then
+          mkdir -p "$THEME/$ctx/$z"
+          if [ "$ctx" = "$tctx" ]; then ln -s "$tb.png" "$THEME/$ctx/$z/$name.png"; else ln -s "../../$tctx/$z/$tb.png" "$THEME/$ctx/$z/$name.png"; fi
+        fi
+      done
+    }
+    while read -r ctx name target; do aero_alias "$ctx" "$name" "$target"; done <<'ALIASES'
+${iconAliasLines}
+ALIASES
+    # OpenXplorer aliases also get fixed-size PNG links (ox_link above only writes scalable/).
+    for f in "$THEME"/scalable/{places,actions,mimetypes}/ox-*.svg; do
+      n="$(basename "$f" .svg)"; ctx="$(basename "$(dirname "$f")")"; t="$(readlink "$f")"
+      tctx="$ctx"; case "$t" in ../*) tctx="$(basename "$(dirname "$t")")" ;; esac; tb="$(basename "$t" .svg)"
+      for z in 16 22 24 32 48; do
+        if [ -e "$THEME/$tctx/$z/$tb.png" ] && [ ! -e "$THEME/$ctx/$z/$n.png" ]; then
+          if [ "$ctx" = "$tctx" ]; then ln -s "$tb.png" "$THEME/$ctx/$z/$n.png"; else ln -s "../../$tctx/$z/$tb.png" "$THEME/$ctx/$z/$n.png"; fi
+        fi
+      done
+    done
     printf '%s' ${lib.escapeShellArg indexThemeText} > "$THEME/index.theme"; find -L "$THEME" -type l -delete; gtk-update-icon-cache --force "$THEME"
     runHook postInstall
   '';
