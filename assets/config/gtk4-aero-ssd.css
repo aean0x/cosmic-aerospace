@@ -235,7 +235,7 @@ window.ox:not(.ox-dialog) .ox-titlebar button.caption image {
 @AERO_CAPTIONS_GTK4@
 
 
-@AERO_SMODGLOW_OX@
+/* Caption hover glow is rendered above the window border by cosmic-comp. */
 
 /* OpenXplorer's 1px window edge is the outer box-shadow of window.ox
  * (`0 0 0 1px @ox_window_edge`, alpha(black, .23)). It is painted on the
