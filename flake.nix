@@ -33,7 +33,7 @@
           inherit nixpkgs system;
           aerospace = self;
         };
-      pkgNames = [ "cosmic-comp" "cosmic-panel" "cosmic-settings" "cosmic-files" "cosmic-workspaces-epoch" "aero-applets" "atp-assets" "aero-glass-assets" ];
+      pkgNames = [ "cosmic-comp" "cosmic-panel" "cosmic-settings" "cosmic-files" "cosmic-workspaces-epoch" "aero-applets" "openxplorer" "atp-assets" "aero-glass-assets" ];
       checkPkgNames = [ "aero-glass-assets" "atp-assets" "aero-applets" "cosmic-panel" "cosmic-settings" "cosmic-files" "cosmic-comp" ];
       in
       {

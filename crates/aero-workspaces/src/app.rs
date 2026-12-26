@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use aero_common::glass_tile::{BLOOM_STEPS, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba_ex, render_workspaces_icon_count_rgba, resting_glow, step_hover_glow};
+use aero_common::glass_tile::{BLOOM_STEPS, CLICK_PEAK_GLOW, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba_ex, render_workspaces_icon_count_rgba, resting_glow, step_hover_glow};
+use cosmic::iced::platform_specific::shell::commands::blur as wayland_blur;
+use cosmic::iced::{Point, Size};
 use aero_common::prelude::*;
 use aero_common::preview_layout::{preview_close_button, preview_corner_overlay};
 use aero_common::workspace_preview::{POPOVER_CLOSE_GRACE_MS, WorkspacePopoverLayout, hover_open_delay_ms, workspace_popover_layout};
@@ -81,11 +83,12 @@ pub fn cycle_index(active: usize, len: usize, step: i32) -> Option<usize> {
 pub fn any_activity(entries: &[WorkspaceEntry]) -> bool { entries.iter().any(|w| w.attention || w.urgent) }
 
 fn q(v: f32) -> u8 { (v.clamp(0.0, 1.0) * BLOOM_STEPS as f32).round() as u8 }
+fn q_glow(v: f32) -> u8 { (v.clamp(0.0, CLICK_PEAK_GLOW) * BLOOM_STEPS as f32).round() as u8 }
 fn tq(tint: [f32; 3]) -> [u8; 3] { tint.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8) }
 
 fn tile_handle(tile_px: u32, scale_q: u32, state: GlassTileState, glow: TileGlow, tint: [f32; 3], occupied: bool) -> image::Handle {
     let scale = scale_q as f32 / 4.0;
-    let (rq, iq, oq) = (q(glow.radius), q(glow.inner), q(glow.outer));
+    let (rq, iq, oq) = (q(glow.radius), q_glow(glow.inner), q_glow(glow.outer));
     let glow = TileGlow { radius: rq as f32 / BLOOM_STEPS as f32, inner: iq as f32 / BLOOM_STEPS as f32, outer: oq as f32 / BLOOM_STEPS as f32 };
     let side = (((tile_px + 2 * GLOW_PAD) as f32) * scale).round() as u32;
     ui::cached_rgba(&TILE_CACHE, (tile_px, scale_q, state, rq, iq, oq, tq(tint), occupied), 384, side, side, || render_glass_tile_rgba_ex(tile_px, GLOW_PAD, scale, state, glow, tint, occupied).2)
@@ -313,15 +316,16 @@ impl AeroWorkspaces {
         let (pw, ph) = (l.popup_w.round() as u32, l.popup_h.round() as u32);
         let bh = PanelMetrics::for_height(self.panel_height).bar_h.round() as i32;
         let bw = self.strip_width().round() as i32;
+        let id = window::Id::unique();
+        let blur_rect = Rectangle::new(Point::ORIGIN, Size::new(pw as f32, ph as f32));
         let open = surface::surface_task(surface::action::app_popup(
             |_| surface::action::LiveSettings { blur: Some(false), ..Default::default() },
             move |app: &mut Self| {
-                let id = window::Id::unique();
                 app.popover = Some(Popover { id, collapsed, count });
                 let s = app.core.applet.get_popup_settings(main, id, Some((pw, ph)), None, None);
                 ui::configure_taskbar_popup(s, Limits::NONE.min_width(pw as f32).max_width(pw as f32).min_height(ph as f32).max_height(ph as f32), false, Rectangle { x: 0, y: 0, width: bw.max(24), height: bh }, TASKBAR_POPUP_GAP_PX, (Anchor::Top, Gravity::Top))
             }, None,
-        ));
+        )).chain(wayland_blur::blur(id, Some(vec![blur_rect])).discard());
         Task::batch([close, open])
     }
 
@@ -543,6 +547,10 @@ impl cosmic::Application for AeroWorkspaces {
                     self.last_frame = None;
                     self.collapsed_hovered = false;
                     if self.body_hovered { return self.update(Message::BodyHover(false)); }
+                } else if self.popover.is_some_and(|p| p.id == id) {
+                    self.popup_hovered = false;
+                    self.card_hovered = None;
+                    if !self.body_hovered { return self.schedule_close(); }
                 }
             }
             Message::OpenSwitcher => {
@@ -616,8 +624,15 @@ impl cosmic::Application for AeroWorkspaces {
             Message::PopupPointer(id, entered) => {
                 if self.popover.is_some_and(|p| p.id == id) {
                     self.popup_hovered = entered;
-                    if entered { self.hover_token = self.hover_token.wrapping_add(1); }
-                    else if !self.body_hovered { return self.schedule_close(); }
+                    if entered {
+                        // Pointer is now over the popover surface, not the taskbar strip.
+                        self.body_hovered = false;
+                        self.hovered = None;
+                        self.collapsed_hovered = false;
+                        self.hover_token = self.hover_token.wrapping_add(1);
+                    } else if !self.body_hovered {
+                        return self.schedule_close();
+                    }
                 }
             }
             Message::PopupClosed(id) => {
