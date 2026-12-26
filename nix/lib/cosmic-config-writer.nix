@@ -222,6 +222,8 @@ let
     ${lib.optionalString cfg.workspaces.hideInactive ''write_file "$CFG/com.aerospace.AeroWorkspaces/v1/hide_inactive" "true"''}
     upsert_ron_map "$CFG/com.system76.CosmicSettings.Shortcuts/v1/custom" 'Aero Taskbar Slot [1-9]' ${sq aeroSlotsBlock}
     upsert_ron_map "$CFG/com.system76.CosmicSettings.Shortcuts/v1/system_actions" '^[[:space:]]*Launcher[[:space:]]*:' '    Launcher: "aero-start --toggle",'
+    upsert_ron_map "$CFG/com.system76.CosmicSettings.Shortcuts/v1/system_actions" '^[[:space:]]*WindowSwitcher(Previous)?[[:space:]]*:' '    WindowSwitcher: "aero-alttab --next",
+    WindowSwitcherPrevious: "aero-alttab --prev",'
     ${lib.optionalString cfg.clients.qt.enable ''
       ${shSyncQtAppearance false}
       set_ini_key "$XDG_CFG/qt6ct/qt6ct.conf" Fonts fixed '"${qt6Fixed}"'; set_ini_key "$XDG_CFG/qt6ct/qt6ct.conf" Fonts general '"${qt6Gen}"'

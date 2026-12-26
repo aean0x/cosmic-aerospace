@@ -45,6 +45,11 @@ in
         Unit.Description = "Re-render the accent-derived Qt palette/QSS and re-apply the GTK Aero CSS when the COSMIC accent or light/dark mode changes";
         Service = { Type = "oneshot"; ExecStart = "${writer.qtIconRestoreScript}"; };
       };
+      aero-alttab = {
+        Unit = { Description = "Resident Windows 7 Aero Alt-Tab switcher daemon (serves aero-alttab --next/--prev)"; PartOf = [ "cosmic-session.target" ]; After = [ "cosmic-session.target" ]; };
+        Service = { ExecStart = "${pkgs.aero-applets}/bin/aero-alttab --daemon"; Restart = "on-failure"; RestartSec = 2; };
+        Install.WantedBy = [ "cosmic-session.target" ];
+      };
       aero-session-sounds = lib.mkIf cfg.sounds.enable {
         Unit = { Description = "Play Windows 7 desktop-login and desktop-logout sounds for COSMIC session lifecycle"; After = [ "pipewire-pulse.service" ]; };
         Service = { Type = "oneshot"; RemainAfterExit = true; ExecStart = "${writer.playSessionSoundScript} desktop-login"; ExecStop = "${writer.playSessionSoundScript} desktop-logout"; };
