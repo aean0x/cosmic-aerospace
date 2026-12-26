@@ -3,11 +3,11 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use aero_common::glass_tile::{BLOOM_STEPS, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba_ex, render_workspaces_icon_rgba, resting_glow, step_hover_glow};
+use aero_common::glass_tile::{BLOOM_STEPS, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba_ex, render_workspaces_icon_count_rgba, resting_glow, step_hover_glow};
 use aero_common::prelude::*;
 use aero_common::radial_glow::render_tray_widget_hover_rgba;
 use aero_common::preview_layout::{preview_close_button, preview_corner_overlay};
-use aero_common::workspace_preview::{POPOVER_CLOSE_GRACE_MS, WorkspacePopoverLayout, hover_open_delay_ms, visible_count_label, workspace_popover_layout};
+use aero_common::workspace_preview::{POPOVER_CLOSE_GRACE_MS, WorkspacePopoverLayout, hover_open_delay_ms, workspace_popover_layout};
 use aero_common::{define_config_watch, write_atomic};
 use cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::ExtWorkspaceHandleV1;
 use cosmic::cosmic_config::ConfigGet;
@@ -18,45 +18,37 @@ use cosmic::iced::{time, window};
 use crate::wayland::{self, WaylandRequest, WaylandUpdate, WorkspaceEntry};
 
 pub const CONFIG_ID: &str = "com.aerospace.AeroWorkspaces";
-const COUNT_KEY: &str = "workspace_count";
 const HIDE_KEY: &str = "hide_inactive";
 /// Logical tile geometry on the 40 px Superbar (mockup Option A: 28 px tiles, 3 px gaps).
 const GAP: f32 = 3.0;
 const GLOW_PAD: u32 = 0;
-const MAX_COUNT: u32 = 16;
-const COUNT_CHOICES: [u32; 7] = [0, 2, 3, 4, 5, 6, 8];
 /// Collapsed workspaces icon edge on the 40 px Superbar.
 const ICON_PX: f32 = 24.0;
-/// Right-click menu width: wide enough for "Workspaces visible" plus its expand arrow on one line.
-const MENU_WIDTH: u32 = 240;
+/// Right-click menu width: wide enough for the "Hide Inactive" row.
+const MENU_WIDTH: u32 = 180;
+/// Left/right inset of the expanded tile strip inside the applet surface.
+const EXPANDED_PAD_X: f32 = 5.0;
+/// Expanded strip and collapsed icon show individual workspaces up to this many; above it the
+/// applet shows the overflow icon (three panes + `+`) that opens the COSMIC workspace switcher.
+const MAX_INLINE: usize = 4;
 /// Right-click menu row height (libcosmic menu::menu_button) and the menu card padding.
 const MENU_ROW_H: u32 = 36;
 const MENU_PAD: u32 = 4;
 
 type TileKey = (u32, u32, GlassTileState, u8, u8, u8, [u8; 3], bool);
 static TILE_CACHE: LazyLock<Mutex<HashMap<TileKey, image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static ICON_CACHE: LazyLock<Mutex<HashMap<(u32, [u8; 3], bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static ICON_CACHE: LazyLock<Mutex<HashMap<(u32, [u8; 3], bool, usize), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static TRAY_HOVER_CACHE: LazyLock<Mutex<HashMap<(u32, u32), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Latest pointer position over the applet body, recorded without publishing a message so pointer motion never redraws.
 static POINTER: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 static MAIN_WINDOW: Mutex<Option<window::Id>> = Mutex::new(None);
 
-define_config_watch!(WorkspaceCountWatch, "workspace_count", u32, |c| c.get::<u32>(COUNT_KEY).unwrap_or(0));
 define_config_watch!(HideInactiveWatch, "hide_inactive", bool, |c| c.get::<bool>(HIDE_KEY).unwrap_or(false));
 
 fn config_dir() -> std::path::PathBuf { aero_common::pins::xdg_config_dir().join("cosmic").join(CONFIG_ID).join("v1") }
 
 fn env_flag(name: &str) -> Option<bool> {
     std::env::var(name).ok().map(|s| matches!(s.trim(), "1" | "true" | "yes" | "on"))
-}
-
-fn load_count() -> u32 {
-    if let Some(v) = std::env::var("AERO_WORKSPACES_COUNT").ok().and_then(|s| s.trim().parse::<u32>().ok()) { return v.min(MAX_COUNT); }
-    std::fs::read_to_string(config_dir().join(COUNT_KEY)).ok().and_then(|s| ron::from_str::<u32>(s.trim()).ok()).unwrap_or(0).min(MAX_COUNT)
-}
-
-fn save_count(n: u32) {
-    if let Err(e) = write_atomic(&config_dir().join(COUNT_KEY), &format!("{n}\n")) { tracing::warn!("aero-workspaces: failed to save workspace_count: {e}"); }
 }
 
 fn load_hide_inactive() -> bool {
@@ -71,8 +63,16 @@ fn save_hide_inactive(v: bool) {
 /// Tile edge for a panel height: 28 px on the 40 px Superbar, proportional otherwise.
 pub fn tile_size(bar_h: f32) -> f32 { (bar_h - 12.0).clamp(16.0, 34.0).round() }
 
-/// Number of tiles shown: the live list, raised to the configured minimum when count > 0.
-pub fn shown_count(live: usize, count: u32) -> usize { if count == 0 { live } else { live.max(count as usize) } }
+/// Number of workspaces the applet represents: always the live compositor list (at least one).
+pub fn shown_count(live: usize) -> usize { live.max(1) }
+
+/// Expanded mode shows one tile per workspace up to [`MAX_INLINE`]; above that it shows the
+/// overflow icon that opens the COSMIC workspace switcher.
+pub fn expanded_overflow(live: usize) -> bool { live > MAX_INLINE }
+
+/// Panes drawn in the collapsed / overflow icon for `live` workspaces (capped at four; the
+/// renderer turns the fourth into a `+` above four).
+pub fn icon_panes(live: usize) -> usize { live.clamp(1, 4) }
 
 /// Next workspace index when cycling by step (+1 / -1) with wraparound.
 pub fn cycle_index(active: usize, len: usize, step: i32) -> Option<usize> {
@@ -94,8 +94,8 @@ fn tile_handle(tile_px: u32, scale_q: u32, state: GlassTileState, glow: TileGlow
     ui::cached_rgba(&TILE_CACHE, (tile_px, scale_q, state, rq, iq, oq, tq(tint), occupied), 384, side, side, || render_glass_tile_rgba_ex(tile_px, GLOW_PAD, scale, state, glow, tint, occupied).2)
 }
 
-fn icon_handle(px: u32, tint: [f32; 3], activity: bool) -> image::Handle {
-    ui::cached_rgba(&ICON_CACHE, (px, tq(tint), activity), 32, px * 4, px * 4, || render_workspaces_icon_rgba(px, 4.0, tint, activity).2)
+fn icon_handle(px: u32, tint: [f32; 3], activity: bool, count: usize) -> image::Handle {
+    ui::cached_rgba(&ICON_CACHE, (px, tq(tint), activity, count.min(5)), 64, px * 4, px * 4, || render_workspaces_icon_count_rgba(px, 4.0, tint, activity, count).2)
 }
 
 fn tray_hover_handle(w: u32, h: u32) -> image::Handle {
@@ -106,9 +106,7 @@ fn tray_hover_handle(w: u32, h: u32) -> image::Handle {
 pub enum Message {
     Wayland(WaylandUpdate),
     PanelHeight(u32),
-    CountChanged(u32),
     HideChanged(bool),
-    SetCount(u32),
     ToggleHideInactive,
     Hover(Option<usize>),
     Move(f32),
@@ -127,13 +125,14 @@ pub enum Message {
     CloseWorkspace(usize),
     /// Right-click on the applet body: open the custom right-click menu popup.
     OpenMenu,
-    /// "Workspaces visible" row: expand/collapse the "X visible" choices in place.
-    ToggleVisibleSection,
+    /// Pointer left the applet surface (Wayland leave): clear every hover state.
+    SurfaceLeft(window::Id),
+    /// Overflow icon pressed: open the COSMIC workspace switcher.
+    OpenSwitcher,
     CaptureTick,
 }
 
-/// Right-click menu popup: our own popup (not libcosmic's context_menu) so "Workspaces visible"
-/// can expand in place without the popup being dismissed.
+/// Right-click menu popup owned by the applet.
 #[derive(Debug, Clone, Copy)]
 struct ContextMenuPopup { id: window::Id, anchor: (i32, i32) }
 
@@ -148,7 +147,6 @@ pub struct AeroWorkspaces {
     core: app::Core,
     tx: Option<cctk::sctk::reexports::calloop::channel::Sender<WaylandRequest>>,
     workspaces: Vec<WorkspaceEntry>,
-    count: u32,
     hide_inactive: bool,
     panel_height: u32,
     hovered: Option<usize>,
@@ -171,14 +169,12 @@ pub struct AeroWorkspaces {
     pending_open: Option<Instant>,
     previews: HashMap<ExtWorkspaceHandleV1, image::Handle>,
     context_menu: Option<ContextMenuPopup>,
-    /// Whether the "Workspaces visible" section of the right-click menu is expanded.
-    visible_expanded: bool,
 }
 
 impl AeroWorkspaces {
     fn send(&self, req: WaylandRequest) { if let Some(tx) = &self.tx { let _ = tx.send(req); } }
 
-    fn shown(&self) -> usize { shown_count(self.workspaces.len(), self.count) }
+    fn shown(&self) -> usize { shown_count(self.workspaces.len()) }
 
     fn activate_index(&mut self, idx: usize) {
         if let Some(ws) = self.workspaces.get(idx) {
@@ -198,10 +194,6 @@ impl AeroWorkspaces {
     }
 
     fn settle_pending(&mut self) {
-        let shown = self.shown();
-        if self.count > 0 && self.workspaces.len() < self.count as usize && self.workspaces.len() < shown {
-            self.grow_toward(self.count as usize);
-        }
         if let Some(idx) = self.pending_activate {
             if let Some(ws) = self.workspaces.get(idx) {
                 self.pending_activate = None;
@@ -253,15 +245,17 @@ impl AeroWorkspaces {
         if !hs.is_empty() { self.send(WaylandRequest::Capture(hs)); }
     }
 
-    fn menu_height(&self) -> u32 {
-        let rows = 2 + if self.visible_expanded { COUNT_CHOICES.len() as u32 } else { 0 };
-        2 * MENU_PAD + rows * MENU_ROW_H
-    }
+    fn menu_height(&self) -> u32 { 2 * MENU_PAD + MENU_ROW_H }
 
     fn close_menu(&mut self) -> app::Task<Message> {
-        self.visible_expanded = false;
         ui::destroy_popup(self.context_menu.take().map(|m| m.id))
     }
+
+    /// Expanded mode with more than four workspaces: the strip is replaced by the overflow icon.
+    fn overflow(&self) -> bool { !self.hide_inactive && expanded_overflow(self.workspaces.len()) }
+
+    /// The applet body is a single icon (collapsed mode, or expanded overflow).
+    fn icon_mode(&self) -> bool { self.hide_inactive || self.overflow() }
 
     /// Open (or re-open at a new height) the right-click menu popup at anchor, a point in the applet surface.
     fn open_menu(&mut self, anchor: (i32, i32)) -> app::Task<Message> {
@@ -297,14 +291,7 @@ impl AeroWorkspaces {
     }
 
     fn view_context_menu(&self) -> Element<'_, Message> {
-        let arrow = if self.visible_expanded { "▾" } else { "▸" };
-        let mut rows: Vec<Element<'_, Message>> = vec![self.menu_row(format!("Workspaces visible   {arrow}"), Message::ToggleVisibleSection, false)];
-        if self.visible_expanded {
-            for n in COUNT_CHOICES {
-                let mark = if self.count == n { "● " } else { "   " };
-                rows.push(self.menu_row(format!("{mark}{}", visible_count_label(n)), Message::SetCount(n), true));
-            }
-        }
+        let mut rows: Vec<Element<'_, Message>> = Vec::new();
         let check = if self.hide_inactive { "☑ " } else { "☐ " };
         rows.push(self.menu_row(format!("{check}Hide Inactive"), Message::ToggleHideInactive, false));
         container(column::with_children(rows)).width(Length::Fill).height(Length::Fill).padding(MENU_PAD as u16)
@@ -327,13 +314,14 @@ impl AeroWorkspaces {
 
     fn strip_width(&self) -> f32 {
         let tile = tile_size(PanelMetrics::for_height(self.panel_height).bar_h);
-        let shown = self.shown().max(1) as f32;
-        shown * tile + (shown - 1.0) * GAP
+        if self.icon_mode() { return ICON_PX + 12.0; }
+        let shown = self.shown().min(MAX_INLINE) as f32;
+        shown * tile + (shown - 1.0) * GAP + 2.0 * EXPANDED_PAD_X
     }
 
     fn open_popover(&mut self) -> app::Task<Message> {
         let Some(main) = self.core.main_window_id() else { return Task::none() };
-        let collapsed = self.hide_inactive;
+        let collapsed = self.icon_mode();
         let count = self.shown().max(1);
         if let Some(p) = self.popover && p.collapsed == collapsed && p.count == count { self.request_captures(); return Task::none(); }
         let close = self.close_popover();
@@ -341,7 +329,7 @@ impl AeroWorkspaces {
         let l = workspace_popover_layout(count, collapsed);
         let (pw, ph) = (l.popup_w.round() as u32, l.popup_h.round() as u32);
         let bh = PanelMetrics::for_height(self.panel_height).bar_h.round() as i32;
-        let bw = if collapsed { (ICON_PX + 12.0) as i32 } else { self.strip_width().round() as i32 };
+        let bw = self.strip_width().round() as i32;
         let open = surface::surface_task(surface::action::app_popup(
             |_| surface::action::LiveSettings { blur: Some(false), ..Default::default() },
             move |app: &mut Self| {
@@ -392,7 +380,7 @@ impl AeroWorkspaces {
 
     fn collapsed_icon<'a>(&'a self, bar_h: f32) -> Element<'a, Message> {
         let px = ICON_PX.min(bar_h - 12.0).max(16.0);
-        let icon = image(icon_handle(px.round() as u32, self.tint, any_activity(&self.workspaces)))
+        let icon = image(icon_handle(px.round() as u32, self.tint, any_activity(&self.workspaces), self.workspaces.len()))
             .width(Length::Fixed(px)).height(Length::Fixed(px)).filter_method(FilterMethod::Linear);
         let slot_w = px + 12.0;
         let body = container(icon).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).align_x(Horizontal::Center).align_y(Vertical::Center);
@@ -405,7 +393,7 @@ impl AeroWorkspaces {
         mouse_area(content)
             .on_enter(Message::BodyHover(true))
             .on_exit(Message::BodyHover(false))
-            .on_press(Message::CollapsedPress)
+            .on_press(if self.overflow() { Message::OpenSwitcher } else { Message::CollapsedPress })
             .into()
     }
 
@@ -484,11 +472,11 @@ impl cosmic::Application for AeroWorkspaces {
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
         let scale = 4.0; // tiles are rasterised at 4x and downsampled linearly, crisp at any output scale
         (Self {
-            core, tx: None, workspaces: Vec::new(), count: load_count(), hide_inactive: load_hide_inactive(), panel_height: panel_height_px(),
+            core, tx: None, workspaces: Vec::new(), hide_inactive: load_hide_inactive(), panel_height: panel_height_px(),
             hovered: None, hover_t: Vec::new(), last_frame: None, last_scroll: None, pending_activate: None, pulse: None, last_active: None, scale,
             tint: aero_common::dwm::system_accent_rgb(cosmic::theme::system_preference().cosmic()),
             body_hovered: false, collapsed_hovered: false, popover: None, popup_hovered: false, card_hovered: None, hover_token: 0, pending_open: None, previews: HashMap::new(),
-            context_menu: None, visible_expanded: false,
+            context_menu: None,
         }, app::Task::none())
     }
 
@@ -505,7 +493,6 @@ impl cosmic::Application for AeroWorkspaces {
         let mut subs = vec![
             wayland::subscription().map(Message::Wayland),
             panel_size_subscription().map(Message::PanelHeight),
-            WorkspaceCountWatch::subscription(CONFIG_ID).map(Message::CountChanged),
             HideInactiveWatch::subscription(CONFIG_ID).map(Message::HideChanged),
         ];
         if self.animating() { subs.push(time::every(Duration::from_millis(16)).map(Message::Frame)); }
@@ -515,6 +502,9 @@ impl cosmic::Application for AeroWorkspaces {
             if let Event::Mouse(mouse::Event::CursorMoved { position }) = ev && Some(id) == MAIN_WINDOW.lock().unwrap_or_else(|e| e.into_inner()).as_ref().copied() {
                 *POINTER.lock().unwrap_or_else(|e| e.into_inner()) = (position.x, position.y);
             }
+            // Wayland pointer leave on the applet surface: widget `on_exit` does not always fire when
+            // the pointer jumps straight from the applet onto the desktop, so reset hover here.
+            if matches!(ev, Event::Mouse(mouse::Event::CursorLeft)) { return Some(Message::SurfaceLeft(id)); }
             None
         }));
         Subscription::batch(subs)
@@ -539,23 +529,11 @@ impl cosmic::Application for AeroWorkspaces {
                 self.previews.insert(workspace, image::Handle::from_rgba(width, height, rgba.to_vec()));
             }
             Message::PanelHeight(h) => self.panel_height = h,
-            Message::CountChanged(n) => {
-                if std::env::var_os("AERO_WORKSPACES_COUNT").is_none() { self.count = n.min(MAX_COUNT); }
-                self.hover_t.resize(self.shown(), 0.0);
-                self.settle_pending();
-            }
             Message::HideChanged(v) => {
                 if env_flag("AERO_WORKSPACES_HIDE_INACTIVE").is_none() && v != self.hide_inactive {
                     self.hide_inactive = v;
                     return self.close_popover();
                 }
-            }
-            Message::SetCount(n) => {
-                self.count = n.min(MAX_COUNT);
-                save_count(self.count);
-                self.hover_t.resize(self.shown(), 0.0);
-                self.settle_pending();
-                if self.context_menu.is_some() { return self.close_menu(); }
             }
             Message::ToggleHideInactive => {
                 self.hide_inactive = !self.hide_inactive;
@@ -567,18 +545,30 @@ impl cosmic::Application for AeroWorkspaces {
             Message::OpenMenu => {
                 let p = *POINTER.lock().unwrap_or_else(|e| e.into_inner());
                 let anchor = (p.0.round().max(0.0) as i32, p.1.round().max(0.0) as i32);
-                self.visible_expanded = false;
                 let close_preview = self.close_popover();
                 return Task::batch([close_preview, self.open_menu(anchor)]);
-            }
-            Message::ToggleVisibleSection => {
-                let Some(m) = self.context_menu else { return Task::none() };
-                self.visible_expanded = !self.visible_expanded;
-                return self.open_menu(m.anchor);
             }
             Message::Hover(h) => {
                 self.hovered = h;
                 self.last_frame = None;
+                // A tile hover implies the pointer is over the strip (covers a missed body enter).
+                if h.is_some() && !self.body_hovered { return self.update(Message::BodyHover(true)); }
+            }
+            Message::SurfaceLeft(id) => {
+                if Some(id) == self.core.main_window_id() {
+                    self.hovered = None;
+                    self.last_frame = None;
+                    self.collapsed_hovered = false;
+                    if self.body_hovered { return self.update(Message::BodyHover(false)); }
+                }
+            }
+            Message::OpenSwitcher => {
+                self.pending_open = None;
+                let close = self.close_popover();
+                if let Err(e) = aero_common::process::spawn_and_reap(&mut std::process::Command::new("cosmic-workspaces")) {
+                    tracing::warn!("aero-workspaces: failed to open cosmic-workspaces: {e}");
+                }
+                return close;
             }
             Message::Move(pos) => {
                 let idx = pos.floor().max(0.0) as usize;
@@ -617,10 +607,11 @@ impl cosmic::Application for AeroWorkspaces {
             }
             Message::BodyHover(h) => {
                 self.body_hovered = h;
-                if self.hide_inactive { self.collapsed_hovered = h; }
+                if self.icon_mode() { self.collapsed_hovered = h; }
                 if !h && self.hovered.is_some() { self.hovered = None; self.last_frame = None; }
                 if h {
                     self.hover_token = self.hover_token.wrapping_add(1);
+                    // Expanded strip: previews open on hover like the collapsed icon.
                     return self.schedule_open();
                 }
                 if !self.popup_hovered { return self.schedule_close(); }
@@ -631,7 +622,7 @@ impl cosmic::Application for AeroWorkspaces {
                 return self.open_popover();
             }
             Message::HoverOpenElapsed(now) => {
-                if let Some(t0) = self.pending_open && self.body_hovered && now.duration_since(t0).as_millis() as u64 >= hover_open_delay_ms(self.hide_inactive) {
+                if let Some(t0) = self.pending_open && self.body_hovered && now.duration_since(t0).as_millis() as u64 >= hover_open_delay_ms(self.icon_mode()) {
                     self.pending_open = None;
                     return self.open_popover();
                 }
@@ -648,7 +639,7 @@ impl cosmic::Application for AeroWorkspaces {
             }
             Message::PopupClosed(id) => {
                 if self.popover.is_some_and(|p| p.id == id) { self.popover = None; self.popup_hovered = false; }
-                if self.context_menu.is_some_and(|m| m.id == id) { self.context_menu = None; self.visible_expanded = false; }
+                if self.context_menu.is_some_and(|m| m.id == id) { self.context_menu = None; }
             }
             Message::CardHover(c) => self.card_hovered = c,
             Message::CloseWorkspace(i) => {
@@ -663,17 +654,19 @@ impl cosmic::Application for AeroWorkspaces {
 
     fn view(&self) -> Element<'_, Message> {
         let pm = PanelMetrics::for_height(self.panel_height);
-        let body: Element<'_, Message> = if self.hide_inactive {
+        let body: Element<'_, Message> = if self.icon_mode() {
             self.collapsed_icon(pm.bar_h)
         } else {
             let tile = tile_size(pm.bar_h);
-            let shown = self.shown().max(1);
+            let shown = self.shown().min(MAX_INLINE);
             let tiles: Vec<Element<'_, Message>> = (0..shown).map(|i| self.tile(i, tile)).collect();
             let tiles_row = row::with_children(tiles).spacing(GAP).align_y(Vertical::Center);
             let width = shown as f32 * tile + (shown as f32 - 1.0) * GAP;
             let strip = container(tiles_row).width(Length::Fixed(width)).height(Length::Fixed(pm.bar_h)).align_y(Vertical::Center);
+            let padded = container(strip).width(Length::Fixed(width + 2.0 * EXPANDED_PAD_X)).height(Length::Fixed(pm.bar_h))
+                .align_x(Horizontal::Center).align_y(Vertical::Center);
             let stride = tile + GAP;
-            mouse_area(strip).on_move(move |pt| Message::Move(pt.x / stride))
+            mouse_area(padded).on_move(move |pt| Message::Move((pt.x - EXPANDED_PAD_X) / stride))
                 .on_enter(Message::BodyHover(true))
                 .on_exit(Message::BodyHover(false))
                 .into()
@@ -695,8 +688,13 @@ impl cosmic::Application for AeroWorkspaces {
 mod tests {
     use super::*;
     #[test]
-    fn shown_count_follows_live_list_or_configured_minimum() {
-        assert_eq!((shown_count(2, 0), shown_count(2, 4), shown_count(6, 4)), (2, 4, 6));
+    fn shown_count_follows_live_list() {
+        assert_eq!((shown_count(0), shown_count(2), shown_count(6)), (1, 2, 6));
+    }
+    #[test]
+    fn expanded_overflow_starts_above_four_workspaces() {
+        assert_eq!([1, 2, 3, 4, 5, 8].map(expanded_overflow), [false, false, false, false, true, true]);
+        assert_eq!([0, 1, 3, 4, 7].map(icon_panes), [1, 1, 3, 4, 4]);
     }
     #[test]
     fn cycle_wraps_both_directions() {
