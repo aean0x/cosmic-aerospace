@@ -48,6 +48,13 @@ in
     ];
   });
 
+  cosmic-workspaces-epoch = prev.cosmic-workspaces-epoch.overrideAttrs (old: {
+    doCheck = false; separateDebugInfo = false;
+    patches = (old.patches or [ ]) ++ map (mkPatch "cosmic-workspaces") [
+      "0001-aero-glass-overview.patch"
+    ];
+  });
+
   cosmic-settings = patchVendoredLibcosmic "cosmic-settings" [ hideHeaderbarPatch ] prev.cosmic-settings;
   cosmic-files = patchVendoredLibcosmic "cosmic-files" [ hideHeaderbarPatch ] prev.cosmic-files;
 }
