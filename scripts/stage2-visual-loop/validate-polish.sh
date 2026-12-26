@@ -6,22 +6,9 @@ source "$ROOT_DIR/scripts/stage2-visual-loop/_nested.sh"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/stage2-captures/validate-polish-$(date +%Y%m%d-%H%M%S)}"
 SOAK_SECS="${SOAK_SECS:-15}"; IDLE_CPU_LIMIT="${IDLE_CPU_LIMIT:-2.5}"; WIDTH=1280; HEIGHT=800
 mkdir -p "$OUT_DIR/shots" "$OUT_DIR/logs"
-WORK="$(mktemp -d /tmp/aerospace-validate.XXXXXX)"; NESTED_PIDS=()
-trap 'nested_cleanup; rm -rf "$WORK"' EXIT
-
-COMP_BIN="${COMP_BIN:-$([ -x "$ROOT_DIR/result-comp/bin/cosmic-comp" ] && echo "$ROOT_DIR/result-comp/bin/cosmic-comp" || command -v cosmic-comp)}"
-PANEL_BIN="${PANEL_BIN:-$([ -x "$ROOT_DIR/result-panel/bin/cosmic-panel" ] && echo "$ROOT_DIR/result-panel/bin/cosmic-panel" || command -v cosmic-panel)}"
-APPLETS_BIN="${APPLETS_BIN:-$([ -d "$ROOT_DIR/result-applets/bin" ] && echo "$ROOT_DIR/result-applets/bin" || dirname "$(command -v aero-start)")}"
-GRIM="$(need_tool grim)"; XDO="$(need_tool xdotool)"; PY="$(need_tool python3)"
 ASSETS_DIR="${AERO_GLASS_ASSETS_DIR:-$([ -d "$ROOT_DIR/result-assets/share/aerospace" ] && echo "$ROOT_DIR/result-assets/share/aerospace" || echo /run/current-system/sw/share/aerospace)}"
 WALLPAPER="${WALLPAPER:-$ASSETS_DIR/win7-wallpaper.jpg}"
-export XDG_RUNTIME_DIR="$WORK/runtime" XDG_CONFIG_HOME="$WORK/config" AERO_GLASS_ASSETS_DIR="$ASSETS_DIR"
-export XDG_DATA_DIRS="$(dirname "$APPLETS_BIN")/share:/run/current-system/sw/share:${XDG_DATA_DIRS:-/usr/share}" PATH="$APPLETS_BIN:/run/current-system/sw/bin:$PATH" XCURSOR_THEME=Win7OS-cursors
-CFG="$XDG_CONFIG_HOME/cosmic"
-mkdir -p "$XDG_RUNTIME_DIR" "$CFG"; chmod 700 "$XDG_RUNTIME_DIR"
-
-seed_standard_cosmic "$ROOT_DIR" "$WALLPAPER" 40; seed_aero_glass "$ASSETS_DIR"
-nested_start "$WORK" "$COMP_BIN" "$PANEL_BIN" "$WIDTH" "$HEIGHT" "$OUT_DIR/logs"
+nested_env_init "$ROOT_DIR" aerospace-validate "$OUT_DIR/logs" "$WIDTH" "$HEIGHT"
 cap() { "$GRIM" "$1"; }; mov() { "$XDO" mousemove --sync "$1" "$2" 2>/dev/null || true; }
 
 cap "$OUT_DIR/shots/soak-start.png"

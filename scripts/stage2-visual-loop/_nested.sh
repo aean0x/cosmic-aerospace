@@ -1,7 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
-resolve_tool() { if command -v "$1" >/dev/null 2>&1; then command -v "$1"; elif [ -n "${2:-}" ] && [ -x "$2" ]; then echo "$2"; else echo ""; fi; }
+declare -A TOOL_FALLBACK=(
+  [Xvfb]=/nix/store/0fanv1m1bqi4vcqgnn73sbm1ffsrkagx-xvfb-21.1.25/bin/Xvfb
+  [xdotool]=/nix/store/1bqs4wgpcxr0xm632w3j2bv9xflsf7gq-xdotool-3.20211022.1/bin/xdotool
+  [grim]=/nix/store/yc3jxn77fqnc9yddmbqy729asxavik-grim-1.5.0/bin/grim
+  [foot]=/nix/store/hnimfh8z62sdmn11ynbn9udb461qq44-foot-1.27.0/bin/foot
+  [python3]=/nix/store/kxqvnmkwqujws7w7bs1kd4bxc911q-python3-3.14.10-env/bin/python3
+)
+resolve_tool() { local fb="${2:-${TOOL_FALLBACK[$1]:-}}"; if command -v "$1" >/dev/null 2>&1; then command -v "$1"; elif [ -n "$fb" ] && [ -x "$fb" ]; then echo "$fb"; else echo ""; fi; }
 need_tool() { local p; p="$(resolve_tool "$1" "${2:-}")"; [ -n "$p" ] || { echo "FAIL: required tool '$1' not found" >&2; exit 1; }; echo "$p"; }
+ensure_pillow() {
+  local root="$1" self="$2"; shift 2
+  if ! python3 -c "import PIL" >/dev/null 2>&1; then
+    [ -z "${IN_NIX_SHELL:-}" ] && command -v nix >/dev/null 2>&1 && exec nix develop "$root" --command bash "$self" "$@"
+    echo "ERROR: Python 3 with Pillow (PIL) is required." >&2; exit 1
+  fi
+}
 seed_ron() { mkdir -p "$XDG_CONFIG_HOME/cosmic/$(dirname "$1")"; printf '%s\n' "$2" > "$XDG_CONFIG_HOME/cosmic/$1"; }
 
 seed_aero_glass() {
@@ -32,20 +46,41 @@ seed_standard_cosmic() {
   fi
 }
 
+wait_wayland_socket() {
+  local log="$1" sock=""
+  for _ in $(seq 1 50); do sock="$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name "wayland-*" | head -n1 || true)"; [ -n "$sock" ] && break; sleep 0.2; done
+  [ -z "$sock" ] && { echo "FAIL: cosmic-comp did not expose Wayland socket" >&2; [ -f "$log" ] && cat "$log" >&2; exit 1; }
+  export WAYLAND_DISPLAY="$(basename "$sock")"
+}
+
 nested_start() {
-  local comp="$2" panel="$3" w="${4:-1280}" h="${5:-800}" logs="$6" xvfb xdo n=85 sock="" sid
-  xvfb="$(need_tool Xvfb /nix/store/0fanv1m1bqi4vcqgnn73sbm1ffsrkagx-xvfb-21.1.25/bin/Xvfb)"
-  xdo="$(need_tool xdotool /nix/store/1bqs4wgpcxr0xm632w3j2bv9xflsf7gq-xdotool-3.20211022.1/bin/xdotool)"
+  local comp="$2" panel="$3" w="${4:-1280}" h="${5:-800}" logs="$6" xvfb xdo n=85 sid
+  xvfb="$(need_tool Xvfb)"; xdo="$(need_tool xdotool)"
   while [ -e "/tmp/.X${n}-lock" ]; do n=$((n + 1)); done; export DISPLAY=":$n"
   "$xvfb" "$DISPLAY" -screen 0 "${w}x${h}x24" -ac +extension GLX >"$logs/xvfb.log" 2>&1 & NESTED_PIDS+=("$!"); sleep 0.6
   COSMIC_BACKEND=winit WINIT_UNIX_BACKEND=x11 COSMIC_DISABLE_XWAYLAND=1 "$comp" >"$logs/comp.log" 2>&1 & NESTED_PIDS+=("$!")
-  for _ in $(seq 1 50); do sock="$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name "wayland-*" | head -n1 || true)"; [ -n "$sock" ] && break; sleep 0.2; done
-  [ -z "$sock" ] && { echo "FAIL: cosmic-comp did not expose Wayland socket" >&2; cat "$logs/comp.log" >&2; exit 1; }
-  export WAYLAND_DISPLAY="$(basename "$sock")"; sleep 1.0
+  wait_wayland_socket "$logs/comp.log"; sleep 1.0
   sid="$("$xdo" search --name "Smithay" 2>/dev/null | head -n1 || true)"
   if [ -n "$sid" ]; then "$xdo" windowmove --sync "$sid" 0 0 windowsize --sync "$sid" "$w" "$h" windowfocus "$sid" 2>/dev/null || true; sleep 0.4; fi
   if command -v cosmic-bg >/dev/null 2>&1; then cosmic-bg >"$logs/bg.log" 2>&1 & NESTED_PIDS+=("$!"); fi
   "$panel" >"$logs/panel.log" 2>&1 & NESTED_PIDS+=("$!"); sleep 2.2
+}
+
+nested_env_init() {
+  local root="$1" prefix="$2" logs="$3" w="${4:-1280}" h="${5:-800}"
+  COMP_BIN="${COMP_BIN:-$([ -x "$root/result-comp/bin/cosmic-comp" ] && echo "$root/result-comp/bin/cosmic-comp" || command -v cosmic-comp)}"
+  PANEL_BIN="${PANEL_BIN:-$([ -x "$root/result-panel/bin/cosmic-panel" ] && echo "$root/result-panel/bin/cosmic-panel" || command -v cosmic-panel)}"
+  APPLETS_BIN="${APPLETS_BIN:-$([ -d "$root/result-applets/bin" ] && echo "$root/result-applets/bin" || dirname "$(command -v aero-start)")}"
+  GRIM="$(need_tool grim)"; PY="$(need_tool python3)"; XDO="$(need_tool xdotool)"
+  WORK="$(mktemp -d "/tmp/${prefix}.XXXXXX")"; NESTED_PIDS=()
+  trap 'nested_cleanup; rm -rf "$WORK"' EXIT
+  mkdir -p "$logs" "$WORK/runtime" "$WORK/config/cosmic"; chmod 700 "$WORK/runtime"
+  export XDG_RUNTIME_DIR="$WORK/runtime" XDG_CONFIG_HOME="$WORK/config" AERO_GLASS_ASSETS_DIR="$ASSETS_DIR"
+  export XDG_DATA_DIRS="$(dirname "$APPLETS_BIN")/share:/run/current-system/sw/share:${XDG_DATA_DIRS:-/usr/share}"
+  export PATH="$APPLETS_BIN:/run/current-system/sw/bin:$PATH" XCURSOR_THEME=Win7OS-cursors
+  CFG="$XDG_CONFIG_HOME/cosmic"
+  seed_standard_cosmic "$root" "$WALLPAPER" 40; seed_aero_glass "$ASSETS_DIR"
+  nested_start "$WORK" "$COMP_BIN" "$PANEL_BIN" "$w" "$h" "$logs"
 }
 
 nested_cleanup() {

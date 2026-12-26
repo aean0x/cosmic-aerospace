@@ -2,10 +2,8 @@
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${1:-$ROOT_DIR/stage2-captures/$(date +%Y%m%d-%H%M%S)}"
-if ! python3 -c "import PIL" >/dev/null 2>&1; then
-  [ -z "${IN_NIX_SHELL:-}" ] && command -v nix >/dev/null 2>&1 && exec nix develop "$ROOT_DIR" --command bash "$0" "$@"
-  echo "ERROR: Python 3 with Pillow (PIL) is required." >&2; exit 1
-fi
+source "$ROOT_DIR/scripts/stage2-visual-loop/_nested.sh"
+ensure_pillow "$ROOT_DIR" "$0" "$@"
 [ -z "${WAYLAND_DISPLAY:-}" ] && { echo "ERROR: capture-suite.sh must run inside a live Wayland COSMIC session (WAYLAND_DISPLAY unset)." >&2; exit 1; }
 mkdir -p "$OUT_DIR/crops"
 
