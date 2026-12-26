@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use aero_common::glass_tile::{BLOOM_STEPS, CLICK_PEAK_GLOW, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba_ex, render_workspaces_icon_count_rgba, resting_glow, step_hover_glow};
+use aero_common::glass_tile::{BLOOM_STEPS, CLICK_PEAK_GLOW, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba_ex, render_workspaces_icon_active_rgba, resting_glow, step_hover_glow};
 use cosmic::iced::platform_specific::shell::commands::blur as wayland_blur;
 use cosmic::iced::{Point, Size};
 use aero_common::prelude::*;
@@ -37,7 +37,7 @@ const MENU_PAD: u32 = 4;
 
 type TileKey = (u32, u32, GlassTileState, u8, u8, u8, [u8; 3], bool);
 static TILE_CACHE: LazyLock<Mutex<HashMap<TileKey, image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static ICON_CACHE: LazyLock<Mutex<HashMap<(u32, [u8; 3], bool, usize), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static ICON_CACHE: LazyLock<Mutex<HashMap<(u32, [u8; 3], bool, usize, usize), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Latest pointer position over the applet body, recorded without publishing a message so pointer motion never redraws.
 static POINTER: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 static MAIN_WINDOW: Mutex<Option<window::Id>> = Mutex::new(None);
@@ -94,8 +94,8 @@ fn tile_handle(tile_px: u32, scale_q: u32, state: GlassTileState, glow: TileGlow
     ui::cached_rgba(&TILE_CACHE, (tile_px, scale_q, state, rq, iq, oq, tq(tint), occupied), 384, side, side, || render_glass_tile_rgba_ex(tile_px, GLOW_PAD, scale, state, glow, tint, occupied).2)
 }
 
-fn icon_handle(px: u32, tint: [f32; 3], activity: bool, count: usize) -> image::Handle {
-    ui::cached_rgba(&ICON_CACHE, (px, tq(tint), activity, count.min(5)), 64, px * 4, px * 4, || render_workspaces_icon_count_rgba(px, 4.0, tint, activity, count).2)
+fn icon_handle(px: u32, tint: [f32; 3], activity: bool, count: usize, active: usize) -> image::Handle {
+    ui::cached_rgba(&ICON_CACHE, (px, tq(tint), activity, count.min(5), active.min(4)), 64, px * 4, px * 4, || render_workspaces_icon_active_rgba(px, 4.0, tint, activity, count, active).2)
 }
 
 #[derive(Debug, Clone)]
@@ -111,6 +111,8 @@ pub enum Message {
     Frame(Instant),
     /// Pointer entered/left the applet body (collapsed icon or tile strip).
     BodyHover(bool),
+    /// Pointer moved over the collapsed icon: engage hover if the enter was missed.
+    BodyMotion,
     CollapsedPress,
     HoverOpenElapsed(Instant),
     CloseGraceElapsed(u64),
@@ -367,7 +369,8 @@ impl AeroWorkspaces {
 
     fn collapsed_icon<'a>(&'a self, bar_h: f32) -> Element<'a, Message> {
         let px = ICON_PX.min(bar_h - 12.0).max(16.0);
-        let icon = image(icon_handle(px.round() as u32, self.tint, any_activity(&self.workspaces), self.workspaces.len()))
+        let active = self.workspaces.iter().position(|w| w.active).unwrap_or(0);
+        let icon = image(icon_handle(px.round() as u32, self.tint, any_activity(&self.workspaces), self.workspaces.len(), active))
             .width(Length::Fixed(px)).height(Length::Fixed(px)).filter_method(FilterMethod::Linear);
         let slot_w = px + 12.0;
         let body = container(icon).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).align_x(Horizontal::Center).align_y(Vertical::Center);
@@ -379,6 +382,10 @@ impl AeroWorkspaces {
         } else { body.into() };
         mouse_area(content)
             .on_enter(Message::BodyHover(true))
+            // Pointer motion over the collapsed icon also counts as hover: the panel can deliver
+            // motion without a fresh enter (e.g. after the icon replaces the expanded strip), and
+            // the expanded strip already opens its preview from motion via Message::Move.
+            .on_move(|_| Message::BodyMotion)
             .on_exit(Message::BodyHover(false))
             .on_press(if self.overflow() { Message::OpenSwitcher } else { Message::CollapsedPress })
             .into()
@@ -595,6 +602,9 @@ impl cosmic::Application for AeroWorkspaces {
                     let t = &mut self.hover_t[i];
                     *t = step_hover_glow(*t, target > 0.5, dt * 1000.0);
                 }
+            }
+            Message::BodyMotion => {
+                if !self.body_hovered { return self.update(Message::BodyHover(true)); }
             }
             Message::BodyHover(h) => {
                 self.body_hovered = h;

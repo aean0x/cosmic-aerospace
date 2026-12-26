@@ -1,0 +1,100 @@
+From: aean <3682177+aean0x@users.noreply.github.com>
+Subject: [PATCH] cosmic-applet-audio: toggle output mute on middle-click of the tray icon
+
+diff -ruN src-a/cosmic-applet-audio/src/lib.rs src-b/cosmic-applet-audio/src/lib.rs
+--- a/cosmic-applet-audio/src/lib.rs	2026-12-26 22:11:30.192489178 +0100
++++ b/cosmic-applet-audio/src/lib.rs	2026-12-26 22:11:30.206103237 +0100
+@@ -690,7 +690,9 @@
+             let new_volume = (self.model.active_sink.volume as f64 + (scroll_vector as f64))
+                 .clamp(0.0, self.max_sink_volume as f64);
+             Message::SetSinkVolumeScroll(new_volume as u32)
+-        });
++        })
++        // Middle-click on the tray icon toggles output mute (Windows 7 volume icon behaviour).
++        .on_middle_press(Message::ToggleSinkMute);
+ 
+         let mut has_playback_buttons = false;
+         let playback_buttons = (!self.core.applet.suggested_bounds.as_ref().is_some_and(|c| {
+diff -ruN src-a/cosmic-applet-audio/src/mouse_area.rs src-b/cosmic-applet-audio/src/mouse_area.rs
+--- a/cosmic-applet-audio/src/mouse_area.rs	2026-12-26 22:11:30.192642093 +0100
++++ b/cosmic-applet-audio/src/mouse_area.rs	2026-12-26 22:11:30.209276556 +0100
+@@ -14,6 +14,7 @@
+ pub struct MouseArea<'a, Message, Theme = crate::Theme, Renderer = crate::Renderer> {
+     content: Element<'a, Message, Theme, Renderer>,
+     on_mouse_wheel: Option<Box<dyn Fn(mouse::ScrollDelta) -> Message + 'a>>,
++    on_middle_press: Option<Message>,
+ }
+ 
+ impl<'a, Message, Theme, Renderer> MouseArea<'a, Message, Theme, Renderer> {
+@@ -23,6 +24,13 @@
+         self.on_mouse_wheel = Some(Box::new(message));
+         self
+     }
++
++    #[must_use]
++    /// The message to emit when the middle mouse button is pressed over the area.
++    pub fn on_middle_press(mut self, message: Message) -> Self {
++        self.on_middle_press = Some(message);
++        self
++    }
+ }
+ 
+ /// Local state of the [`MouseArea`].
+@@ -35,6 +43,7 @@
+         MouseArea {
+             content: content.into(),
+             on_mouse_wheel: None,
++            on_middle_press: None,
+         }
+     }
+ }
+@@ -99,16 +108,24 @@
+         shell: &mut Shell<'_, Message>,
+         viewport: &Rectangle,
+     ) {
+-        self.content.as_widget_mut().update(
+-            &mut tree.children[0],
+-            event,
+-            layout,
+-            cursor,
+-            renderer,
+-            clipboard,
+-            shell,
+-            viewport,
+-        );
++        let middle_press = self.on_middle_press.is_some()
++            && matches!(
++                event,
++                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle))
++            )
++            && cursor.is_over(layout.bounds());
++        if !middle_press {
++            self.content.as_widget_mut().update(
++                &mut tree.children[0],
++                event,
++                layout,
++                cursor,
++                renderer,
++                clipboard,
++                shell,
++                viewport,
++            );
++        }
+         if shell.is_event_captured() {
+             return;
+         }
+@@ -221,6 +238,14 @@
+         return;
+     }
+ 
++    if let Some(message) = widget.on_middle_press.as_ref()
++        && let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) = event
++    {
++        shell.publish(message.clone());
++        shell.capture_event();
++        return;
++    }
++
+     if let Some(message) = widget.on_mouse_wheel.as_ref()
+         && let Event::Mouse(mouse::Event::WheelScrolled { delta }) = event
+     {

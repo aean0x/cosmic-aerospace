@@ -298,7 +298,16 @@ pub fn render_glass_tile_rgba_ex(tile: u32, pad: u32, scale: f32, state: GlassTi
 /// (1 centred, 2 side by side, 3 or 4 in the 2x2 arrangement); above four, the fourth (lower-right)
 /// pane is replaced by a `+`. The upper-left pane is the lit one; `activity` adds the blue dot.
 pub fn render_workspaces_icon_count_rgba(size: u32, scale: f32, tint: [f32; 3], activity: bool, count: usize) -> (u32, u32, Vec<u8>) {
+    render_workspaces_icon_active_rgba(size, scale, tint, activity, count, 0)
+}
+
+/// Collapsed-mode workspaces icon whose lit pane follows the active workspace: pane `active`
+/// (0-based, in reading order upper-left, upper-right, lower-left, lower-right) is drawn with the
+/// lit jewel glass and every other pane is quiet glass. Above four workspaces the lower-right slot
+/// is the `+`, which is lit when the active workspace is the fourth or later.
+pub fn render_workspaces_icon_active_rgba(size: u32, scale: f32, tint: [f32; 3], activity: bool, count: usize, active: usize) -> (u32, u32, Vec<u8>) {
     let count = count.max(1);
+    let active_slot = if count > 4 && active >= 3 { 3 } else { active.min(count.saturating_sub(1)).min(3) };
     let overflow = count > 4;
     let panes = count.min(4);
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
@@ -324,7 +333,7 @@ pub fn render_workspaces_icon_count_rgba(size: u32, scale: f32, tint: [f32; 3], 
                 }
                 _ => [(o0, o0), (o0 + pane + gap, o0), (o0, o0 + pane + gap), (o0 + pane + gap, o0 + pane + gap)],
             };
-            for (k, (ci, cj)) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().enumerate() {
+            for (k, (_ci, _cj)) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().enumerate() {
                 if k >= panes || (overflow && k == 3) { continue; }
                 let (x0, y0) = slots[k];
                 let b = [x0, y0, x0 + pane, y0 + pane];
@@ -334,7 +343,7 @@ pub fn render_workspaces_icon_count_rgba(size: u32, scale: f32, tint: [f32; 3], 
                 let v = ((py - y0) / pane).clamp(0.0, 1.0);
                 let u = ((px - x0) / pane).clamp(0.0, 1.0);
                 // Upper-left pane is the lit "current" pane; the others are quiet glass.
-                let lit = ci == 0 && cj == 0;
+                let lit = k == active_slot;
                 let f = if lit { stops(&jewel.fill, v) } else { lerp(stops(&dim.fill, v), c8(WHITE, a8(70.0)), 0.35) };
                 over(&mut o, with_a(f, inside));
                 let ul = (1.0 - (u * 1.3).hypot(v * 1.3)).max(0.0);
@@ -358,6 +367,10 @@ pub fn render_workspaces_icon_count_rgba(size: u32, scale: f32, tint: [f32; 3], 
                     let sh = cov(horiz.min(vert) - 0.6 / scale.max(0.5), scale);
                     over(&mut o, c8([8, 20, 40], 0.45 * (sh - plus).max(0.0)));
                     over(&mut o, c8(WHITE, 0.92 * plus));
+                    if active_slot == 3 {
+                        let glow = stops(&jewel.fill, ((py - y0) / pane).clamp(0.0, 1.0));
+                        over(&mut o, with_a(glow, 0.55 * plus));
+                    }
                 }
             }
             if activity {
@@ -558,6 +571,29 @@ mod tests {
         // Above four the lower-right slot holds a white plus instead of a pane.
         assert_ne!(five, four);
         assert!(px(&five, 48, 12, 12)[3] > 40 && px(&five, 48, 36, 12)[3] > 40 && px(&five, 48, 12, 36)[3] > 40);
+    }
+
+    #[test]
+    fn collapsed_icon_lights_the_pane_of_the_active_workspace() {
+        // Centres of the four 2x2 slots at 24 logical px, 2x (48 px bitmap).
+        let centres = [(12, 12), (36, 12), (12, 36), (36, 36)];
+        let lum = |p: [u8; 4]| p[2] as i32 - p[0] as i32;
+        for active in 0..4 {
+            let img = render_workspaces_icon_active_rgba(24, 2.0, SKY, false, 4, active).2;
+            let lums: Vec<i32> = centres.iter().map(|&(x, y)| lum(px(&img, 48, x, y))).collect();
+            let brightest = lums.iter().enumerate().max_by_key(|(_, l)| **l).unwrap().0;
+            assert_eq!(brightest, active, "active {active}: pane luminances {lums:?}");
+            for (k, l) in lums.iter().enumerate() {
+                if k != active { assert!(lums[active] > l + 30, "active {active} pane {k}: {lums:?}"); }
+            }
+        }
+        // Workspace 2 of 3 (lower-left) and workspace 2 of 2 (right pane).
+        let three = render_workspaces_icon_active_rgba(24, 2.0, SKY, false, 3, 2).2;
+        assert!(lum(px(&three, 48, 12, 36)) > lum(px(&three, 48, 12, 12)) + 30);
+        let two = render_workspaces_icon_active_rgba(24, 2.0, SKY, false, 2, 1).2;
+        assert!(lum(px(&two, 48, 34, 24)) > lum(px(&two, 48, 14, 24)) + 30, "two panes, second active");
+        // Default renderer keeps the upper-left pane lit.
+        assert_eq!(render_workspaces_icon_count_rgba(24, 2.0, SKY, false, 4).2, render_workspaces_icon_active_rgba(24, 2.0, SKY, false, 4, 0).2);
     }
 
     #[test]
