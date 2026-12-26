@@ -189,7 +189,10 @@ dependencies = [
  "cosmic-protocols",
  "futures",
  "libcosmic",
+ "memmap2 0.9.12",
  "ron",
+ "rustix 1.1.6",
+ "tokio",
  "tracing",
  "tracing-subscriber",
 ]

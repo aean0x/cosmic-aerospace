@@ -56,6 +56,11 @@ in
       enable = lib.mkEnableOption (if isNixos then "COSMIC Aerospace (Windows 7 Aero for COSMIC DE)" else "COSMIC Aerospace user configuration (Home Manager)");
       scaleFactor = opt lib.types.float 1.0 "Per-host DPI scale factor hint.";
       cursorSize = opt (lib.types.ints.between 16 64) 24 "Logical Wayland cursor size in px (compositor scales by output scale).";
+      workspaces.hideInactive = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Collapse the Superbar workspace tiles into a single workspaces icon whose hover or click opens a grid preview popover (the applet right-click Hide Inactive checkbox writes the same setting).";
+      };
       workspaces.count = lib.mkOption {
         type = lib.types.ints.between 0 16;
         default = 0;

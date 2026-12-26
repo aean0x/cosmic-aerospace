@@ -13,3 +13,6 @@ libcosmic.workspace = true
 ron.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+memmap2.workspace = true
+rustix.workspace = true
+tokio.workspace = true

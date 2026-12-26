@@ -147,6 +147,12 @@ fn sheet_style(state: GlassTileState, tint: [f32; 3]) -> Sheet {
 /// RGBA buffer at `scale` device px per logical px. `hover` (0..=1) brightens the sheet.
 /// `bloom` = (radius, intensity) from [`click_bloom_at`]; intensity 0 draws no bloom.
 pub fn render_glass_tile_rgba(tile: u32, pad: u32, scale: f32, state: GlassTileState, glow: TileGlow, tint: [f32; 3]) -> (u32, u32, Vec<u8>) {
+    render_glass_tile_rgba_ex(tile, pad, scale, state, glow, tint, false)
+}
+
+/// Same as [`render_glass_tile_rgba`], plus the occupied-workspace miniature window silhouette
+/// (a smaller faded white outline with a lightly shaded interior) when `occupied` is true.
+pub fn render_glass_tile_rgba_ex(tile: u32, pad: u32, scale: f32, state: GlassTileState, glow: TileGlow, tint: [f32; 3], occupied: bool) -> (u32, u32, Vec<u8>) {
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
     let side = (((tile + 2 * pad) as f32) * scale).round().max(1.0) as u32;
     let mut out = vec![0u8; (side * side * 4) as usize];
@@ -201,6 +207,17 @@ pub fn render_glass_tile_rgba(tile: u32, pad: u32, scale: f32, state: GlassTileS
                     let sheen = dim.sheen + (jewel.sheen - dim.sheen) * level;
                     over(&mut o, c8(WHITE, sheen * (1.0 - v / 0.5) * 0.6 * inside));
                 }
+                // Real cut-glass variance (subtle, not skeuomorphic): a soft diagonal reflection
+                // band running from the upper-left toward the lower-right, a brighter upper-left
+                // specular catch, and a faint bottom bounce of light off the taskbar.
+                let u = ((px - p) / t).clamp(0.0, 1.0);
+                let diag = u * 0.55 + v * 0.45;
+                let band = (1.0 - ((diag - 0.34) / 0.20).abs()).max(0.0);
+                let band2 = (1.0 - ((diag - 0.70) / 0.10).abs()).max(0.0);
+                over(&mut o, c8(WHITE, (band * band * 0.085 + band2 * 0.035) * (0.7 + 0.3 * level) * inside));
+                let ul = (1.0 - (u * 1.25).hypot(v * 1.45)).max(0.0);
+                over(&mut o, c8(WHITE, ul * ul * 0.16 * inside));
+                if v > 0.78 { over(&mut o, c8(WHITE, ((v - 0.78) / 0.22) * 0.07 * (0.6 + 0.4 * (1.0 - u)) * inside)); }
                 // Jewel core: soft white-hot centre that grows with the glow level.
                 if level > 0.0 {
                     let clip = cov(sd_rrect(px, py, inset(g, 2.0), (r - 1.0).max(0.0)), scale);
@@ -214,14 +231,102 @@ pub fn render_glass_tile_rgba(tile: u32, pad: u32, scale: f32, state: GlassTileS
             let di = d + 1.0;
             let bev = band_in(di, scale);
             if bev > 0.0 {
+                let u = ((px - p) / t).clamp(0.0, 1.0);
                 let topness = (1.0 - v).powf(0.7);
-                let a = st.bevel_side + (st.bevel_top - st.bevel_side) * topness;
-                over(&mut o, c8(WHITE, (a + (1.0 - a) * lift * 0.6) * bev));
+                let mut a = st.bevel_side + (st.bevel_top - st.bevel_side) * topness;
+                // Edge variance: the left cut catches more light than the right, the upper-left
+                // corner glints, and the bottom edge carries a faint reflected bounce.
+                let leftness = (1.0 - u).powf(1.4) * (1.0 - topness);
+                a += (1.0 - a) * 0.22 * leftness;
+                let corner = (1.0 - (u / 0.28).hypot(v / 0.28)).max(0.0);
+                a += (1.0 - a) * 0.35 * corner;
+                if v > 0.85 { a += (1.0 - a) * 0.18 * ((v - 0.85) / 0.15) * (0.5 + 0.5 * u); }
+                // Gentle luminance ripple along the bevel so the edge is not perfectly uniform.
+                let along = if v < 0.12 || v > 0.88 { u } else { v };
+                a *= 0.94 + 0.06 * (along * std::f32::consts::TAU * 1.5 + 0.8).sin().abs();
+                over(&mut o, c8(WHITE, (a + (1.0 - a) * lift * 0.6).clamp(0.0, 1.0) * bev));
+            }
+            // Occupied workspace: miniature window silhouette strictly inside the inner bevel.
+            if occupied {
+                let wb = [p + t * 0.27, p + t * 0.29, p + t * 0.73, p + t * 0.71];
+                let dw = sd_rrect(px, py, wb, 0.6);
+                let win = cov(dw, scale);
+                if win > 0.0 {
+                    over(&mut o, c8(WHITE, 0.14 * win));
+                    // Title-bar hint: the top strip of the mini window is a touch more shaded.
+                    if py < wb[1] + t * 0.11 { over(&mut o, c8(WHITE, 0.12 * win)); }
+                    let outline = band_in(dw, scale);
+                    if outline > 0.0 { over(&mut o, c8(WHITE, 0.64 * outline)); }
+                }
             }
             // 1 px dark hairline outer edge (the sheet's cut edge / separation from the taskbar).
             let hair = band_in(d, scale);
-            if hair > 0.0 { over(&mut o, with_a(st.hairline, hair * inside.max(hair))); }
+            if hair > 0.0 {
+                // Slight variance along the cut edge: a touch lighter where light grazes the lower-right.
+                let u = ((px - p) / t).clamp(0.0, 1.0);
+                let graze = ((u + v) * 0.5).powf(2.0) * 0.18;
+                over(&mut o, with_a(st.hairline, hair * inside.max(hair) * (1.0 - graze)));
+            }
 
+            let i = ((y * side + x) * 4) as usize;
+            for k in 0..3 { out[i + k] = o[k].round().clamp(0.0, 255.0) as u8; }
+            out[i + 3] = (o[3] * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    (side, side, out)
+}
+
+/// Collapsed-mode workspaces icon: four small flat glass panes in a 2x2 arrangement (each with a
+/// 1 px dark hairline and crisp inner bevel, the upper-left pane catching the light), plus a small
+/// blue activity dot in the lower-right when `activity` is set. Straight-alpha RGBA, `scale` device
+/// px per logical px, nothing painted outside the icon box.
+pub fn render_workspaces_icon_rgba(size: u32, scale: f32, tint: [f32; 3], activity: bool) -> (u32, u32, Vec<u8>) {
+    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let side = ((size as f32) * scale).round().max(1.0) as u32;
+    let mut out = vec![0u8; (side * side * 4) as usize];
+    let s = size as f32;
+    let gap = (s * 0.09).max(1.5);
+    let pane = (s * 0.86 - gap) * 0.5;
+    let o0 = s * 0.07;
+    let jewel = sheet_style(GlassTileState::Active, tint);
+    let dim = sheet_style(GlassTileState::Inactive, tint);
+    for y in 0..side {
+        for x in 0..side {
+            let (px, py) = ((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
+            let mut o: Rgba = [0.0; 4];
+            for (ci, cj) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (x0, y0) = (o0 + ci as f32 * (pane + gap), o0 + cj as f32 * (pane + gap));
+                let b = [x0, y0, x0 + pane, y0 + pane];
+                let d = sd_rrect(px, py, b, 1.0);
+                let inside = cov(d, scale);
+                if inside <= 0.0 { continue; }
+                let v = ((py - y0) / pane).clamp(0.0, 1.0);
+                let u = ((px - x0) / pane).clamp(0.0, 1.0);
+                // Upper-left pane is the lit "current" pane; the others are quiet glass.
+                let lit = ci == 0 && cj == 0;
+                let f = if lit { stops(&jewel.fill, v) } else { lerp(stops(&dim.fill, v), c8(WHITE, a8(70.0)), 0.35) };
+                over(&mut o, with_a(f, inside));
+                let ul = (1.0 - (u * 1.3).hypot(v * 1.3)).max(0.0);
+                over(&mut o, c8(WHITE, ul * 0.22 * inside));
+                let bev = band_in(d + 1.0, scale);
+                if bev > 0.0 { over(&mut o, c8(WHITE, (0.45 + 0.4 * (1.0 - v) + 0.1 * (1.0 - u)).min(0.95) * bev)); }
+                let hair = band_in(d, scale);
+                if hair > 0.0 { over(&mut o, with_a(dim.hairline, hair * 1.1)); }
+            }
+            if activity {
+                let (cx, cy, rr) = (s * 0.80, s * 0.80, s * 0.15);
+                let dd = (px - cx).hypot(py - cy) - rr;
+                let dot = cov(dd, scale);
+                if dot > 0.0 {
+                    let shade = ((py - (cy - rr)) / (2.0 * rr)).clamp(0.0, 1.0);
+                    let col = lerp(c8([150, 214, 255], 1.0), c8([24, 112, 214], 1.0), shade);
+                    over(&mut o, with_a(col, dot));
+                    let rim = cov(dd + 0.9, scale) * (1.0 - dot);
+                    if rim > 0.0 { over(&mut o, c8([6, 30, 70], 0.55 * rim)); }
+                    let glint = (1.0 - ((px - (cx - rr * 0.35)).hypot(py - (cy - rr * 0.4)) / (rr * 0.55))).max(0.0);
+                    over(&mut o, c8(WHITE, glint * 0.7 * dot));
+                }
+            }
             let i = ((y * side + x) * 4) as usize;
             for k in 0..3 { out[i + k] = o[k].round().clamp(0.0, 255.0) as u8; }
             out[i + 3] = (o[3] * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -351,5 +456,40 @@ mod tests {
         let sky = hue(SKY);
         assert!((sky - 205.0).abs() < 25.0, "sky hue {sky}");
         assert!((green - 130.0).abs() < 35.0, "green hue {green}");
+    }
+    #[test]
+    fn specular_variance_makes_upper_left_catch_brighter_than_lower_right() {
+        let (w, _, b) = render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Inactive, rest(GlassTileState::Inactive, 0.0), SKY);
+        let l = |x: u32, y: u32| { let p = px(&b, w, x, y); (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) * p[3] as f32 / 255.0 };
+        let (ul, lr) = (l(12, 12), l(44, 44));
+        assert!(ul > lr + 6.0, "upper-left {ul} lower-right {lr}");
+        // Bevel edges are not perfectly uniform: left bevel differs from right bevel.
+        let (lb, rb) = (l(3, 28), l(w - 4, 28));
+        assert!((lb - rb).abs() > 1.5, "left bevel {lb} right bevel {rb}");
+    }
+    #[test]
+    fn occupied_tile_draws_mini_window_outline_inside_the_bevel_only() {
+        let g = rest(GlassTileState::Inactive, 0.0);
+        let (w, _, empty) = render_glass_tile_rgba_ex(28, 0, 2.0, GlassTileState::Inactive, g, SKY, false);
+        let (_, _, occ) = render_glass_tile_rgba_ex(28, 0, 2.0, GlassTileState::Inactive, g, SKY, true);
+        let diff = |x: u32, y: u32| (0..4).map(|k| (px(&occ, w, x, y)[k] as i32 - px(&empty, w, x, y)[k] as i32).abs()).sum::<i32>();
+        // Outline of the mini window (left edge near 0.27 * 56 = 15) differs, centre interior is lightly shaded.
+        assert!((14..18).any(|x| diff(x, 28) > 20), "outline missing");
+        assert!(diff(28, 28) > 4, "interior not shaded");
+        // Nothing changes on the outer hairline / bevel ring or outside the mini window.
+        for k in 0..w { for (x, y) in [(k, 0), (k, 1), (k, 2), (k, 3), (k, w - 1), (0, k), (w - 1, k)] { assert_eq!(diff(x, y), 0, "border changed at {x},{y}"); } }
+        assert_eq!(diff(8, 8), 0);
+        assert_eq!(render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Inactive, g, SKY).2, empty);
+    }
+    #[test]
+    fn collapsed_icon_has_four_panes_and_optional_blue_activity_dot() {
+        let (w, h, a) = render_workspaces_icon_rgba(24, 2.0, SKY, false);
+        let (_, _, b) = render_workspaces_icon_rgba(24, 2.0, SKY, true);
+        assert_eq!((w, h), (48, 48));
+        assert!(px(&a, w, 12, 12)[3] > 40 && px(&a, w, 36, 36)[3] > 40 && px(&a, w, 24, 24)[3] < 20, "panes / gap");
+        let p = px(&b, w, 38, 38);
+        assert!(p[2] > p[0] + 40 && p[3] > 150, "dot {p:?}");
+        let q = px(&a, w, 38, 38);
+        assert!(!(q[2] as i32 > q[0] as i32 + 40 && q[3] > 150), "dot without activity {q:?}");
     }
 }
