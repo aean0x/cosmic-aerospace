@@ -35,6 +35,7 @@ in
       "0011-restore-blur-capture-gl-target.patch"
       "0012-browser-tab-strip-halo.patch"
       "0013-keep-popup-shadow-on-last-blur-rect.patch"
+      "0014-aero-minimize-button-origin.patch"
     ];
   });
 
