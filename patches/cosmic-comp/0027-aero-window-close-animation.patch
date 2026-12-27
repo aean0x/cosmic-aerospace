@@ -30,10 +30,20 @@ index 9cee9e4..f3ee4b5 100644
                  if let Some((seat, serial)) = last_seat.cloned()
                      && let Some(surface) = self.window.wl_surface().map(Cow::into_owned)
 diff --git a/src/shell/layout/floating/mod.rs b/src/shell/layout/floating/mod.rs
-index be0f687..450a818 100644
+index be0f687..f3c341f 100644
 --- a/src/shell/layout/floating/mod.rs
 +++ b/src/shell/layout/floating/mod.rs
-@@ -274,6 +274,11 @@ enum Animation {
+@@ -58,6 +58,9 @@ pub use self::grabs::*;
+ pub const ANIMATION_DURATION: Duration = Duration::from_millis(200);
+ pub const AERO_SNAP_MORPH_DURATION: Duration = Duration::from_millis(200);
+ pub const OPEN_ANIMATION_DURATION: Duration = Duration::from_millis(190);
++/// Extra invisible grace tail after the close animation ends so slow clients that take
++/// longer than a frame to tear down after xdg_toplevel.close never flash back full-size.
++pub const CLOSE_UNMAP_GRACE: Duration = Duration::from_millis(250);
+ pub const AERO_MINIMIZE_ANIMATION_DURATION: Duration = Duration::from_millis(200);
+ pub const MINIMIZE_ANIMATION_DURATION: Duration = Duration::from_millis(320);
+ const SHAKE_ANIMATION_DURATION: Duration = Duration::from_millis(320);
+@@ -274,6 +277,11 @@ enum Animation {
          start: Instant,
          target_geometry: Rectangle<i32, Local>,
      },
@@ -45,7 +55,7 @@ index be0f687..450a818 100644
      Tiled {
          start: Instant,
          previous_geometry: Rectangle<i32, Local>,
-@@ -298,6 +303,7 @@ impl Animation {
+@@ -298,6 +306,7 @@ impl Animation {
      fn start(&self) -> &Instant {
          match self {
              Animation::Open { start, .. } => start,
@@ -53,7 +63,7 @@ index be0f687..450a818 100644
              Animation::Tiled { start, .. } => start,
              Animation::Minimize { start, .. } => start,
              Animation::Unminimize { start, .. } => start,
-@@ -307,7 +313,7 @@ impl Animation {
+@@ -307,7 +316,7 @@ impl Animation {
  
      fn duration(&self) -> Duration {
          match self {
@@ -62,7 +72,23 @@ index be0f687..450a818 100644
              Animation::Tiled { .. } => {
                  if aero_animations_enabled() {
                      AERO_SNAP_MORPH_DURATION
-@@ -334,6 +340,10 @@ impl Animation {
+@@ -326,6 +335,15 @@ impl Animation {
+         }
+     }
+ 
++    /// Total lifetime before the animation entry is dropped. Close keeps an invisible
++    /// clamped tail after the fade/shrink ends so a slow-closing client stays hidden.
++    fn lifetime(&self) -> Duration {
++        match self {
++            Animation::Close { .. } => OPEN_ANIMATION_DURATION + CLOSE_UNMAP_GRACE,
++            _ => self.duration(),
++        }
++    }
++
+     fn alpha(&self) -> f32 {
+         let duration = self.duration();
+         match self {
+@@ -334,6 +352,10 @@ impl Animation {
                  let progress = animation_progress(Instant::now().duration_since(*start), duration);
                  aero_open_alpha(progress)
              }
@@ -73,7 +99,7 @@ index be0f687..450a818 100644
              Animation::Minimize { start, .. } => {
                  let progress = animation_progress(Instant::now().duration_since(*start), duration);
                  if aero_animations_enabled() {
-@@ -358,6 +368,7 @@ impl Animation {
+@@ -358,6 +380,7 @@ impl Animation {
              Animation::Open {
                  target_geometry, ..
              } => target_geometry,
@@ -81,7 +107,7 @@ index be0f687..450a818 100644
              Animation::Tiled {
                  previous_geometry, ..
              } => previous_geometry,
-@@ -387,6 +398,11 @@ impl Animation {
+@@ -387,6 +410,11 @@ impl Animation {
                  let progress = animation_progress(Instant::now().duration_since(*start), duration);
                  return aero_open_rect(*target_geometry, progress);
              }
@@ -93,7 +119,7 @@ index be0f687..450a818 100644
              Animation::Shake { start, geometry } => {
                  let progress =
                      animation_progress(Instant::now().duration_since(*start), duration) as f32;
-@@ -676,6 +692,7 @@ impl FloatingLayout {
+@@ -676,6 +704,7 @@ impl FloatingLayout {
                      }
                      Animation::Minimize { .. }
                      | Animation::Tiled { .. }
@@ -101,7 +127,7 @@ index be0f687..450a818 100644
                      | Animation::Shake { .. } => {}
                  }
              } else if previous_geometry != geometry {
-@@ -1767,6 +1784,25 @@ impl FloatingLayout {
+@@ -1767,13 +1796,60 @@ impl FloatingLayout {
      pub fn update_animation_state(&mut self) {
          let was_empty = self.animations.is_empty();
          let now = Instant::now();
@@ -125,9 +151,10 @@ index be0f687..450a818 100644
 +            mapped.send_close();
 +        }
          self.animations
-             .retain(|_, anim| is_animation_active(now.duration_since(*anim.start()), anim.duration()));
+-            .retain(|_, anim| is_animation_active(now.duration_since(*anim.start()), anim.duration()));
++            .retain(|_, anim| is_animation_active(now.duration_since(*anim.start()), anim.lifetime()));
          if self.animations.is_empty() != was_empty {
-@@ -1774,6 +1810,34 @@ impl FloatingLayout {
+             self.dirty.store(true, Ordering::SeqCst);
          }
      }
  
@@ -163,7 +190,7 @@ index be0f687..450a818 100644
          if mapped.is_maximized(true) || mapped.is_fullscreen(true) {
              return;
 diff --git a/src/shell/mod.rs b/src/shell/mod.rs
-index f303a88..afbe8d6 100644
+index f303a88..850aa71 100644
 --- a/src/shell/mod.rs
 +++ b/src/shell/mod.rs
 @@ -2040,7 +2040,7 @@ impl Shell {
@@ -175,7 +202,7 @@ index f303a88..afbe8d6 100644
          match focus_target {
              KeyboardFocusTarget::Group(_group) => {
                  //TODO: decide if we want close actions to apply to groups
-@@ -2050,12 +2050,34 @@ impl Shell {
+@@ -2050,12 +2050,35 @@ impl Shell {
              }
              x => {
                  if let Some(mapped) = self.focused_element(x) {
@@ -199,6 +226,7 @@ index f303a88..afbe8d6 100644
 +    fn close_mapped_request(&mut self, mapped: &CosmicMapped) {
 +        if let Some(workspace) = self.space_for_mut(mapped) {
 +            if !mapped.is_maximized(true)
++                && !mapped.is_fullscreen(true)
 +                && !workspace.is_tiled(&mapped.active_window())
 +                && workspace.floating_layer.start_close_animation(mapped)
 +            {

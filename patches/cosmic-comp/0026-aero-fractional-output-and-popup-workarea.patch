@@ -12,10 +12,10 @@ index fbf5653..8313f08 100644
          .as_global()
      }
 diff --git a/src/wayland/handlers/xdg_shell/popup.rs b/src/wayland/handlers/xdg_shell/popup.rs
-index 84591b1..c27488d 100644
+index 84591b1..0f83bd5 100644
 --- a/src/wayland/handlers/xdg_shell/popup.rs
 +++ b/src/wayland/handlers/xdg_shell/popup.rs
-@@ -150,9 +150,21 @@ fn unconstrain_layer_popup(surface: &PopupKind, output: &Output, layer_surface:
+@@ -150,9 +150,23 @@ fn unconstrain_layer_popup(surface: &PopupKind, output: &Output, layer_surface:
      let map = layer_map_for_output(output);
      let layer_geo = map.layer_geometry(layer_surface).unwrap();
  
@@ -30,10 +30,12 @@ index 84591b1..c27488d 100644
      relative.loc -= layer_geo.loc;
 +    let anchor = layer_surface.cached_state().anchor;
 +    const UNBOUNDED: i32 = 1_000_000;
-+    if anchor.contains(smithay::wayland::shell::wlr_layer::Anchor::BOTTOM) {
++    let has_bottom = anchor.contains(smithay::wayland::shell::wlr_layer::Anchor::BOTTOM);
++    let has_top = anchor.contains(smithay::wayland::shell::wlr_layer::Anchor::TOP);
++    if has_bottom && !has_top {
 +        relative.loc.y -= UNBOUNDED;
 +        relative.size.h += UNBOUNDED;
-+    } else if anchor.contains(smithay::wayland::shell::wlr_layer::Anchor::TOP) {
++    } else if has_top && !has_bottom {
 +        relative.size.h += UNBOUNDED;
 +    }
      relative.loc -= get_popup_toplevel_coords(surface);
