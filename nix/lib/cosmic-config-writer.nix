@@ -16,6 +16,9 @@ let
   flatpakThemeStamp = "v1 ${win7AeroThemeDir} ${adwGtk3ThemesDir} ${assetsDir}";
   flatpakAtpStamp = "v1 ${atpShareDir}";
   flatpakTheming = cfg.clients.gtk.enable || cfg.clients.qt.enable || cfg.fonts.enable;
+  aeroGlassFields = common.aeroGlassFields lib cfg assetsDir;
+  csdGlassAppIds = (lib.findFirst (f: f.k == "csd_glass_app_ids") { v = ""; } aeroGlassFields).v;
+  legacyCsdGlassAppIds = ''["brave-browser", "brave-browser-beta", "brave-browser-nightly", "com.brave.browser", "vivaldi", "vivaldi-stable", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "chromium", "chromium-browser", "google-chrome", "google-chrome-beta", "google-chrome-unstable", "firefox", "firefox-esr", "firefox-beta", "firefox-nightly", "firefox-devedition", "org.mozilla.firefox", "librewolf", "floorp", "zen", "zen-browser", "io.winspace.development", "io.winspace.development.native"]'';
 
   mkPalette = name: sw: pkgs.writeText name ("[\n" + lib.concatMapStrings (s: "    (red: ${builtins.elemAt s 0}, green: ${builtins.elemAt s 1}, blue: ${builtins.elemAt s 2}, alpha: 1.0),\n") sw + "]\n");
   accentPaletteLightRon = mkPalette "aerospace-accent-palette-light.ron" [
@@ -185,7 +188,7 @@ let
     [ "com.system76.CosmicPanel.Panel/v1/exclusive_zone" "true" ] [ "com.system76.CosmicPanel.Panel/v1/autohide" "Never" ]
     [ "com.system76.CosmicPanel.Panel/v1/margin" "0" ] [ "com.system76.CosmicPanel.Panel/v1/opacity" "0.85" ] [ "com.system76.CosmicPanel.Panel/v1/keep_style_on_maximize" "true" ]
   ] ++ lib.optionals cfg.sounds.enable [ [ "com.system76.CosmicSettings/v1/sound_theme" ''["Windows 7", "cosmic", "freedesktop"]'' ] ]
-    ++ map (f: [ "com.aerospace.AeroGlass/v1/${f.k}" f.v ]) (common.aeroGlassFields lib cfg assetsDir);
+    ++ map (f: [ "com.aerospace.AeroGlass/v1/${f.k}" f.v ]) aeroGlassFields;
 
   kdeGlobals = {
     General = { ColorScheme = "Win7Aero"; Name = "Win7Aero"; font = qt6Gen; fixed = qt6Fixed; menuFont = qt6Gen; toolBarFont = qt6Gen; smallestReadableFont = "Segoe UI,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"; };
@@ -208,6 +211,11 @@ let
     shopt -u nullglob
     if [ -d "$XDG_CFG/$OLD_NS" ] && [ ! -e "$XDG_CFG/aerospace" ]; then mv "$XDG_CFG/$OLD_NS" "$XDG_CFG/aerospace"; fi
     if [ -d "$CFG" ]; then while IFS= read -r -d "" f; do sed -i -e "s/com\.$OLD_NS\./com.aerospace./g" "$f"; done < <(find "$CFG" -type f ! -path "$CFG/com.$OLD_NS.*" -print0); fi
+    # Existing users seeded the old default list; add the Flatpak browser app ids.
+    CSD_IDS="$CFG/com.aerospace.AeroGlass/v1/csd_glass_app_ids"
+    if [ -f "$CSD_IDS" ] && [ "$(cat "$CSD_IDS")" = ${sq legacyCsdGlassAppIds} ]; then
+      printf '%s\n' ${sq csdGlassAppIds} > "$CSD_IDS"
+    fi
   '';
 
   writeCosmicConfigScript = pkgs.writeShellScript "aerospace-write-config" ''
@@ -398,9 +406,15 @@ let
           args+=(--filesystem=xdg-config/fontconfig:ro --filesystem=xdg-data/fonts:ro)
         ''}
         if [ "''${#args[@]}" -gt 0 ]; then
-          flatpak override --user "''${args[@]}" >/dev/null 2>&1 || true
+          if ! flatpak override --user "''${args[@]}" >/dev/null; then
+            echo "aerospace-flatpak-theme: flatpak override --user failed" >&2
+            exit 1
+          fi
         fi
-        flatpak override --user --unset-env=GTK_THEME >/dev/null 2>&1 || true
+        if ! flatpak override --user --unset-env=GTK_THEME >/dev/null; then
+          echo "aerospace-flatpak-theme: flatpak override --user --unset-env=GTK_THEME failed" >&2
+          exit 1
+        fi
       fi
     ''}
   '';
