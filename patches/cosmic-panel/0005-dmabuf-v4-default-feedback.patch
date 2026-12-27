@@ -1,4 +1,4 @@
-From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+From: aean <3682177+aean0x@users.noreply.github.com>
 Subject: [PATCH] cosmic-panel: advertise dmabuf v4 default feedback on the embedded server
 
 The embedded applet Wayland server only bound EGL and created zwp_linux_dmabuf_v1 during the

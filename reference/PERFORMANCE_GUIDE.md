@@ -1,7 +1,5 @@
 # COSMIC Aerospace performance guide
 
-Achaean Engineering LLC / achaean.dev
-
 Durable engineering rules distilled from the Start menu rendering overhaul (PR #15). Measured numbers live in [BENCHMARKS.md](BENCHMARKS.md); this file says what to do. Applies to every current and future applet, panel patch, and compositor patch.
 
 ## 1. Render clients on the GPU

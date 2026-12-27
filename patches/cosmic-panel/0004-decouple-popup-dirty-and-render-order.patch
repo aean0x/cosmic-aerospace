@@ -1,4 +1,4 @@
-From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+From: aean <3682177+aean0x@users.noreply.github.com>
 Subject: [PATCH] panel: stop dirty_popup from dirtying Superbar and render popups ahead of bar
 
 1. `PanelSpace::dirty_popup` no longer sets `self.is_dirty` or

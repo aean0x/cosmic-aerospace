@@ -1,4 +1,4 @@
-From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+From: aean <3682177+aean0x@users.noreply.github.com>
 Subject: [PATCH] aero: unify glass gradient across window frames and the Superbar
 
  src/backend/render/shaders/aero_glass.frag | 17 +++++++

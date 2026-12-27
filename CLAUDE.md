@@ -18,5 +18,5 @@
 - Never touch the live desktop, reboot `nix-pc`, or kill `display-manager.service`.
 - Never commit an AI-upscaled or regenerated bitmap asset without explicit owner side-by-side (Original vs. New) sign-off.
 - Never create `docs/`, `plans/`, or any `.md` file outside the allowlist enforced by `scripts/proofread.sh`.
-- Attribute every commit to `Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>`.
+- Attribute every commit to `aean <3682177+aean0x@users.noreply.github.com>`.
 - `"Blocked: <reason>, tried <x>"` is a valid finish; never weaken a visual, host-safety, or no-fork guardrail to force a pass.

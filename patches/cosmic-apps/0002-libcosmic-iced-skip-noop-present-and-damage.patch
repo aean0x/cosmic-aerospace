@@ -1,4 +1,4 @@
-From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+From: aean <3682177+aean0x@users.noreply.github.com>
 Subject: [PATCH] iced: skip no-op presents, send partial SHM damage, and deduplicate Wayland frame callbacks
 
 1. iced_tiny_skia: skip `on_pre_present()` and `buffer.present()` when

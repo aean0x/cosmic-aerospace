@@ -1,4 +1,4 @@
-From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+From: aean <3682177+aean0x@users.noreply.github.com>
 Subject: [PATCH] comp: restore outer render target after blur capture
 
 BlurElement::capture_framebuffer renders the blur into its own FBO textures

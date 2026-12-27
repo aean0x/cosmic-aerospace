@@ -1,4 +1,4 @@
-From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+From: aean <3682177+aean0x@users.noreply.github.com>
 Subject: [PATCH] server/ext_background_effect: forward changed blur regions on commit and hook unset_blur_region
 
 `blur_hook` runs as a Wayland pre-commit hook before Smithay moves pending

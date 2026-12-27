@@ -1,7 +1,5 @@
 # Start menu performance benchmarks
 
-Achaean Engineering LLC / achaean.dev
-
 Before/after measurements for the Start menu rendering overhaul on branch `perf/start-menu-full-overhaul`, compared with `origin/main` at `4627b91`.
 
 ## Test environment

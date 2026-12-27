@@ -1,4 +1,4 @@
-From: Achaean Engineering LLC <3682177+aean0x@users.noreply.github.com>
+From: aean <3682177+aean0x@users.noreply.github.com>
 Subject: [PATCH] cosmic-applet-audio: toggle output mute on middle-click of the tray icon
 
 diff -ruN src-a/cosmic-applet-audio/src/lib.rs src-b/cosmic-applet-audio/src/lib.rs
