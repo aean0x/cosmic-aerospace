@@ -1,0 +1,39 @@
+--- a/src/logger/mod.rs
++++ b/src/logger/mod.rs
+@@ -17,18 +17,29 @@
+     } else {
+         "warn"
+     };
+-    let filter = EnvFilter::try_from_default_env()
+-        .unwrap_or_else(|_| {
++    let (filter, from_env) = match EnvFilter::try_from_default_env() {
++        Ok(filter) => (filter, true),
++        Err(_) => (
+             EnvFilter::new(if cfg!(debug_assertions) {
+                 "info"
+             } else {
+                 "warn"
+-            })
+-        })
++            }),
++            false,
++        ),
++    };
++    let filter = filter
+         .add_directive(Directive::from_str("cosmic_text=error").unwrap())
+-        .add_directive(Directive::from_str("calloop=error").unwrap())
+-        .add_directive(Directive::from_str(&format!("smithay={level}")).unwrap())
+-        .add_directive(Directive::from_str(&format!("cosmic_comp={level}")).unwrap());
++        .add_directive(Directive::from_str("calloop=error").unwrap());
++    // Keep default quieting of smithay/cosmic_comp only when RUST_LOG is unset,
++    // so an explicit RUST_LOG=info still exposes compositor info logs.
++    let filter = if from_env {
++        filter
++    } else {
++        filter
++            .add_directive(Directive::from_str(&format!("smithay={level}")).unwrap())
++            .add_directive(Directive::from_str(&format!("cosmic_comp={level}")).unwrap())
++    };
+ 
+     let fmt_layer = fmt::layer().compact();
+ 

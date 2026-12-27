@@ -45,6 +45,7 @@ in
       "0020-honor-workspace-rename.patch"
       "0021-dragged-windows-below-top-layer-panel.patch"
       "0022-aero-perf-hotpaths.patch"
+      "0023-honor-rust-log-env-filter.patch"
     ];
   });
 
