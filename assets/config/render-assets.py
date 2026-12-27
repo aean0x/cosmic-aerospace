@@ -455,6 +455,8 @@ def _render_qss_sliders():
 
 def _render_gtk_smodglow(selectors):
     base = ",\n".join(selectors)
+    minmax_base = ",\n".join(f"{sel}.{cls}" for sel in selectors for cls in ("minimize", "maximize"))
+    close_base = ",\n".join(f"{sel}.close" for sel in selectors)
     minmax = ",\n".join(f"{sel}.{cls}:hover" for sel in selectors for cls in ("minimize", "maximize"))
     close = ",\n".join(f"{sel}.close:hover" for sel in selectors)
     return (
@@ -467,15 +469,30 @@ def _render_gtk_smodglow(selectors):
         " * the button face, so the halo is reproduced with layered outer box-shadows in the\n"
         " * texture colours (blue rgb(97,206,251) for minimize/maximize, warm rgb(251,128,99)\n"
         " * for close), spread to the same ~8-9px reach. box-shadow does not affect layout.\n"
+        " * The rest rules declare the same shadow extents with alpha 0, so only the colour\n"
+        " * alpha interpolates: GTK rounds fractional blur/spread values during a transition,\n"
+        " * which otherwise shifts and blurs the background sprite by 1px at fractional scale.\n"
         " * Timing: 100ms cubic-bezier(0.333, 0.667, 0.667, 1) == quadratic OutQuad. */\n"
         f"{base} {{\n"
         "  transition: box-shadow 100ms cubic-bezier(0.333, 0.667, 0.667, 1);\n"
+        "}\n"
+        f"{minmax_base} {{\n"
+        "  box-shadow:\n"
+        "    0 0 3px 1px rgba(97, 206, 251, 0),\n"
+        "    0 0 7px 3px rgba(97, 206, 251, 0),\n"
+        "    0 0 10px 5px rgba(93, 202, 254, 0);\n"
         "}\n"
         f"{minmax} {{\n"
         "  box-shadow:\n"
         "    0 0 3px 1px rgba(97, 206, 251, 0.85),\n"
         "    0 0 7px 3px rgba(97, 206, 251, 0.45),\n"
         "    0 0 10px 5px rgba(93, 202, 254, 0.18);\n"
+        "}\n"
+        f"{close_base} {{\n"
+        "  box-shadow:\n"
+        "    0 0 3px 1px rgba(251, 128, 99, 0),\n"
+        "    0 0 7px 3px rgba(252, 129, 97, 0),\n"
+        "    0 0 10px 5px rgba(254, 130, 98, 0);\n"
         "}\n"
         f"{close} {{\n"
         "  box-shadow:\n"

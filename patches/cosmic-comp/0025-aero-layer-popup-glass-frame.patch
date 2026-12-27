@@ -1,0 +1,39 @@
+diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+--- a/src/backend/render/mod.rs
++++ b/src/backend/render/mod.rs
+@@ -1150,7 +1150,35 @@
+ 
+                 if pushed_surface
+                     && popup_alpha > 0.001
++                    && aero_enabled
+                     && matches!(popup, PopupKind::Xdg(_))
++                    && crate::backend::render::wayland::aero_layer_glass::should_frame_layer(
++                        layer.namespace(),
++                        matches!(layer.layer(), Layer::Top | Layer::Overlay),
++                        matches!(
++                            layer.cached_state().exclusive_zone,
++                            smithay::wayland::shell::wlr_layer::ExclusiveZone::Exclusive(n) if n > 0
++                        ),
++                        local_geo.as_logical().size,
++                        output.geometry().size.as_logical(),
++                    )
++                {
++                    for elem in crate::backend::render::wayland::aero_layer_glass::glass_layer_elements(
++                        renderer,
++                        popup.wl_surface(),
++                        local_geo.as_logical().to_f64(),
++                        scale,
++                        blur_strength,
++                        true,
++                    ) {
++                        let ws: WorkspaceRenderElement<R> = elem.into();
++                        elements.extend(crop_to_output(ws).map(Into::into));
++                    }
++                }
++
++                if pushed_surface
++                    && popup_alpha > 0.001
++                    && matches!(popup, PopupKind::Xdg(_))
+                     && matches!(layer.layer(), Layer::Top | Layer::Overlay)
+                     && aero_enabled
+                     && (shadow_blur_rect.is_some() || !large_inset_popup)

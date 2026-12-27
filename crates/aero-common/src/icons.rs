@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use cosmic::desktop::{DesktopEntryData, fde};
 use cosmic::widget::icon::{self, IconFallback};
 
 pub const AERO_ICON_THEME: &str = "Windows 7 Aero";
@@ -110,6 +111,36 @@ pub fn app_icon_name(app_id: &str, desktop_icon: Option<&str>) -> String {
     aero_icon_name(base)
 }
 
+/// Find the desktop entry whose app id or StartupWMClass matches `app_id`.
+pub fn find_desktop_entry(locales: &[String], app_id: &str) -> Option<DesktopEntryData> {
+    let lower = app_id.to_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    fde::Iter::new(fde::default_paths()).find_map(|p| {
+        let de = fde::DesktopEntry::from_path(p, Some(locales)).ok()?;
+        (de.appid.to_lowercase() == lower || de.startup_wm_class().is_some_and(|w| w.to_lowercase() == lower))
+            .then(|| DesktopEntryData::from_desktop_entry(locales, de))
+    })
+}
+
+/// Resolve a desktop entry's `Icon=` source to the icon name or absolute path
+/// that `icon_handle` accepts. Names keep the Win7 app-id overrides.
+pub fn icon_source_name(source: &fde::IconSource, app_id: &str) -> String {
+    match source {
+        fde::IconSource::Path(path) => path.to_string_lossy().into_owned(),
+        fde::IconSource::Name(name) => app_icon_name(app_id, Some(name)),
+    }
+}
+
+/// Resolve an app id to its desktop entry icon name or absolute path.
+pub fn desktop_icon_name_for_app(locales: &[String], app_id: &str) -> String {
+    match find_desktop_entry(locales, app_id) {
+        Some(entry) => icon_source_name(&entry.icon, app_id),
+        None => app_icon_name(app_id, None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,5 +180,13 @@ mod tests {
         assert_eq!(app_icon_name("com.system76.CosmicFiles", None), "system-file-manager");
         assert_eq!(app_icon_name("firefox", Some("firefox")), "firefox");
         assert_eq!(app_icon_name("org.example.App", Some("")), "org.example.App");
+    }
+
+    #[test]
+    fn icon_source_keeps_absolute_paths_and_overrides_names() {
+        let path = PathBuf::from("/opt/bottles/custom-icon.png");
+        assert_eq!(icon_source_name(&fde::IconSource::Path(path.clone()), "foot"), path.to_string_lossy());
+        assert_eq!(icon_source_name(&fde::IconSource::Name("foot".into()), "foot"), "utilities-terminal");
+        assert_eq!(icon_source_name(&fde::IconSource::Name(String::new()), "firefox"), "firefox");
     }
 }

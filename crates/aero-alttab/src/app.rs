@@ -144,6 +144,8 @@ pub struct AeroAltTab {
     core: app::Core,
     tx: Option<Sender>,
     windows: HashMap<String, WinInfo>,
+    locales: Vec<String>,
+    icon_names: HashMap<String, String>,
     mru: Mru,
     overlay: Option<Overlay>,
     hovered: Option<usize>,
@@ -299,8 +301,9 @@ impl AeroAltTab {
 
     fn icon_for(&self, id: &str, size: u16) -> Element<'static, Message> {
         let app_id = self.windows.get(id).map(|w| w.app_id.as_str()).unwrap_or("");
-        let name = aero_common::icons::app_icon_name(app_id, None);
-        widget::icon::icon(aero_common::icons::icon_handle(&name, size, &[app_id, "application-x-executable"])).size(size).into()
+        let fallback = aero_common::icons::app_icon_name(app_id, None);
+        let name = self.icon_names.get(app_id).map_or(fallback.as_str(), String::as_str);
+        widget::icon::icon(aero_common::icons::icon_handle(name, size, &[app_id, "application-x-executable"])).size(size).into()
     }
 
     /// Glossy Aero glass selection frame matching the Superbar preview cards, tinted with the live accent.
@@ -403,7 +406,8 @@ impl cosmic::Application for AeroAltTab {
 
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
         let accent = system_accent_rgb(cosmic::theme::active().cosmic());
-        (Self { core, tx: None, windows: HashMap::new(), mru: Mru::default(), overlay: None, hovered: None, peek: AltTabPeekState::default(), thumbnails: HashMap::new(), accent, follow_cosmic_accent: load_follow_cosmic_accent(), blur_rect: None }, Task::none())
+        let locales = cosmic::desktop::fde::get_languages_from_env();
+        (Self { core, tx: None, windows: HashMap::new(), locales, icon_names: HashMap::new(), mru: Mru::default(), overlay: None, hovered: None, peek: AltTabPeekState::default(), thumbnails: HashMap::new(), accent, follow_cosmic_accent: load_follow_cosmic_accent(), blur_rect: None }, Task::none())
     }
 
     fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
@@ -439,6 +443,10 @@ impl cosmic::Application for AeroAltTab {
                 WaylandUpdate::Ready(tx) => self.tx = Some(tx),
                 WaylandUpdate::Window(w) => {
                     self.mru.observe(&w.id, w.activated);
+                    if !self.icon_names.contains_key(&w.app_id) {
+                        let name = aero_common::icons::desktop_icon_name_for_app(&self.locales, &w.app_id);
+                        self.icon_names.insert(w.app_id.clone(), name);
+                    }
                     let is_new = self.windows.insert(w.id.clone(), w).is_none();
                     if is_new { self.refresh_slots(); }
                 }

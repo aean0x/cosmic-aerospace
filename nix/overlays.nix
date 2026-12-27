@@ -45,6 +45,8 @@ in
       "0020-honor-workspace-rename.patch"
       "0021-dragged-windows-below-top-layer-panel.patch"
       "0022-aero-perf-hotpaths.patch"
+      "0024-aero-firefox-alt-menubar-titlebar-height.patch"
+      "0025-aero-layer-popup-glass-frame.patch"
     ];
   });
 

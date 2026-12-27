@@ -56,17 +56,11 @@ pub struct TaskGroup {
 }
 impl TaskGroup {
     fn from_app(locales: &[String], app_id: String, fallback: String, pinned: bool, windows: Vec<ToplevelInfo>) -> Self {
-        let lower = app_id.to_lowercase();
-        let entry = fde::Iter::new(fde::default_paths()).find_map(|p| {
-            let de = fde::DesktopEntry::from_path(p, Some(locales)).ok()?;
-            (de.appid.to_lowercase() == lower || de.startup_wm_class().is_some_and(|w| w.to_lowercase() == lower))
-                .then(|| DesktopEntryData::from_desktop_entry(locales, de))
-        });
-        let desktop_icon = match entry.as_ref().map(|e| &e.icon) {
-            Some(fde::IconSource::Name(n)) if !n.is_empty() => Some(n.as_str()),
-            _ => None,
-        };
-        let icon_name = aero_common::icons::app_icon_name(&app_id, desktop_icon);
+        let entry = aero_common::icons::find_desktop_entry(locales, &app_id);
+        let icon_name = entry.as_ref().map_or_else(
+            || aero_common::icons::app_icon_name(&app_id, None),
+            |e| aero_common::icons::icon_source_name(&e.icon, &app_id),
+        );
         let display_name = entry.as_ref().map_or(fallback, |e| e.name.clone());
         Self { dominant_rgb: fallback_rgb_for_app_id(&app_id), app_id, display_name, icon_name, pinned, desktop_entry: entry, windows, last_active_idx: 0 }
     }
