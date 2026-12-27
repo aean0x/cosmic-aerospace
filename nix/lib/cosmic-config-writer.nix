@@ -15,6 +15,7 @@ let
   fontconfigConfFile = pkgs.writeText "99-aerospace.conf" common.fontconfigConf;
   flatpakThemeStamp = "v1 ${win7AeroThemeDir} ${adwGtk3ThemesDir} ${assetsDir}";
   flatpakAtpStamp = "v1 ${atpShareDir}";
+  flatpakTheming = cfg.clients.gtk.enable || cfg.clients.qt.enable || cfg.fonts.enable;
 
   mkPalette = name: sw: pkgs.writeText name ("[\n" + lib.concatMapStrings (s: "    (red: ${builtins.elemAt s 0}, green: ${builtins.elemAt s 1}, blue: ${builtins.elemAt s 2}, alpha: 1.0),\n") sw + "]\n");
   accentPaletteLightRon = mkPalette "aerospace-accent-palette-light.ron" [
@@ -343,6 +344,16 @@ let
         echo "aerospace-flatpak-theme: /nix/store file URL remains under $theme_dst" >&2
         exit 1
       fi
+      # User GTK CSS files also carry caption file:// URLs from the writer injection.
+      flatpak_assets="$theme_dst/assets"
+      for f in "$XDG_CFG"/gtk-{3,4}.0/gtk.css* "$XDG_CFG"/gtk-{3,4}.0/cosmic/*.css*; do
+        [ -f "$f" ] || continue
+        rt="$(readlink -f "$f" 2>/dev/null || printf '%s' "$f")"
+        [ -w "$rt" ] || continue
+        ${pkgs.gnused}/bin/sed -i -E "s|file:///nix/store/[^/]*/share/themes/|file://$flatpak_assets/|g; s|file:///nix/store/[^/]*/share/aerospace/captions/|file://$flatpak_assets/captions/|g" "$rt"
+      done
+    ''}
+    ${lib.optionalString flatpakTheming ''
       # Materialize icons and cursors as real files, preserving relative in-theme links.
       icons_src=${sq "${atpShareDir}/icons"}
       icons_stamp=${sq "${flatpakAtpStamp} icons"}
@@ -354,14 +365,6 @@ let
       fi
       deref_store_links "$XDG_DATA/icons/Windows 7 Aero"
       deref_store_links "$XDG_DATA/icons/Win7OS-cursors"
-      # User GTK CSS files also carry caption file:// URLs from the writer injection.
-      flatpak_assets="$theme_dst/assets"
-      for f in "$XDG_CFG"/gtk-{3,4}.0/gtk.css* "$XDG_CFG"/gtk-{3,4}.0/cosmic/*.css*; do
-        [ -f "$f" ] || continue
-        rt="$(readlink -f "$f" 2>/dev/null || printf '%s' "$f")"
-        [ -w "$rt" ] || continue
-        ${pkgs.gnused}/bin/sed -i -E "s|file:///nix/store/[^/]*/share/themes/|file://$flatpak_assets/|g; s|file:///nix/store/[^/]*/share/aerospace/captions/|file://$flatpak_assets/captions/|g" "$rt"
-      done
     ''}
     ${lib.optionalString cfg.fonts.enable ''
       # Real font files and user fontconfig rule file for Flatpak sandboxes.
@@ -380,12 +383,13 @@ let
       if [ -L "$fc_file" ]; then rm -f "$fc_file"; fi
       install -m 0644 ${fontconfigConfFile} "$fc_file"
     ''}
-    ${lib.optionalString (cfg.clients.gtk.enable || cfg.clients.qt.enable || cfg.fonts.enable) ''
+    ${lib.optionalString flatpakTheming ''
       if command -v flatpak >/dev/null 2>&1; then
         args=()
+        args+=(--filesystem=xdg-data/icons:ro)
+        args+=(--env=XCURSOR_THEME=Win7OS-cursors --env=XCURSOR_SIZE=${toString cfg.cursorSize})
         ${lib.optionalString cfg.clients.gtk.enable ''
-          args+=(--filesystem=xdg-config/gtk-3.0:ro --filesystem=xdg-config/gtk-4.0:ro --filesystem=xdg-data/themes:ro --filesystem=xdg-data/icons:ro)
-          args+=(--env=XCURSOR_THEME=Win7OS-cursors --env=XCURSOR_SIZE=${toString cfg.cursorSize})
+          args+=(--filesystem=xdg-config/gtk-3.0:ro --filesystem=xdg-config/gtk-4.0:ro --filesystem=xdg-data/themes:ro)
         ''}
         ${lib.optionalString cfg.clients.qt.enable ''
           args+=(--filesystem=xdg-config/qt5ct:ro --filesystem=xdg-config/qt6ct:ro)
