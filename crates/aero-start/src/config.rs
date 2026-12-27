@@ -42,31 +42,10 @@ impl MenuSizePreset {
 pub enum SearchPosition { #[default] Bottom, Top }
 impl SearchPosition { pub const fn label(self) -> &'static str { match self { Self::Bottom => "Bottom", Self::Top => "Top" } } }
 
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlaceToggle { Home, Desktop, Downloads, Documents, Music, Pictures, Videos, Bookmarks }
-#[cfg(test)]
-impl PlaceToggle {
-    pub const ALL: [Self; 8] = [Self::Home, Self::Desktop, Self::Downloads, Self::Documents, Self::Music, Self::Pictures, Self::Videos, Self::Bookmarks];
-    pub const fn label(self) -> &'static str {
-        match self { Self::Home => "Home", Self::Desktop => "Desktop", Self::Downloads => "Downloads", Self::Documents => "Documents", Self::Music => "Music", Self::Pictures => "Pictures", Self::Videos => "Videos", Self::Bookmarks => "Bookmarks" }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlacesConfig { pub home: bool, pub desktop: bool, pub downloads: bool, pub documents: bool, pub music: bool, pub pictures: bool, pub videos: bool, pub bookmarks: bool }
 impl Default for PlacesConfig { fn default() -> Self { Self { home: false, desktop: true, downloads: true, documents: true, music: false, pictures: false, videos: false, bookmarks: true } } }
-#[cfg(test)]
-impl PlacesConfig {
-    pub const fn is_enabled(&self, t: PlaceToggle) -> bool {
-        match t { PlaceToggle::Home => self.home, PlaceToggle::Desktop => self.desktop, PlaceToggle::Downloads => self.downloads, PlaceToggle::Documents => self.documents, PlaceToggle::Music => self.music, PlaceToggle::Pictures => self.pictures, PlaceToggle::Videos => self.videos, PlaceToggle::Bookmarks => self.bookmarks }
-    }
-    pub fn toggle(&mut self, t: PlaceToggle) {
-        let s = match t { PlaceToggle::Home => &mut self.home, PlaceToggle::Desktop => &mut self.desktop, PlaceToggle::Downloads => &mut self.downloads, PlaceToggle::Documents => &mut self.documents, PlaceToggle::Music => &mut self.music, PlaceToggle::Pictures => &mut self.pictures, PlaceToggle::Videos => &mut self.videos, PlaceToggle::Bookmarks => &mut self.bookmarks };
-        *s = !*s;
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BuiltinPlace { Home, Desktop, Downloads, Documents, Music, Pictures, Videos }
@@ -308,8 +287,8 @@ pub fn search_width_for(g: &PopupGeometry) -> u32 {
     g.width.saturating_sub(cut).max(compact_width_for(g)).min(g.width)
 }
 
-/// Ease-out cubic and rounded width sweep shared with other applets.
-pub use aero_common::animation::{ease_out_cubic, sweep_width};
+/// Rounded width sweep shared with other applets.
+pub use aero_common::animation::sweep_width;
 
 /// Normalized drawer sweep position for search mode (between 0.0 compact and 1.0 full 3-column).
 pub fn search_progress_for(g: &PopupGeometry) -> f32 {
@@ -350,6 +329,7 @@ pub fn save_config(cfg: &StartConfig) -> io::Result<()> { save_config_to(cfg, &c
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use aero_common::animation::ease_out_cubic;
     use super::*;
     #[test] fn v1_ron_migrates_pinned_ids_and_recent_ids_ignoring_obsolete_fields() {
         let m: StartConfig = ron::from_str(r#"(pinned_ids: ["org.mozilla.firefox", "com.system76.CosmicTerm"], recent_ids: ["com.system76.CosmicEdit"], visible_rows: 11, quick_links: [(id: "home", label: "$USER", target: "home", enabled: true, separator_before: false)], show_status_bar: true, size_preset: Large, collapsible_third_column: true)"#).unwrap();
@@ -408,7 +388,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aero-start-v2-cfg-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir); let path = dir.join("aero-start.ron");
         let mut cfg = StartConfig { popup_width: expanded_width_for_sidebar(64), popup_height: 610, sidebar_width: 64, search_position: SearchPosition::Top, category_hover: false, ..Default::default() };
-        cfg.places.toggle(PlaceToggle::Home);
+        cfg.places.home = true;
         assert!(cfg.places.home && cfg.toggle_favorite("com.system76.CosmicStore") && cfg.is_favorite("COM.SYSTEM76.COSMICSTORE"));
         let last = cfg.favorite_apps.len() - 1;
         assert!(cfg.move_favorite(last, -1) && !cfg.move_favorite(0, -1) && !cfg.move_favorite(last, 1) && !cfg.toggle_favorite("com.system76.CosmicStore"));

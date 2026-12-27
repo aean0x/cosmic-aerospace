@@ -60,12 +60,6 @@ pub fn load_places_from(cfg: &PlacesConfig, home: &Path, udirs_raw: Option<&str>
     }
     items
 }
-#[cfg(test)]
-pub fn load_places(cfg: &PlacesConfig) -> Vec<PlaceItem> {
-    let Some(home) = dirs::home_dir() else { return Vec::new() };
-    let cdir = aero_common::pins::xdg_config_dir();
-    load_places_from(cfg, &home, fs::read_to_string(cdir.join("user-dirs.dirs")).ok().as_deref(), fs::read_to_string(cdir.join("gtk-3.0/bookmarks")).ok().as_deref(), true)
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedShortcutTarget {

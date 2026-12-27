@@ -99,10 +99,6 @@ impl Catalog {
             o => self.apps.iter().enumerate().filter_map(|(i, a)| a.categories.contains(&o).then_some(i)).collect(),
         }
     }
-    #[cfg(test)]
-    pub fn apps_for_category(&self, cat: CategoryId, recent: &[String]) -> Vec<&AppItem> {
-        self.app_indices_for_category(cat, recent).into_iter().map(|i| &self.apps[i]).collect()
-    }
     pub fn find_by_id(&self, id: &str) -> Option<&AppItem> { self.index_by_id(id).map(|i| &self.apps[i]) }
     pub fn find_by_path(&self, p: &Path) -> Option<&AppItem> { self.apps.iter().find(|a| a.entry.path.as_deref() == Some(p)) }
     pub fn find_by_name(&self, n: &str) -> Option<&AppItem> { self.apps.iter().find(|a| a.name.eq_ignore_ascii_case(n)) }

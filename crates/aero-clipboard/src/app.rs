@@ -113,7 +113,7 @@ impl AeroClipboard {
         let list: Element<'_, Message> = if ordered.len() > 8 {
             widget::scrollable(list).width(Length::Fill).height(Length::Fixed(LIST_MAX_H)).into()
         } else { list };
-        let card = container(column::with_children(vec![header.into(), ui::hline(Color::from_rgb8(214, 229, 245)), list.into()]).spacing(4).width(Length::Fill))
+        let card = container(column::with_children(vec![header.into(), ui::hline(Color::from_rgb8(214, 229, 245)), list]).spacing(4).width(Length::Fill))
             .width(Length::Fill).height(Length::Shrink).padding([6, 4, 6, 4])
             .class(ui::box_class(Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.92))), Color::from_rgb8(75, 100, 120), 1.0, 4.0));
         // Fixed height: a shrink-to-fit frame collapses the popup to a single row. 54 px covers the

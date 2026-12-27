@@ -36,8 +36,9 @@ const MENU_ROW_H: u32 = 36;
 const MENU_PAD: u32 = 4;
 
 type TileKey = (u32, u32, GlassTileState, u8, u8, u8, [u8; 3], bool);
+type IconKey = (u32, [u8; 3], bool, usize, usize);
 static TILE_CACHE: LazyLock<Mutex<HashMap<TileKey, image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static ICON_CACHE: LazyLock<Mutex<HashMap<(u32, [u8; 3], bool, usize, usize), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static ICON_CACHE: LazyLock<Mutex<HashMap<IconKey, image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Latest pointer position over the applet body, recorded without publishing a message so pointer motion never redraws.
 static POINTER: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 static MAIN_WINDOW: Mutex<Option<window::Id>> = Mutex::new(None);

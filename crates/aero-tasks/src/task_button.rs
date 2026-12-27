@@ -72,12 +72,15 @@ impl ButtonSpec {
     }
 }
 
+type TileGlowKey = (u32, u32, bool);
+type HotGlowKey = (u32, u32, u8, [u8; 3], u8);
+
 fn tile_glow(w: u32, h: u32, active: bool) -> image::Handle {
-    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    static CACHE: LazyLock<Mutex<HashMap<TileGlowKey, image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
     ui::cached_rgba(&CACHE, (w, h, active), 32, w, h, || render_tile_glass_glow_rgba(w, h, active))
 }
 fn hot_glow(w: u32, h: u32, cx: f32, rgb: [u8; 3], int: f32) -> image::Handle {
-    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, u8, [u8; 3], u8), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    static CACHE: LazyLock<Mutex<HashMap<HotGlowKey, image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
     let (cq, iq) = ((cx.clamp(0.0, 1.0) * 16.0).round() as u8, (int.clamp(0.0, 1.0) * 32.0).round() as u8);
     ui::cached_rgba(&CACHE, (w, h, cq, rgb, iq), 128, w, h, || render_hot_track_rgba(w, h, cq as f32 / 16.0, rgb, iq as f32 / 32.0))
 }

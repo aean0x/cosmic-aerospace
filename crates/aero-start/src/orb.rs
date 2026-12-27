@@ -181,7 +181,7 @@ impl OrbState {
     }
     pub fn view_bleed_overlay<'a, M: 'a>(&'a self, pm: &PanelMetrics) -> Option<Element<'a, M>> {
         let (sw, bh) = (pm.orb_sprite_w(), pm.orb_bleed_px());
-        let s = (bh > 0.0).then(|| self.sliced.as_ref()).flatten()?;
+        let s = (bh > 0.0).then_some(self.sliced.as_ref()).flatten()?;
         Some(container(image(s.bleed_pressed.clone()).width(Length::Fixed(sw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill)).width(Length::Fixed(sw)).height(Length::Fixed(bh)).padding(Padding::ZERO).into())
     }
 }

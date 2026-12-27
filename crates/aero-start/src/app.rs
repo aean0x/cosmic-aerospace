@@ -1237,7 +1237,10 @@ impl Application for AeroStart {
             Message::ActivateShortcut(i) => return self.activate_shortcut(i, GpuPreference::Default),
             Message::OpenShortcutContext(i) => if let Some(m) = self.shortcut_context_menu(i) { return self.open_ctx(m, last_tracked_cursor_pos()); }
             Message::OpenRecentFile(u) => { xdg_open(u); return self.close_popup(); }
-            Message::ClearRecentFiles => { if clear_recent_files().is_ok() { self.recent_files.clear(); self.recent_file_icons.clear(); self.nav.clamp(self.nav_counts()); } if !self.search_query.is_empty() { return self.focus_search(); } }
+            Message::ClearRecentFiles => {
+                if clear_recent_files().is_ok() { self.recent_files.clear(); self.recent_file_icons.clear(); self.nav.clamp(self.nav_counts()); }
+                if !self.search_query.is_empty() { return self.focus_search(); }
+            }
             Message::ActivateSearchResult(i) => if !self.launcher_unavailable { if let Some(it) = self.search_results.get(i) { self.send_launcher(LauncherRequest::Activate(it.id)); } } else if let Some(&ci) = self.cached_local_search_indices.get(i) && let Some(it) = self.catalog.apps.get(ci).cloned() { return self.launch_entry(it.entry, GpuPreference::Default, None); }
             Message::OpenAppContext(id) => if let Some(a) = self.catalog.find_by_id(&id).cloned() { return self.open_ctx(self.app_menu(&a, None), last_tracked_cursor_pos()); }
             Message::OpenFavoriteContext(fi, id) => if let Some(a) = self.catalog.find_by_id(&id).cloned() { return self.open_ctx(self.app_menu(&a, Some(fi)), last_tracked_cursor_pos()); }

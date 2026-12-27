@@ -73,16 +73,21 @@ impl TaskGroup {
     pub fn window_is_minimized(w: &ToplevelInfo) -> bool { w.state.contains(&zcosmic_toplevel_handle_v1::State::Minimized) }
     pub fn window_is_maximized(w: &ToplevelInfo) -> bool { w.state.contains(&zcosmic_toplevel_handle_v1::State::Maximized) }
     pub fn window_is_active(w: &ToplevelInfo) -> bool { w.state.contains(&zcosmic_toplevel_handle_v1::State::Activated) && !Self::window_is_minimized(w) }
+    #[allow(clippy::mutable_key_type)]
     pub fn visible_windows<'a>(&'a self, ws: &HashSet<ExtWorkspaceHandleV1>) -> Vec<(usize, &'a ToplevelInfo)> {
         if ws.is_empty() { return self.windows.iter().enumerate().collect(); }
         self.windows.iter().enumerate().filter(|(_, w)| w.workspace.is_empty() || w.state.contains(&zcosmic_toplevel_handle_v1::State::Sticky) || w.workspace.iter().any(|x| ws.contains(x))).collect()
     }
+    #[allow(clippy::mutable_key_type)]
     pub fn is_active_on(&self, ws: &HashSet<ExtWorkspaceHandleV1>) -> bool { self.visible_windows(ws).into_iter().any(|(_, w)| Self::window_is_active(w)) }
+    #[allow(clippy::mutable_key_type)]
     pub fn foremost<'a>(&'a self, ws: &HashSet<ExtWorkspaceHandleV1>) -> Option<(usize, &'a ToplevelInfo)> {
         let v = self.visible_windows(ws);
         v.iter().copied().find(|(_, w)| Self::window_is_active(w)).or_else(|| v.iter().copied().find(|(i, _)| *i == self.last_active_idx)).or_else(|| v.first().copied())
     }
 }
+
+type RenderedSlot<'a, M> = (Option<usize>, String, f32, f32, f32, Element<'a, M>);
 
 #[derive(Debug, Clone)] struct PreviewPopup { id: window::Id, group_idx: usize, app_id: String, anchor_x: i32, btn_w: i32, window_count: usize }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)] enum PopupMenuMode { JumpList, WindowMenu }
@@ -188,6 +193,7 @@ fn glass_menu_popup<'a>(content: impl Into<Element<'a, Message>>, id: widget::Id
 
 /// Per visible window, the applet-local button rectangle that minimize/unminimize should target.
 /// Grouped or collapsed windows share their group button; expanded tiles use their own tile.
+#[allow(clippy::mutable_key_type)]
 fn minimize_button_rects(
     groups: &[TaskGroup],
     active_ws: &HashSet<ExtWorkspaceHandleV1>,
@@ -596,7 +602,7 @@ impl AeroTasks {
             let media: Element<'_, Message> = if let Some(h) = self.thumbnails.get(&w.foreign_toplevel) { image(h.clone()).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).into() }
                 else { container(widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), fb_sz, &["application-x-executable"])).size(fb_sz)).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).align_x(Horizontal::Center).align_y(Vertical::Center).into() };
             let cov = preview_corner_overlay(preview_close_button(Message::CloseWindow(w.foreign_toplevel.clone())), l.thumb_w, l.thumb_h, true);
-            let tf = container(stack(vec![media, cov.into()]).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)))
+            let tf = container(stack(vec![media, cov]).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)))
                 .padding(1).class(ui::box_class(Some(Background::Color(Color::from_rgba(0.03, 0.08, 0.14, 0.45))), tc, 1.0, 2.0));
             mouse_area(container(column::with_children(vec![hdr.into(), tf.into()]).spacing(PREVIEW_HEADER_SPACING))
                 .width(Length::Fixed(l.card_w)).height(Length::Fixed(l.card_h)).padding(5)
@@ -862,7 +868,7 @@ impl cosmic::Application for AeroTasks {
 
         let closing_groups = self.task_anims.closing_groups();
         let (mut cg_idx, mut si, mut cur_x, mut last_gap_px) = (0usize, 0usize, 0.0_f32, 0.0_f32);
-        let mut rendered: Vec<(Option<usize>, String, f32, f32, f32, Element<'_, Message>)> =
+        let mut rendered: Vec<RenderedSlot<'_, Message>> =
             Vec::with_capacity(self.groups.len() + closing_groups.len());
         let mut push_closing = |limit: usize, rendered: &mut Vec<_>, cur_x: &mut f32, last_gap_px: &mut f32| {
             while cg_idx < closing_groups.len() && closing_groups[cg_idx].group_pos <= limit {

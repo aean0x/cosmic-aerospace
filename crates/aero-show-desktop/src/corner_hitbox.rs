@@ -279,12 +279,10 @@ impl PointerHandler for AppData {
                     self.pressed = true;
                     let _ = self.tx.try_send(CornerEvent::Press(true));
                 }
-                PointerEventKind::Release { button: BTN_LEFT, .. } => {
-                    if std::mem::take(&mut self.pressed) {
-                        let _ = self.tx.try_send(CornerEvent::Press(false));
-                        if self.hovered {
-                            let _ = self.tx.try_send(CornerEvent::Click);
-                        }
+                PointerEventKind::Release { button: BTN_LEFT, .. } if std::mem::take(&mut self.pressed) => {
+                    let _ = self.tx.try_send(CornerEvent::Press(false));
+                    if self.hovered {
+                        let _ = self.tx.try_send(CornerEvent::Click);
                     }
                 }
                 _ => {}
