@@ -11,6 +11,15 @@ let
     '';
   });
   hideHeaderbarPatch = mkPatch "cosmic-apps" "0001-libcosmic-hide-headerbar-close-when-ssd.patch";
+  patchVendoredCrate = crate: patches: pkg: pkg.overrideAttrs (old: {
+    postConfigure = (old.postConfigure or "") + ''
+      c=$(find "$NIX_BUILD_TOP" -maxdepth 4 -type d -name '${crate}-[0-9]*' -path '*-vendor/*' | head -n 1)
+      [ -n "$c" ] && [ -d "$c" ] || { echo "ERROR: could not locate vendored crate ${crate}" >&2; exit 1; }
+      chmod -R u+w "$c"
+      ${final.lib.concatMapStringsSep "\n" (p: ''patch -d "$c" -p1 < ${p}'') patches}
+      [ -f "$c/.cargo-checksum.json" ] && printf '{"files":{}}' > "$c/.cargo-checksum.json" || true
+    '';
+  });
 in
 {
   aero-glass-assets = final.callPackage ./pkgs/aero-glass-assets.nix { };
@@ -18,7 +27,7 @@ in
   aero-applets = final.callPackage ./pkgs/aero-applets.nix { };
   openxplorer = final.callPackage ./pkgs/openxplorer.nix { };
 
-  cosmic-comp = prev.cosmic-comp.overrideAttrs (old: {
+  cosmic-comp = patchVendoredCrate "smithay" [ (mkPatch "smithay" "0001-output-logical-size-ceil.patch") ] (prev.cosmic-comp.overrideAttrs (old: {
     CARGO_PROFILE_RELEASE_LTO = "thin";
     doCheck = false; separateDebugInfo = false;
     cargoBuildFlags = [ "--bin" "cosmic-comp" ];
@@ -47,8 +56,10 @@ in
       "0022-aero-perf-hotpaths.patch"
       "0024-aero-firefox-alt-menubar-titlebar-height.patch"
       "0025-aero-layer-popup-glass-frame.patch"
+      "0026-aero-fractional-output-and-popup-workarea.patch"
+      "0027-aero-window-close-animation.patch"
     ];
-  });
+  }));
 
   cosmic-panel = prev.cosmic-panel.overrideAttrs (old: {
     doCheck = false; separateDebugInfo = false;

@@ -1,0 +1,227 @@
+diff --git a/src/input/actions.rs b/src/input/actions.rs
+index 6015ff8..65633fa 100644
+--- a/src/input/actions.rs
++++ b/src/input/actions.rs
+@@ -180,7 +180,7 @@ impl State {
+ 
+             Action::Close => {
+                 if let Some(focus_target) = seat.get_keyboard().unwrap().current_focus() {
+-                    self.common.shell.read().close_focused(&focus_target);
++                    self.common.shell.write().close_focused(&focus_target);
+                 }
+             }
+ 
+diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
+index 9cee9e4..f3ee4b5 100644
+--- a/src/shell/element/window.rs
++++ b/src/shell/element/window.rs
+@@ -1525,7 +1525,12 @@ impl Program for CosmicWindowInternal {
+                     });
+                 }
+             }
+-            Message::Close => self.window.close(),
++            Message::Close => {
++                let window = self.window.clone();
++                loop_handle.insert_idle(move |state| {
++                    state.common.shell.write().close_surface_request(&window);
++                });
++            }
+             Message::Menu => {
+                 if let Some((seat, serial)) = last_seat.cloned()
+                     && let Some(surface) = self.window.wl_surface().map(Cow::into_owned)
+diff --git a/src/shell/layout/floating/mod.rs b/src/shell/layout/floating/mod.rs
+index be0f687..450a818 100644
+--- a/src/shell/layout/floating/mod.rs
++++ b/src/shell/layout/floating/mod.rs
+@@ -274,6 +274,11 @@ enum Animation {
+         start: Instant,
+         target_geometry: Rectangle<i32, Local>,
+     },
++    Close {
++        start: Instant,
++        geometry: Rectangle<i32, Local>,
++        sent_close: bool,
++    },
+     Tiled {
+         start: Instant,
+         previous_geometry: Rectangle<i32, Local>,
+@@ -298,6 +303,7 @@ impl Animation {
+     fn start(&self) -> &Instant {
+         match self {
+             Animation::Open { start, .. } => start,
++            Animation::Close { start, .. } => start,
+             Animation::Tiled { start, .. } => start,
+             Animation::Minimize { start, .. } => start,
+             Animation::Unminimize { start, .. } => start,
+@@ -307,7 +313,7 @@ impl Animation {
+ 
+     fn duration(&self) -> Duration {
+         match self {
+-            Animation::Open { .. } => OPEN_ANIMATION_DURATION,
++            Animation::Open { .. } | Animation::Close { .. } => OPEN_ANIMATION_DURATION,
+             Animation::Tiled { .. } => {
+                 if aero_animations_enabled() {
+                     AERO_SNAP_MORPH_DURATION
+@@ -334,6 +340,10 @@ impl Animation {
+                 let progress = animation_progress(Instant::now().duration_since(*start), duration);
+                 aero_open_alpha(progress)
+             }
++            Animation::Close { start, .. } => {
++                let progress = animation_progress(Instant::now().duration_since(*start), duration);
++                1.0 - aero_open_alpha(progress)
++            }
+             Animation::Minimize { start, .. } => {
+                 let progress = animation_progress(Instant::now().duration_since(*start), duration);
+                 if aero_animations_enabled() {
+@@ -358,6 +368,7 @@ impl Animation {
+             Animation::Open {
+                 target_geometry, ..
+             } => target_geometry,
++            Animation::Close { geometry, .. } => geometry,
+             Animation::Tiled {
+                 previous_geometry, ..
+             } => previous_geometry,
+@@ -387,6 +398,11 @@ impl Animation {
+                 let progress = animation_progress(Instant::now().duration_since(*start), duration);
+                 return aero_open_rect(*target_geometry, progress);
+             }
++            Animation::Close { start, geometry, .. } => {
++                let progress = animation_progress(Instant::now().duration_since(*start), duration);
++                // Reverse of the Aero Open animation: shrink toward 0.95 scale, glide down, fade out.
++                return aero_open_rect(*geometry, 1.0 - progress);
++            }
+             Animation::Shake { start, geometry } => {
+                 let progress =
+                     animation_progress(Instant::now().duration_since(*start), duration) as f32;
+@@ -676,6 +692,7 @@ impl FloatingLayout {
+                     }
+                     Animation::Minimize { .. }
+                     | Animation::Tiled { .. }
++                    | Animation::Close { .. }
+                     | Animation::Shake { .. } => {}
+                 }
+             } else if previous_geometry != geometry {
+@@ -1767,6 +1784,25 @@ impl FloatingLayout {
+     pub fn update_animation_state(&mut self) {
+         let was_empty = self.animations.is_empty();
+         let now = Instant::now();
++        let mut to_close = Vec::new();
++        for (mapped, anim) in self.animations.iter_mut() {
++            let duration = anim.duration();
++            if let Animation::Close {
++                start,
++                sent_close,
++                ..
++            } = anim
++                && !*sent_close
++                && now.saturating_duration_since(*start)
++                    >= duration.saturating_sub(Duration::from_millis(24))
++            {
++                *sent_close = true;
++                to_close.push(mapped.clone());
++            }
++        }
++        for mapped in to_close {
++            mapped.send_close();
++        }
+         self.animations
+             .retain(|_, anim| is_animation_active(now.duration_since(*anim.start()), anim.duration()));
+         if self.animations.is_empty() != was_empty {
+@@ -1774,6 +1810,34 @@ impl FloatingLayout {
+         }
+     }
+ 
++    /// Start the reverse-open Aero close animation for a floating window. Returns false when
++    /// Aero animations are disabled or the window is not in this floating layer.
++    pub fn start_close_animation(&mut self, mapped: &CosmicMapped) -> bool {
++        if !aero_animations_enabled() {
++            return false;
++        }
++        if self
++            .animations
++            .get(mapped)
++            .is_some_and(|anim| matches!(anim, Animation::Close { .. }))
++        {
++            return true;
++        }
++        let Some(geometry) = self.space.element_geometry(mapped).map(RectExt::as_local) else {
++            return false;
++        };
++        self.animations.insert(
++            mapped.clone(),
++            Animation::Close {
++                start: Instant::now(),
++                geometry,
++                sent_close: false,
++            },
++        );
++        self.dirty.store(true, Ordering::SeqCst);
++        true
++    }
++
+     pub fn shake(&mut self, mapped: &CosmicMapped) {
+         if mapped.is_maximized(true) || mapped.is_fullscreen(true) {
+             return;
+diff --git a/src/shell/mod.rs b/src/shell/mod.rs
+index f303a88..afbe8d6 100644
+--- a/src/shell/mod.rs
++++ b/src/shell/mod.rs
+@@ -2040,7 +2040,7 @@ impl Shell {
+     }
+ 
+     /// Close the focused keyboard focus target
+-    pub fn close_focused(&self, focus_target: &KeyboardFocusTarget) {
++    pub fn close_focused(&mut self, focus_target: &KeyboardFocusTarget) {
+         match focus_target {
+             KeyboardFocusTarget::Group(_group) => {
+                 //TODO: decide if we want close actions to apply to groups
+@@ -2050,12 +2050,34 @@ impl Shell {
+             }
+             x => {
+                 if let Some(mapped) = self.focused_element(x) {
+-                    mapped.send_close();
++                    self.close_mapped_request(&mapped);
+                 }
+             }
+         }
+     }
+ 
++    /// Close a compositor-requested window, playing the reverse-open Aero close animation for
++    /// floating windows before the close event reaches the client.
++    pub fn close_surface_request(&mut self, surface: &CosmicSurface) {
++        if let Some(mapped) = self.element_for_surface(surface).cloned() {
++            self.close_mapped_request(&mapped);
++        } else {
++            surface.close();
++        }
++    }
++
++    fn close_mapped_request(&mut self, mapped: &CosmicMapped) {
++        if let Some(workspace) = self.space_for_mut(mapped) {
++            if !mapped.is_maximized(true)
++                && !workspace.is_tiled(&mapped.active_window())
++                && workspace.floating_layer.start_close_animation(mapped)
++            {
++                return;
++            }
++        }
++        mapped.send_close();
++    }
++
+     pub fn refresh_active_space(&mut self, output: &Output) {
+         if let Some(w) = self.workspaces.active_mut(output) {
+             w.refresh()
+diff --git a/src/wayland/handlers/toplevel_management.rs b/src/wayland/handlers/toplevel_management.rs
+index d96434e..b3c4284 100644
+--- a/src/wayland/handlers/toplevel_management.rs
++++ b/src/wayland/handlers/toplevel_management.rs
+@@ -140,7 +140,8 @@ impl ToplevelManagementHandler for State {
+     }
+ 
+     fn close(&mut self, _dh: &DisplayHandle, window: &<Self as ToplevelInfoHandler>::Window) {
+-        window.close();
++        let mut shell = self.common.shell.write();
++        shell.close_surface_request(window);
+     }
+ 
+     fn move_to_workspace(
