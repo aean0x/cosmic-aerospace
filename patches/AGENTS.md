@@ -24,7 +24,7 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 | `patches/cosmic-comp/0016-universal-aero-glass-parity.patch` | Unifies glass gradient and border strokes across window frames, CSD apps, and the Superbar |
 | `patches/cosmic-comp/0017-aero-caption-hover-glow.patch` | AeroThemePlasma `smodglow` caption-button hover glow textures on SSD titlebars |
 | `patches/cosmic-comp/0018-config-driven-glass-layer-frames.patch` | Default-on config-driven Aero glass frame for layer-shell surfaces (e.g. `cosmic-launcher`) with exclusion list |
-| `patches/cosmic-comp/0021-aero-perf-hotpaths.patch` | Tightens background-effect element bounds to the visible blur strip (stop recapturing blur for invisible margin damage), shares the resolved Aero config via `Arc`, and removes per-frame/pointer-path allocations |
+| `patches/cosmic-comp/0021-aero-perf-hotpaths.patch` | Stabilizes caption/indicator/peek element ids, shares resolved Aero config and assets via `Arc`, clips ring/shadow interior damage, skips dead frost/no-op work, and removes hot-path allocations |
 | `patches/cosmic-panel/0001-win7-superbar-gloss-background.patch` | `40 px` glossy Superbar background surface |
 | `patches/cosmic-panel/0002-win7-tray-hover-framing.patch` | Unified Win7 tray hover framing (twin faded 1px vertical glass borders + bottom-anchored triangular glow spike, full panel height), ~25% narrower single-icon right-wing tray cells, and universal Win7 Aero glass framing around stock COSMIC applet popups without double-framing `com.aerospace.*` flyouts |
 | `patches/cosmic-panel/0003-fix-inverted-blur-hook-and-unset.patch` | Isolated fix for inverted `blur_hook` comparison and missing `unset_blur_region` commit hook in `ext_background_effect.rs` |

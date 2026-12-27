@@ -459,7 +459,7 @@ index fb72349..399593b 100644
  
      color = color * alpha;
 diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
-index 10e6e95..088bea1 100644
+index 10e6e95..88f9d57 100644
 --- a/src/backend/render/wayland/aero_config.rs
 +++ b/src/backend/render/wayland/aero_config.rs
 @@ -1,7 +1,7 @@
@@ -551,11 +551,37 @@ index 10e6e95..088bea1 100644
  pub struct ResolvedAeroBalances {
      pub rgb: [f32; 3],
      pub color_alpha: f32,
+@@ -344,7 +354,7 @@ pub fn resolve_balances(
+     let (pb_i, sb_i, bb_i) = dwm_color_balances(cfg.intensity);
+ 
+     let mut pb = pb_i as f32;
+-    let mut sb = sb_i as f32;
++    let sb = sb_i as f32;
+     let mut bb = bb_i as f32;
+     let mut al = if cfg.intensity < 26 {
+         cfg.intensity as f32 / 255.0
 diff --git a/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
-index e5dea2f..bfaaf2e 100644
+index e5dea2f..a70c064 100644
 --- a/src/backend/render/wayland/aero_layer_glass.rs
 +++ b/src/backend/render/wayland/aero_layer_glass.rs
-@@ -90,8 +90,10 @@ pub fn should_frame_layer(
+@@ -13,7 +13,6 @@
+ use std::sync::Mutex;
+ 
+ use smithay::{
+-    backend::renderer::gles::element::PixelShaderElement,
+     backend::renderer::{ImportAll, element::Id},
+     reexports::wayland_server::protocol::wl_surface::WlSurface,
+     utils::{Logical, Point, Rectangle},
+@@ -32,7 +31,7 @@ use crate::{
+             blur_effect::{AeroContext, BlurElement, BlurState},
+         },
+     },
+-    shell::element::window::CosmicWindowRenderElement,
++    shell::element::window::{AeroRingElement, CosmicWindowRenderElement},
+ };
+ 
+ /// Logical padding (per side) of the standardized Aero glass popup frame (matches
+@@ -90,8 +89,10 @@ pub fn should_frame_layer(
          return false;
      }
      let ns = namespace.trim();
@@ -568,6 +594,40 @@ index e5dea2f..bfaaf2e 100644
          return false;
      }
      !cfg
+@@ -170,20 +171,25 @@ where
+                 [0.0, 0.0, 0.0],
+             ),
+         ];
+-        let mut borders: Vec<PixelShaderElement> = Vec::new();
++        let mut borders: Vec<AeroRingElement> = Vec::new();
+         for (idx, (geo, radii, alpha, color)) in rings.into_iter().enumerate() {
+             if geo.size.w <= 2 || geo.size.h <= 2 {
+                 continue;
+             }
+-            borders.push(IndicatorShader::element(
+-                renderer,
+-                Key::Static(state.border_ids[idx].downgrade()),
++            borders.push(AeroRingElement::new(
++                IndicatorShader::element(
++                    renderer,
++                    Key::Static(state.border_ids[idx].downgrade()),
++                    geo,
++                    1,
++                    radii,
++                    alpha,
++                    scale,
++                    color,
++                ),
+                 geo,
+-                1,
+                 radii,
+-                alpha,
+-                scale,
+-                color,
++                1,
+             ));
+         }
+         out.extend(borders.into_iter().map(CosmicWindowRenderElement::Border));
 diff --git a/src/backend/render/wayland/aero_popup_fade.rs b/src/backend/render/wayland/aero_popup_fade.rs
 index dd9458a..b612825 100644
 --- a/src/backend/render/wayland/aero_popup_fade.rs
@@ -585,7 +645,7 @@ index dd9458a..b612825 100644
      let id = surface.id();
      st.awaiting.remove(&id);
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
-index 1ecaa5d..870c989 100644
+index 1ecaa5d..4931c3e 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
 @@ -1,6 +1,6 @@
@@ -624,8 +684,9 @@ index 1ecaa5d..870c989 100644
      scaling_shaders: BlurShaders,
      render_shader: GlesTexProgram,
 -    aero_assets: AeroAssets,
+-    aero_cfg: AeroGlassConfig,
 +    aero_assets: Arc<AeroAssets>,
-     aero_cfg: AeroGlassConfig,
++    aero_cfg: Arc<AeroGlassConfig>,
      aero_ctx: AeroContext,
 +    balances: ResolvedAeroBalances,
      region: Vec<Rectangle<i32, Logical>>,
@@ -972,7 +1033,7 @@ index f5f57a5..c503aa6 100644
                      true
                  };
 diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
-index 4bd3632..dcd13c1 100644
+index 4bd3632..ea1b37f 100644
 --- a/src/shell/element/window.rs
 +++ b/src/shell/element/window.rs
 @@ -29,10 +29,16 @@ use smithay::{
@@ -1153,7 +1214,204 @@ index 4bd3632..dcd13c1 100644
                      push_above(CosmicWindowRenderElement::CaptionGlow(elem));
                  }
              }
-@@ -1250,6 +1263,16 @@ fn csd_browser_titlebar_height(
+@@ -1073,15 +1086,20 @@ impl CosmicWindow {
+             let dark_a = if activated { 0.62 } else { 0.38 } * alpha;
+             let white_a = if activated { 0.55 } else { 0.35 } * alpha;
+ 
+-            push_above(CosmicWindowRenderElement::Border(IndicatorShader::element(
+-                renderer,
+-                Key::Window(Usage::Border, window_key.clone()),
++            push_above(CosmicWindowRenderElement::Border(AeroRingElement::new(
++                IndicatorShader::element(
++                    renderer,
++                    Key::Window(Usage::Border, window_key.clone()),
++                    outer_geo,
++                    1,
++                    radii,
++                    dark_a,
++                    scale.x,
++                    [0.0, 0.0, 0.0],
++                ),
+                 outer_geo,
+-                1,
+                 radii,
+-                dark_a,
+-                scale.x,
+-                [0.0, 0.0, 0.0],
++                1,
+             )));
+ 
+             if outer_geo.size.w > 2 && outer_geo.size.h > 2 {
+@@ -1090,15 +1108,20 @@ impl CosmicWindow {
+                     outer_geo.size - Size::from((2, 2)),
+                 );
+                 let inner_radii = radii.map(|r| r.saturating_sub(1));
+-                push_above(CosmicWindowRenderElement::Border(IndicatorShader::element(
+-                    renderer,
+-                    Key::Window(Usage::AeroInnerHighlight, window_key.clone()),
++                push_above(CosmicWindowRenderElement::Border(AeroRingElement::new(
++                    IndicatorShader::element(
++                        renderer,
++                        Key::Window(Usage::AeroInnerHighlight, window_key.clone()),
++                        inner_geo,
++                        1,
++                        inner_radii,
++                        white_a,
++                        scale.x,
++                        [1.0, 1.0, 1.0],
++                    ),
+                     inner_geo,
+-                    1,
+                     inner_radii,
+-                    white_a,
+-                    scale.x,
+-                    [1.0, 1.0, 1.0],
++                    1,
+                 )));
+             }
+ 
+@@ -1109,15 +1132,20 @@ impl CosmicWindow {
+                     outer_geo.loc + Point::from((m.left - 1, m.top - 1)),
+                     Size::from((cw + 2, ch + 2)),
+                 );
+-                push_above(CosmicWindowRenderElement::Border(IndicatorShader::element(
+-                    renderer,
+-                    Key::Window(Usage::AeroClientBorder, window_key.clone()),
++                push_above(CosmicWindowRenderElement::Border(AeroRingElement::new(
++                    IndicatorShader::element(
++                        renderer,
++                        Key::Window(Usage::AeroClientBorder, window_key.clone()),
++                        client_border_geo,
++                        1,
++                        [0; 4],
++                        if activated { 0.48 } else { 0.30 } * alpha,
++                        scale.x,
++                        [0.0, 0.0, 0.0],
++                    ),
+                     client_border_geo,
+-                    1,
+                     [0; 4],
+-                    if activated { 0.48 } else { 0.30 } * alpha,
+-                    scale.x,
+-                    [0.0, 0.0, 0.0],
++                    1,
+                 )));
+ 
+                 if m.left >= 2 && m.top >= 2 {
+@@ -1125,15 +1153,20 @@ impl CosmicWindow {
+                         outer_geo.loc + Point::from((m.left - 2, m.top - 2)),
+                         Size::from((cw + 4, ch + 4)),
+                     );
+-                    push_above(CosmicWindowRenderElement::Border(IndicatorShader::element(
+-                        renderer,
+-                        Key::Window(Usage::AeroClientLip, window_key),
++                    push_above(CosmicWindowRenderElement::Border(AeroRingElement::new(
++                        IndicatorShader::element(
++                            renderer,
++                            Key::Window(Usage::AeroClientLip, window_key),
++                            lip_geo,
++                            1,
++                            [0; 4],
++                            0.42 * alpha,
++                            scale.x,
++                            [1.0, 1.0, 1.0],
++                        ),
+                         lip_geo,
+-                        1,
+                         [0; 4],
+-                        0.42 * alpha,
+-                        scale.x,
+-                        [1.0, 1.0, 1.0],
++                        1,
+                     )));
+                 }
+             }
+@@ -1148,15 +1181,20 @@ impl CosmicWindow {
+             let dark_a = if activated { 0.62 } else { 0.38 } * alpha;
+             let white_a = if activated { 0.55 } else { 0.35 } * alpha;
+ 
+-            push_above(CosmicWindowRenderElement::Border(IndicatorShader::element(
+-                renderer,
+-                Key::Window(Usage::Border, window_key.clone()),
++            push_above(CosmicWindowRenderElement::Border(AeroRingElement::new(
++                IndicatorShader::element(
++                    renderer,
++                    Key::Window(Usage::Border, window_key.clone()),
++                    outer_geo,
++                    1,
++                    csd_radii,
++                    dark_a,
++                    scale.x,
++                    [0.0, 0.0, 0.0],
++                ),
+                 outer_geo,
+-                1,
+                 csd_radii,
+-                dark_a,
+-                scale.x,
+-                [0.0, 0.0, 0.0],
++                1,
+             )));
+ 
+             if outer_geo.size.w > 2 && outer_geo.size.h > 2 {
+@@ -1165,30 +1203,41 @@ impl CosmicWindow {
+                     outer_geo.size - Size::from((2, 2)),
+                 );
+                 let inner_radii = csd_radii.map(|r| r.saturating_sub(1));
+-                push_above(CosmicWindowRenderElement::Border(IndicatorShader::element(
+-                    renderer,
+-                    Key::Window(Usage::AeroInnerHighlight, window_key),
++                push_above(CosmicWindowRenderElement::Border(AeroRingElement::new(
++                    IndicatorShader::element(
++                        renderer,
++                        Key::Window(Usage::AeroInnerHighlight, window_key),
++                        inner_geo,
++                        1,
++                        inner_radii,
++                        white_a,
++                        scale.x,
++                        [1.0, 1.0, 1.0],
++                    ),
+                     inner_geo,
+-                    1,
+                     inner_radii,
+-                    white_a,
+-                    scale.x,
+-                    [1.0, 1.0, 1.0],
++                    1,
+                 )));
+             }
+         } else if clip && !is_maximized {
+             let window_key =
+                 CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
+             let (r, g, b, a) = bg_divider.into_components();
+-            push_above(CosmicWindowRenderElement::Border(IndicatorShader::element(
+-                renderer,
+-                Key::Window(Usage::Border, window_key),
+-                geo.to_i32_round().as_local(),
+-                1,
++            let border_geo = geo.to_i32_round().as_local();
++            push_above(CosmicWindowRenderElement::Border(AeroRingElement::new(
++                IndicatorShader::element(
++                    renderer,
++                    Key::Window(Usage::Border, window_key),
++                    border_geo,
++                    1,
++                    radii,
++                    a * alpha,
++                    scale.x,
++                    [r, g, b],
++                ),
++                border_geo,
+                 radii,
+-                a * alpha,
+-                scale.x,
+-                [r, g, b],
++                1,
+             )));
+         }
+ 
+@@ -1250,6 +1299,16 @@ fn csd_browser_titlebar_height(
              .cached_state
              .get::<smithay::wayland::compositor::SurfaceAttributes>();
          let reg = attrs.current().opaque_region.as_ref()?;
@@ -1170,7 +1428,7 @@ index 4bd3632..dcd13c1 100644
          let (added, subtracted): (Vec<_>, Vec<_>) = reg
              .rects
              .iter()
-@@ -1261,7 +1284,6 @@ fn csd_browser_titlebar_height(
+@@ -1261,7 +1320,6 @@ fn csd_browser_titlebar_height(
              added_rects,
              subtracted.into_iter().map(|(_, rect)| rect),
          );
@@ -1178,7 +1436,7 @@ index 4bd3632..dcd13c1 100644
          opaque
              .into_iter()
              .filter_map(|r| r.intersection(client_geo))
-@@ -1666,8 +1688,8 @@ impl CosmicWindow {
+@@ -1666,8 +1724,8 @@ impl CosmicWindow {
                  let Some(next) = Focus::under_with_margins(&p.window, margins, location) else {
                      if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
                          caption_changed = true;
@@ -1188,7 +1446,7 @@ index 4bd3632..dcd13c1 100644
                      return;
                  };
  
-@@ -1694,7 +1716,9 @@ impl CosmicWindow {
+@@ -1694,7 +1752,9 @@ impl CosmicWindow {
                      p.pressed_caption = None;
                      caption_changed = true;
                  }
@@ -1199,7 +1457,7 @@ index 4bd3632..dcd13c1 100644
  
                  let cursor_state = seat.user_data().get::<CursorState>().unwrap();
                  cursor_state.lock().unwrap().set_shape(next.cursor_shape());
-@@ -1823,8 +1847,8 @@ impl PointerTarget<State> for CosmicWindow {
+@@ -1823,8 +1883,8 @@ impl PointerTarget<State> for CosmicWindow {
              let _previous = p.swap_focus(None);
              if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
                  cleared_hover = true;
@@ -1209,7 +1467,7 @@ index 4bd3632..dcd13c1 100644
          });
          if cleared_hover {
              self.0.force_update();
-@@ -2101,10 +2125,87 @@ impl WaylandFocus for CosmicWindow {
+@@ -2101,13 +2161,218 @@ impl WaylandFocus for CosmicWindow {
      }
  }
  
@@ -1290,6 +1548,134 @@ index 4bd3632..dcd13c1 100644
 +    }
 +}
 +
++/// Indicator ring element whose guaranteed-empty interior is removed from draw damage so
++/// interior client updates (video, scrolling) skip the border pass entirely.
++pub struct AeroRingElement {
++    inner: PixelShaderElement,
++    area_size: Size<i32, Logical>,
++    inset: i32,
++}
++
++impl AeroRingElement {
++    pub fn new(
++        inner: PixelShaderElement,
++        geo: Rectangle<i32, Local>,
++        radii: [u8; 4],
++        thickness: u8,
++    ) -> Self {
++        let max_radius = radii.into_iter().max().unwrap_or(0) as i32;
++        let inset = max_radius + thickness as i32 + 2;
++        Self {
++            inner,
++            area_size: geo.size.as_logical(),
++            inset,
++        }
++    }
++
++    fn interior_physical(
++        &self,
++        dst: Rectangle<i32, Physical>,
++    ) -> Option<Rectangle<i32, Physical>> {
++        if self.area_size.w <= 0 || self.area_size.h <= 0 {
++            return None;
++        }
++        let sx = dst.size.w as f64 / self.area_size.w as f64;
++        let sy = dst.size.h as f64 / self.area_size.h as f64;
++        // Conservative: round the hole further inward so anti-aliased ring pixels are never clipped.
++        let inset_x = (self.inset as f64 * sx).ceil() as i32 + 1;
++        let inset_y = (self.inset as f64 * sy).ceil() as i32 + 1;
++        let w = dst.size.w - inset_x * 2;
++        let h = dst.size.h - inset_y * 2;
++        (w > 0 && h > 0).then(|| {
++            Rectangle::new(Point::from((inset_x, inset_y)), Size::from((w, h)))
++        })
++    }
++}
++
++impl Element for AeroRingElement {
++    fn id(&self) -> &RendererId {
++        self.inner.id()
++    }
++
++    fn current_commit(&self) -> CommitCounter {
++        self.inner.current_commit()
++    }
++
++    fn src(&self) -> Rectangle<f64, Buffer> {
++        self.inner.src()
++    }
++
++    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
++        self.inner.geometry(scale)
++    }
++
++    fn damage_since(
++        &self,
++        scale: Scale<f64>,
++        commit: Option<CommitCounter>,
++    ) -> DamageSet<i32, Physical> {
++        self.inner.damage_since(scale, commit)
++    }
++
++    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
++        self.inner.opaque_regions(scale)
++    }
++
++    fn alpha(&self) -> f32 {
++        self.inner.alpha()
++    }
++
++    fn kind(&self) -> Kind {
++        self.inner.kind()
++    }
++}
++
++impl RenderElement<GlowRenderer> for AeroRingElement {
++    fn draw(
++        &self,
++        frame: &mut GlowFrame<'_, '_>,
++        src: Rectangle<f64, Buffer>,
++        dst: Rectangle<i32, Physical>,
++        damage: &[Rectangle<i32, Physical>],
++        opaque_regions: &[Rectangle<i32, Physical>],
++        cache: Option<&UserDataMap>,
++    ) -> Result<(), GlesError> {
++        if let Some(hole) = self.interior_physical(dst) {
++            if damage
++                .iter()
++                .all(|d| d.intersection(hole).is_some_and(|i| i == *d))
++            {
++                return Ok(());
++            }
++            let mut clipped = Vec::with_capacity(damage.len());
++            for d in damage {
++                clipped.extend(d.subtract_rect(hole));
++            }
++            if clipped.is_empty() {
++                return Ok(());
++            }
++            return RenderElement::<GlowRenderer>::draw(
++                &self.inner,
++                frame,
++                src,
++                dst,
++                &clipped,
++                opaque_regions,
++                cache,
++            );
++        }
++        RenderElement::<GlowRenderer>::draw(
++            &self.inner,
++            frame,
++            src,
++            dst,
++            damage,
++            opaque_regions,
++            cache,
++        )
++    }
++}
++
  pub enum CosmicWindowRenderElement<R: AsGlowRenderer + ImportAll + ImportMem> {
      Header(IcedRenderElement<R>),
      /// smodglow caption hover glow, drawn above the Aero glass frame and titlebar.
@@ -1297,8 +1683,64 @@ index 4bd3632..dcd13c1 100644
 +    CaptionGlow(AeroCaptionGlowElement),
      FrameBlur(BlurElement),
      Shadow(PixelShaderElement),
-     Border(PixelShaderElement),
-@@ -2712,6 +2813,7 @@ std::thread_local! {
+-    Border(PixelShaderElement),
++    Border(AeroRingElement),
+     Window(SurfaceRenderElement<R>),
+ }
+ 
+@@ -2299,7 +2564,19 @@ where
+                     cache,
+                 )
+             }
+-            CosmicWindowRenderElement::Shadow(elem) | CosmicWindowRenderElement::Border(elem) => {
++            CosmicWindowRenderElement::Shadow(elem) => {
++                RenderElement::<GlowRenderer>::draw(
++                    elem,
++                    R::glow_frame_mut(frame),
++                    src,
++                    dst,
++                    damage,
++                    opaque_regions,
++                    cache,
++                )
++                .map_err(R::from_gles_error)
++            }
++            CosmicWindowRenderElement::Border(elem) => {
+                 RenderElement::<GlowRenderer>::draw(
+                     elem,
+                     R::glow_frame_mut(frame),
+@@ -2324,7 +2601,10 @@ where
+                 elem.underlying_storage(renderer.glow_renderer_mut())
+             }
+             CosmicWindowRenderElement::FrameBlur(elem) => elem.underlying_storage(renderer),
+-            CosmicWindowRenderElement::Shadow(elem) | CosmicWindowRenderElement::Border(elem) => {
++            CosmicWindowRenderElement::Shadow(elem) => {
++                elem.underlying_storage(renderer.glow_renderer_mut())
++            }
++            CosmicWindowRenderElement::Border(elem) => {
+                 elem.underlying_storage(renderer.glow_renderer_mut())
+             }
+             CosmicWindowRenderElement::Window(elem) => elem.underlying_storage(renderer),
+@@ -2355,7 +2635,17 @@ where
+             CosmicWindowRenderElement::FrameBlur(elem) => {
+                 <BlurElement as RenderElement<R>>::capture_framebuffer(elem, frame, src, dst, cache)
+             }
+-            CosmicWindowRenderElement::Shadow(elem) | CosmicWindowRenderElement::Border(elem) => {
++            CosmicWindowRenderElement::Shadow(elem) => {
++                RenderElement::<GlowRenderer>::capture_framebuffer(
++                    elem,
++                    R::glow_frame_mut(frame),
++                    src,
++                    dst,
++                    cache,
++                )
++                .map_err(R::from_gles_error)
++            }
++            CosmicWindowRenderElement::Border(elem) => {
+                 RenderElement::<GlowRenderer>::capture_framebuffer(
+                     elem,
+                     R::glow_frame_mut(frame),
+@@ -2712,6 +3002,7 @@ std::thread_local! {
  }
  
  static LAST_CSD_GLOW_WINDOW: std::sync::Mutex<Option<CosmicWindow>> = std::sync::Mutex::new(None);
@@ -1306,7 +1748,7 @@ index 4bd3632..dcd13c1 100644
  
  fn record_csd_caption_hit(
      win: CosmicWindow,
-@@ -2730,25 +2832,32 @@ pub fn begin_csd_caption_hit_test() {
+@@ -2730,25 +3021,32 @@ pub fn begin_csd_caption_hit_test() {
  
  pub fn finish_csd_caption_hit_test() {
      let hit = CURRENT_CSD_CAPTION_HIT.with(|cell| cell.borrow_mut().take());
@@ -1347,7 +1789,7 @@ index 4bd3632..dcd13c1 100644
          }
      }
  }
-@@ -2758,8 +2867,8 @@ impl CosmicWindow {
+@@ -2758,8 +3056,8 @@ impl CosmicWindow {
          self.0.with_program(|p| {
              if p.hovered_caption != next {
                  p.hovered_caption = next;
