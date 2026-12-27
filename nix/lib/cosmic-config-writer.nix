@@ -127,11 +127,13 @@ let
     inject_css gtk-3.0 AERO-WIN7-CSD-GLASS "${gtkCsdGlassCss}"
     inject_css gtk-4.0 AERO-WIN7-GTK4-SSD "${gtk4AeroSsdCss}"
     inject_gtk3_palette
-    XDG_DATA="''${XDG_DATA_HOME:-$HOME/.local/share}"; flatpak_assets="$XDG_DATA/themes/Win7Aero/assets"
-    for f in "$XDG_CFG"/gtk-{3,4}.0/gtk.css "$XDG_CFG"/gtk-{3,4}.0/cosmic/{light,dark}.css; do
-      [ -e "$f" ] || continue; rt="$(readlink -f "$f" 2>/dev/null || printf '%s' "$f")"; [ -w "$rt" ] || continue
-      ${pkgs.gnused}/bin/sed -i -E "s|file:///nix/store/[^/]*/share/themes/|file://$flatpak_assets/|g; s|file:///nix/store/[^/]*/share/aerospace/captions/|file://$flatpak_assets/captions/|g" "$rt"
-    done
+    ${lib.optionalString cfg.clients.gtk.enable ''
+      XDG_DATA="''${XDG_DATA_HOME:-$HOME/.local/share}"; flatpak_assets="$XDG_DATA/themes/Win7Aero/assets"
+      for f in "$XDG_CFG"/gtk-{3,4}.0/gtk.css* "$XDG_CFG"/gtk-{3,4}.0/cosmic/*.css*; do
+        [ -f "$f" ] || continue; rt="$(readlink -f "$f" 2>/dev/null || printf '%s' "$f")"; [ -w "$rt" ] || continue
+        ${pkgs.gnused}/bin/sed -i -E "s|file:///nix/store/[^/]*/share/themes/|file://$flatpak_assets/|g; s|file:///nix/store/[^/]*/share/aerospace/captions/|file://$flatpak_assets/captions/|g" "$rt"
+      done
+    ''}
   '';
 
   # Qt palette + global QSS rendered from the live COSMIC accent (scripts/qt-aero-accent.awk).
@@ -354,8 +356,8 @@ let
       deref_store_links "$XDG_DATA/icons/Win7OS-cursors"
       # User GTK CSS files also carry caption file:// URLs from the writer injection.
       flatpak_assets="$theme_dst/assets"
-      for f in "$XDG_CFG"/gtk-{3,4}.0/gtk.css "$XDG_CFG"/gtk-{3,4}.0/cosmic/{light,dark}.css; do
-        [ -e "$f" ] || continue
+      for f in "$XDG_CFG"/gtk-{3,4}.0/gtk.css* "$XDG_CFG"/gtk-{3,4}.0/cosmic/*.css*; do
+        [ -f "$f" ] || continue
         rt="$(readlink -f "$f" 2>/dev/null || printf '%s' "$f")"
         [ -w "$rt" ] || continue
         ${pkgs.gnused}/bin/sed -i -E "s|file:///nix/store/[^/]*/share/themes/|file://$flatpak_assets/|g; s|file:///nix/store/[^/]*/share/aerospace/captions/|file://$flatpak_assets/captions/|g" "$rt"
