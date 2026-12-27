@@ -624,7 +624,7 @@ mod tests {
         let idle_px = render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Active, TileGlow::uniform(idle), SKY).2;
         let peak_px = render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Active, peak, SKY).2;
         let mean_luma = |px: &[u8]| -> f64 {
-            px.chunks_exact(4).map(|c| 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64).sum::<f64>() / (px.len() / 4) as f64
+            px.as_chunks::<4>().0.iter().map(|c| 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64).sum::<f64>() / (px.len() / 4) as f64
         };
         assert!(mean_luma(&peak_px) > mean_luma(&idle_px) + 5.0, "press peak must render visibly brighter than idle active");
     }
