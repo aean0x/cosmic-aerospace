@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use aero_common::color::{SKY_GLASS_PRESET, aero_palette};
 use aero_common::prelude::*;
-use aero_common::radial_glow::{render_hot_track_rgba, render_tile_glass_glow_rgba};
+use aero_common::radial_glow::{HOT_TRACK_X_STEPS, hot_track_x_norm, render_hot_track_rgba, render_tile_glass_glow_rgba};
 use aero_common::ui::{bg_class, box_class, mix8, rgba8, vgrad};
 use cosmic::iced::{ContentFit, Vector};
 use crate::app::{Message, TaskGroup};
@@ -78,8 +78,9 @@ fn tile_glow(w: u32, h: u32, active: bool) -> image::Handle {
 }
 fn hot_glow(w: u32, h: u32, cx: f32, rgb: [u8; 3], int: f32) -> image::Handle {
     static CACHE: LazyLock<Mutex<HashMap<(u32, u32, u8, [u8; 3], u8), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-    let (cq, iq) = ((cx.clamp(0.0, 1.0) * 16.0).round() as u8, (int.clamp(0.0, 1.0) * 32.0).round() as u8);
-    ui::cached_rgba(&CACHE, (w, h, cq, rgb, iq), 128, w, h, || render_hot_track_rgba(w, h, cq as f32 / 16.0, rgb, iq as f32 / 32.0))
+    let steps = f32::from(HOT_TRACK_X_STEPS);
+    let (cq, iq) = ((cx.clamp(0.0, 1.0) * steps).round() as u8, (int.clamp(0.0, 1.0) * 32.0).round() as u8);
+    ui::cached_rgba(&CACHE, (w, h, cq, rgb, iq), 128, w, h, || render_hot_track_rgba(w, h, f32::from(cq) / steps, rgb, f32::from(iq) / 32.0))
 }
 fn running_bg() -> Background { vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.22)), (0.48, mix8(SKY_GLASS_PRESET.rgb, WHITE, 0.68, 0.12)), (1.0, mix8(SKY_GLASS_PRESET.rgb, BLACK, 0.74, 0.18))]) }
 fn urgent_outer() -> Color { mix8(aero_palette::ATTENTION_PUMPKIN_RGB, BLACK, 0.52, 0.76) }
@@ -209,10 +210,12 @@ pub fn view_task_button_parts<'a>(icon_name: &'a str, dominant_rgb: [u8; 3], spe
 
     if drag || !spec.interactive { return button; }
     let (si, gi, wi, ax, bw_i) = (spec.slot_idx, spec.group_idx, spec.win_idx, spec.anchor_x, bw.round() as i32);
+    // Do not set `.on_enter(...)`: iced's `MouseArea` runs `on_enter` exclusively instead of
+    // `on_move` on the entry `CursorMoved` event, which loses the entry x-coordinate. Using
+    // `on_move` + `on_exit` delivers the exact button-local entry point on the first frame.
     mouse_area(button)
-        .on_enter(Message::HoverEnter { slot_idx: si, group_idx: gi, anchor_x: ax, btn_w: bw_i })
         .on_exit(Message::HoverExit(si))
-        .on_move(move |pt| Message::HoverMove { slot_idx: si, group_idx: gi, anchor_x: ax, btn_w: bw_i, x_norm: (pt.x / bw.max(1.0)).clamp(0.0, 1.0), local_x: pt.x })
+        .on_move(move |pt| Message::HoverMove { slot_idx: si, group_idx: gi, anchor_x: ax, btn_w: bw_i, x_norm: hot_track_x_norm(pt.x, bw), local_x: pt.x })
         .on_press(Message::ButtonPress { group_idx: gi, win_idx: wi, anchor_x: ax, btn_w: bw_i })
         .on_middle_press(Message::LaunchNewInstance(gi))
         .on_right_press(Message::OpenJumpList { group_idx: gi, win_idx: wi, anchor_x: ax, btn_w: bw_i })
