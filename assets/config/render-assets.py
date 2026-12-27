@@ -521,8 +521,6 @@ STATIC_TOKENS = {
     "@AERO_GTK4_GLOBAL_PALETTE@": _render_gtk4_global_palette(),
     "@AERO_GTK4_OX_PALETTE@": _render_gtk4_ox_palette(),
     "@AERO_SMODGLOW_GTK3@": _render_gtk_smodglow(("headerbar button.titlebutton", "headerbar windowcontrols button", ".titlebar button.titlebutton")),
-    "@AERO_SMODGLOW_CSD@": _render_gtk_smodglow(("headerbar.header-bar.titlebar button.titlebutton",)),
-    "@AERO_SMODGLOW_OX@": _render_gtk_smodglow(("window.ox:not(.ox-dialog) .ox-titlebar button.caption",)),
 }
 
 CSS_QSS_FILES = (
