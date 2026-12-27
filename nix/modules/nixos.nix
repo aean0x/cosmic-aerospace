@@ -56,6 +56,12 @@ in
           <alias><family>Calibri</family><prefer><family>Carlito</family><family>Segoe UI</family></prefer></alias>
           <alias><family>Selawik</family><prefer><family>Segoe UI</family></prefer></alias>
           <alias><family>Segoe UI</family><default><family>sans-serif</family></default></alias>
+          <!-- FreeType hinting clips ascenders on sub-13px glyphs at fractional scales. -->
+          <match target="font">
+            <test qual="any" name="pixelsize" compare="less"><double>13</double></test>
+            <edit name="hinting" mode="assign"><bool>false</bool></edit>
+            <edit name="hintstyle" mode="assign"><const>hintnone</const></edit>
+          </match>
         </fontconfig>
       '';
     };
