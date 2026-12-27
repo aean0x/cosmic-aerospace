@@ -16,6 +16,7 @@ jobs:
   proofread:
     name: Doc and structure gates
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - name: Run scripts/proofread.sh
@@ -24,6 +25,7 @@ jobs:
   flake-check:
     name: Nix flake evaluation
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
@@ -33,7 +35,9 @@ jobs:
         uses: nix-community/cache-nix-action@v7
         with:
           primary-key: nix-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
-          restore-prefixes-first-match: nix-${{ runner.os }}-
+          restore-prefixes-first-match: |
+            nix-${{ runner.os }}-${{ github.job }}-
+            nix-${{ runner.os }}-
           gc-max-store-size-linux: 6G
       - name: Run nix flake check --no-build
         run: nix flake check --no-build
@@ -41,6 +45,7 @@ jobs:
   cargo-test:
     name: Workspace cargo tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
@@ -50,7 +55,9 @@ jobs:
         uses: nix-community/cache-nix-action@v7
         with:
           primary-key: nix-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
-          restore-prefixes-first-match: nix-${{ runner.os }}-
+          restore-prefixes-first-match: |
+            nix-${{ runner.os }}-${{ github.job }}-
+            nix-${{ runner.os }}-
           gc-max-store-size-linux: 6G
       - name: Run cargo test --workspace
         run: nix develop --command cargo test --workspace
@@ -58,6 +65,9 @@ jobs:
   stage1:
     name: Stage 1 validation suite
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
@@ -67,7 +77,9 @@ jobs:
         uses: nix-community/cache-nix-action@v7
         with:
           primary-key: nix-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
-          restore-prefixes-first-match: nix-${{ runner.os }}-
+          restore-prefixes-first-match: |
+            nix-${{ runner.os }}-${{ github.job }}-
+            nix-${{ runner.os }}-
           gc-max-store-size-linux: 6G
       - name: Run scripts/stage1-validate.sh
         run: bash scripts/stage1-validate.sh
