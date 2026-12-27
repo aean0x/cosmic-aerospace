@@ -4,7 +4,25 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ -z "${IN_NIX_SHELL:-}" ] && exec nix develop "$ROOT_DIR" --command bash "$0" "$@"
 source "$ROOT_DIR/scripts/stage2-visual-loop/_nested.sh"
 BENCH_DIR="$(mktemp -d)"; NESTED_PIDS=()
-trap 'nested_cleanup; rm -rf "$BENCH_DIR"' EXIT
+cleanup_bench() {
+  nested_cleanup
+  # cosmic-panel spawns applet processes that inherit the bench XDG_RUNTIME_DIR and
+  # can outlive the panel; reap them before deleting the temp tree so cleanup is clean.
+  local p pid
+  for p in /proc/[0-9]*; do
+    [ -r "$p/environ" ] || continue
+    pid="${p#/proc/}"
+    if [ "$pid" = "$$" ] || [ "$pid" = "$PPID" ]; then continue; fi
+    if tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "XDG_RUNTIME_DIR=$BENCH_DIR/runtime"; then
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
+  done
+  for _ in 1 2 3 4 5; do
+    rm -rf "$BENCH_DIR" 2>/dev/null && break
+    sleep 0.2
+  done
+}
+trap cleanup_bench EXIT
 
 COMP_OUT="$(nix build --no-link --print-out-paths "$ROOT_DIR#cosmic-comp")"
 PANEL_OUT="$(nix build --no-link --print-out-paths "$ROOT_DIR#cosmic-panel")"
