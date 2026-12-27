@@ -98,7 +98,7 @@ The overlay supplies the patched COSMIC components and Aerospace assets; module 
 
 ## Credits & license
 
-- **Project:** [aean](https://aean0x).
+- **Project:** COSMIC Aerospace, maintained by [aean0x](https://github.com/aean0x).
 - **Windows 7 icon pack:** [Windows 7 SVG with extras](https://gitlab.com/blackcrack/windows-7-svg-with-extras) by blackcrack.
 - **Aero glass sources:** [AeroThemePlasma](https://gitgud.io/aeroshell/atp/aerothemeplasma).
 - **Desktop:** [COSMIC](https://system76.com/cosmic) by System76.
