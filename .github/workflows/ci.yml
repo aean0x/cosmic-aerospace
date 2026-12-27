@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  proofread:
+    name: Doc and structure gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run scripts/proofread.sh
+        run: bash scripts/proofread.sh
+
+  static-checks:
+    name: Static syntax and patch checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Shell syntax
+        shell: bash
+        run: |
+          while IFS= read -r -d '' f; do
+            bash -n "$f"
+          done < <(git ls-files -z '*.sh')
+          echo "Shell syntax: ok"
+      - name: Python, JavaScript, and JSON syntax
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import ast
+          import json
+          import pathlib
+          import subprocess
+
+          def tracked(pattern):
+              out = subprocess.check_output(["git", "ls-files", "-z", pattern])
+              return [p for p in out.decode().split("\0") if p]
+
+          for f in tracked("*.py"):
+              ast.parse(pathlib.Path(f).read_text(encoding="utf-8"), filename=f)
+          for f in tracked("*.json"):
+              json.loads(pathlib.Path(f).read_text(encoding="utf-8"))
+          print("Python and JSON syntax: ok")
+          PY
+          if command -v node >/dev/null 2>&1; then
+            while IFS= read -r -d '' f; do
+              node --check "$f"
+            done < <(git ls-files -z '*.js' '*.mjs')
+            echo "JavaScript syntax: ok"
+          fi
+      - name: Unified patch structure and Cargo cleanliness
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import subprocess
+
+          HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+          out = subprocess.check_output(["git", "ls-files", "-z", "patches"])
+          patches = [p for p in out.decode().split("\0") if p.endswith(".patch")]
+          if not patches:
+              raise SystemExit("FAIL: no patches found")
+
+          total_hunks = 0
+          for name in patches:
+              path = pathlib.Path(name)
+              lines = path.read_text(encoding="utf-8").splitlines()
+              if not any(line.startswith("--- ") for line in lines) or not any(line.startswith("+++ ") for line in lines):
+                  raise SystemExit(f"FAIL: {name}: missing unified diff headers")
+              if any(line in ("+++ b/Cargo.toml", "+++ b/Cargo.lock") or line.startswith("+++ b/Cargo.toml\t") or line.startswith("+++ b/Cargo.lock\t") for line in lines):
+                  raise SystemExit(f"FAIL: {name}: touches Cargo.toml/Cargo.lock")
+              i = 0
+              hunks = 0
+              while i < len(lines):
+                  m = HUNK.match(lines[i])
+                  if not m:
+                      i += 1
+                      continue
+                  oldc = int(m.group(2) or "1")
+                  newc = int(m.group(4) or "1")
+                  o = n = 0
+                  i += 1
+                  while i < len(lines) and (o < oldc or n < newc):
+                      line = lines[i]
+                      if line.startswith("\\"):
+                          i += 1
+                          continue
+                      if line.startswith("+") and n < newc:
+                          n += 1
+                      elif line.startswith("-") and o < oldc:
+                          o += 1
+                      elif (line.startswith(" ") or line == "") and o < oldc and n < newc:
+                          o += 1
+                          n += 1
+                      else:
+                          raise SystemExit(f"FAIL: {name}:{i + 1}: unexpected hunk line {line!r}")
+                      i += 1
+                  if o != oldc or n != newc:
+                      raise SystemExit(f"FAIL: {name}: hunk count mismatch (old {o}/{oldc}, new {n}/{newc})")
+                  hunks += 1
+              if hunks == 0:
+                  raise SystemExit(f"FAIL: {name}: no hunks")
+              total_hunks += hunks
+          print(f"Unified patches: {len(patches)} files, {total_hunks} hunks, Cargo clean: ok")
+          PY
+
+  flake-check:
+    name: Nix flake evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run nix flake check --no-build
+        run: nix flake check --no-build
