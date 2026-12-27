@@ -1,0 +1,44 @@
+diff --git a/src/desktop/wayland/layer.rs b/src/desktop/wayland/layer.rs
+index 25756d4..4d5f655 100644
+--- a/src/desktop/wayland/layer.rs
++++ b/src/desktop/wayland/layer.rs
+@@ -60,7 +60,7 @@ pub fn layer_map_for_output(o: &Output) -> MutexGuard<'_, LayerMap> {
+                             .size
+                             .to_f64()
+                             .to_logical(o.current_scale().fractional_scale())
+-                            .to_i32_round();
++                            .to_i32_ceil();
+                         o.current_transform().transform_size(logical_size)
+                     })
+                     .unwrap_or_else(|| (0, 0).into()),
+@@ -261,7 +261,7 @@ impl LayerMap {
+                             .size
+                             .to_f64()
+                             .to_logical(output.current_scale().fractional_scale())
+-                            .to_i32_round();
++                            .to_i32_ceil();
+                         output.current_transform().transform_size(logical_size)
+                     })
+                     .unwrap_or_else(|| (0, 0).into()),
+diff --git a/src/wayland/output/xdg.rs b/src/wayland/output/xdg.rs
+index 84e2096..b7e810b 100644
+--- a/src/wayland/output/xdg.rs
++++ b/src/wayland/output/xdg.rs
+@@ -68,7 +68,7 @@ impl XdgOutput {
+                 .to_f64()
+                 .to_logical(inner.scale.fractional_scale())
+                 .to_client(client_scale)
+-                .to_i32_round();
++                .to_i32_ceil();
+             let transformed_size = inner.transform.transform_size(logical_size);
+             xdg_output.logical_size(transformed_size.w, transformed_size.h);
+         }
+@@ -127,7 +127,7 @@ impl XdgOutput {
+                         .to_f64()
+                         .to_logical(output.scale.fractional_scale())
+                         .to_client(client_scale)
+-                        .to_i32_round();
++                        .to_i32_ceil();
+                     let transformed_size = output.transform.transform_size(logical_size);
+                     instance.logical_size(transformed_size.w, transformed_size.h);
+                 }

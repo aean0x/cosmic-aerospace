@@ -19,6 +19,8 @@ use cosmic::cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_h
 use cosmic::cosmic_config::ConfigGet;
 use cosmic::desktop::{DesktopEntryData, fde};
 use cosmic::iced::keyboard;
+use cosmic::iced::platform_specific::shell::commands::blur as wayland_blur;
+use cosmic::iced::{Point, Size};
 use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1;
 
 use crate::config::*;
@@ -449,15 +451,15 @@ impl AeroTasks {
         let (pres, was_hov, close) = (hs.iter().filter_map(|h| self.thumbnails.get(h).map(|i| (h.clone(), i.clone()))).collect(), self.popup_hovered, self.close_preview());
         self.thumbnails = pres; self.popup_hovered = was_hov;
         let (pw, ph, bh) = (l.popup_w.round() as u32, l.popup_h.round() as u32, PanelMetrics::for_height(self.panel_height).bar_h.round() as i32);
+        let id = window::Id::unique();
         let open = surface::surface_task(surface::action::app_popup(
             |_| surface::action::LiveSettings { blur: Some(false), ..Default::default() },
             move |app: &mut Self| {
-                let id = window::Id::unique();
                 app.preview_popup = Some(PreviewPopup { id, group_idx: gi, app_id: app_id.clone(), anchor_x: ax, btn_w: bw, window_count: cnt });
                 let s = app.core.applet.get_popup_settings(app.core.main_window_id().unwrap(), id, Some((pw, ph)), None, None);
                 ui::configure_taskbar_popup(s, Limits::NONE.min_width(pw as f32).max_width(pw as f32).min_height(ph as f32).max_height(ph as f32), false, Rectangle { x: ax, y: 0, width: bw.max(30), height: bh }, TASKBAR_POPUP_GAP_PX, (Anchor::Top, Gravity::Top))
             }, None,
-        ));
+        )).chain(wayland_blur::blur(id, Some(vec![Rectangle::new(Point::ORIGIN, Size::new(pw as f32, ph as f32))])).discard());
         Task::batch([close, open])
     }
 
