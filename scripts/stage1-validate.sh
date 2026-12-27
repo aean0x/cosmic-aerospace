@@ -40,7 +40,7 @@ python3 - "$TMP_WORK/comp" <<'PYEOF'
 import pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
 frag = "\n".join(p.read_text() for p in root.rglob("aero_*.frag"))
-rs = "\n".join(p.read_text() for p in root.rglob("*.rs") if "aero" in p.name or "shaders" in str(p))
+rs = "\n".join(p.read_text() for p in root.rglob("*.rs"))
 uniforms = set(re.findall(r"uniform\s+\w+\s+(\w+)\s*;", frag))
 skip = {"tex", "size", "alpha", "tint", "tex_matrix", "matrix", "input_to_geo", "tex_size", "output_size"}
 missing = sorted(u for u in uniforms - skip if f'"{u}"' not in rs and f"'{u}'" not in rs)

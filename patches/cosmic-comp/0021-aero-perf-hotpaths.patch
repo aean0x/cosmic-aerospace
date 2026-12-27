@@ -1,0 +1,1388 @@
+diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+index 2a07e21..fc180a1 100644
+--- a/src/backend/render/mod.rs
++++ b/src/backend/render/mod.rs
+@@ -195,7 +195,7 @@ impl From<Id> for Key {
+     }
+ }
+ 
+-#[derive(PartialEq)]
++#[derive(Clone, Copy, PartialEq)]
+ struct IndicatorSettings {
+     thickness: u8,
+     outer_radius: [u8; 4],
+@@ -267,53 +267,54 @@ impl IndicatorShader {
+ 
+         user_data.insert_if_missing(|| IndicatorCache::new(HashMap::new()));
+         let mut cache = user_data.get::<IndicatorCache>().unwrap().borrow_mut();
++
++        let key = key.into();
++        let thickness_f: f32 = ((thickness as f64 * scale) / scale) as f32;
++        let make_uniforms = || {
++            vec![
++                Uniform::new(
++                    "color",
++                    [color[0] * alpha, color[1] * alpha, color[2] * alpha],
++                ),
++                Uniform::new("thickness", thickness_f),
++                Uniform::new(
++                    "radius",
++                    [
++                        outer_radius[0] as f32,
++                        outer_radius[1] as f32,
++                        outer_radius[2] as f32,
++                        outer_radius[3] as f32,
++                    ],
++                ),
++                Uniform::new("scale", scale as f32),
++                Uniform::new("opacity", alpha),
++            ]
++        };
++        if let Some((old_settings, elem)) = cache.get_mut(&key) {
++            if *old_settings != settings {
++                elem.update_uniforms(make_uniforms());
++                *old_settings = settings;
++            }
++            if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
++                elem.resize(geo.as_logical(), None);
++            }
++            return elem.clone();
++        }
+         cache.retain(|k, _| match k {
+             Key::Static(w) => w.upgrade().is_some(),
+             Key::Group(w) => w.upgrade().is_some(),
+             Key::Window(_, w) => w.alive(),
+         });
+-
+-        let key = key.into();
+-        if cache
+-            .get(&key)
+-            .filter(|(old_settings, _)| &settings == old_settings)
+-            .is_none()
+-        {
+-            let thickness: f32 = ((thickness as f64 * scale) / scale) as f32;
+-            let shader = Self::get(renderer);
+-
+-            let elem = PixelShaderElement::new(
+-                shader,
+-                geo.as_logical(),
+-                None, //TODO
+-                alpha,
+-                vec![
+-                    Uniform::new(
+-                        "color",
+-                        [color[0] * alpha, color[1] * alpha, color[2] * alpha],
+-                    ),
+-                    Uniform::new("thickness", thickness),
+-                    Uniform::new(
+-                        "radius",
+-                        [
+-                            outer_radius[0] as f32,
+-                            outer_radius[1] as f32,
+-                            outer_radius[2] as f32,
+-                            outer_radius[3] as f32,
+-                        ],
+-                    ),
+-                    Uniform::new("scale", scale as f32),
+-                ],
+-                Kind::Unspecified,
+-            );
+-            cache.insert(key.clone(), (settings, elem));
+-        }
+-
+-        let elem = &mut cache.get_mut(&key).unwrap().1;
+-        if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
+-            elem.resize(geo.as_logical(), None);
+-        }
+-        elem.clone()
++        let elem = PixelShaderElement::new(
++            Self::get(renderer),
++            geo.as_logical(),
++            None, //TODO
++            1.0,
++            make_uniforms(),
++            Kind::Unspecified,
++        );
++        cache.insert(key, (settings, elem.clone()));
++        elem
+     }
+ }
+ 
+@@ -352,7 +353,7 @@ pub fn aero_peek_wireframe_palette(
+ 
+ pub struct AeroPeekSheetShader(pub GlesPixelProgram);
+ 
+-#[derive(PartialEq)]
++#[derive(Clone, Copy, PartialEq)]
+ struct AeroPeekSheetSettings {
+     outer_radius: [u8; 4],
+     alpha: f32,
+@@ -400,55 +401,57 @@ impl AeroPeekSheetShader {
+ 
+         user_data.insert_if_missing(|| AeroPeekSheetCache::new(HashMap::new()));
+         let mut cache = user_data.get::<AeroPeekSheetCache>().unwrap().borrow_mut();
++
++        let key = key.into();
++        let make_uniforms = || {
++            vec![
++                Uniform::new("glass_color", glass_color),
++                Uniform::new("bevel_color", bevel_color),
++                Uniform::new("outer_color", outer_color),
++                Uniform::new(
++                    "radius",
++                    [
++                        outer_radius[0] as f32,
++                        outer_radius[1] as f32,
++                        outer_radius[2] as f32,
++                        outer_radius[3] as f32,
++                    ],
++                ),
++                Uniform::new("scale", scale as f32),
++                Uniform::new("opacity", alpha),
++            ]
++        };
++        if let Some((old_settings, elem)) = cache.get_mut(&key) {
++            if *old_settings != settings {
++                elem.update_uniforms(make_uniforms());
++                *old_settings = settings;
++            }
++            if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
++                elem.resize(geo.as_logical(), None);
++            }
++            return elem.clone();
++        }
+         cache.retain(|k, _| match k {
+             Key::Static(w) => w.upgrade().is_some(),
+             Key::Group(w) => w.upgrade().is_some(),
+             Key::Window(_, w) => w.alive(),
+         });
+-
+-        let key = key.into();
+-        if cache
+-            .get(&key)
+-            .filter(|(old_settings, _)| &settings == old_settings)
+-            .is_none()
+-        {
+-            let shader = Self::get(renderer);
+-            let elem = PixelShaderElement::new(
+-                shader,
+-                geo.as_logical(),
+-                None,
+-                alpha,
+-                vec![
+-                    Uniform::new("glass_color", glass_color),
+-                    Uniform::new("bevel_color", bevel_color),
+-                    Uniform::new("outer_color", outer_color),
+-                    Uniform::new(
+-                        "radius",
+-                        [
+-                            outer_radius[0] as f32,
+-                            outer_radius[1] as f32,
+-                            outer_radius[2] as f32,
+-                            outer_radius[3] as f32,
+-                        ],
+-                    ),
+-                    Uniform::new("scale", scale as f32),
+-                ],
+-                Kind::Unspecified,
+-            );
+-            cache.insert(key.clone(), (settings, elem));
+-        }
+-
+-        let elem = &mut cache.get_mut(&key).unwrap().1;
+-        if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
+-            elem.resize(geo.as_logical(), None);
+-        }
+-        elem.clone()
++        let elem = PixelShaderElement::new(
++            Self::get(renderer),
++            geo.as_logical(),
++            None,
++            1.0,
++            make_uniforms(),
++            Kind::Unspecified,
++        );
++        cache.insert(key, (settings, elem.clone()));
++        elem
+     }
+ }
+ 
+ pub struct BackdropShader(pub GlesPixelProgram);
+ 
+-#[derive(PartialEq)]
++#[derive(Clone, Copy, PartialEq)]
+ struct BackdropSettings {
+     radius: f32,
+     alpha: f32,
+@@ -487,42 +490,43 @@ impl BackdropShader {
+ 
+         user_data.insert_if_missing(|| BackdropCache::new(HashMap::new()));
+         let mut cache = user_data.get::<BackdropCache>().unwrap().borrow_mut();
++
++        let key = key.into();
++        let make_uniforms = || {
++            vec![
++                Uniform::new(
++                    "color",
++                    [color[0] * alpha, color[1] * alpha, color[2] * alpha],
++                ),
++                Uniform::new("radius", radius),
++                Uniform::new("opacity", alpha),
++            ]
++        };
++        if let Some((old_settings, elem)) = cache.get_mut(&key) {
++            if *old_settings != settings {
++                elem.update_uniforms(make_uniforms());
++                *old_settings = settings;
++            }
++            if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
++                elem.resize(geo.as_logical(), None);
++            }
++            return elem.clone();
++        }
+         cache.retain(|k, _| match k {
+             Key::Static(w) => w.upgrade().is_some(),
+             Key::Group(a) => a.upgrade().is_some(),
+             Key::Window(_, w) => w.alive(),
+         });
+-
+-        let key = key.into();
+-        if cache
+-            .get(&key)
+-            .filter(|(old_settings, _)| &settings == old_settings)
+-            .is_none()
+-        {
+-            let shader = Self::get(renderer);
+-
+-            let elem = PixelShaderElement::new(
+-                shader,
+-                geo.as_logical(),
+-                None, // TODO
+-                alpha,
+-                vec![
+-                    Uniform::new(
+-                        "color",
+-                        [color[0] * alpha, color[1] * alpha, color[2] * alpha],
+-                    ),
+-                    Uniform::new("radius", radius),
+-                ],
+-                Kind::Unspecified,
+-            );
+-            cache.insert(key.clone(), (settings, elem));
+-        }
+-
+-        let elem = &mut cache.get_mut(&key).unwrap().1;
+-        if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
+-            elem.resize(geo.as_logical(), None);
+-        }
+-        elem.clone()
++        let elem = PixelShaderElement::new(
++            Self::get(renderer),
++            geo.as_logical(),
++            None, // TODO
++            1.0,
++            make_uniforms(),
++            Kind::Unspecified,
++        );
++        cache.insert(key, (settings, elem.clone()));
++        elem
+     }
+ }
+ 
+@@ -547,6 +551,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+             UniformName::new("thickness", UniformType::_1f),
+             UniformName::new("scale", UniformType::_1f),
+             UniformName::new("radius", UniformType::_4f),
++            UniformName::new("opacity", UniformType::_1f),
+         ],
+     )?;
+     let rectangle_shader = renderer.compile_custom_pixel_shader(
+@@ -554,6 +559,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+         &[
+             UniformName::new("color", UniformType::_3f),
+             UniformName::new("radius", UniformType::_1f),
++            UniformName::new("opacity", UniformType::_1f),
+         ],
+     )?;
+     let postprocess_shader = renderer.compile_custom_texture_shader(
+@@ -586,7 +592,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+         ],
+     )?;
+     let blur_shaders = BlurShaders::compile(renderer)?;
+-    let aero_assets = wayland::blur_effect::AeroAssets::compile(renderer)?;
++    let aero_assets = Arc::new(wayland::blur_effect::AeroAssets::compile(renderer)?);
+     let aero_peek_sheet_shader = renderer.compile_custom_pixel_shader(
+         AERO_PEEK_SHEET_SHADER,
+         &[
+@@ -595,6 +601,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+             UniformName::new("outer_color", UniformType::_3f),
+             UniformName::new("radius", UniformType::_4f),
+             UniformName::new("scale", UniformType::_1f),
++            UniformName::new("opacity", UniformType::_1f),
+         ],
+     )?;
+ 
+diff --git a/src/backend/render/shaders/aero_glass.frag b/src/backend/render/shaders/aero_glass.frag
+index 10c3d71..b87cbf8 100644
+--- a/src/backend/render/shaders/aero_glass.frag
++++ b/src/backend/render/shaders/aero_glass.frag
+@@ -112,7 +112,10 @@ void main() {
+             + coverage * (tint_rgb * color_balance)
+             + (1.0 - coverage) * fallback_rgb;
+ 
+-        if (browser_tab_frost_height > 0.0) {
++        if (browser_tab_frost_height > 0.0
++                && (browser_frost_params.y > 0.0
++                    || browser_frost_params.z > 0.0
++                    || browser_frost_params.w > 0.0)) {
+             float top_h = max(browser_tab_frost_height, 1.0);
+             float tail_h = max(browser_frost_params.x, 1.0);
+             float peak_lift = browser_frost_params.y;
+diff --git a/src/backend/render/shaders/aero_peek_sheet.frag b/src/backend/render/shaders/aero_peek_sheet.frag
+index 6fabeec..632081f 100644
+--- a/src/backend/render/shaders/aero_peek_sheet.frag
++++ b/src/backend/render/shaders/aero_peek_sheet.frag
+@@ -1,5 +1,6 @@
+ precision highp float;
+ uniform float alpha;
++uniform float opacity;
+ #if defined(DEBUG_FLAGS)
+ uniform float tint;
+ #endif
+@@ -76,8 +77,8 @@ void main() {
+     rgb = rgb * (1.0 - outer_a) + outer_color * outer_a;
+     out_a = outer_a + out_a * (1.0 - outer_a);
+ 
+-    float final_a = clamp(out_a * alpha * inside, 0.0, 1.0);
+-    vec3 final_rgb = rgb * alpha * inside;
++    float final_a = clamp(out_a * alpha * opacity * inside, 0.0, 1.0);
++    vec3 final_rgb = rgb * alpha * opacity * inside;
+ 
+     #if defined(DEBUG_FLAGS)
+     if (tint == 1.0)
+diff --git a/src/backend/render/shaders/rounded_outline.frag b/src/backend/render/shaders/rounded_outline.frag
+index d3266e6..c613ef4 100644
+--- a/src/backend/render/shaders/rounded_outline.frag
++++ b/src/backend/render/shaders/rounded_outline.frag
+@@ -1,5 +1,6 @@
+ precision highp float;
+ uniform float alpha;
++uniform float opacity;
+ #if defined(DEBUG_FLAGS)
+ uniform float tint;
+ #endif
+@@ -53,11 +54,19 @@ void main() {
+         }
+     }
+ 
+-    vec4 mix_color = mix(vec4(0.0, 0.0, 0.0, 0.0), vec4(color, alpha), outer_alpha * inner_alpha);
++    float coverage = outer_alpha * inner_alpha;
++    vec4 mix_color = mix(vec4(0.0, 0.0, 0.0, 0.0), vec4(color, alpha * opacity), coverage);
+ 
+     #if defined(DEBUG_FLAGS)
+-    if (tint == 1.0)
++    if (tint == 1.0) {
+         mix_color = vec4(0.0, 0.3, 0.0, 0.2) + mix_color * 0.8;
++    } else if (coverage <= 0.0) {
++        discard;
++    }
++    #else
++    if (coverage <= 0.0) {
++        discard;
++    }
+     #endif
+ 
+     gl_FragColor = mix_color;
+diff --git a/src/backend/render/shaders/rounded_rectangle.frag b/src/backend/render/shaders/rounded_rectangle.frag
+index e743f51..554eaee 100644
+--- a/src/backend/render/shaders/rounded_rectangle.frag
++++ b/src/backend/render/shaders/rounded_rectangle.frag
+@@ -1,5 +1,6 @@
+ precision highp float;
+ uniform float alpha;
++uniform float opacity;
+ #if defined(DEBUG_FLAGS)
+ uniform float tint;
+ #endif
+@@ -26,7 +27,7 @@ void main() {
+     float distance = rounded_box(location - center, size / 2.0, corners);
+     float smoothedAlpha = 1.0 - smoothstep(0.0, 1.0, distance);
+ 
+-    mix_color = mix(vec4(0.0, 0.0, 0.0, 0.0), vec4(color, alpha), smoothedAlpha);
++    mix_color = mix(vec4(0.0, 0.0, 0.0, 0.0), vec4(color, alpha * opacity), smoothedAlpha);
+ 
+     #if defined(DEBUG_FLAGS)
+     if (tint == 1.0)
+diff --git a/src/backend/render/shaders/shadow.frag b/src/backend/render/shaders/shadow.frag
+index fb72349..399593b 100644
+--- a/src/backend/render/shaders/shadow.frag
++++ b/src/backend/render/shaders/shadow.frag
+@@ -98,6 +98,24 @@ void main() {
+     vec3 coords_geo = input_to_geo * vec3(v_coords, 1.0);
+     vec3 coords_window_geo = window_input_to_geo * vec3(v_coords, 1.0);
+ 
++    // Cut out the inside of the window geometry if requested. Evaluate the cutout before
++    // the expensive rounded-box shadow and discard fully occluded interior fragments.
++    float cutout_alpha = 0.0;
++    if (window_geo_size != vec2(0.0, 0.0)) {
++        if (0.0 <= coords_window_geo.x && coords_window_geo.x <= window_geo_size.x
++                && 0.0 <= coords_window_geo.y && coords_window_geo.y <= window_geo_size.y) {
++            cutout_alpha = rounding_alpha(coords_window_geo.xy, window_geo_size, window_corner_radius);
++            if (cutout_alpha >= 1.0) {
++                #if defined(DEBUG_FLAGS)
++                if (tint != 1.0)
++                #endif
++                {
++                    discard;
++                }
++            }
++        }
++    }
++
+     vec4 color = shadow_color;
+ 
+     float shadow_value;
+@@ -119,13 +137,8 @@ void main() {
+     }
+     color = color * shadow_value;
+ 
+-    // Cut out the inside of the window geometry if requested.
+-    if (window_geo_size != vec2(0.0, 0.0)) {
+-        if (0.0 <= coords_window_geo.x && coords_window_geo.x <= window_geo_size.x
+-                && 0.0 <= coords_window_geo.y && coords_window_geo.y <= window_geo_size.y) {
+-            float alpha = rounding_alpha(coords_window_geo.xy, window_geo_size, window_corner_radius);
+-            color = color * (1.0 - alpha);
+-        }
++    if (cutout_alpha > 0.0) {
++        color = color * (1.0 - cutout_alpha);
+     }
+ 
+     color = color * alpha;
+diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
+index 10e6e95..088bea1 100644
+--- a/src/backend/render/wayland/aero_config.rs
++++ b/src/backend/render/wayland/aero_config.rs
+@@ -1,7 +1,7 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+ 
+ use std::path::Path;
+-use std::sync::LazyLock;
++use std::sync::{Arc, LazyLock};
+ 
+ use cosmic_config::{Config, CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry};
+ use parking_lot::RwLock;
+@@ -162,14 +162,31 @@ impl AeroGlassConfig {
+ 
+ #[derive(Clone, Debug)]
+ pub struct LiveAeroConfig {
+-    pub cfg: AeroGlassConfig,
++    pub raw: AeroGlassConfig,
++    pub resolved: Arc<AeroGlassConfig>,
+     pub cosmic_accent: Option<[f32; 3]>,
+     pub generation: u64,
+ }
+ 
++fn resolve_live_cfg(raw: &AeroGlassConfig, accent: Option<[f32; 3]>) -> AeroGlassConfig {
++    let mut cfg = raw.clone();
++    if cfg.follow_cosmic_accent
++        && let Some(accent) = accent
++    {
++        let (h, s, v) = glass_hsv_from_accent(accent);
++        cfg.hue = h;
++        cfg.saturation = s;
++        cfg.brightness = v;
++    }
++    cfg
++}
++
+ pub static AERO_CONFIG: LazyLock<RwLock<LiveAeroConfig>> = LazyLock::new(|| {
++    let raw = AeroGlassConfig::load();
++    let resolved = Arc::new(resolve_live_cfg(&raw, None));
+     RwLock::new(LiveAeroConfig {
+-        cfg: AeroGlassConfig::load(),
++        raw,
++        resolved,
+         cosmic_accent: None,
+         generation: 1,
+     })
+@@ -178,8 +195,9 @@ pub static AERO_CONFIG: LazyLock<RwLock<LiveAeroConfig>> = LazyLock::new(|| {
+ pub fn reload_aero_config() -> u64 {
+     let new_cfg = AeroGlassConfig::load();
+     let mut guard = AERO_CONFIG.write();
+-    if guard.cfg != new_cfg {
+-        guard.cfg = new_cfg;
++    if guard.raw != new_cfg {
++        guard.raw = new_cfg;
++        guard.resolved = Arc::new(resolve_live_cfg(&guard.raw, guard.cosmic_accent));
+         guard.generation = guard.generation.wrapping_add(1);
+     }
+     guard.generation
+@@ -203,7 +221,8 @@ pub fn update_cosmic_accent(rgb: [f32; 3]) -> bool {
+         return false;
+     }
+     guard.cosmic_accent = Some(clamped);
+-    if guard.cfg.follow_cosmic_accent {
++    if guard.raw.follow_cosmic_accent {
++        guard.resolved = Arc::new(resolve_live_cfg(&guard.raw, Some(clamped)));
+         guard.generation = guard.generation.wrapping_add(1);
+         true
+     } else {
+@@ -211,20 +230,11 @@ pub fn update_cosmic_accent(rgb: [f32; 3]) -> bool {
+     }
+ }
+ 
+-pub fn current_aero_config() -> (AeroGlassConfig, u64) {
++pub fn current_aero_config() -> (Arc<AeroGlassConfig>, u64) {
+     let guard = AERO_CONFIG.read();
+-    let mut cfg = guard.cfg.clone();
+-    if cfg.follow_cosmic_accent
+-        && let Some(accent) = guard.cosmic_accent
+-    {
+-        let (h, s, v) = glass_hsv_from_accent(accent);
+-        cfg.hue = h;
+-        cfg.saturation = s;
+-        cfg.brightness = v;
+-    }
+-    (cfg, guard.generation)
++    (Arc::clone(&guard.resolved), guard.generation)
+ }
+-#[derive(Clone, Copy, Debug, PartialEq)]
++#[derive(Clone, Copy, Debug, PartialEq, Default)]
+ pub struct ResolvedAeroBalances {
+     pub rgb: [f32; 3],
+     pub color_alpha: f32,
+diff --git a/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
+index e5dea2f..bfaaf2e 100644
+--- a/src/backend/render/wayland/aero_layer_glass.rs
++++ b/src/backend/render/wayland/aero_layer_glass.rs
+@@ -90,8 +90,10 @@ pub fn should_frame_layer(
+         return false;
+     }
+     let ns = namespace.trim();
+-    let lower = ns.to_ascii_lowercase();
+-    if lower.starts_with("aero-") || lower.starts_with("aero_") {
++    if ["aero-", "aero_"].iter().any(|prefix| {
++        ns.len() >= prefix.len()
++            && ns.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
++    }) {
+         return false;
+     }
+     !cfg
+diff --git a/src/backend/render/wayland/aero_popup_fade.rs b/src/backend/render/wayland/aero_popup_fade.rs
+index dd9458a..b612825 100644
+--- a/src/backend/render/wayland/aero_popup_fade.rs
++++ b/src/backend/render/wayland/aero_popup_fade.rs
+@@ -117,10 +117,7 @@ pub fn popup_fade_alpha(
+     }
+     let now = Instant::now();
+     let mut st = STATE.lock().unwrap();
+-    st.entries.retain(|_, e| {
+-        e.weak.upgrade().is_ok()
+-            && now.saturating_duration_since(e.started) < Duration::from_secs(30)
+-    });
++    st.entries.retain(|_, e| e.weak.upgrade().is_ok());
+     st.seen_blur.retain(|_, w| w.upgrade().is_ok());
+     let id = surface.id();
+     st.awaiting.remove(&id);
+diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
+index 1ecaa5d..870c989 100644
+--- a/src/backend/render/wayland/blur_effect.rs
++++ b/src/backend/render/wayland/blur_effect.rs
+@@ -1,6 +1,6 @@
+ use std::{
+     borrow::{Borrow, BorrowMut},
+-    sync::{LazyLock, Mutex},
++    sync::{Arc, LazyLock, Mutex},
+ };
+ 
+ use glam::{Affine2, Mat3, Vec2};
+@@ -31,7 +31,7 @@ use crate::{
+         element::AsGlowRenderer,
+         wayland::{
+             aero_config::{
+-                AeroGlassConfig, current_aero_config, resolve_balances,
++                AeroGlassConfig, ResolvedAeroBalances, current_aero_config, resolve_balances,
+                 aero_glass_gradient_stops, browser_tab_halo_peak, resolve_browser_luminescence,
+             },
+             clipped_surface::ClippingShader,
+@@ -325,11 +325,11 @@ impl AeroAssets {
+         })
+     }
+ 
+-    pub fn get<R: AsGlowRenderer>(renderer: &R) -> Self {
++    pub fn get<R: AsGlowRenderer>(renderer: &R) -> Arc<Self> {
+         Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
+             .egl_context()
+             .user_data()
+-            .get::<AeroAssets>()
++            .get::<Arc<AeroAssets>>()
+             .expect("AeroAssets not initialized")
+             .clone()
+     }
+@@ -433,9 +433,10 @@ pub struct BlurElement {
+     input_to_geo: Mat3,
+     scaling_shaders: BlurShaders,
+     render_shader: GlesTexProgram,
+-    aero_assets: AeroAssets,
++    aero_assets: Arc<AeroAssets>,
+     aero_cfg: AeroGlassConfig,
+     aero_ctx: AeroContext,
++    balances: ResolvedAeroBalances,
+     region: Vec<Rectangle<i32, Logical>>,
+     offset: f64,
+     passes: usize,
+@@ -612,6 +613,7 @@ impl BlurElement {
+             full_window_geometry.size.w as f32,
+             full_window_geometry.size.h as f32,
+         ];
++        let mut resolved_balances = ResolvedAeroBalances::default();
+         let (render_shader, uniforms) = if aero_cfg.enabled {
+             let balances = resolve_balances(
+                 &aero_cfg,
+@@ -620,6 +622,7 @@ impl BlurElement {
+                 aero_ctx.is_panel_or_popup,
+                 aero_ctx.window_alpha,
+             );
++            resolved_balances = balances;
+             (
+                 aero_assets.aero_glass.clone(),
+                 vec![
+@@ -755,7 +758,10 @@ impl BlurElement {
+         state.renderer_id = Some(renderer_id);
+         state.offset = blur_offset;
+         state.passes = blur_passes;
+-        state.region = region.to_vec();
++        if state.region.as_slice() != region {
++            state.region.clear();
++            state.region.extend_from_slice(region);
++        }
+         state.src = src;
+         state.aero_generation = aero_generation;
+         state.aero_active = aero_ctx.active;
+@@ -781,6 +787,7 @@ impl BlurElement {
+             aero_assets,
+             aero_cfg,
+             aero_ctx,
++            balances: resolved_balances,
+             offset: state.offset,
+             passes: state.passes,
+             region: region
+@@ -909,6 +916,7 @@ where
+         let needs_alloc = |existing: Option<Size<i32, Buffer>>| {
+             existing.is_none_or(|sz| sz != cap_size)
+         };
++        let mut reallocated = false;
+         if needs_alloc(existing_main) {
+             pair.main.take();
+             let gl_texture = renderer
+@@ -916,6 +924,7 @@ where
+                 .create_buffer(Fourcc::Abgr8888, cap_size)
+                 .map_err(R::from_gles_error)?;
+             pair.main = Some(R::tex_from_gl(&ctx_id, gl_texture));
++            reallocated = true;
+         }
+         if needs_alloc(existing_scratch) {
+             pair.scratch.take();
+@@ -924,14 +933,35 @@ where
+                 .create_buffer(Fourcc::Abgr8888, cap_size)
+                 .map_err(R::from_gles_error)?;
+             pair.scratch = Some(R::tex_from_gl(&ctx_id, gl_texture));
++            reallocated = true;
+         }
+ 
+         let mut texture = R::tex_to_gl(&ctx_id, pair.main.as_ref().unwrap()).unwrap();
+         let mut off_texture = R::tex_to_gl(&ctx_id, pair.scratch.as_ref().unwrap()).unwrap();
+         std::mem::drop(renderer);
++        if reallocated {
++            gles_frame
++                .with_context(|gl| unsafe {
++                    for id in [texture.tex_id(), off_texture.tex_id()] {
++                        gl.BindTexture(ffi::TEXTURE_2D, id);
++                        gl.TexParameteri(
++                            ffi::TEXTURE_2D,
++                            ffi::TEXTURE_WRAP_S,
++                            ffi::CLAMP_TO_EDGE as i32,
++                        );
++                        gl.TexParameteri(
++                            ffi::TEXTURE_2D,
++                            ffi::TEXTURE_WRAP_T,
++                            ffi::CLAMP_TO_EDGE as i32,
++                        );
++                    }
++                })
++                .map_err(R::from_gles_error)?;
++        }
+ 
+         let guard_pad = (self.offset.ceil() as i32 * 2 + 4).max(8);
+-        let sync = blit_from_active_fb(
++        // Same GL context: commands stay ordered, so no CPU fence wait is required.
++        let _ = blit_from_active_fb(
+             gles_frame,
+             src,
+             dst,
+@@ -941,7 +971,6 @@ where
+             guard_pad,
+         )
+         .map_err(R::from_gles_error)?;
+-        gles_frame.wait(&sync).map_err(R::from_gles_error)?;
+ 
+         let mut textures = [&mut texture, &mut off_texture];
+         render_blur(
+@@ -1016,7 +1045,8 @@ where
+         let texture_ref = texture.lock().unwrap();
+         if let Some(tex) = texture_ref.main.as_ref() {
+             let alpha = self.aero_ctx.window_alpha;
+-            let mut glass_uniforms = self.uniforms.clone();
++            let mut glass_uniforms = Vec::with_capacity(self.uniforms.len() + 2);
++            glass_uniforms.extend_from_slice(&self.uniforms);
+             let cap_size = tex.size();
+             let active_w = self.src.w.max(1.0) as f32;
+             let active_h = self.src.h.max(1.0) as f32;
+@@ -1064,13 +1094,7 @@ where
+             draw_res?;
+ 
+             if self.aero_cfg.enabled && !damage.is_empty() {
+-                let balances = resolve_balances(
+-                    &self.aero_cfg,
+-                    self.aero_ctx.active,
+-                    self.aero_ctx.maximized,
+-                    self.aero_ctx.is_panel_or_popup,
+-                    alpha,
+-                );
++                let balances = self.balances;
+                 let gles_frame =
+                     BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame));
+                 let fb_size = gles_frame.output_size();
+@@ -1444,7 +1468,12 @@ fn blit_from_active_fb(
+             }
+         }
+         std::mem::drop(renderer);
+-        frame.blit_to(&mut fb, clamped_dst, clamped_target, TextureFilter::Linear)
++        let filter = if clamped_dst.size == clamped_target.size {
++            TextureFilter::Nearest
++        } else {
++            TextureFilter::Linear
++        };
++        frame.blit_to(&mut fb, clamped_dst, clamped_target, filter)
+     }
+ }
+ 
+@@ -1467,7 +1496,6 @@ fn render_blur(
+ 
+     for i in 0..passes {
+         let [src_tex, target_tex] = textures;
+-        let src_tex_id = src_tex.tex_id();
+         let mut fb = renderer.bind(*target_tex)?;
+ 
+         let raw_adj = active_size.downscale(1 << i);
+@@ -1478,27 +1506,18 @@ fn render_blur(
+             .to_physical(1);
+ 
+         let mut frame = renderer.render(&mut fb, cap_phys, Transform::Normal)?;
+-        let guards: Vec<Rectangle<i32, Physical>> =
+-            subrect_guard_rects(target_tex_size, cap_phys, guard_pad)
+-                .into_iter()
+-                .flatten()
+-                .collect();
+-        if !guards.is_empty() {
+-            frame.clear(Color32F::new(0., 0., 0., 0.), &guards)?;
++        let mut guards = [Rectangle::<i32, Physical>::default(); 2];
++        let mut guard_len = 0usize;
++        for rect in subrect_guard_rects(target_tex_size, cap_phys, guard_pad)
++            .into_iter()
++            .flatten()
++        {
++            guards[guard_len] = rect;
++            guard_len += 1;
++        }
++        if guard_len > 0 {
++            frame.clear(Color32F::new(0., 0., 0., 0.), &guards[..guard_len])?;
+         }
+-        frame.with_context(|gl| unsafe {
+-            gl.BindTexture(ffi::TEXTURE_2D, src_tex_id);
+-            gl.TexParameteri(
+-                ffi::TEXTURE_2D,
+-                ffi::TEXTURE_WRAP_S,
+-                ffi::CLAMP_TO_EDGE as i32,
+-            );
+-            gl.TexParameteri(
+-                ffi::TEXTURE_2D,
+-                ffi::TEXTURE_WRAP_T,
+-                ffi::CLAMP_TO_EDGE as i32,
+-            );
+-        })?;
+         frame.render_texture_from_to(
+             src_tex,
+             Rectangle::from_size(adjusted_tex_size.to_f64()),
+@@ -1521,7 +1540,6 @@ fn render_blur(
+ 
+     for i in 0..passes {
+         let [src_tex, target_tex] = textures;
+-        let src_tex_id = src_tex.tex_id();
+         let mut fb = renderer.bind(*target_tex)?;
+ 
+         let raw_adj = active_size.downscale(1 << (passes - i));
+@@ -1533,28 +1551,19 @@ fn render_blur(
+ 
+         let mut frame = renderer.render(&mut fb, cap_phys, Transform::Normal)?;
+         if i + 1 < passes {
+-            let guards: Vec<Rectangle<i32, Physical>> =
+-                subrect_guard_rects(target_tex_size, cap_phys, guard_pad)
+-                    .into_iter()
+-                    .flatten()
+-                    .collect();
+-            if !guards.is_empty() {
+-                frame.clear(Color32F::new(0., 0., 0., 0.), &guards)?;
++            let mut guards = [Rectangle::<i32, Physical>::default(); 2];
++            let mut guard_len = 0usize;
++            for rect in subrect_guard_rects(target_tex_size, cap_phys, guard_pad)
++                .into_iter()
++                .flatten()
++            {
++                guards[guard_len] = rect;
++                guard_len += 1;
++            }
++            if guard_len > 0 {
++                frame.clear(Color32F::new(0., 0., 0., 0.), &guards[..guard_len])?;
+             }
+         }
+-        frame.with_context(|gl| unsafe {
+-            gl.BindTexture(ffi::TEXTURE_2D, src_tex_id);
+-            gl.TexParameteri(
+-                ffi::TEXTURE_2D,
+-                ffi::TEXTURE_WRAP_S,
+-                ffi::CLAMP_TO_EDGE as i32,
+-            );
+-            gl.TexParameteri(
+-                ffi::TEXTURE_2D,
+-                ffi::TEXTURE_WRAP_T,
+-                ffi::CLAMP_TO_EDGE as i32,
+-            );
+-        })?;
+         frame.render_texture_from_to(
+             src_tex,
+             Rectangle::from_size(adjusted_tex_size.to_f64()),
+diff --git a/src/shell/element/aero_decorations.rs b/src/shell/element/aero_decorations.rs
+index 0019948..e7e18a7 100644
+--- a/src/shell/element/aero_decorations.rs
++++ b/src/shell/element/aero_decorations.rs
+@@ -15,16 +15,28 @@ use super::window::{CosmicWindowInternal, Message, SSD_HEIGHT, SSD_HEIGHT_MAXIMI
+ /// Chromium-family browsers and installed web apps (OWAs/PWAs) allowed to keep Wayland CSD
+ /// (opaque tabs/chrome in translucent GTK glass titlebar + 8px glass borders) while
+ /// `cosmic-comp` renders live 4-strip Aero blur strictly behind their visible frame rect.
++fn strip_desktop_suffix_ci(id: &str) -> &str {
++    const SUFFIX: &str = ".desktop";
++    if id.len() >= SUFFIX.len()
++        && id.is_char_boundary(id.len() - SUFFIX.len())
++        && id[id.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX)
++    {
++        &id[..id.len() - SUFFIX.len()]
++    } else {
++        id
++    }
++}
++
++fn starts_with_ci(s: &str, prefix: &str) -> bool {
++    s.len() >= prefix.len() && s.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
++}
++
+ pub fn is_aero_csd_browser_app_id(app_id: &str) -> bool {
+-    let norm = app_id.trim().to_ascii_lowercase();
+-    let base = norm.strip_suffix(".desktop").unwrap_or(&norm);
+-    let configured = crate::backend::render::wayland::aero_config::current_aero_config()
+-        .0
+-        .csd_glass_app_ids;
+-    if configured.iter().any(|id| {
+-        let id = id.trim().to_ascii_lowercase();
+-        let id = id.strip_suffix(".desktop").unwrap_or(&id);
+-        !id.is_empty() && id == base
++    let base = strip_desktop_suffix_ci(app_id.trim());
++    let configured = crate::backend::render::wayland::aero_config::current_aero_config();
++    if configured.0.csd_glass_app_ids.iter().any(|id| {
++        let id = strip_desktop_suffix_ci(id.trim());
++        !id.is_empty() && id.eq_ignore_ascii_case(base)
+     }) {
+         return true;
+     }
+@@ -39,14 +51,16 @@ pub fn is_aero_csd_browser_app_id(app_id: &str) -> bool {
+         "crx_",
+         "ffpwa-",
+     ] {
+-        if let Some(rest) = base.strip_prefix(prefix)
+-            && !rest.is_empty()
+-        {
++        if starts_with_ci(base, prefix) && base.len() > prefix.len() {
+             return true;
+         }
+     }
+     false
+ }
++
++pub fn is_aero_csd_browser_surface(surface: &crate::shell::element::CosmicSurface) -> bool {
++    surface.with_app_id(is_aero_csd_browser_app_id)
++}
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum CaptionKind {
+     Minimize,
+diff --git a/src/shell/element/surface.rs b/src/shell/element/surface.rs
+index f5f57a5..c503aa6 100644
+--- a/src/shell/element/surface.rs
++++ b/src/shell/element/surface.rs
+@@ -237,19 +237,25 @@ impl CosmicSurface {
+     }
+ 
+     pub fn app_id(&self) -> String {
++        self.with_app_id(str::to_string)
++    }
++
++    /// Runs `f` with the app id borrowed, avoiding a String clone on hot paths.
++    pub fn with_app_id<R>(&self, f: impl FnOnce(&str) -> R) -> R {
+         match self.0.underlying_surface() {
+             WindowSurface::Wayland(toplevel) => with_states(toplevel.wl_surface(), |states| {
+-                states
++                let data = states
+                     .data_map
+                     .get::<XdgToplevelSurfaceData>()
+                     .unwrap()
+                     .lock()
+-                    .unwrap()
+-                    .app_id
+-                    .clone()
+-                    .unwrap_or_default()
++                    .unwrap();
++                f(data.app_id.as_deref().unwrap_or_default())
+             }),
+-            WindowSurface::X11(surface) => surface.class().replace('\0', ""),
++            WindowSurface::X11(surface) => {
++                let class = surface.class().replace('\0', "");
++                f(&class)
++            }
+         }
+     }
+ 
+@@ -378,9 +384,7 @@ impl CosmicSurface {
+                         .0
+                         .enabled;
+                 let default_csd = if aero_force_ssd {
+-                    crate::shell::element::aero_decorations::is_aero_csd_browser_app_id(
+-                        &self.app_id(),
+-                    )
++                    crate::shell::element::aero_decorations::is_aero_csd_browser_surface(self)
+                 } else {
+                     true
+                 };
+diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
+index 4bd3632..dcd13c1 100644
+--- a/src/shell/element/window.rs
++++ b/src/shell/element/window.rs
+@@ -29,10 +29,16 @@ use smithay::{
+         drm::DrmNode,
+         input::{InputTime, KeyState, TabletToolDescriptor},
+         renderer::{
+-            ImportAll, ImportMem, Renderer,
+-            element::{Element, Id as RendererId, Kind, RenderElement, UnderlyingStorage},
+-            gles::{Uniform, element::PixelShaderElement, element::TextureShaderElement},
+-            glow::GlowRenderer,
++            ImportAll, ImportMem, Renderer, Texture,
++            element::{
++                Element, Id as RendererId, Kind, RenderElement, UnderlyingStorage,
++                texture::TextureRenderElement,
++            },
++            gles::{
++                GlesError, GlesFrame, GlesTexProgram, GlesTexture, Uniform,
++                element::PixelShaderElement,
++            },
++            glow::{GlowFrame, GlowRenderer},
+             utils::{CommitCounter, DamageSet, OpaqueRegions},
+         },
+     },
+@@ -69,11 +75,14 @@ use smithay::{
+     wayland::{pointer_constraints::with_pointer_constraint, seat::WaylandFocus},
+ };
+ use std::{
+-    borrow::Cow,
++    borrow::{BorrowMut, Cow},
+     fmt,
+     hash::Hash,
+     mem,
+-    sync::{Arc, Mutex},
++    sync::{
++        Arc, Mutex,
++        atomic::{AtomicBool, Ordering},
++    },
+ };
+ use wayland_backend::server::ObjectId;
+ 
+@@ -521,21 +530,31 @@ impl CosmicWindow {
+                     .focus_under(relative_pos, surface_type)
+                     .map(|(target, surface_offset)| (target, offset + surface_offset))
+             });
+-            if res.is_some()
+-                && !has_ssd
+-                && !p.window.is_fullscreen(false)
+-                && !p.window.has_parent()
+-                && super::aero_decorations::is_aero_csd_browser_app_id(&p.window.app_id())
+-            {
++            if res.is_some() && !has_ssd && !p.window.is_fullscreen(false) {
+                 let geo = p.window.geometry();
+                 let local = relative_pos - geo.loc.to_f64();
+-                let next_caption = super::aero_decorations::hit_test_csd_caption(
+-                    local.x,
+-                    local.y,
+-                    geo.size.w as f64,
+-                    p.window.is_maximized(false),
+-                );
+-                record_csd_caption_hit(self.clone(), next_caption);
++                let caption_cluster_w = (super::aero_decorations::CAPTION_CLOSE_W
++                    + super::aero_decorations::CAPTION_MAX_W
++                    + super::aero_decorations::CAPTION_MIN_W) as f64;
++                let in_caption_band = local.y >= super::aero_decorations::CAPTION_TOP_PAD
++                    && local.y
++                        < super::aero_decorations::CAPTION_TOP_PAD
++                            + super::aero_decorations::CAPTION_H
++                    && local.x >= geo.size.w as f64 - caption_cluster_w
++                    && local.x < geo.size.w as f64
++                    && !p.window.has_parent()
++                    && super::aero_decorations::is_aero_csd_browser_surface(&p.window);
++                if in_caption_band {
++                    let next_caption = super::aero_decorations::hit_test_csd_caption(
++                        local.x,
++                        local.y,
++                        geo.size.w as f64,
++                        p.window.is_maximized(false),
++                    );
++                    if next_caption.is_some() || CSD_CAPTION_HOVER_ACTIVE.load(Ordering::Relaxed) {
++                        record_csd_caption_hit(self.clone(), next_caption);
++                    }
++                }
+             }
+             res
+         })
+@@ -623,7 +642,7 @@ impl CosmicWindow {
+             let is_aero_csd_browser = !has_ssd
+                 && current_aero_config().0.enabled
+                 && !is_fullscreen
+-                && super::aero_decorations::is_aero_csd_browser_app_id(&p.window.app_id());
++                && super::aero_decorations::is_aero_csd_browser_surface(&p.window);
+ 
+             let clip = (!is_tiled && p.appearance_conf.clip_floating_windows)
+                 || (is_tiled && p.appearance_conf.clip_tiled_windows);
+@@ -713,6 +732,7 @@ impl CosmicWindow {
+             is_maximized,
+             is_aero_csd_browser,
+             is_csd_dialog,
++            is_csd_glow,
+             csd_top_h,
+             activated,
+             m,
+@@ -734,11 +754,11 @@ impl CosmicWindow {
+                     .map(|x| x.round() as u8)
+             };
+             let aero_enabled = current_aero_config().0.enabled;
+-            let is_aero_csd_browser = !has_ssd
+-                && aero_enabled
+-                && !is_maximized
++            let app_is_csd = !has_ssd
+                 && !is_fullscreen
+-                && super::aero_decorations::is_aero_csd_browser_app_id(&p.window.app_id());
++                && super::aero_decorations::is_aero_csd_browser_surface(&p.window);
++            let is_csd_glow = app_is_csd && !p.window.has_parent();
++            let is_aero_csd_browser = app_is_csd && aero_enabled && !is_maximized;
+             let is_csd_dialog = is_aero_csd_browser && p.window.has_parent();
+             let csd_top_h = if is_aero_csd_browser && !is_csd_dialog {
+                 Self::csd_browser_titlebar_height(&p.window, SpaceElement::geometry(&p.window))
+@@ -758,6 +778,7 @@ impl CosmicWindow {
+                 is_maximized,
+                 is_aero_csd_browser,
+                 is_csd_dialog,
++                is_csd_glow,
+                 csd_top_h,
+                 p.is_activated(),
+                 m,
+@@ -949,19 +970,10 @@ impl CosmicWindow {
+         //    white bevel, as smodglow does on Windows 7. The glow centre is transparent, so
+         //    the button face stays visible while the halo spills outside.
+         {
+-            use smithay::backend::renderer::{
+-                Texture,
+-                element::{Kind, texture::TextureRenderElement},
+-            };
+             let now = std::time::Instant::now();
+             let glows = self.0.with_program(|p| {
+                 let maximized = p.window.is_maximized(false);
+-                let fullscreen = p.window.is_fullscreen(false);
+-                let is_csd_browser = !has_ssd
+-                    && !fullscreen
+-                    && !p.window.has_parent()
+-                    && super::aero_decorations::is_aero_csd_browser_app_id(&p.window.app_id());
+-                if !has_ssd && !is_csd_browser {
++                if !has_ssd && !is_csd_glow {
+                     return Vec::new();
+                 }
+                 let (frame_loc, rects) = if has_ssd {
+@@ -1028,7 +1040,7 @@ impl CosmicWindow {
+                         phys,
+                         tex.clone(),
+                         1,
+-                        smithay::utils::Transform::Normal,
++                        Transform::Normal,
+                         Some((progress * alpha).clamp(0.0, 1.0)),
+                         None,
+                         Some(Size::<i32, Logical>::from((
+@@ -1038,10 +1050,11 @@ impl CosmicWindow {
+                         None,
+                         Kind::Unspecified,
+                     );
+-                    let elem = TextureShaderElement::new(
++                    let elem = AeroCaptionGlowElement {
+                         inner,
+-                        assets.aero_caption_glow.clone(),
+-                        vec![
++                        texture: tex.clone(),
++                        program: assets.aero_caption_glow.clone(),
++                        uniforms: vec![
+                             Uniform::new(
+                                 "bordertop",
+                                 (super::aero_decorations::CAPTION_GLOW_SMT * scale.y) as f32,
+@@ -1059,7 +1072,7 @@ impl CosmicWindow {
+                                 (tsize.w as f32, tsize.h as f32),
+                             ),
+                         ],
+-                    );
++                    };
+                     push_above(CosmicWindowRenderElement::CaptionGlow(elem));
+                 }
+             }
+@@ -1250,6 +1263,16 @@ fn csd_browser_titlebar_height(
+             .cached_state
+             .get::<smithay::wayland::compositor::SurfaceAttributes>();
+         let reg = attrs.current().opaque_region.as_ref()?;
++        let min_body_w = (client_geo.size.w / 2).max(1);
++        if reg.rects.len() == 1
++            && let Some((smithay::wayland::compositor::RectangleKind::Add, rect)) =
++                reg.rects.first()
++        {
++            return (*rect)
++                .intersection(client_geo)
++                .filter(|r| r.size.w >= min_body_w && r.size.h >= 24)
++                .map(|r| r.loc.y - client_geo.loc.y);
++        }
+         let (added, subtracted): (Vec<_>, Vec<_>) = reg
+             .rects
+             .iter()
+@@ -1261,7 +1284,6 @@ fn csd_browser_titlebar_height(
+             added_rects,
+             subtracted.into_iter().map(|(_, rect)| rect),
+         );
+-        let min_body_w = (client_geo.size.w / 2).max(1);
+         opaque
+             .into_iter()
+             .filter_map(|r| r.intersection(client_geo))
+@@ -1666,8 +1688,8 @@ impl CosmicWindow {
+                 let Some(next) = Focus::under_with_margins(&p.window, margins, location) else {
+                     if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
+                         caption_changed = true;
++                        p.sync_caption_glow();
+                     }
+-                    p.sync_caption_glow();
+                     return;
+                 };
+ 
+@@ -1694,7 +1716,9 @@ impl CosmicWindow {
+                     p.pressed_caption = None;
+                     caption_changed = true;
+                 }
+-                p.sync_caption_glow();
++                if caption_changed {
++                    p.sync_caption_glow();
++                }
+ 
+                 let cursor_state = seat.user_data().get::<CursorState>().unwrap();
+                 cursor_state.lock().unwrap().set_shape(next.cursor_shape());
+@@ -1823,8 +1847,8 @@ impl PointerTarget<State> for CosmicWindow {
+             let _previous = p.swap_focus(None);
+             if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
+                 cleared_hover = true;
++                p.sync_caption_glow();
+             }
+-            p.sync_caption_glow();
+         });
+         if cleared_hover {
+             self.0.force_update();
+@@ -2101,10 +2125,87 @@ impl WaylandFocus for CosmicWindow {
+     }
+ }
+ 
++/// Caption hover-glow texture element with the stable per-button `Id` from
++/// `TextureRenderElement::from_static_texture` (Smithay's `TextureShaderElement`
++/// generates a fresh `Id` per frame, which forced a full-output blur recapture).
++pub struct AeroCaptionGlowElement {
++    inner: TextureRenderElement<GlesTexture>,
++    texture: GlesTexture,
++    program: GlesTexProgram,
++    uniforms: Vec<Uniform<'static>>,
++}
++
++impl Element for AeroCaptionGlowElement {
++    fn id(&self) -> &RendererId {
++        self.inner.id()
++    }
++
++    fn current_commit(&self) -> CommitCounter {
++        self.inner.current_commit()
++    }
++
++    fn src(&self) -> Rectangle<f64, Buffer> {
++        self.inner.src()
++    }
++
++    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
++        self.inner.geometry(scale)
++    }
++
++    fn transform(&self) -> Transform {
++        self.inner.transform()
++    }
++
++    fn damage_since(
++        &self,
++        scale: Scale<f64>,
++        commit: Option<CommitCounter>,
++    ) -> DamageSet<i32, Physical> {
++        self.inner.damage_since(scale, commit)
++    }
++
++    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
++        self.inner.opaque_regions(scale)
++    }
++
++    fn alpha(&self) -> f32 {
++        self.inner.alpha()
++    }
++
++    fn kind(&self) -> Kind {
++        self.inner.kind()
++    }
++}
++
++impl RenderElement<GlowRenderer> for AeroCaptionGlowElement {
++    fn draw(
++        &self,
++        frame: &mut GlowFrame<'_, '_>,
++        src: Rectangle<f64, Buffer>,
++        dst: Rectangle<i32, Physical>,
++        damage: &[Rectangle<i32, Physical>],
++        opaque_regions: &[Rectangle<i32, Physical>],
++        _cache: Option<&UserDataMap>,
++    ) -> Result<(), GlesError> {
++        let gles_frame = BorrowMut::<GlesFrame<'_, '_>>::borrow_mut(frame);
++        gles_frame.render_texture_from_to(
++            &self.texture,
++            src,
++            dst,
++            damage,
++            opaque_regions,
++            self.inner.transform(),
++            self.inner.alpha(),
++            Some(&self.program),
++            &self.uniforms,
++        )
++    }
++}
++
+ pub enum CosmicWindowRenderElement<R: AsGlowRenderer + ImportAll + ImportMem> {
+     Header(IcedRenderElement<R>),
+     /// smodglow caption hover glow, drawn above the Aero glass frame and titlebar.
+-    CaptionGlow(TextureShaderElement),
++    CaptionGlow(AeroCaptionGlowElement),
+     FrameBlur(BlurElement),
+     Shadow(PixelShaderElement),
+     Border(PixelShaderElement),
+@@ -2712,6 +2813,7 @@ std::thread_local! {
+ }
+ 
+ static LAST_CSD_GLOW_WINDOW: std::sync::Mutex<Option<CosmicWindow>> = std::sync::Mutex::new(None);
++static CSD_CAPTION_HOVER_ACTIVE: AtomicBool = AtomicBool::new(false);
+ 
+ fn record_csd_caption_hit(
+     win: CosmicWindow,
+@@ -2730,25 +2832,32 @@ pub fn begin_csd_caption_hit_test() {
+ 
+ pub fn finish_csd_caption_hit_test() {
+     let hit = CURRENT_CSD_CAPTION_HIT.with(|cell| cell.borrow_mut().take());
++    let active = CSD_CAPTION_HOVER_ACTIVE.load(Ordering::Acquire);
++    if hit.is_none() && !active {
++        return;
++    }
++    if let Some((_, None)) = &hit
++        && !active
++    {
++        return;
++    }
+     let mut last = LAST_CSD_GLOW_WINDOW.lock().unwrap();
+     match hit {
+-        Some((win, next_caption)) => {
++        Some((win, Some(caption))) => {
+             if let Some(prev) = last.as_ref()
+                 && prev != &win
+             {
+                 prev.set_csd_hovered_caption(None);
+             }
+-            win.set_csd_hovered_caption(next_caption);
+-            if next_caption.is_some() {
+-                *last = Some(win);
+-            } else {
+-                *last = None;
+-            }
++            win.set_csd_hovered_caption(Some(caption));
++            *last = Some(win);
++            CSD_CAPTION_HOVER_ACTIVE.store(true, Ordering::Release);
+         }
+-        None => {
++        Some((_, None)) | None => {
+             if let Some(prev) = last.take() {
+                 prev.set_csd_hovered_caption(None);
+             }
++            CSD_CAPTION_HOVER_ACTIVE.store(false, Ordering::Release);
+         }
+     }
+ }
+@@ -2758,8 +2867,8 @@ impl CosmicWindow {
+         self.0.with_program(|p| {
+             if p.hovered_caption != next {
+                 p.hovered_caption = next;
++                p.sync_caption_glow();
+             }
+-            p.sync_caption_glow();
+         });
+     }
+ }
+diff --git a/src/wayland/handlers/compositor.rs b/src/wayland/handlers/compositor.rs
+index 08663ad..45476d2 100644
+--- a/src/wayland/handlers/compositor.rs
++++ b/src/wayland/handlers/compositor.rs
+@@ -362,7 +362,7 @@ impl CompositorHandler for State {
+         }
+ 
+         // re-arrange layer-surfaces (commits may change size, positioning, or exclusive_zone)
+-        let is_layer = {
++        let layer_changed = {
+             let layer_output = shell
+                 .outputs()
+                 .find(|o| {
+@@ -377,13 +377,13 @@ impl CompositorHandler for State {
+                 if changed {
+                     shell.workspaces.recalculate();
+                 }
+-                true
++                changed
+             } else {
+                 false
+             }
+         };
+         drop(shell);
+-        if is_layer {
++        if layer_changed {
+             self.common.update_xwayland_workarea();
+         }
+     }
