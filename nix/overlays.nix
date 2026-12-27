@@ -43,7 +43,8 @@ in
       "0018-config-driven-glass-layer-frames.patch"
       "0019-unify-caption-glow-shadow-cutout-browser-halo.patch"
       "0020-honor-workspace-rename.patch"
-      "0021-aero-perf-hotpaths.patch"
+      "0021-dragged-windows-below-top-layer-panel.patch"
+      "0022-aero-perf-hotpaths.patch"
     ];
   });
 
