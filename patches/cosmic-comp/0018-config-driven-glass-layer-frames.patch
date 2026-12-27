@@ -73,7 +73,7 @@ new file mode 100644
 index 0000000..e5dea2f
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_layer_glass.rs
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,273 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +//! Config-driven Aero glass frames for ad-hoc layer-shell overlays.
@@ -133,11 +133,10 @@ index 0000000..e5dea2f
 +        "aero-tasks",
 +        "aero-workspaces",
 +        "aero-show-desktop",
-+        // Fullscreen / special COSMIC overlays and notification toasts.
++        // Fullscreen / special COSMIC overlays.
 +        "cosmic-workspaces",
 +        "cosmic-workspace-overview",
 +        "cosmic-greeter",
-+        "notifications",
 +        "cosmic_launcher_dummy",
 +    ]
 +    .into_iter()

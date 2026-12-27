@@ -1,0 +1,19 @@
+diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
+--- a/src/shell/element/window.rs
++++ b/src/shell/element/window.rs
+@@ -1327,11 +1327,14 @@
+             .into_iter()
+             .filter_map(|r| r.intersection(client_geo))
+             .filter(|r| r.size.w >= min_body_w && r.size.h >= 24)
++            // Skip thin top bands (Firefox Alt menu bar at y=0) and pick the first
++            // opaque band below the tab strip on multi-rect CSD browsers.
+             .map(|r| r.loc.y - client_geo.loc.y)
++            .filter(|&inset| (24..=120).contains(&inset))
+             .min()
+     });
+     let h = match top_inset {
+-        Some(inset) if (24..=96).contains(&inset) => inset as f64,
++        Some(inset) if (24..=120).contains(&inset) => inset as f64,
+         _ => FALLBACK_TITLEBAR_H,
+     };
+     h.min(client_geo.size.h.max(0) as f64)
