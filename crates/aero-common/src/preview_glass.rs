@@ -36,7 +36,7 @@ pub fn preview_glass_accent(follow_cosmic_accent: bool, system_accent_rgb: [f32;
 }
 
 fn corner_glow_enabled() -> bool {
-    glass_key("enable_corner_glow").map_or(true, |s| s != "false")
+    glass_key("enable_corner_glow").is_none_or(|s| s != "false")
 }
 
 pub fn corner_glow_opacity(is_dark: bool) -> f32 {

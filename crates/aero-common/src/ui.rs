@@ -141,6 +141,7 @@ pub fn cached_rgba<K: Eq + Hash>(cache: &Mutex<HashMap<K, image::Handle>>, key: 
 }
 
 pub fn tray_hover_handle(w: u32, h: u32, pressed: bool) -> image::Handle {
-    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    type TrayHoverCache = Mutex<HashMap<(u32, u32, bool), image::Handle>>;
+    static CACHE: LazyLock<TrayHoverCache> = LazyLock::new(|| Mutex::new(HashMap::new()));
     cached_rgba(&CACHE, (w, h, pressed), 32, w, h, || crate::radial_glow::render_tray_widget_hover_rgba(w, h, pressed, 1.0))
 }
