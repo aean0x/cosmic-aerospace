@@ -794,8 +794,6 @@ popover separator {
   border-bottom: 1px solid #ffffff;
 }
 
-popover,
-popover.background,
 popover > contents {
   background-color: #f7f7f7;
   background-image: linear-gradient(to bottom, #fbfbfb 0%, #f0f0f0 100%);

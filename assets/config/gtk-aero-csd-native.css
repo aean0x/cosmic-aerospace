@@ -1,6 +1,17 @@
 /* AERO-WIN7-CSD-NATIVE */
 /* Native GTK3 CSD headerbars (non-Chromium). Lives ONLY in the Win7Aero theme (PRIORITY_THEME=200)
  * so apps with their own dark themes (GIMP 3) keep their headerbars. */
+
+/* GTK 3 draws the popover surface on the `popover` node itself. */
+popover,
+popover.background {
+  background-color: #f7f7f7;
+  background-image: linear-gradient(to bottom, #fbfbfb 0%, #f0f0f0 100%);
+  color: #000000;
+  border: 1px solid #979797;
+  border-radius: 3px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
 /* ============================================================================
  * 3. Native GTK3 CSD apps (`:not(.header-bar)`) — clean opaque Aero light bar
  *    with internal titlebuttons hidden (cosmic-comp SSD owns caption buttons)

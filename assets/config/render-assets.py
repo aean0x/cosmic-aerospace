@@ -218,7 +218,7 @@ def _render_gtk3_palette():
         "sel": "placessidebar row:selected,\nstacksidebar row:selected,\n.sidebar row:selected,\nlist row:selected,\nrow:selected,\nflowboxchild:selected,\ntreeview.view:selected,\niconview:selected",
         "sel_bd": "treeview.view:selected:backdrop,\nrow:selected:backdrop,\nplacessidebar row:selected:backdrop",
         "stat": "statusbar,\n.statusbar",
-        "opaque": "dialog,\nmessagedialog,\n.dialog-vbox,\npopover,\nmenu,\n.menu,\n.context-menu",
+        "opaque": "dialog,\nmessagedialog,\n.dialog-vbox,\nmenu,\n.menu,\n.context-menu",
     }
     T = {
         False: dict(c="mix(#fbfcfd, @accent_color, 0.07)", c_bd="mix(#fbfcfd, @accent_color, 0.05)", spec="0.90",

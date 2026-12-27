@@ -80,7 +80,7 @@ index 8152463..1197c70 100644
  }
  
  impl Default for AeroGlassConfig {
-@@ -57,10 +61,72 @@ impl Default for AeroGlassConfig {
+@@ -57,10 +61,77 @@ impl Default for AeroGlassConfig {
              reflection_path: format!("{base_dir}/reflection.png"),
              corner_glow_active_path: format!("{base_dir}/framecornereffect.png"),
              corner_glow_inactive_path: format!("{base_dir}/framecornereffect-unfocus.png"),
@@ -96,6 +96,11 @@ index 8152463..1197c70 100644
 +        "brave-browser-beta",
 +        "brave-browser-nightly",
 +        "com.brave.browser",
++        "io.github.ungoogled_software.ungoogled_chromium",
++        "org.chromium.chromium",
++        "com.google.chrome",
++        "com.vivaldi.vivaldi",
++        "com.microsoft.edge",
 +        "vivaldi",
 +        "vivaldi-stable",
 +        "microsoft-edge",
@@ -153,7 +158,7 @@ index 8152463..1197c70 100644
  impl AeroGlassConfig {
      pub fn config() -> Result<Config, cosmic_config::Error> {
          Config::new(AERO_GLASS_CONFIG_ID, AERO_GLASS_CONFIG_VERSION)
-@@ -348,17 +414,17 @@ pub fn resolve_balances(
+@@ -348,17 +419,17 @@ pub fn resolve_balances(
  /// Vertical feathered fade tail (logical px) past `top_h` for CSD browser frost & reflection boost.
  pub const BROWSER_FROST_TAIL_PX: f32 = 64.0;
  /// Upper-chrome frost peak lift over dark wallpapers (tuned with tighter shimmer band to lift troughs).
@@ -177,7 +182,7 @@ index 8152463..1197c70 100644
  
  /// Peak alpha of the browser tab-label halo (`0.0` when the window is not a CSD browser).
  pub fn browser_tab_halo_peak(chrome_height: f32, active: bool) -> f32 {
-@@ -504,7 +570,7 @@ mod tests {
+@@ -504,7 +575,7 @@ mod tests {
          let u = resolve_browser_luminescence(44.0);
          assert_eq!(u.chrome_height, 44.0);
          assert!((56.0..=72.0).contains(&u.fade_distance));

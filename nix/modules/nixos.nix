@@ -5,8 +5,9 @@ let
   cfg = config.programs.aerospace;
   common = import ../lib/common.nix;
   assetsDir = "${pkgs.aero-glass-assets}/share/aerospace";
+  adwGtk3ThemesDir = if pkgs ? adw-gtk3 then "${pkgs.adw-gtk3}/share/themes" else "/run/current-system/sw/share/themes";
   writer = import ../lib/cosmic-config-writer.nix {
-    inherit lib pkgs cfg assetsDir;
+    inherit lib pkgs cfg assetsDir adwGtk3ThemesDir;
     atpSoundsDir = "${pkgs.atp-assets}/share/sounds";
   };
   aeroGlassRon = "(\n" + lib.concatMapStrings (f: "    ${f.k}: ${f.v},\n") (common.aeroGlassFields lib cfg assetsDir) + ")\n";
@@ -48,16 +49,7 @@ in
         serif = lib.mkDefault [ "Liberation Serif" "DejaVu Serif" ];
         monospace = lib.mkDefault [ "Cascadia Mono" "Liberation Mono" "DejaVu Sans Mono" ];
       };
-      localConf = lib.mkDefault ''
-        <?xml version="1.0"?>
-        <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
-        <fontconfig>
-          <alias><family>Consolas</family><prefer><family>Cascadia Mono</family><family>Liberation Mono</family></prefer></alias>
-          <alias><family>Calibri</family><prefer><family>Carlito</family><family>Segoe UI</family></prefer></alias>
-          <alias><family>Selawik</family><prefer><family>Segoe UI</family></prefer></alias>
-          <alias><family>Segoe UI</family><default><family>sans-serif</family></default></alias>
-        </fontconfig>
-      '';
+      localConf = lib.mkDefault common.fontconfigConf;
     };
 
     xdg.icons.fallbackCursorThemes = lib.mkDefault [ "Win7OS-cursors" "Cosmic" ];

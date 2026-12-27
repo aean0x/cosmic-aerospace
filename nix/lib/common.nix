@@ -24,9 +24,25 @@ let
     { k = "gtk-xft-hintstyle"; v = "hintslight"; }
     { k = "gtk-xft-rgba"; v = cfg.fonts.subpixelOrder; }
   ];
+  fontconfigConf = ''
+    <?xml version="1.0"?>
+    <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+    <fontconfig>
+      <alias><family>Consolas</family><prefer><family>Cascadia Mono</family><family>Liberation Mono</family></prefer></alias>
+      <alias><family>Calibri</family><prefer><family>Carlito</family><family>Segoe UI</family></prefer></alias>
+      <alias><family>Selawik</family><prefer><family>Segoe UI</family></prefer></alias>
+      <alias><family>Segoe UI</family><default><family>sans-serif</family></default></alias>
+      <!-- FreeType hinting clips ascenders on sub-13px glyphs at fractional scales. -->
+      <match target="font">
+        <test qual="any" name="pixelsize" compare="less"><double>13</double></test>
+        <edit name="hinting" mode="assign"><bool>false</bool></edit>
+        <edit name="hintstyle" mode="assign"><const>hintnone</const></edit>
+      </match>
+    </fontconfig>
+  '';
 in
 {
-  inherit glassPresets assetPath accentWatchPaths gtkSettings;
+  inherit glassPresets assetPath accentWatchPaths gtkSettings fontconfigConf;
 
   aerothemeplasmaSrc = fetchFromGitLab: fetchFromGitLab {
     domain = "gitgud.io";
@@ -56,7 +72,7 @@ in
     { k = "reflection_path"; v = ''"${assetsDir}/reflection.png"''; }
     { k = "corner_glow_active_path"; v = ''"${assetsDir}/framecornereffect.png"''; }
     { k = "corner_glow_inactive_path"; v = ''"${assetsDir}/framecornereffect-unfocus.png"''; }
-    { k = "csd_glass_app_ids"; v = ''["brave-browser", "brave-browser-beta", "brave-browser-nightly", "com.brave.browser", "vivaldi", "vivaldi-stable", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "chromium", "chromium-browser", "google-chrome", "google-chrome-beta", "google-chrome-unstable", "firefox", "firefox-esr", "firefox-beta", "firefox-nightly", "firefox-devedition", "org.mozilla.firefox", "librewolf", "floorp", "zen", "zen-browser", "io.winspace.development", "io.winspace.development.native"]''; }
+    { k = "csd_glass_app_ids"; v = ''["brave-browser", "brave-browser-beta", "brave-browser-nightly", "com.brave.browser", "io.github.ungoogled_software.ungoogled_chromium", "org.chromium.chromium", "com.google.chrome", "com.vivaldi.vivaldi", "com.microsoft.edge", "vivaldi", "vivaldi-stable", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "chromium", "chromium-browser", "google-chrome", "google-chrome-beta", "google-chrome-unstable", "firefox", "firefox-esr", "firefox-beta", "firefox-nightly", "firefox-devedition", "org.mozilla.firefox", "librewolf", "floorp", "zen", "zen-browser", "io.winspace.development", "io.winspace.development.native"]''; }
     { k = "glass_layer_exclude_namespaces"; v = ''["Panel", "Dock", "panel", "dock", "cosmic-panel", "aero-panel", "aero-alttab", "aero-start", "aero-clock", "aero-clipboard", "aero-tasks", "aero-workspaces", "aero-show-desktop", "cosmic-workspaces", "cosmic-workspace-overview", "cosmic-greeter", "cosmic_launcher_dummy"]''; }
   ];
 
@@ -174,6 +190,11 @@ in
         aero-accent-sync = lib.mkIf (cfg.clients.qt.enable || cfg.clients.gtk.enable) (mkSvc {
           desc = "Re-render the accent-derived Qt palette/QSS and re-apply the GTK Aero CSS when the COSMIC accent or light/dark mode changes";
           service = { Type = "oneshot"; ExecStart = "${writer.qtIconRestoreScript}"; };
+        });
+        aero-flatpak-theme = lib.mkIf (cfg.clients.gtk.enable || cfg.clients.qt.enable || cfg.fonts.enable) (mkSvc {
+          desc = "Materialize real Aero GTK, icon/cursor, Qt, and fontconfig files for Flatpak and configure user Flatpak overrides";
+          after = [ "cosmic-session.target" ]; wantedBy = [ "cosmic-session.target" ];
+          service = { Type = "oneshot"; ExecStart = "${writer.writeFlatpakThemeScript}"; };
         });
         aero-alttab = mkSvc {
           desc = "Resident Windows 7 Aero Alt-Tab switcher daemon (serves aero-alttab --next/--prev)";

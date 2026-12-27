@@ -1,4 +1,4 @@
-{ lib, pkgs, cfg, assetsDir, atpSoundsDir }:
+{ lib, pkgs, cfg, assetsDir, atpSoundsDir, adwGtk3ThemesDir }:
 
 let
   common = import ./common.nix;
@@ -10,6 +10,15 @@ let
   gtkCsdGlassCss = "${assetsDir}/gtk-aero-csd-glass.css";
   firefoxUserChromeCss = "${assetsDir}/firefox-aero-userChrome.css";
   gtk4AeroSsdCss = "${assetsDir}/gtk4-aero-ssd.css";
+  atpShareDir = builtins.dirOf atpSoundsDir;
+  win7AeroThemeDir = "${builtins.dirOf assetsDir}/themes/Win7Aero";
+  fontconfigConfFile = pkgs.writeText "99-aerospace.conf" common.fontconfigConf;
+  flatpakThemeStamp = "v1 ${win7AeroThemeDir} ${adwGtk3ThemesDir} ${assetsDir}";
+  flatpakAtpStamp = "v1 ${atpShareDir}";
+  flatpakTheming = cfg.clients.gtk.enable || cfg.clients.qt.enable || cfg.fonts.enable;
+  aeroGlassFields = common.aeroGlassFields lib cfg assetsDir;
+  csdGlassAppIds = (lib.findFirst (f: f.k == "csd_glass_app_ids") { v = ""; } aeroGlassFields).v;
+  legacyCsdGlassAppIds = ''["brave-browser", "brave-browser-beta", "brave-browser-nightly", "com.brave.browser", "vivaldi", "vivaldi-stable", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "chromium", "chromium-browser", "google-chrome", "google-chrome-beta", "google-chrome-unstable", "firefox", "firefox-esr", "firefox-beta", "firefox-nightly", "firefox-devedition", "org.mozilla.firefox", "librewolf", "floorp", "zen", "zen-browser", "io.winspace.development", "io.winspace.development.native"]'';
 
   mkPalette = name: sw: pkgs.writeText name ("[\n" + lib.concatMapStrings (s: "    (red: ${builtins.elemAt s 0}, green: ${builtins.elemAt s 1}, blue: ${builtins.elemAt s 2}, alpha: 1.0),\n") sw + "]\n");
   accentPaletteLightRon = mkPalette "aerospace-accent-palette-light.ron" [
@@ -122,6 +131,13 @@ let
     inject_css gtk-3.0 AERO-WIN7-CSD-GLASS "${gtkCsdGlassCss}"
     inject_css gtk-4.0 AERO-WIN7-GTK4-SSD "${gtk4AeroSsdCss}"
     inject_gtk3_palette
+    ${lib.optionalString cfg.clients.gtk.enable ''
+      XDG_DATA="''${XDG_DATA_HOME:-$HOME/.local/share}"; flatpak_assets="$XDG_DATA/themes/Win7Aero/assets"
+      for f in "$XDG_CFG"/gtk-{3,4}.0/gtk.css* "$XDG_CFG"/gtk-{3,4}.0/cosmic/*.css*; do
+        [ -f "$f" ] || continue; rt="$(readlink -f "$f" 2>/dev/null || printf '%s' "$f")"; [ -w "$rt" ] || continue
+        ${pkgs.gnused}/bin/sed -i -E "s|file:///nix/store/[^/]*/share/themes/|file://$flatpak_assets/|g; s|file:///nix/store/[^/]*/share/aerospace/captions/|file://$flatpak_assets/captions/|g" "$rt"
+      done
+    ''}
   '';
 
   # Qt palette + global QSS rendered from the live COSMIC accent (scripts/qt-aero-accent.awk).
@@ -172,7 +188,7 @@ let
     [ "com.system76.CosmicPanel.Panel/v1/exclusive_zone" "true" ] [ "com.system76.CosmicPanel.Panel/v1/autohide" "Never" ]
     [ "com.system76.CosmicPanel.Panel/v1/margin" "0" ] [ "com.system76.CosmicPanel.Panel/v1/opacity" "0.85" ] [ "com.system76.CosmicPanel.Panel/v1/keep_style_on_maximize" "true" ]
   ] ++ lib.optionals cfg.sounds.enable [ [ "com.system76.CosmicSettings/v1/sound_theme" ''["Windows 7", "cosmic", "freedesktop"]'' ] ]
-    ++ map (f: [ "com.aerospace.AeroGlass/v1/${f.k}" f.v ]) (common.aeroGlassFields lib cfg assetsDir);
+    ++ map (f: [ "com.aerospace.AeroGlass/v1/${f.k}" f.v ]) aeroGlassFields;
 
   kdeGlobals = {
     General = { ColorScheme = "Win7Aero"; Name = "Win7Aero"; font = qt6Gen; fixed = qt6Fixed; menuFont = qt6Gen; toolBarFont = qt6Gen; smallestReadableFont = "Segoe UI,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"; };
@@ -195,6 +211,11 @@ let
     shopt -u nullglob
     if [ -d "$XDG_CFG/$OLD_NS" ] && [ ! -e "$XDG_CFG/aerospace" ]; then mv "$XDG_CFG/$OLD_NS" "$XDG_CFG/aerospace"; fi
     if [ -d "$CFG" ]; then while IFS= read -r -d "" f; do sed -i -e "s/com\.$OLD_NS\./com.aerospace./g" "$f"; done < <(find "$CFG" -type f ! -path "$CFG/com.$OLD_NS.*" -print0); fi
+    # Existing users seeded the old default list; add the Flatpak browser app ids.
+    CSD_IDS="$CFG/com.aerospace.AeroGlass/v1/csd_glass_app_ids"
+    if [ -f "$CSD_IDS" ] && [ "$(cat "$CSD_IDS")" = ${sq legacyCsdGlassAppIds} ]; then
+      printf '%s\n' ${sq csdGlassAppIds} > "$CSD_IDS"
+    fi
   '';
 
   writeCosmicConfigScript = pkgs.writeShellScript "aerospace-write-config" ''
@@ -295,6 +316,109 @@ let
     if command -v pw-play >/dev/null 2>&1; then for ext in oga ogg wav; do c="${atpSoundsDir}/$THEME/stereo/$EV.$ext"; if [ -f "$c" ]; then pw-play --media-role=Notification "$c" >/dev/null 2>&1 || true; exit 0; fi; done; fi
   '';
 
+  writeFlatpakThemeScript = pkgs.writeShellScript "aerospace-flatpak-theme" ''
+    set -euo pipefail
+    export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gnugrep pkgs.diffutils ]}:$PATH"
+    XDG_CFG="''${XDG_CONFIG_HOME:-$HOME/.config}"
+    XDG_DATA="''${XDG_DATA_HOME:-$HOME/.local/share}"
+    deref_store_links() {
+      local root="$1" link target
+      while IFS= read -r -d "" link; do
+        target="$(readlink -f "$link")" || { echo "aerospace-flatpak-theme: broken store symlink: $link" >&2; exit 1; }
+        rm -f "$link"
+        cp -RL --no-preserve=mode "$target" "$link"
+      done < <(find "$root" -type l -lname "/nix/store/*" -print0)
+      if find "$root" -type l -lname "/nix/store/*" -print -quit | grep -q .; then
+        echo "aerospace-flatpak-theme: /nix/store symlink remains under $root" >&2
+        exit 1
+      fi
+    }
+    ${lib.optionalString cfg.clients.gtk.enable ''
+      # Flatpak sandboxes cannot follow store symlinks or read /nix/store file:// URLs.
+      theme_src=${sq win7AeroThemeDir}
+      theme_dst="$XDG_DATA/themes/Win7Aero"
+      theme_stamp=${sq flatpakThemeStamp}
+      if [ "$(cat "$theme_dst/.aerospace-theme-stamp" 2>/dev/null || true)" != "$theme_stamp" ] || [ ! -d "$theme_dst" ]; then
+        rm -rf "$theme_dst"
+        mkdir -p "$theme_dst/assets"
+        cp -R --no-dereference --no-preserve=mode "$theme_src"/. "$theme_dst/"
+        cp -R --no-dereference --no-preserve=mode ${sq "${adwGtk3ThemesDir}/adw-gtk3"} ${sq "${adwGtk3ThemesDir}/adw-gtk3-dark"} "$theme_dst/assets/"
+        cp -R --no-dereference --no-preserve=mode ${sq "${assetsDir}/captions"} "$theme_dst/assets/"
+        printf '%s\n' "$theme_stamp" > "$theme_dst/.aerospace-theme-stamp"
+      fi
+      deref_store_links "$theme_dst"
+      ${pkgs.gnused}/bin/sed -i -E "s|file:///nix/store/[^/]*/share/themes/|file://$theme_dst/assets/|g; s|file:///nix/store/[^/]*/share/aerospace/captions/|file://$theme_dst/assets/captions/|g" "$theme_dst"/gtk-3.0/gtk*.css "$theme_dst"/gtk-4.0/gtk*.css
+      if grep -RIl "file:///nix/store/" "$theme_dst" >/dev/null 2>&1; then
+        echo "aerospace-flatpak-theme: /nix/store file URL remains under $theme_dst" >&2
+        exit 1
+      fi
+      # User GTK CSS files also carry caption file:// URLs from the writer injection.
+      flatpak_assets="$theme_dst/assets"
+      for f in "$XDG_CFG"/gtk-{3,4}.0/gtk.css* "$XDG_CFG"/gtk-{3,4}.0/cosmic/*.css*; do
+        [ -f "$f" ] || continue
+        rt="$(readlink -f "$f" 2>/dev/null || printf '%s' "$f")"
+        [ -w "$rt" ] || continue
+        ${pkgs.gnused}/bin/sed -i -E "s|file:///nix/store/[^/]*/share/themes/|file://$flatpak_assets/|g; s|file:///nix/store/[^/]*/share/aerospace/captions/|file://$flatpak_assets/captions/|g" "$rt"
+      done
+    ''}
+    ${lib.optionalString flatpakTheming ''
+      # Materialize icons and cursors as real files, preserving relative in-theme links.
+      icons_src=${sq "${atpShareDir}/icons"}
+      icons_stamp=${sq "${flatpakAtpStamp} icons"}
+      if [ "$(cat "$XDG_DATA/icons/.aerospace-win7-stamp" 2>/dev/null || true)" != "$icons_stamp" ] || [ ! -d "$XDG_DATA/icons/Windows 7 Aero" ] || [ ! -d "$XDG_DATA/icons/Win7OS-cursors" ]; then
+        mkdir -p "$XDG_DATA/icons"
+        rm -rf "$XDG_DATA/icons/Windows 7 Aero" "$XDG_DATA/icons/Win7OS-cursors"
+        cp -R --no-dereference --no-preserve=mode "$icons_src/Windows 7 Aero" "$icons_src/Win7OS-cursors" "$XDG_DATA/icons/"
+        printf '%s\n' "$icons_stamp" > "$XDG_DATA/icons/.aerospace-win7-stamp"
+      fi
+      deref_store_links "$XDG_DATA/icons/Windows 7 Aero"
+      deref_store_links "$XDG_DATA/icons/Win7OS-cursors"
+    ''}
+    ${lib.optionalString cfg.fonts.enable ''
+      # Real font files and user fontconfig rule file for Flatpak sandboxes.
+      fonts_src=${sq "${atpShareDir}/fonts/truetype"}
+      fonts_dst="$XDG_DATA/fonts/aerospace"
+      fonts_stamp=${sq "${flatpakAtpStamp} fonts"}
+      if [ "$(cat "$XDG_DATA/fonts/.aerospace-fonts-stamp" 2>/dev/null || true)" != "$fonts_stamp" ] || [ ! -d "$fonts_dst" ]; then
+        mkdir -p "$XDG_DATA/fonts"
+        rm -rf "$fonts_dst"
+        cp -R --no-dereference --no-preserve=mode "$fonts_src" "$fonts_dst"
+        printf '%s\n' "$fonts_stamp" > "$XDG_DATA/fonts/.aerospace-fonts-stamp"
+      fi
+      deref_store_links "$fonts_dst"
+      fc_file="$XDG_CFG/fontconfig/conf.d/99-aerospace.conf"
+      mkdir -p "$(dirname "$fc_file")"
+      if [ -L "$fc_file" ]; then rm -f "$fc_file"; fi
+      install -m 0644 ${fontconfigConfFile} "$fc_file"
+    ''}
+    ${lib.optionalString flatpakTheming ''
+      if command -v flatpak >/dev/null 2>&1; then
+        args=()
+        args+=(--filesystem=xdg-data/icons:ro)
+        args+=(--env=XCURSOR_THEME=Win7OS-cursors --env=XCURSOR_SIZE=${toString cfg.cursorSize})
+        ${lib.optionalString cfg.clients.gtk.enable ''
+          args+=(--filesystem=xdg-config/gtk-3.0:ro --filesystem=xdg-config/gtk-4.0:ro --filesystem=xdg-data/themes:ro)
+        ''}
+        ${lib.optionalString cfg.clients.qt.enable ''
+          args+=(--filesystem=xdg-config/qt5ct:ro --filesystem=xdg-config/qt6ct:ro)
+        ''}
+        ${lib.optionalString cfg.fonts.enable ''
+          args+=(--filesystem=xdg-config/fontconfig:ro --filesystem=xdg-data/fonts:ro)
+        ''}
+        if [ "''${#args[@]}" -gt 0 ]; then
+          if ! flatpak override --user "''${args[@]}" >/dev/null; then
+            echo "aerospace-flatpak-theme: flatpak override --user failed" >&2
+            exit 1
+          fi
+        fi
+        if ! flatpak override --user --unset-env=GTK_THEME >/dev/null; then
+          echo "aerospace-flatpak-theme: flatpak override --user --unset-env=GTK_THEME failed" >&2
+          exit 1
+        fi
+      fi
+    ''}
+  '';
+
   writeGreeterConfigScript = pkgs.writeShellScript "aerospace-write-greeter-config" ''
     set -euo pipefail; export PATH="${lib.makeBinPath [ pkgs.coreutils ]}:$PATH"; XDG_CFG="''${XDG_CONFIG_HOME:-$HOME/.config}"; CFG="$XDG_CFG/cosmic"
     "${migrateLegacyConfigScript}"; ${shHelpers}
@@ -303,4 +427,4 @@ let
     write_file "$CFG/com.system76.CosmicComp/v1/active_hint" 'false'; write_file "$CFG/com.system76.CosmicComp/v1/cursor_size" 'Some(${toString cfg.cursorSize})'
   '';
 in
-{ inherit cosmicThemeV2Src migrateLegacyConfigScript writeCosmicConfigScript writeGreeterConfigScript qtIconRestoreScript playSessionSoundScript; }
+{ inherit cosmicThemeV2Src migrateLegacyConfigScript writeCosmicConfigScript writeGreeterConfigScript qtIconRestoreScript playSessionSoundScript writeFlatpakThemeScript; }

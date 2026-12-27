@@ -84,6 +84,17 @@ headerbar.default-decoration label {
 
 @AERO_GTK4_GLOBAL_PALETTE@
 
+/* GTK 4 popover card is drawn on the inner `contents` node; keep the outer
+ * popover surface transparent so no rectangular box frames the rounded card. */
+popover,
+popover.background,
+popover.menu {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+}
+
 /* ---- OpenXplorer interior (scoped; dialogs excluded) ---- */
 /* OpenXplorer: Fluent 2 -> Aero homogenous GTK 4 pass (scoped user CSS).
  * Accent source: @accent_color, the live COSMIC theme accent that COSMIC writes into

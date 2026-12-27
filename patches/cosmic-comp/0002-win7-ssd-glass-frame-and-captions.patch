@@ -2323,7 +2323,7 @@ index 7550210..ca5d1d6 100644
 +    }
 +
 +    let top_h_px = if top_h > 0.0 {
-+        (top_h * scale.y).round().max(1.0) as i32
++        (top_h * scale.y).ceil().max(1.0) as i32
 +    } else {
 +        0
 +    };
