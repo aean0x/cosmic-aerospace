@@ -24,9 +24,25 @@ let
     { k = "gtk-xft-hintstyle"; v = "hintslight"; }
     { k = "gtk-xft-rgba"; v = cfg.fonts.subpixelOrder; }
   ];
+  fontconfigConf = ''
+    <?xml version="1.0"?>
+    <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+    <fontconfig>
+      <alias><family>Consolas</family><prefer><family>Cascadia Mono</family><family>Liberation Mono</family></prefer></alias>
+      <alias><family>Calibri</family><prefer><family>Carlito</family><family>Segoe UI</family></prefer></alias>
+      <alias><family>Selawik</family><prefer><family>Segoe UI</family></prefer></alias>
+      <alias><family>Segoe UI</family><default><family>sans-serif</family></default></alias>
+      <!-- FreeType hinting clips ascenders on sub-13px glyphs at fractional scales. -->
+      <match target="font">
+        <test qual="any" name="pixelsize" compare="less"><double>13</double></test>
+        <edit name="hinting" mode="assign"><bool>false</bool></edit>
+        <edit name="hintstyle" mode="assign"><const>hintnone</const></edit>
+      </match>
+    </fontconfig>
+  '';
 in
 {
-  inherit glassPresets assetPath accentWatchPaths gtkSettings;
+  inherit glassPresets assetPath accentWatchPaths gtkSettings fontconfigConf;
 
   aerothemeplasmaSrc = fetchFromGitLab: fetchFromGitLab {
     domain = "gitgud.io";
@@ -174,6 +190,11 @@ in
         aero-accent-sync = lib.mkIf (cfg.clients.qt.enable || cfg.clients.gtk.enable) (mkSvc {
           desc = "Re-render the accent-derived Qt palette/QSS and re-apply the GTK Aero CSS when the COSMIC accent or light/dark mode changes";
           service = { Type = "oneshot"; ExecStart = "${writer.qtIconRestoreScript}"; };
+        });
+        aero-flatpak-theme = lib.mkIf (cfg.clients.gtk.enable || cfg.clients.qt.enable || cfg.fonts.enable) (mkSvc {
+          desc = "Materialize real Aero GTK, icon/cursor, Qt, and fontconfig files for Flatpak and configure user Flatpak overrides";
+          after = [ "cosmic-session.target" ]; wantedBy = [ "cosmic-session.target" ];
+          service = { Type = "oneshot"; ExecStart = "${writer.writeFlatpakThemeScript}"; };
         });
         aero-alttab = mkSvc {
           desc = "Resident Windows 7 Aero Alt-Tab switcher daemon (serves aero-alttab --next/--prev)";
