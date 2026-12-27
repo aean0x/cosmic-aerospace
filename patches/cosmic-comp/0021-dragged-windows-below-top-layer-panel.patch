@@ -1,0 +1,56 @@
+--- a/src/backend/render/mod.rs
++++ b/src/backend/render/mod.rs
+@@ -916,6 +916,22 @@
+         &mut |elem| elements.push(elem),
+     );
+ 
++    // Windows and menus being dragged are rendered by the move/menu grab. Keep
++    // them with the normal window stack (below the Top layer, i.e. the taskbar)
++    // instead of above every layer, so a dragged window slides underneath the
++    // taskbar like in Windows 7 rather than painting over it.
++    let mut grabbed_elements = Vec::new();
++    let mut kept_elements = Vec::with_capacity(elements.len());
++    for elem in elements.drain(..) {
++        if matches!(elem, CosmicElement::MoveGrab(_)) {
++            grabbed_elements.push(elem);
++        } else {
++            kept_elements.push(elem);
++        }
++    }
++    elements = kept_elements;
++    let mut grabbed_elements = Some(grabbed_elements);
++
+     let shell = shell.read();
+     let overview = shell.overview_mode();
+     let (resize_mode, resize_indicator) = shell.resize_mode();
+@@ -1325,6 +1341,9 @@
+                 });
+             }
+             Stage::Sticky(layout) => {
++                if let Some(grabbed) = grabbed_elements.take() {
++                    elements.extend(grabbed);
++                }
+                 let alpha = match &overview.0 {
+                     OverviewMode::Started(_, started) => {
+                         (1.0 - (Instant::now().duration_since(*started).as_millis()
+@@ -1389,6 +1408,9 @@
+                 );
+             }
+             Stage::Workspace { workspace, offset } => {
++                if let Some(grabbed) = grabbed_elements.take() {
++                    elements.extend(grabbed);
++                }
+                 workspace.render(
+                     renderer,
+                     last_active_seat,
+@@ -1416,6 +1438,10 @@
+         ControlFlow::Continue(())
+     })?;
+ 
++    if let Some(grabbed) = grabbed_elements.take() {
++        elements.extend(grabbed);
++    }
++
+     Ok(elements)
+ }
+ 
