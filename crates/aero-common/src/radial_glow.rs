@@ -12,6 +12,18 @@ fn corner_falloff(u: f32, v: f32, cx: f32, cy: f32, rx: f32, ry: f32, peak: f32)
     peak * f * f
 }
 
+pub const HOT_TRACK_X_STEPS: u8 = 16;
+
+/// Normalize and quantize a button-local pointer x-coordinate to `[0.0, 1.0]`
+/// so hover entry and motion map directly onto `render_hot_track_rgba`'s cache buckets.
+pub fn hot_track_x_norm(local_x: f32, width: f32) -> f32 {
+    if !local_x.is_finite() || !width.is_finite() || width <= 0.0 {
+        return 0.5;
+    }
+    let steps = f32::from(HOT_TRACK_X_STEPS);
+    ((local_x / width).clamp(0.0, 1.0) * steps).round() / steps
+}
+
 pub fn render_hot_track_rgba(width: u32, height: u32, cursor_x_norm: f32, rgb: [u8; 3], intensity: f32) -> Vec<u8> {
     let (w, h, intensity) = (width.max(1) as usize, height.max(1) as usize, intensity.clamp(0.0, 1.0));
     let mut out = vec![0u8; w * h * 4];
@@ -99,6 +111,25 @@ mod tests {
     #[test]
     fn radial_lut_zero_intensity_is_transparent() {
         assert!(render_hot_track_rgba(60, 40, 0.5, [0x33, 0xC2, 0xFF], 0.0).iter().all(|&b| b == 0));
+    }
+    #[test]
+    fn hot_track_x_norm_preserves_entry_edges_and_peaks_at_entry_side() {
+        assert_eq!(hot_track_x_norm(0.0, 160.0), 0.0);
+        assert_eq!(hot_track_x_norm(2.0, 160.0), 0.0);
+        assert_eq!(hot_track_x_norm(158.0, 160.0), 1.0);
+        assert_eq!(hot_track_x_norm(160.0, 160.0), 1.0);
+        assert_eq!(hot_track_x_norm(80.0, 160.0), 0.5);
+        assert_eq!(hot_track_x_norm(-10.0, 160.0), 0.0);
+        assert_eq!(hot_track_x_norm(200.0, 160.0), 1.0);
+        assert_eq!(hot_track_x_norm(10.0, 0.0), 0.5);
+        assert_eq!(hot_track_x_norm(f32::NAN, 160.0), 0.5);
+
+        let left = render_hot_track_rgba(160, 40, hot_track_x_norm(1.0, 160.0), [0x33, 0xC2, 0xFF], 0.92);
+        let right = render_hot_track_rgba(160, 40, hot_track_x_norm(159.0, 160.0), [0x33, 0xC2, 0xFF], 0.92);
+        assert!(alpha(&left, 160, 4, 34) > alpha(&left, 160, 80, 34) + 40);
+        assert!(alpha(&left, 160, 4, 34) > alpha(&left, 160, 155, 34) + 120);
+        assert!(alpha(&right, 160, 155, 34) > alpha(&right, 160, 80, 34) + 40);
+        assert!(alpha(&right, 160, 155, 34) > alpha(&right, 160, 4, 34) + 120);
     }
     #[test]
     fn tile_glass_glow_has_corner_bloom_on_both_unfocused_and_focused() {

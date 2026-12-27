@@ -88,7 +88,6 @@ impl TaskGroup {
 #[derive(Debug, Clone)]
 pub enum Message {
     Wayland(Box<WaylandUpdate>),
-    HoverEnter { slot_idx: usize, group_idx: usize, anchor_x: i32, btn_w: i32 },
     HoverExit(usize),
     HoverMove { slot_idx: usize, group_idx: usize, anchor_x: i32, btn_w: i32, x_norm: f32, local_x: f32 },
     PreviewDelayElapsed { group_idx: usize, anchor_x: i32, btn_w: i32, token: u64 },
@@ -680,35 +679,41 @@ impl AeroTasks {
             }
             Message::ButtonPress { .. } => {}
             Message::LeftMouseReleased => if let Some(d) = self.drag_state.take() {
-                if d.dragging { self.finish_drag(d); } else { return self.click_slot(d.group_idx, d.win_idx, d.anchor_x, d.btn_w); }
+                if d.dragging { self.hovered = None; self.finish_drag(d); } else { return self.click_slot(d.group_idx, d.win_idx, d.anchor_x, d.btn_w); }
             }
             Message::ScrollGroup { group_idx, delta } => {
                 let (y, now) = (match delta { mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. } => y }, Instant::now());
                 if y.abs() > 0.01 && self.last_scroll_at.is_none_or(|p| now.duration_since(p) >= Duration::from_millis(90)) { self.last_scroll_at = Some(now); self.cycle_window(group_idx, y < 0.0); }
             }
-            Message::HoverEnter { slot_idx, group_idx, anchor_x, btn_w } if self.drag_state.is_none() => { self.hovered = Some((slot_idx, 0.5)); return self.schedule_preview(group_idx, anchor_x, btn_w); }
             Message::HoverMove { slot_idx, group_idx, anchor_x, btn_w, x_norm, local_x } if self.drag_state.is_none() => {
                 // Track the latest pointer so a press can anchor the drag grab without the
                 // global `CursorMoved` listener waking the applet on every hover motion.
                 self.last_pointer_x = Some(anchor_x as f32 + local_x);
-                self.hovered = Some((slot_idx, (x_norm * 15.0).round() / 15.0));
-                if self.preview_popup.is_none() && self.jump_list.is_none() && self.pending_preview_gen.is_none() && self.groups.get(group_idx).is_some_and(|g| !g.visible_windows(&self.active_ws).is_empty()) {
+                let transition = apply_hover_move(&mut self.hovered, slot_idx, x_norm);
+                if transition == HoverUpdate::Entered
+                    || (self.preview_popup.is_none()
+                        && self.jump_list.is_none()
+                        && self.pending_preview_gen.is_none()
+                        && self.groups.get(group_idx).is_some_and(|g| !g.visible_windows(&self.active_ws).is_empty()))
+                {
                     return self.schedule_preview(group_idx, anchor_x, btn_w);
                 }
             }
-            Message::HoverEnter { .. } | Message::HoverMove { .. } => {}
+            Message::HoverMove { .. } => {}
             Message::PreviewDelayElapsed { group_idx, anchor_x, btn_w, token } if self.pending_preview_gen == Some(token) && self.hover_gen == token && should_allow_hover_preview(self.drag_state.is_some(), self.jump_list.is_some(), self.hovered.is_some()) => {
                 self.pending_preview_gen = None; return self.open_preview(group_idx, anchor_x, btn_w);
             }
             Message::PreviewDelayElapsed { .. } => {}
             Message::HoverExit(si) if !self.is_dragging() => {
-                if self.hovered.is_some_and(|(s, _)| s == si) { self.hovered = None; }
-                self.pending_preview_gen = None; return self.schedule_close();
+                if apply_hover_exit(&mut self.hovered, si) {
+                    self.pending_preview_gen = None;
+                    return self.schedule_close();
+                }
             }
             Message::HoverExit(_) => {}
             Message::PointerSurfaceEvent { id, entered } => {
                 if self.core.main_window_id() == Some(id) && !entered {
-                    self.hovered = None; self.pending_preview_gen = None;
+                    self.hovered = None; self.last_pointer_x = None; self.pending_preview_gen = None;
                     if let Some(d) = self.drag_state.take() && d.dragging { self.finish_drag(d); }
                     return self.schedule_close();
                 } else if self.preview_popup.as_ref().is_some_and(|p| p.id == id) {
@@ -1045,10 +1050,49 @@ impl cosmic::Application for AeroTasks {
 
 fn should_allow_hover_preview(press_or_drag: bool, jl: bool, hov: bool) -> bool { !press_or_drag && !jl && hov }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HoverUpdate { Entered, Moved }
+
+fn apply_hover_move(hovered: &mut Option<(usize, f32)>, slot_idx: usize, x_norm: f32) -> HoverUpdate {
+    let entered = hovered.is_none_or(|(s, _)| s != slot_idx);
+    *hovered = Some((slot_idx, x_norm));
+    if entered { HoverUpdate::Entered } else { HoverUpdate::Moved }
+}
+
+fn apply_hover_exit(hovered: &mut Option<(usize, f32)>, slot_idx: usize) -> bool {
+    if hovered.is_some_and(|(s, _)| s == slot_idx) {
+        *hovered = None;
+        true
+    } else {
+        false
+    }
+}
+
 #[cfg(test)]
 mod click_preview_tests {
-    use super::should_allow_hover_preview;
+    use super::{HoverUpdate, apply_hover_exit, apply_hover_move, should_allow_hover_preview};
     #[test] fn hover_preview_is_blocked_while_mouse_button_is_pressed_before_drag_threshold() {
         assert!(should_allow_hover_preview(false, false, true) && !should_allow_hover_preview(true, false, true) && !should_allow_hover_preview(false, true, true) && !should_allow_hover_preview(false, false, false));
+    }
+    #[test] fn hover_entry_initializes_directly_at_entry_edge_and_crosses_cleanly() {
+        let mut hovered = None;
+        // Left-edge entry snaps straight to 0.0 (never center 0.5).
+        assert_eq!(apply_hover_move(&mut hovered, 0, 0.0), HoverUpdate::Entered);
+        assert_eq!(hovered, Some((0, 0.0)));
+        assert_eq!(apply_hover_move(&mut hovered, 0, 0.25), HoverUpdate::Moved);
+        assert_eq!(hovered, Some((0, 0.25)));
+        // Crossing left -> right: old slot exits first, then new slot enters at left edge.
+        assert!(apply_hover_exit(&mut hovered, 0));
+        assert_eq!(hovered, None);
+        assert_eq!(apply_hover_move(&mut hovered, 1, 0.0), HoverUpdate::Entered);
+        assert_eq!(hovered, Some((1, 0.0)));
+        // Crossing right -> left: earlier widget (slot 0) enters at right edge before slot 1 exits.
+        assert_eq!(apply_hover_move(&mut hovered, 0, 1.0), HoverUpdate::Entered);
+        assert_eq!(hovered, Some((0, 1.0)));
+        assert!(!apply_hover_exit(&mut hovered, 1));
+        assert_eq!(hovered, Some((0, 1.0)));
+        // Leaving slot 0 clears hover.
+        assert!(apply_hover_exit(&mut hovered, 0));
+        assert_eq!(hovered, None);
     }
 }
