@@ -58,6 +58,7 @@ in
       "0025-aero-layer-popup-glass-frame.patch"
       "0026-aero-fractional-output-and-popup-workarea.patch"
       "0027-aero-window-close-animation.patch"
+      "0028-aero-snap-csd-frame-inset.patch"
     ];
   }));
 
