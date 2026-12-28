@@ -2,6 +2,7 @@
 
 mod app;
 mod config;
+mod hover;
 mod reorder;
 mod task_button;
 mod urgency;

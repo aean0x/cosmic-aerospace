@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use aero_common::color::{SKY_GLASS_PRESET, aero_palette};
 use aero_common::prelude::*;
-use aero_common::radial_glow::{HOT_TRACK_X_STEPS, hot_track_x_norm, render_hot_track_rgba, render_tile_glass_glow_rgba};
+use aero_common::radial_glow::{HOT_TRACK_P_STEPS, HOT_TRACK_X_STEPS, render_hot_track_animated_rgba, render_tile_glass_glow_rgba};
 use aero_common::ui::{bg_class, box_class, mix8, rgba8, vgrad};
 use cosmic::iced::{ContentFit, Vector};
 use crate::app::{Message, TaskGroup};
@@ -46,12 +46,13 @@ pub fn pin_label_padding(cur_w: f32, compact_w: f32, target_w: f32, icon_size: f
 }
 
 pub struct ButtonSpec {
-    pub slot_idx: usize, pub group_idx: usize, pub win_idx: Option<usize>, pub tile_pos: TilePosition,
+    pub group_idx: usize, pub win_idx: Option<usize>, pub tile_pos: TilePosition,
     pub anchor_x: i32, pub btn_width: f32, pub btn_height: f32,
     pub content_width: Option<f32>, pub pin_compact_w: Option<f32>, pub interactive: bool,
     pub icon_size: u16, pub label_font_size: f32,
     pub label: Option<String>, pub running: bool, pub active: bool, pub left_neighbor_active: bool,
-    pub right_neighbor_active: bool, pub grouped_sliver: bool, pub hovered_cursor_x: Option<f32>,
+    pub right_neighbor_active: bool, pub grouped_sliver: bool,
+    pub hovered: bool, pub hover_glow: Option<(f32, f32)>,
     pub launching: bool, pub flash_intensity: f32, pub urgent_intensity: f32, pub is_dragging: bool,
 }
 
@@ -63,11 +64,11 @@ impl ButtonSpec {
         left_neighbor_active: bool, right_neighbor_active: bool, grouped_sliver: bool,
     ) -> Self {
         Self {
-            slot_idx: 0, group_idx, win_idx: None, tile_pos, anchor_x: anchor_x.round() as i32,
+            group_idx, win_idx: None, tile_pos, anchor_x: anchor_x.round() as i32,
             btn_width, btn_height: pm.bar_h, content_width: Some(from_w), pin_compact_w: None,
             interactive: false, icon_size: pm.task_icon_size, label_font_size: pm.task_label_font_size,
             label, running: true, active, left_neighbor_active, right_neighbor_active, grouped_sliver,
-            hovered_cursor_x: None, launching: false, flash_intensity: 0.0, urgent_intensity: 0.0, is_dragging: false,
+            hovered: false, hover_glow: None, launching: false, flash_intensity: 0.0, urgent_intensity: 0.0, is_dragging: false,
         }
     }
 }
@@ -76,11 +77,17 @@ fn tile_glow(w: u32, h: u32, active: bool) -> image::Handle {
     static CACHE: LazyLock<Mutex<HashMap<(u32, u32, bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
     ui::cached_rgba(&CACHE, (w, h, active), 32, w, h, || render_tile_glass_glow_rgba(w, h, active))
 }
-fn hot_glow(w: u32, h: u32, cx: f32, rgb: [u8; 3], int: f32) -> image::Handle {
-    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, u8, [u8; 3], u8), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-    let steps = f32::from(HOT_TRACK_X_STEPS);
-    let (cq, iq) = ((cx.clamp(0.0, 1.0) * steps).round() as u8, (int.clamp(0.0, 1.0) * 32.0).round() as u8);
-    ui::cached_rgba(&CACHE, (w, h, cq, rgb, iq), 128, w, h, || render_hot_track_rgba(w, h, f32::from(cq) / steps, rgb, f32::from(iq) / 32.0))
+fn hot_glow(w: u32, h: u32, cx: f32, rgb: [u8; 3], int: f32, progress: f32) -> image::Handle {
+    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, u8, u8, [u8; 3], u8), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    let (xs, ps) = (f32::from(HOT_TRACK_X_STEPS), f32::from(HOT_TRACK_P_STEPS));
+    let (cq, pq, iq) = (
+        (cx.clamp(0.0, 1.0) * xs).round() as u8,
+        (progress.clamp(0.0, 1.0) * ps).round() as u8,
+        (int.clamp(0.0, 1.0) * 32.0).round() as u8,
+    );
+    ui::cached_rgba(&CACHE, (w, h, cq, pq, rgb, iq), 256, w, h, || {
+        render_hot_track_animated_rgba(w, h, f32::from(cq) / xs, f32::from(pq) / ps, rgb, f32::from(iq) / 32.0)
+    })
 }
 fn running_bg() -> Background { vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.22)), (0.48, mix8(SKY_GLASS_PRESET.rgb, WHITE, 0.68, 0.12)), (1.0, mix8(SKY_GLASS_PRESET.rgb, BLACK, 0.74, 0.18))]) }
 fn urgent_outer() -> Color { mix8(aero_palette::ATTENTION_PUMPKIN_RGB, BLACK, 0.52, 0.76) }
@@ -93,7 +100,7 @@ fn pill_bg(s: &ButtonSpec) -> Option<Background> {
     if s.is_dragging { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.84)), (0.45, mix8(sky, WHITE, 0.78, 0.58)), (1.0, mix8(sky, WHITE, 0.56, 0.62))])) }
     else if s.urgent_intensity > 0.01 && !s.active { let u = s.urgent_intensity.clamp(0.0, 1.0); Some(vgrad(&[(0.0, mix8(pump, WHITE, 0.36, 0.42 + 0.46 * u)), (0.45, rgba8(pump, 0.40 + 0.44 * u)), (1.0, mix8(pump, WHITE, 0.14, 0.42 + 0.42 * u))])) }
     else if s.active { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.48)), (0.48, mix8(sky, WHITE, 0.74, 0.26)), (1.0, mix8(sky, WHITE, 0.56, 0.34))])) }
-    else if s.launching || (!s.running && (s.hovered_cursor_x.is_some() || s.flash_intensity > 0.01)) { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.42)), (0.45, mix8(sky, WHITE, 0.76, 0.22)), (1.0, mix8(sky, WHITE, 0.58, 0.26))])) }
+    else if s.launching || (!s.running && (s.hovered || s.flash_intensity > 0.01)) { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.42)), (0.45, mix8(sky, WHITE, 0.76, 0.22)), (1.0, mix8(sky, WHITE, 0.58, 0.26))])) }
     else if s.running { Some(running_bg()) } else { None }
 }
 fn place<'a>(el: impl Into<Element<'a, Message>>, w: f32, h: f32, ax: Horizontal, ay: Vertical) -> Element<'a, Message> {
@@ -108,7 +115,7 @@ pub fn view_task_button<'a>(group: &'a TaskGroup, spec: ButtonSpec) -> Element<'
 }
 
 pub fn view_task_button_parts<'a>(icon_name: &'a str, dominant_rgb: [u8; 3], spec: ButtonSpec) -> Element<'a, Message> {
-    let (running, active, hov, flash, launch, drag) = (spec.running, spec.active, spec.hovered_cursor_x.is_some(), spec.flash_intensity > 0.01, spec.launching, spec.is_dragging);
+    let (running, active, hov, flash, launch, drag) = (spec.running, spec.active, spec.hovered, spec.flash_intensity > 0.01, spec.launching, spec.is_dragging);
     let urgent = spec.urgent_intensity > 0.01 && !active;
     let show_glass = running || hov || flash || launch || urgent || drag;
     let (tp, bw, bh, sw) = (spec.tile_pos, spec.btn_width.max(0.0), spec.btn_height, 5.0_f32);
@@ -164,14 +171,14 @@ pub fn view_task_button_parts<'a>(icon_name: &'a str, dominant_rgb: [u8; 3], spe
         let g = container(widget::space::horizontal()).width(Length::Fixed((mw - 2.0).max(1.0))).height(Length::Fixed((bh * 0.48).max(1.0)))
             .class(box_class(Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.44)), (0.55, Color::from_rgba(1.0, 1.0, 1.0, 0.16)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.0))])), Color::TRANSPARENT, 0.0, r));
         layers.push(container(g).width(Length::Fixed(mw)).height(Length::Fixed(bh)).padding(Padding::new(0.0).top(1.0)).align_x(Horizontal::Center).align_y(Vertical::Top).into());
-    } else if let Some(h) = if urgent { Some(hot_glow(wu, hu, 0.5, aero_palette::ATTENTION_PUMPKIN_RGB, (0.40 + 0.55 * spec.urgent_intensity).clamp(0.0, 1.0))) }
-        else if let Some(cx) = spec.hovered_cursor_x { Some(hot_glow(wu, hu, cx, dominant_rgb, 0.92)) }
-        else if launch { Some(hot_glow(wu, hu, 0.5, dominant_rgb, 0.85)) }
+    } else if let Some(h) = if urgent { Some(hot_glow(wu, hu, 0.5, aero_palette::ATTENTION_PUMPKIN_RGB, (0.40 + 0.55 * spec.urgent_intensity).clamp(0.0, 1.0), 1.0)) }
+        else if let Some((cx, progress)) = spec.hover_glow { Some(hot_glow(wu, hu, cx, dominant_rgb, 0.92, progress)) }
+        else if launch { Some(hot_glow(wu, hu, 0.5, dominant_rgb, 0.85, 1.0)) }
         else if running { Some(tile_glow(wu, hu, active)) } else { None }
     {
         layers.push(image(h).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).into());
     }
-    if flash { layers.push(image(hot_glow(wu, hu, 0.5, SKY_GLASS_PRESET.rgb, (spec.flash_intensity * 0.96).clamp(0.0, 1.0))).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).into()); }
+    if flash { layers.push(image(hot_glow(wu, hu, 0.5, SKY_GLASS_PRESET.rgb, (spec.flash_intensity * 0.96).clamp(0.0, 1.0), 1.0)).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).into()); }
 
     if show_glass && tp == TilePosition::Single {
         if mw >= 4.0 {
@@ -209,13 +216,10 @@ pub fn view_task_button_parts<'a>(icon_name: &'a str, dominant_rgb: [u8; 3], spe
     } else { pill.into() };
 
     if drag || !spec.interactive { return button; }
-    let (si, gi, wi, ax, bw_i) = (spec.slot_idx, spec.group_idx, spec.win_idx, spec.anchor_x, bw.round() as i32);
-    // Do not set `.on_enter(...)`: iced's `MouseArea` runs `on_enter` exclusively instead of
-    // `on_move` on the entry `CursorMoved` event, which loses the entry x-coordinate. Using
-    // `on_move` + `on_exit` delivers the exact button-local entry point on the first frame.
+    let (gi, wi, ax, bw_i) = (spec.group_idx, spec.win_idx, spec.anchor_x, bw.round() as i32);
+    // Hover tracking is owned by the taskbar-level MouseArea so gaps between groups
+    // stay part of the hover track; each button keeps only its press/scroll actions.
     mouse_area(button)
-        .on_exit(Message::HoverExit(si))
-        .on_move(move |pt| Message::HoverMove { slot_idx: si, group_idx: gi, anchor_x: ax, btn_w: bw_i, x_norm: hot_track_x_norm(pt.x, bw), local_x: pt.x })
         .on_press(Message::ButtonPress { group_idx: gi, win_idx: wi, anchor_x: ax, btn_w: bw_i })
         .on_middle_press(Message::LaunchNewInstance(gi))
         .on_right_press(Message::OpenJumpList { group_idx: gi, win_idx: wi, anchor_x: ax, btn_w: bw_i })
