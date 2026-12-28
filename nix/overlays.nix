@@ -69,6 +69,7 @@ in
       "0003-fix-inverted-blur-hook-and-unset.patch"
       "0004-decouple-popup-dirty-and-render-order.patch"
       "0005-dmabuf-v4-default-feedback.patch"
+      "0006-focus-start-popup-and-preserve-popup-focus.patch"
     ];
   });
 

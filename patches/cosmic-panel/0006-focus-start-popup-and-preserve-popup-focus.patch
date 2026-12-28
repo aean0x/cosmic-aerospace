@@ -1,0 +1,193 @@
+diff --git a/cosmic-panel-bin/src/space/overflow.rs b/cosmic-panel-bin/src/space/overflow.rs
+index fc3bb67..c71b225 100644
+--- a/cosmic-panel-bin/src/space/overflow.rs
++++ b/cosmic-panel-bin/src/space/overflow.rs
+@@ -166,6 +166,7 @@ impl PanelSpace {
+                 input_region: None,
+                 parent: self.layer.as_ref().unwrap().wl_surface().clone(),
+                 grab: true,
++                grab_forwarded: true,
+                 pending_initial_commit: false,
+                 blur_surface,
+                 corner_radius,
+diff --git a/cosmic-panel-bin/src/space/wrapper_space.rs b/cosmic-panel-bin/src/space/wrapper_space.rs
+index 9843875..c237a31 100644
+--- a/cosmic-panel-bin/src/space/wrapper_space.rs
++++ b/cosmic-panel-bin/src/space/wrapper_space.rs
+@@ -437,6 +437,7 @@ impl WrapperSpace for PanelSpace {
+                     .map(|p| p.wl_surface().clone())
+                     .unwrap_or(self.layer.as_ref().unwrap().wl_surface().clone()),
+                 grab: true,
++                grab_forwarded: false,
+                 pending_initial_commit: true,
+                 blur_surface: None,
+                 corner_radius: None,
+@@ -466,7 +467,7 @@ impl WrapperSpace for PanelSpace {
+         seat: wl_seat::WlSeat,
+         serial: u32,
+     ) -> anyhow::Result<()> {
+-        if let Some(p) = self.popups.iter().find(|wp| wp.s_surface == popup) {
++        if let Some(p) = self.popups.iter_mut().find(|wp| wp.s_surface == popup) {
+             p.popup.forward_grab(&seat, serial);
+         }
+         Ok(())
+diff --git a/cosmic-panel-bin/src/space_container/space_container.rs b/cosmic-panel-bin/src/space_container/space_container.rs
+index 29565ba..1f56a3e 100644
+--- a/cosmic-panel-bin/src/space_container/space_container.rs
++++ b/cosmic-panel-bin/src/space_container/space_container.rs
+@@ -640,6 +640,49 @@ impl SpaceContainer {
+         }
+     }
+ 
++    pub(crate) fn has_active_popup(&self) -> bool {
++        self.space_list
++            .iter()
++            .any(|s| !s.popups.is_empty() || s.overflow_popup.is_some())
++    }
++
++    /// Start menu popups opened from the global Launcher shortcut have no
++    /// client-side pointer or keyboard serial, so iced cannot send
++    /// xdg_popup.grab. Forward the host grab before the popup maps so the
++    /// popup receives keyboard focus.
++    pub(crate) fn force_keyboard_popup_grab(
++        &mut self,
++        surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
++        seat: &WlSeat,
++        serial: u32,
++    ) {
++        let Some(client_id) = surface.client().map(|c| c.id()) else {
++            return;
++        };
++        let Some(space) = space_for_client_mut(&mut self.space_list, Some(&client_id)) else {
++            return;
++        };
++        if space.client_name_by_id(&client_id).as_deref() != Some("com.aerospace.AeroStart") {
++            return;
++        }
++        if let Some(popup) = space.popups.iter_mut().find(|p| p.s_surface.wl_surface() == surface) {
++            popup.popup.forward_grab(seat, serial);
++        }
++    }
++
++    pub(crate) fn inner_popup_surface_for_c_popup(
++        &self,
++        c_surface: &sctk::reexports::client::protocol::wl_surface::WlSurface,
++    ) -> Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface> {
++        self.space_list.iter().find_map(|space| {
++            space
++                .popups
++                .iter()
++                .find(|popup| popup.popup.c_popup.wl_surface() == c_surface)
++                .map(|popup| popup.s_surface.wl_surface().clone())
++        })
++    }
++
+     fn update_workspaces_shown(&mut self, shown: bool) {
+         self.shared.workspaces_shown.set(shown);
+         for i in &mut self.space_list {
+diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/client/handlers/keyboard.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/client/handlers/keyboard.rs
+index 33d7cb9..4944a19 100644
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/client/handlers/keyboard.rs
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/client/handlers/keyboard.rs
+@@ -50,10 +50,14 @@ impl KeyboardHandler for GlobalState {
+                 ));
+             }
+         }
+-        let s_surface =
+-            self.client_state.proxied_layer_surfaces.iter_mut().find_map(|(_, _, s, c, ..)| {
++        let s_surface = self
++            .client_state
++            .proxied_layer_surfaces
++            .iter_mut()
++            .find_map(|(_, _, s, c, ..)| {
+                 if c.wl_surface() == surface { Some(s.wl_surface().clone()) } else { None }
+-            });
++            })
++            .or_else(|| self.space.inner_popup_surface_for_c_popup(surface));
+ 
+         if let Some(s_surface) = s_surface {
+             kbd.set_focus(self, Some(s_surface.into()), SERIAL_COUNTER.next_serial());
+diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/client/handlers/pointer.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/client/handlers/pointer.rs
+index 8a9cb89..952c28d 100644
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/client/handlers/pointer.rs
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/client/handlers/pointer.rs
+@@ -308,6 +308,9 @@ impl GlobalState {
+                 },
+                 sctk::seat::pointer::PointerEventKind::Release { time, button, .. } => {
+                     self.server_state.last_button.replace(button);
++                    // A pointer release on the panel must not take keyboard
++                    // focus away from a popup that was opened on press.
++                    let popup_open = self.space.has_active_popup();
+ 
+                     // check tracked layer shell surface
+                     let s_surface = self.client_state.proxied_layer_surfaces.iter_mut().find_map(
+@@ -320,7 +323,9 @@ impl GlobalState {
+                         },
+                     );
+                     if let Some(s_surface) = s_surface {
+-                        kbd.set_focus(self, Some(s_surface.into()), SERIAL_COUNTER.next_serial());
++                        if !popup_open {
++                            kbd.set_focus(self, Some(s_surface.into()), SERIAL_COUNTER.next_serial());
++                        }
+ 
+                         ptr.button(
+                             self,
+@@ -337,7 +342,9 @@ impl GlobalState {
+                     }
+ 
+                     let s = self.space.handle_button(&seat_name, false);
+-                    kbd.set_focus(self, s, SERIAL_COUNTER.next_serial());
++                    if !popup_open {
++                        kbd.set_focus(self, s, SERIAL_COUNTER.next_serial());
++                    }
+ 
+                     ptr.button(
+                         self,
+diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs
+index 208ce88..d017aa0 100644
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs
+@@ -49,6 +49,14 @@ impl CompositorHandler for GlobalState {
+             }
+         } else if role == "xdg_popup".into() {
+             on_commit_buffer_handler::<GlobalState>(surface);
++            if let Some((seat, serial)) = self.server_state.seats.first().map(|s| {
++                (
++                    s.client._seat.clone(),
++                    s.client.get_serial_of_last_seat_event(),
++                )
++            }) {
++                self.space.force_keyboard_popup_grab(surface, &seat, serial);
++            }
+             self.server_state.popup_manager.commit(surface);
+             self.space.dirty_popup(&dh, surface);
+         } else if role == "zwlr_layer_surface_v1".into() {
+diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
+index d48d491..313660f 100644
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
+@@ -95,6 +95,9 @@ pub struct PanelPopup {
+     pub parent: WlSurface,
+     /// has a grab
+     pub grab: bool,
++    /// whether the embedded client's `xdg_popup.grab` request has already
++    /// been forwarded to the host compositor
++    pub grab_forwarded: bool,
+     /// `c_popup` has not been committed yet, so it is not mapped and may still
+     /// be grabbed. See [`PanelPopup::map`].
+     pub pending_initial_commit: bool,
+@@ -119,10 +122,11 @@ impl PanelPopup {
+     }
+ 
+     /// Forward an `xdg_popup.grab` request from the embedded client.
+-    pub fn forward_grab(&self, seat: &WlSeat, serial: u32) {
+-        if self.pending_initial_commit {
++    pub fn forward_grab(&mut self, seat: &WlSeat, serial: u32) {
++        if self.pending_initial_commit && !self.grab_forwarded {
+             self.c_popup.xdg_popup().grab(seat, serial);
+-        } else {
++            self.grab_forwarded = true;
++        } else if !self.pending_initial_commit {
+             tracing::warn!("Ignoring `grab` request for a popup that is already mapped");
+         }
+     }

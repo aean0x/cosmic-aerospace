@@ -1015,7 +1015,7 @@ impl Application for AeroStart {
                 }
                 return self.open_fresh(true);
             }
-            Message::ToggleMenuFromIpc => return if self.popup.is_some() { self.close_popup() } else { self.open_fresh(false) },
+            Message::ToggleMenuFromIpc => return if self.popup.is_some() { self.close_popup() } else { self.open_fresh(true) },
             Message::RemoteOpenSettings(n) if n > self.last_settings_nonce => { self.last_settings_nonce = n; return self.update(Message::OpenSettingsMenu); }
             Message::RemoteOpenSettings(_) => {}
             Message::OpenSettingsMenu => return Task::perform(async { tokio::time::sleep(Duration::from_millis(80)).await }, |_| cosmic::Action::App(Message::OpenSettingsMenuNow)),
@@ -1024,7 +1024,7 @@ impl Application for AeroStart {
                 self.panel_height = panel_height_px(); self.follow_cosmic_accent = load_follow_cosmic_accent(); self.customizer_open = true; self.shortcut_editor = None; self.sync_cursor_track();
                 if self.popup.is_some() { return self.sync_drawer(); }
                 self.config = load_config(); self.shortcuts_gen = self.shortcuts_gen.wrapping_add(1); self.taskbar_pins = load_pinned_tasks(); self.refresh_browse(true);
-                let (av, op) = (self.refresh_avatar(), self.open_popup(false)); return Task::batch([av, op]);
+                let (av, op) = (self.refresh_avatar(), self.open_popup(true)); return Task::batch([av, op]);
             }
             Message::LaunchCosmicSettings => { ui::spawn_settings(None); if self.popup.is_some() { return self.close_popup(); } }
             Message::OpenUserSettings => { ui::spawn_settings(Some("system")); return self.close_popup(); }
