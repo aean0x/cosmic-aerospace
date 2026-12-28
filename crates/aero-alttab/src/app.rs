@@ -147,6 +147,8 @@ pub struct AeroAltTab {
     locales: Vec<String>,
     icon_names: HashMap<String, String>,
     mru: Mru,
+    /// Currently focused window id, maintained from activation events and commits.
+    focused: Option<String>,
     overlay: Option<Overlay>,
     hovered: Option<usize>,
     peek: AltTabPeekState,
@@ -209,6 +211,10 @@ impl AeroAltTab {
             self.peek.on_keyboard_step();
             self.sync_peek();
             return Task::none();
+        }
+        // The first list entry is always the focused window, even if its activation event lags.
+        if let Some(focused) = self.focused.clone() && self.windows.contains_key(&focused) {
+            self.mru.promote(&focused);
         }
         let windows: Vec<String> = self.mru.order().to_vec();
         if windows.is_empty() { return Task::none(); }
@@ -273,8 +279,13 @@ impl AeroAltTab {
     }
 
     fn commit(&mut self) -> app::Task<Message> {
-        if let Some(o) = &self.overlay {
-            if let Some(id) = o.windows.get(o.selected) { self.send(WaylandRequest::Activate(id.clone())); }
+        let picked = self.overlay.as_ref().and_then(|o| o.windows.get(o.selected)).cloned();
+        if let Some(id) = picked {
+            // Promote synchronously so the next Alt-Tab opens with this window first and the
+            // previously focused window second, independent of compositor activation event timing.
+            self.mru.promote(&id);
+            self.focused = Some(id.clone());
+            self.send(WaylandRequest::Activate(id));
             if let Some(o) = &self.overlay { tracing::info!("aero-alttab: commit after {:.1} ms open", o.opened.elapsed().as_secs_f32() * 1000.0); }
         }
         self.close()
@@ -407,7 +418,7 @@ impl cosmic::Application for AeroAltTab {
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
         let accent = system_accent_rgb(cosmic::theme::active().cosmic());
         let locales = cosmic::desktop::fde::get_languages_from_env();
-        (Self { core, tx: None, windows: HashMap::new(), locales, icon_names: HashMap::new(), mru: Mru::default(), overlay: None, hovered: None, peek: AltTabPeekState::default(), thumbnails: HashMap::new(), accent, follow_cosmic_accent: load_follow_cosmic_accent(), blur_rect: None }, Task::none())
+        (Self { core, tx: None, windows: HashMap::new(), locales, icon_names: HashMap::new(), mru: Mru::default(), focused: None, overlay: None, hovered: None, peek: AltTabPeekState::default(), thumbnails: HashMap::new(), accent, follow_cosmic_accent: load_follow_cosmic_accent(), blur_rect: None }, Task::none())
     }
 
     fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
@@ -443,6 +454,8 @@ impl cosmic::Application for AeroAltTab {
                 WaylandUpdate::Ready(tx) => self.tx = Some(tx),
                 WaylandUpdate::Window(w) => {
                     self.mru.observe(&w.id, w.activated);
+                    if w.activated { self.focused = Some(w.id.clone()); }
+                    else if self.focused.as_deref() == Some(w.id.as_str()) { self.focused = None; }
                     if !self.icon_names.contains_key(&w.app_id) {
                         let name = aero_common::icons::desktop_icon_name_for_app(&self.locales, &w.app_id);
                         self.icon_names.insert(w.app_id.clone(), name);
@@ -452,6 +465,7 @@ impl cosmic::Application for AeroAltTab {
                 }
                 WaylandUpdate::Closed(id) => {
                     self.mru.remove(&id);
+                    if self.focused.as_deref() == Some(id.as_str()) { self.focused = None; }
                     self.windows.remove(&id);
                     self.thumbnails.remove(&id);
                     self.refresh_slots();

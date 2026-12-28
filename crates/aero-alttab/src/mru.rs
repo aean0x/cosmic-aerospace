@@ -17,8 +17,17 @@ impl Mru {
     /// A window that becomes activated moves to the front.
     pub fn observe(&mut self, id: &str, activated: bool) {
         match self.order.iter().position(|x| x == id) {
-            Some(pos) => if activated && pos != 0 { let v = self.order.remove(pos); self.order.insert(0, v); },
+            Some(_) => if activated { self.promote(id); },
             None => if activated { self.order.insert(0, id.to_string()); } else { self.order.push(id.to_string()); },
+        }
+    }
+
+    /// Move a window to the front of the focus history. Newly seen windows are inserted at the front.
+    pub fn promote(&mut self, id: &str) {
+        if let Some(pos) = self.order.iter().position(|x| x == id) {
+            if pos != 0 { let v = self.order.remove(pos); self.order.insert(0, v); }
+        } else {
+            self.order.insert(0, id.to_string());
         }
     }
 
@@ -75,6 +84,36 @@ mod tests {
         assert_eq!(ids(&m), ["a", "c", "b"], "repeat activation keeps order");
         m.observe("b", false);
         assert_eq!(ids(&m), ["a", "c", "b"], "inactive updates do not reorder");
+    }
+
+    #[test]
+    fn alt_tab_toggles_the_two_most_recent_windows() {
+        let mut m = Mru::default();
+        m.observe("a", true);
+        m.observe("b", false);
+        assert_eq!(ids(&m), ["a", "b"]);
+        // Alt+Tab selects the second window; committing promotes it to the front.
+        let picked = m.order()[initial_selection(m.order().len(), Dir::Next)].clone();
+        assert_eq!(picked, "b");
+        m.promote(&picked);
+        assert_eq!(ids(&m), ["b", "a"]);
+        // The next Alt+Tab selects the first window, so repeated taps toggle.
+        let picked = m.order()[initial_selection(m.order().len(), Dir::Next)].clone();
+        assert_eq!(picked, "a");
+        m.promote(&picked);
+        assert_eq!(ids(&m), ["a", "b"]);
+    }
+
+    #[test]
+    fn promoting_the_third_window_moves_it_to_front_and_keeps_history() {
+        let mut m = Mru::default();
+        for id in ["a", "b", "c"] { m.observe(id, id == "a"); }
+        m.promote("c");
+        assert_eq!(ids(&m), ["c", "a", "b"]);
+        m.promote("c");
+        assert_eq!(ids(&m), ["c", "a", "b"], "promoting the front window is a no-op");
+        m.promote("new");
+        assert_eq!(ids(&m), ["new", "c", "a", "b"], "an unknown window enters at the front");
     }
 
     #[test]
