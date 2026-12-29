@@ -96,12 +96,14 @@ Baseline client: `tiny_skia`. After client: `wgpu` on the `llvmpipe` Vulkan CPU 
 
 ## Taskbar hover underglow
 
-Isolated nested `Xvfb` (`1280x800`) + `cosmic-comp` winit + patched `cosmic-panel`, with `aero-tasks` CPU sampled from `/proc/<pid>/stat`. Scenarios: six pinned-only tasks (no previews) or four labeled running apps. Phases: stationary entry warm-up (`180 ms`), leave cool-down (`180 ms`), 120 Hz pointer sweep across the task strip. Temporary trace counters (removed before commit) measured frame ticks; CPU uses 10 ms jiffies, so a single 180 ms sample reads `0`, `~5.5`, or `~11%` per jiffy.
+Isolated nested `Xvfb` (`1280x800`) + `cosmic-comp` winit + patched `cosmic-panel`, with `aero-tasks` CPU sampled from `/proc/<pid>/task/*/schedstat` (earlier jiffy rows from `/proc/<pid>/stat`). Scenarios: six pinned-only tasks (no previews) or four labeled running apps. Phases: stationary entry warm-up (`150-180 ms`), leave cool-down (`150-180 ms`), and 120 Hz pointer sweep across the task strip. Temporary trace counters (removed before commit) measured view/update and glow-cache time.
 
-| Build | Pinned warm-up / cool-down | Pinned sweep | wgpu warm-up | tiny-skia warm-up |
+| Build | Pinned warm-up / cool-down | Pinned sweep | Four-app warm-up / cool-down | Four-app sweep |
 |---|---:|---:|---:|---:|
-| `0e127c1` (window::frames, uncapped) | 83–89% / 83–88% | 18–26% | 50–72% | — |
-| Frame-paced `HOVER_FRAME_MS = 16`, wgpu | 16.6% / 5.5% | 8.0% | 16–22% | — |
-| Frame-paced, tiny-skia partial damage | 5.5–11% / 5.5–11% | 4–7% | — | 5.5–11% (four apps) |
+| `0e127c1` (window::frames, uncapped) | 83–89% / 83–88% | 18–26% | — | — |
+| Frame-paced `HOVER_FRAME_MS = 16`, wgpu | 16.6% / 5.5% | 8.0% | — | — |
+| `cae8dd1` tiny-skia partial damage (jiffies) | 5.5–11% / 5.5–11% | 4–7% | 5.5–11% warm | — |
+| `cae8dd1` tiny-skia baseline (schedstat) | 4.9% / 6.1% | 6.0% | 5.2% / 6.5% | 6.6% |
+| Static opacity + adaptive fade (schedstat) | 1.9–2.1% / 1.9% | 3.3–3.5% | 3.6–4.0% / 4.5–4.9% | 6.2–6.5% |
 
-The uncapped `window::frames()` subscription ran at up to ~5000 redraws/s (138–312 ticks per 50 ms) in the nested panel-hosted applet because frame callbacks were not vblank-throttled. The 60 Hz timer bound plus coalesced pointer track removes that spin; tiny-skia keeps the 150 ms animation at one to two 10 ms jiffies and avoids the full-surface wgpu present cost.
+The uncapped `window::frames()` subscription ran at up to ~5000 redraws/s (138–312 ticks per 50 ms) in the nested panel-hosted applet because frame callbacks were not vblank-throttled. The bounded timer and coalesced pointer track removed that spin. Further profiling showed static radiance image cache misses cost ~0.04 ms each, while view construction was ~20–24% of hover CPU and iced render/diff the rest. Caching one static radiance image per cursor x and animating widget opacity removes per-progress image generation; running stationary fade-only ticks at 30 Hz while keeping pointer tracking at 60 Hz halved warm-up/cool-down CPU and left sweep tracking cadence unchanged. The active tile's corner glow/overglow layer stays under the hover overlay; a pre-fix capture showed the hover layer replacing it.

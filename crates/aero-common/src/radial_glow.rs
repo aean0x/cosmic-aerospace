@@ -13,7 +13,6 @@ fn corner_falloff(u: f32, v: f32, cx: f32, cy: f32, rx: f32, ry: f32, peak: f32)
 }
 
 pub const HOT_TRACK_X_STEPS: u8 = 16;
-pub const HOT_TRACK_P_STEPS: u8 = 16;
 
 /// Normalize and quantize a button-local pointer x-coordinate to `[0.0, 1.0]`
 /// so hover entry and motion map directly onto `render_hot_track_rgba`'s cache buckets.
@@ -25,20 +24,14 @@ pub fn hot_track_x_norm(local_x: f32, width: f32) -> f32 {
     ((local_x / width).clamp(0.0, 1.0) * steps).round() / steps
 }
 
+/// Render the full static underglow radiance at the cursor x. Warm-up and cool-down
+/// animate the widget opacity, so the RGBA image stays cached across progress states.
 pub fn render_hot_track_rgba(width: u32, height: u32, cursor_x_norm: f32, rgb: [u8; 3], intensity: f32) -> Vec<u8> {
-    render_hot_track_animated_rgba(width, height, cursor_x_norm, 1.0, rgb, intensity)
-}
-
-/// Render the taskbar underglow at a warm-up/cool-down `progress` in `[0.0, 1.0]`.
-/// Low progress contracts the ellipse toward the cursor origin and fades its alpha;
-/// `progress == 1.0` is identical to the settled `render_hot_track_rgba`.
-pub fn render_hot_track_animated_rgba(width: u32, height: u32, cursor_x_norm: f32, progress: f32, rgb: [u8; 3], intensity: f32) -> Vec<u8> {
     let (w, h, intensity) = (width.max(1) as usize, height.max(1) as usize, intensity.clamp(0.0, 1.0));
-    let progress = if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 1.0 };
     let mut out = vec![0u8; w * h * 4];
-    if intensity <= 0.001 || progress <= 0.001 { return out; }
+    if intensity <= 0.001 { return out; }
     let (cx, cy) = (cursor_x_norm.clamp(0.0, 1.0) * w as f32, h as f32 * 0.85);
-    let (rx, ry) = (((w as f32 * 0.65).max(1.0)) * progress, ((h as f32 * 1.15).max(1.0)) * progress);
+    let (rx, ry) = ((w as f32 * 0.65).max(1.0), (h as f32 * 1.15).max(1.0));
     let [rb, gb, bb] = rgb.map(|c| c as f32);
     let [rc, gc, bc] = [rb, gb, bb].map(|c| 234.0 * 0.80 + c * 0.20);
     for y in 0..h {
@@ -53,7 +46,7 @@ pub fn render_hot_track_animated_rgba(width: u32, height: u32, cursor_x_norm: f3
             } else if d < 0.75 { (rb, gb, bb, 0.75 - 0.35 * ((d - 0.50) / 0.25)) }
             else { (rb, gb, bb, 0.40 - 0.25 * ((d - 0.75) / 0.25)) };
             let fade = if dist > 1.0 { 1.0 - (dist - 1.0) / 0.25 } else { 1.0 };
-            put_px(&mut out, (y * w + x) * 4, r, g, b, (sa * fade * intensity * progress).clamp(0.0, 1.0));
+            put_px(&mut out, (y * w + x) * 4, r, g, b, (sa * fade * intensity).clamp(0.0, 1.0));
         }
     }
     out
@@ -142,20 +135,13 @@ mod tests {
         assert!(alpha(&right, 160, 155, 34) > alpha(&right, 160, 4, 34) + 120);
     }
     #[test]
-    fn hot_track_progress_grows_from_origin_and_settles_identically() {
+    fn hot_track_intensity_scales_alpha_without_moving_the_radiance() {
         let rgb = [0x33, 0xC2, 0xFF];
-        let settled = render_hot_track_rgba(160, 40, 0.5, rgb, 0.92);
-        assert_eq!(render_hot_track_animated_rgba(160, 40, 0.5, 1.0, rgb, 0.92), settled);
-        assert!(render_hot_track_animated_rgba(160, 40, 0.5, 0.0, rgb, 0.92).iter().all(|&b| b == 0));
-        let early = render_hot_track_animated_rgba(160, 40, 0.5, 0.35, rgb, 0.92);
-        let late = render_hot_track_animated_rgba(160, 40, 0.5, 0.75, rgb, 0.92);
-        assert!(alpha(&early, 160, 80, 34) < alpha(&late, 160, 80, 34));
-        assert!(alpha(&late, 160, 80, 34) < alpha(&settled, 160, 80, 34));
-        assert!(glow_half_width(&early, 160, 34) < glow_half_width(&late, 160, 34));
-        assert!(alpha(&early, 160, 20, 34) < alpha(&late, 160, 20, 34));
-        assert!(alpha(&late, 160, 20, 34) < alpha(&settled, 160, 20, 34));
-        let mid = render_hot_track_animated_rgba(160, 40, 0.0, 0.5, rgb, 0.92);
-        assert!(alpha(&mid, 160, 1, 34) > alpha(&mid, 160, 80, 34));
+        let full = render_hot_track_rgba(160, 40, 0.5, rgb, 1.0);
+        let half = render_hot_track_rgba(160, 40, 0.5, rgb, 0.5);
+        assert!(alpha(&half, 160, 80, 34) < alpha(&full, 160, 80, 34));
+        assert!(glow_half_width(&half, 160, 34) <= glow_half_width(&full, 160, 34));
+        assert!(glow_half_width(&full, 160, 34) > 8);
     }
     #[test]
     fn tile_glass_glow_has_corner_bloom_on_both_unfocused_and_focused() {
