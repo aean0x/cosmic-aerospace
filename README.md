@@ -6,27 +6,11 @@
 
 Aero where the shell owns the surface, Fluent where modern toolkits already do. Windows 7 glass, frames, Superbar, and Start menu, evolved for [System76 COSMIC](https://system76.com/cosmic).
 
-![COSMIC Aerospace desktop with translucent Firefox and OpenXplorer in unified Aero glass frames](assets/screenshots/hero-desktop.png)
+[![COSMIC Aerospace launch demo showing Start menu live search, Brave in unified Aero glass, and the glass Superbar](assets/screenshots/launch-demo.webp)](https://www.youtube.com/watch?v=LSyov36LXhE)
+
+<sub>**[▶ Watch the launch demo](https://www.youtube.com/watch?v=LSyov36LXhE)**</sub>
 
 </div>
-
-<table>
-  <tr>
-    <td valign="middle">
-      <a href="https://www.youtube.com/watch?v=LSyov36LXhE"><img src="assets/screenshots/launch-demo.webp" alt="Watch the COSMIC Aerospace launch demo on YouTube" width="520"></a>
-    </td>
-    <td valign="middle">
-      <p><strong><a href="https://www.youtube.com/watch?v=LSyov36LXhE">Watch the launch demo</a></strong></p>
-      <ul>
-        <li><strong>Start menu:</strong> live search across apps, files, and settings</li>
-        <li><strong>Unified glass frames:</strong> Brave and OpenXplorer in shared Aero glass</li>
-        <li><strong>Alt-Tab live Aero Peek:</strong> live window preview with glass outlines</li>
-        <li><strong>Live accent-color tinting:</strong> compositor glass updates in real time</li>
-        <li><strong>Glass taskbar:</strong> labeled buttons, thumbnail previews, and close animations</li>
-      </ul>
-    </td>
-  </tr>
-</table>
 
 ## Visual tour
 
