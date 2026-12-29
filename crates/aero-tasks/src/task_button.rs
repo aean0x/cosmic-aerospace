@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use aero_common::color::{SKY_GLASS_PRESET, aero_palette};
 use aero_common::prelude::*;
-use aero_common::radial_glow::{HOT_TRACK_P_STEPS, HOT_TRACK_X_STEPS, render_hot_track_animated_rgba, render_tile_glass_glow_rgba};
+use aero_common::radial_glow::{HOT_TRACK_X_STEPS, render_hot_track_rgba, render_tile_glass_glow_rgba};
 use aero_common::ui::{bg_class, box_class, mix8, rgba8, vgrad};
 use cosmic::iced::{ContentFit, Vector};
 use crate::app::{Message, TaskGroup};
@@ -77,16 +77,15 @@ fn tile_glow(w: u32, h: u32, active: bool) -> image::Handle {
     static CACHE: LazyLock<Mutex<HashMap<(u32, u32, bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
     ui::cached_rgba(&CACHE, (w, h, active), 32, w, h, || render_tile_glass_glow_rgba(w, h, active))
 }
-fn hot_glow(w: u32, h: u32, cx: f32, rgb: [u8; 3], int: f32, progress: f32) -> image::Handle {
-    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, u8, u8, [u8; 3], u8), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-    let (xs, ps) = (f32::from(HOT_TRACK_X_STEPS), f32::from(HOT_TRACK_P_STEPS));
-    let (cq, pq, iq) = (
+fn hot_glow(w: u32, h: u32, cx: f32, rgb: [u8; 3], int: f32) -> image::Handle {
+    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, u8, [u8; 3], u8), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    let xs = f32::from(HOT_TRACK_X_STEPS);
+    let (cq, iq) = (
         (cx.clamp(0.0, 1.0) * xs).round() as u8,
-        (progress.clamp(0.0, 1.0) * ps).round() as u8,
         (int.clamp(0.0, 1.0) * 32.0).round() as u8,
     );
-    ui::cached_rgba(&CACHE, (w, h, cq, pq, rgb, iq), 256, w, h, || {
-        render_hot_track_animated_rgba(w, h, f32::from(cq) / xs, f32::from(pq) / ps, rgb, f32::from(iq) / 32.0)
+    ui::cached_rgba(&CACHE, (w, h, cq, rgb, iq), 256, w, h, || {
+        render_hot_track_rgba(w, h, f32::from(cq) / xs, rgb, f32::from(iq) / 32.0)
     })
 }
 fn running_bg() -> Background { vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.22)), (0.48, mix8(SKY_GLASS_PRESET.rgb, WHITE, 0.68, 0.12)), (1.0, mix8(SKY_GLASS_PRESET.rgb, BLACK, 0.74, 0.18))]) }
@@ -171,14 +170,18 @@ pub fn view_task_button_parts<'a>(icon_name: &'a str, dominant_rgb: [u8; 3], spe
         let g = container(widget::space::horizontal()).width(Length::Fixed((mw - 2.0).max(1.0))).height(Length::Fixed((bh * 0.48).max(1.0)))
             .class(box_class(Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.44)), (0.55, Color::from_rgba(1.0, 1.0, 1.0, 0.16)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.0))])), Color::TRANSPARENT, 0.0, r));
         layers.push(container(g).width(Length::Fixed(mw)).height(Length::Fixed(bh)).padding(Padding::new(0.0).top(1.0)).align_x(Horizontal::Center).align_y(Vertical::Top).into());
-    } else if let Some(h) = if urgent { Some(hot_glow(wu, hu, 0.5, aero_palette::ATTENTION_PUMPKIN_RGB, (0.40 + 0.55 * spec.urgent_intensity).clamp(0.0, 1.0), 1.0)) }
-        else if let Some((cx, progress)) = spec.hover_glow { Some(hot_glow(wu, hu, cx, dominant_rgb, 0.92, progress)) }
-        else if launch { Some(hot_glow(wu, hu, 0.5, dominant_rgb, 0.85, 1.0)) }
-        else if running { Some(tile_glow(wu, hu, active)) } else { None }
-    {
-        layers.push(image(h).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).into());
+    } else {
+        let base_glow = if urgent { Some(hot_glow(wu, hu, 0.5, aero_palette::ATTENTION_PUMPKIN_RGB, (0.40 + 0.55 * spec.urgent_intensity).clamp(0.0, 1.0))) }
+            else if launch { Some(hot_glow(wu, hu, 0.5, dominant_rgb, 0.85)) }
+            else if running { Some(tile_glow(wu, hu, active)) } else { None };
+        if let Some(h) = base_glow {
+            layers.push(image(h).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).into());
+        }
+        if let Some((cx, opacity)) = spec.hover_glow {
+            layers.push(image(hot_glow(wu, hu, cx, dominant_rgb, 0.92)).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).opacity(opacity).into());
+        }
     }
-    if flash { layers.push(image(hot_glow(wu, hu, 0.5, SKY_GLASS_PRESET.rgb, (spec.flash_intensity * 0.96).clamp(0.0, 1.0), 1.0)).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).into()); }
+    if flash { layers.push(image(hot_glow(wu, hu, 0.5, SKY_GLASS_PRESET.rgb, (spec.flash_intensity * 0.96).clamp(0.0, 1.0))).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).into()); }
 
     if show_glass && tp == TilePosition::Single {
         if mw >= 4.0 {

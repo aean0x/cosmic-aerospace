@@ -10,6 +10,14 @@ pub const HOVER_GLOW_MS: u64 = 150;
 /// callbacks are not reliably vblank-throttled on every compositor backend, so
 /// the glow animation must cap its own cadence instead of spinning on frames.
 pub const HOVER_FRAME_MS: u64 = 16;
+/// Fade-only ticks run at 30 Hz. Pointer tracking and motion coalescing stay on
+/// `HOVER_FRAME_MS`; once the pointer is stationary the opacity fade needs fewer
+/// redraws and drops taskbar CPU during warm-up/cool-down.
+pub const HOVER_ANIM_FRAME_MS: u64 = 32;
+
+pub fn hover_frame_ms(pointer_fast: bool) -> u64 {
+    if pointer_fast { HOVER_FRAME_MS } else { HOVER_ANIM_FRAME_MS }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HoverInputSample {
@@ -29,6 +37,7 @@ pub struct HoverPointerTrack {
     left: bool,
     dirty: bool,
     watching: bool,
+    fast: bool,
 }
 
 impl HoverPointerTrack {
@@ -38,11 +47,13 @@ impl HoverPointerTrack {
         self.x = x;
         self.left = left;
         self.dirty = true;
-        if self.watching {
-            false
-        } else {
+        let wake = !self.watching || !self.fast;
+        self.fast = true;
+        if wake {
             self.watching = true;
             true
+        } else {
+            false
         }
     }
 
@@ -74,13 +85,15 @@ impl HoverPointerTrack {
     }
 
     pub fn has_pending(&self) -> bool { self.left || self.dirty }
-    pub fn stop_watching(&mut self) { self.watching = false; }
+    pub fn stop_watching(&mut self) { self.watching = false; self.fast = false; }
+    pub fn mark_quiet(&mut self) { self.fast = false; }
     pub fn reset_pointer(&mut self) {
         self.in_zone = false;
         self.x = None;
         self.left = false;
         self.dirty = false;
         self.watching = false;
+        self.fast = false;
     }
 }
 
@@ -109,6 +122,9 @@ pub fn has_pending() -> bool {
 }
 pub fn stop_watching() {
     if let Ok(mut track) = HOVER_POINTER.lock() { track.stop_watching(); }
+}
+pub fn mark_quiet() {
+    if let Ok(mut track) = HOVER_POINTER.lock() { track.mark_quiet(); }
 }
 pub fn reset_pointer() {
     if let Ok(mut track) = HOVER_POINTER.lock() { track.reset_pointer(); }
@@ -267,6 +283,11 @@ mod tests {
         assert!(track.watching);
         assert_eq!(track.take_pending(), None);
         assert!(!track.record_motion(id, 12.0));
+        // A fade-only quiet tick slows the timer, then a new motion wakes it immediately.
+        track.mark_quiet();
+        assert!(track.watching);
+        assert!(track.record_motion(id, 13.0));
+        assert_eq!(track.take_pending(), Some(HoverInputSample { x: Some(13.0), left: false }));
         track.stop_watching();
         // Crossing out of the task strip queues one leave and ignores the rest.
         assert!(track.record_motion(id, 200.0));
@@ -282,6 +303,13 @@ mod tests {
         assert!(!track.has_pending());
         track.stop_watching();
         assert!(!track.record_leave(id));
+    }
+
+    #[test]
+    fn hover_frame_interval_keeps_pointer_fast_and_fade_slow() {
+        assert_eq!(hover_frame_ms(true), HOVER_FRAME_MS);
+        assert_eq!(hover_frame_ms(false), HOVER_ANIM_FRAME_MS);
+        assert!(HOVER_ANIM_FRAME_MS > HOVER_FRAME_MS);
     }
 
     #[test]
