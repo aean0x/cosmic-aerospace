@@ -1,0 +1,425 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+DTE_DIR="$(cd "$(dirname "$SELF")" && pwd)"
+ROOT="$(cd "$DTE_DIR/../.." && pwd)"
+
+if [ -z "${DISTRO_TEST_ENV:-}" ]; then
+  exec nix --extra-experimental-features 'nix-command flakes' develop "$ROOT#distro-test-env" \
+    --command env DISTRO_TEST_ENV=1 "$SELF" "$@"
+fi
+
+# shellcheck source=lib.sh
+source "$DTE_DIR/lib.sh"
+
+usage() {
+  cat <<'EOF'
+usage: distro-vm <image> <command> [args]
+
+  rebuild              fetch media and build a fresh baseline (detached worker)
+  up                   start the VM from the current overlay or a fresh one
+  reset                discard runtime state and boot a pristine overlay
+  down                 power off the VM, keeping its overlay
+  run <command...>     run a shell command in the guest (exit status propagated)
+  push <local> <guest> copy a file or directory into the guest
+  pull <guest> <local> copy a file or directory out of the guest
+  shot [out.png]       capture the headless framebuffer to PNG
+  collect [outdir]     collect logs, session state, and artifacts
+  session show         show active logind session, session command, and COSMIC processes
+  session set <cmd> [ready-cmd]
+                       set the autologin session command, reboot, wait for ready-cmd
+  status               show paths, process state, and disk usage
+  destroy              delete this image's base, cache, and runtime state
+EOF
+}
+
+_worker_running() {
+  local pidfile="$VM_HOME/build/$IMAGE.worker.pid" pid
+  [ -r "$pidfile" ] || return 1
+  pid=$(cat "$pidfile" 2>/dev/null) || return 1
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  [ -r "/proc/$pid/cmdline" ] || return 1
+  tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -Fq -- "__build-worker"
+}
+
+_start_vm_locked() {
+  require_dev_env
+  check_kvm
+  check_space
+  [ -f "$BASE_DISK" ] || die "missing base disk $BASE_DISK; run: distro-vm $IMAGE rebuild"
+  [ -f "$BASE_EFIVARS" ] || die "missing base efivars $BASE_EFIVARS; run: distro-vm $IMAGE rebuild"
+  ensure_key
+  mkdir -p "$INSTANCE_DIR"
+  if ! qemu_running; then
+    if [ ! -f "$INSTANCE_DIR/efivars.fd" ]; then
+      cp "$BASE_EFIVARS" "$INSTANCE_DIR/efivars.fd"
+    fi
+    if [ ! -f "$INSTANCE_DIR/overlay.qcow2" ]; then
+      qemu-img create -q -f qcow2 -F qcow2 -b "$BASE_DISK" "$INSTANCE_DIR/overlay.qcow2"
+    fi
+    SSH_PORT=$(free_port)
+    printf '%s\n' "$SSH_PORT" >"$INSTANCE_DIR/ssh.port"
+    rm -f "$INSTANCE_DIR/qmp.sock" "$INSTANCE_DIR/qemu.pid"
+    local args=()
+    runtime_qemu_args args
+    : >"$INSTANCE_DIR/qemu.log"
+    if ! "${args[@]}" >>"$INSTANCE_DIR/qemu.log" 2>&1 9>&-; then
+      tail -n 40 "$INSTANCE_DIR/qemu.log" >&2 || true
+      die "QEMU failed to start"
+    fi
+  fi
+  SSH_PORT=$(cat "$INSTANCE_DIR/ssh.port")
+  if ! wait_ssh 180 "$(ready_cmd_for_instance)"; then
+    {
+      echo "--- qemu.log ---"
+      tail -n 40 "$INSTANCE_DIR/qemu.log" 2>/dev/null || true
+      echo "--- serial.log ---"
+      tail -n 40 "$INSTANCE_DIR/serial.log" 2>/dev/null || true
+    } >&2
+    die "VM did not become ready (SSH + READY_CMD) within 180s"
+  fi
+}
+
+_down_locked() {
+  if qemu_running; then
+    if [ -r "$INSTANCE_DIR/ssh.port" ]; then
+      SSH_PORT=$(cat "$INSTANCE_DIR/ssh.port")
+      ssh_exec sudo systemctl poweroff </dev/null >/dev/null 2>&1 || true
+    fi
+    local pid start=$SECONDS
+    pid=$(qemu_pid || true)
+    while [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] && [ $((SECONDS - start)) -lt 60 ]; do
+      sleep 1
+    done
+    if [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] \
+      && tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -Fq -- "distro-test-env-$IMAGE"; then
+      if [ -S "$INSTANCE_DIR/qmp.sock" ]; then
+        python3 "$DTE_DIR/vmqmp.py" quit "$INSTANCE_DIR/qmp.sock" >/dev/null 2>&1 || true
+      fi
+      start=$SECONDS
+      while [ -r "/proc/$pid/cmdline" ] && [ $((SECONDS - start)) -lt 10 ]; do
+        sleep 0.5
+      done
+      if [ -r "/proc/$pid/cmdline" ] \
+        && tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -Fq -- "distro-test-env-$IMAGE"; then
+        kill "$pid" 2>/dev/null || true
+        sleep 1
+        kill -9 "$pid" 2>/dev/null || true
+      fi
+    fi
+  fi
+  rm -f "$INSTANCE_DIR/qmp.sock" "$INSTANCE_DIR/qemu.pid" "$INSTANCE_DIR/ssh.port"
+}
+
+ensure_up() {
+  if qemu_running; then
+    SSH_PORT=$(cat "$INSTANCE_DIR/ssh.port")
+    wait_ssh 180 "$(ready_cmd_for_instance)" || die "VM is running but not reachable"
+    return 0
+  fi
+  acquire_lock 300
+  if qemu_running; then
+    SSH_PORT=$(cat "$INSTANCE_DIR/ssh.port")
+    wait_ssh 180 "$(ready_cmd_for_instance)" || die "VM is running but not reachable"
+    return 0
+  fi
+  _start_vm_locked
+}
+
+cmd_up() {
+  load_image "$1"
+  acquire_lock 300
+  if qemu_running; then
+    SSH_PORT=$(cat "$INSTANCE_DIR/ssh.port")
+    wait_ssh 180 "$(ready_cmd_for_instance)" || die "VM is running but not reachable"
+    echo "$IMAGE: already running on 127.0.0.1:$SSH_PORT"
+    return 0
+  fi
+  _start_vm_locked
+  echo "$IMAGE: running on 127.0.0.1:$SSH_PORT (user $GUEST_USER)"
+}
+
+cmd_down() {
+  load_image "$1"
+  acquire_lock 60
+  _down_locked
+  echo "$IMAGE: stopped"
+}
+
+cmd_reset() {
+  load_image "$1"
+  acquire_lock 300
+  _down_locked
+  rm -rf "$INSTANCE_DIR"
+  _start_vm_locked
+  echo "$IMAGE: reset to pristine baseline, running on 127.0.0.1:$SSH_PORT"
+}
+
+cmd_rebuild() {
+  load_image "$1"
+  require_dev_env
+  ensure_dirs
+  ensure_key
+  if _worker_running; then
+    echo "$IMAGE: rebuild already running (pid $(cat "$VM_HOME/build/$IMAGE.worker.pid")), waiting"
+  else
+    if qemu_running; then
+      die "$IMAGE is running; run: distro-vm $IMAGE down"
+    fi
+    check_kvm
+    check_space
+    local log="$VM_HOME/build/$IMAGE.log"
+    : >"$log"
+    rm -f "$VM_HOME/build/$IMAGE.status"
+    setsid bash "$SELF" "$IMAGE" __build-worker >>"$log" 2>&1 </dev/null &
+    echo $! >"$VM_HOME/build/$IMAGE.worker.pid"
+  fi
+  local pidfile="$VM_HOME/build/$IMAGE.worker.pid" pid
+  pid=$(cat "$pidfile" 2>/dev/null || true)
+  while [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] \
+    && tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -Fq -- "__build-worker"; do
+    sleep 2
+  done
+  local status_file="$VM_HOME/build/$IMAGE.status" rc=1
+  [ -r "$status_file" ] && rc=$(cat "$status_file")
+  tail -n 60 "$VM_HOME/build/$IMAGE.log" || true
+  if [ "$rc" = "0" ]; then
+    echo "$IMAGE: baseline built at $BASE_DISK"
+    return 0
+  fi
+  die "baseline build failed; full log: $VM_HOME/build/$IMAGE.log"
+}
+
+cmd_build_worker() {
+  load_image "$1"
+  require_dev_env
+  ensure_dirs
+  ensure_key
+  acquire_lock 5
+  if qemu_running; then
+    die "$IMAGE is running; run: distro-vm $IMAGE down"
+  fi
+  check_kvm
+  check_space
+  local staging="$VM_HOME/build/$IMAGE-staging"
+  local status_file="$VM_HOME/build/$IMAGE.status"
+  export BUILD_STATUS_FILE="$status_file"
+  rm -rf "$staging"
+  mkdir -p "$staging"
+  # Record nonzero on any failure.
+  trap 'rc=$?; if [ "${rc:-0}" != 0 ]; then echo "$rc" >"$BUILD_STATUS_FILE"; fi' EXIT
+  echo "[$(date -u +%FT%TZ)] fetching media for $IMAGE"
+  local media
+  media=$(bash "$IMAGE_DIR/fetch.sh")
+  [ -f "$media" ] || die "fetch.sh did not print an existing media path: $media"
+  echo "[$(date -u +%FT%TZ)] media: $media"
+  export VM_MEDIA="$media" VM_SSH_PUBKEY="$SSH_PUBKEY"
+  echo "[$(date -u +%FT%TZ)] building baseline in $staging"
+  bash "$IMAGE_DIR/build.sh" "$staging"
+  [ -f "$staging/disk.qcow2" ] || die "build.sh did not create disk.qcow2"
+  [ -f "$staging/efivars.fd" ] || die "build.sh did not create efivars.fd"
+  mkdir -p "$IMAGE_STATE_DIR"
+  mv -f "$staging/efivars.fd" "$BASE_EFIVARS"
+  mv -f "$staging/disk.qcow2" "$BASE_DISK.new"
+  chmod a-w "$BASE_DISK.new"
+  if [ -e "$BASE_DISK" ]; then
+    chmod u+w "$BASE_DISK" 2>/dev/null || true
+    rm -f "$BASE_DISK"
+  fi
+  mv "$BASE_DISK.new" "$BASE_DISK"
+  local built_at
+  built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  if [ -f "$IMAGE_STATE_DIR/media.json" ]; then
+    jq --arg t "$built_at" '. + {built_at: $t}' "$IMAGE_STATE_DIR/media.json" >"$IMAGE_STATE_DIR/provenance.json.tmp"
+  else
+    jq -n --arg image "$IMAGE" --arg t "$built_at" '{image: $image, built_at: $t}' >"$IMAGE_STATE_DIR/provenance.json.tmp"
+  fi
+  mv "$IMAGE_STATE_DIR/provenance.json.tmp" "$IMAGE_STATE_DIR/provenance.json"
+  rm -rf "$staging"
+  echo 0 >"$status_file"
+  trap - EXIT
+  echo "[$(date -u +%FT%TZ)] baseline built"
+}
+
+cmd_run() {
+  load_image "$1"
+  shift
+  [ $# -gt 0 ] || die "usage: distro-vm $IMAGE run <command>"
+  ensure_up
+  local cmd
+  cmd=$(printf '%s ' "$@")
+  cmd=${cmd% }
+  local rc=0
+  ssh_shell "$cmd" || rc=$?
+  exit "$rc"
+}
+
+cmd_push() {
+  load_image "$1"
+  [ $# -eq 3 ] || die "usage: distro-vm $IMAGE push <local> <guest>"
+  ensure_up
+  scp_to "$2" "$3"
+}
+
+cmd_pull() {
+  load_image "$1"
+  [ $# -eq 3 ] || die "usage: distro-vm $IMAGE pull <guest> <local>"
+  ensure_up
+  scp_from "$2" "$3"
+}
+
+cmd_session() {
+  load_image "$1"
+  ensure_up
+  local action="${2:-show}"
+  case "$action" in
+    show)
+      ssh_shell "$(session_report_cmd)"
+      ;;
+    set)
+      [ $# -ge 3 ] || die "usage: distro-vm $IMAGE session set <command> [ready-cmd]"
+      local session_cmd="$3" ready="${4:-}"
+      [ -f "$IMAGE_DIR/set-session.sh" ] || die "image $IMAGE has no set-session.sh hook"
+      export SSH_PORT INSTANCE_DIR GUEST_USER SSH_KEY SSH_PUBKEY VM_HOME IMAGE IMAGE_DIR READY_CMD
+      bash "$IMAGE_DIR/set-session.sh" "$session_cmd"
+      if [ -n "$ready" ]; then
+        printf '%s' "$ready" >"$INSTANCE_DIR/ready.cmd"
+      else
+        printf '%s' "$READY_CMD" >"$INSTANCE_DIR/ready.cmd"
+      fi
+      ssh_shell 'sudo systemctl reboot' >/dev/null 2>&1 || true
+      local start=$SECONDS
+      while [ $((SECONDS - start)) -lt 60 ]; do
+        if ! ssh_exec true >/dev/null 2>&1; then
+          break
+        fi
+        sleep 1
+      done
+      if ! wait_ssh 240 "$(ready_cmd_for_instance)"; then
+        die "session did not become ready: $session_cmd (serial log: $INSTANCE_DIR/serial.log)"
+      fi
+      echo "$IMAGE: session set to: $session_cmd"
+      ssh_shell "$(session_report_cmd)"
+      ;;
+    *)
+      die "usage: distro-vm $IMAGE session show | session set <command> [ready-cmd]"
+      ;;
+  esac
+}
+
+cmd_shot() {
+  load_image "$1"
+  ensure_up
+  local out="${2:-}"
+  if [ -z "$out" ]; then
+    ensure_dirs
+    out="$VM_HOME/shots/$IMAGE-$(date -u +%Y%m%dT%H%M%SZ).png"
+  fi
+  mkdir -p "$(dirname "$out")"
+  [ -S "$INSTANCE_DIR/qmp.sock" ] || die "QMP socket missing: $INSTANCE_DIR/qmp.sock"
+  python3 "$DTE_DIR/vmqmp.py" shot "$INSTANCE_DIR/qmp.sock" "$out" "$INSTANCE_DIR/shot.ppm"
+  [ -s "$out" ] || die "screenshot is empty: $out"
+  echo "$out"
+}
+
+cmd_collect() {
+  load_image "$1"
+  ensure_up
+  local out="${2:-}"
+  if [ -z "$out" ]; then
+    ensure_dirs
+    out="$VM_HOME/results/$IMAGE-$(date -u +%Y%m%dT%H%M%SZ)"
+  fi
+  mkdir -p "$out"
+  local names=(os-release journal failed-units sessions processes)
+  local cmds=(
+    'cat /etc/os-release'
+    'journalctl -b --no-pager'
+    'systemctl --failed --no-pager'
+    'loginctl list-sessions --no-pager'
+    'ps -ef'
+  )
+  local i
+  for i in "${!names[@]}"; do
+    if ! ssh_shell "${cmds[$i]}" >"$out/${names[$i]}.txt" 2>&1; then
+      echo "collect: command failed: ${cmds[$i]}" >>"$out/${names[$i]}.txt"
+    fi
+  done
+  if ! ssh_shell "$(session_report_cmd)" >"$out/session.txt" 2>&1; then
+    echo "collect: session report failed" >>"$out/session.txt"
+  fi
+  if ssh_exec test -d /tmp/distro-test-artifacts >/dev/null 2>&1; then
+    ssh_shell 'tar -C /tmp -cf - distro-test-artifacts' >"$out/artifacts.tar" 2>/dev/null || true
+  fi
+  cp "$INSTANCE_DIR/qemu.log" "$out/qemu.log" 2>/dev/null || true
+  cp "$INSTANCE_DIR/serial.log" "$out/serial.log" 2>/dev/null || true
+  local ts prov='null'
+  ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  if [ -f "$IMAGE_STATE_DIR/provenance.json" ]; then
+    prov=$(cat "$IMAGE_STATE_DIR/provenance.json")
+  fi
+  jq -n --arg image "$IMAGE" --arg label "$IMAGE_LABEL" --arg time "$ts" \
+    --argjson provenance "$prov" \
+    '{image: $image, label: $label, collected_at: $time, provenance: $provenance}' >"$out/meta.json"
+  echo "$out"
+}
+
+cmd_status() {
+  load_image "$1"
+  local running=no pid
+  if qemu_running; then
+    running=yes
+    pid=$(qemu_pid)
+  fi
+  echo "image:    $IMAGE ($IMAGE_LABEL)"
+  echo "state:    running=$running${pid:+ pid=$pid}"
+  echo "vm_home:  $VM_HOME"
+  echo "base:     $BASE_DISK"
+  if [ -f "$BASE_DISK" ]; then
+    echo "base_size: $(du -h "$BASE_DISK" | awk '{print $1}')"
+  fi
+  echo "instance: $INSTANCE_DIR"
+  if [ -f "$INSTANCE_DIR/overlay.qcow2" ]; then
+    echo "overlay_size: $(du -h "$INSTANCE_DIR/overlay.qcow2" | awk '{print $1}')"
+  fi
+  if [ -f "$IMAGE_STATE_DIR/provenance.json" ]; then
+    echo "provenance: $(jq -c . "$IMAGE_STATE_DIR/provenance.json")"
+  fi
+  if [ -d "$VM_HOME" ]; then
+    echo "total_vm_home: $(du -sh "$VM_HOME" | awk '{print $1}')"
+  fi
+}
+
+cmd_destroy() {
+  load_image "$1"
+  acquire_lock 60
+  _down_locked
+  rm -rf "$INSTANCE_DIR" "$IMAGE_STATE_DIR" "$VM_CACHE_DIR" \
+    "$VM_HOME/build/$IMAGE-staging" "$VM_HOME/build/$IMAGE.log" \
+    "$VM_HOME/build/$IMAGE.status" "$VM_HOME/build/$IMAGE.worker.pid"
+  echo "$IMAGE: destroyed base, cache, and runtime state"
+}
+
+[ $# -ge 2 ] || { usage >&2; exit 2; }
+IMAGE_ARG="$1"
+CMD="$2"
+shift 2
+
+case "$CMD" in
+  rebuild) cmd_rebuild "$IMAGE_ARG" "$@" ;;
+  __build-worker) cmd_build_worker "$IMAGE_ARG" "$@" ;;
+  up) cmd_up "$IMAGE_ARG" "$@" ;;
+  down) cmd_down "$IMAGE_ARG" "$@" ;;
+  reset) cmd_reset "$IMAGE_ARG" "$@" ;;
+  run) cmd_run "$IMAGE_ARG" "$@" ;;
+  push) cmd_push "$IMAGE_ARG" "$@" ;;
+  pull) cmd_pull "$IMAGE_ARG" "$@" ;;
+  session) cmd_session "$IMAGE_ARG" "$@" ;;
+  shot) cmd_shot "$IMAGE_ARG" "$@" ;;
+  collect) cmd_collect "$IMAGE_ARG" "$@" ;;
+  status) cmd_status "$IMAGE_ARG" "$@" ;;
+  destroy) cmd_destroy "$IMAGE_ARG" "$@" ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
