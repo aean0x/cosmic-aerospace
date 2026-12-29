@@ -98,6 +98,25 @@ Home Manager (per-user theme, GTK/Qt, Firefox, and sound setup):
 
 The overlay supplies the patched COSMIC components and Aerospace assets; module options live under `programs.aerospace`.
 
+## Distro support
+
+| Distro | Version | Format | Status |
+|---|---|---|---|
+| Pop!_OS | 26.04 LTS (COSMIC 1.12) | `.deb` | Tested in VM (x86_64) |
+| Arch Linux | rolling (COSMIC 1.12) | pacman | Tested in VM (x86_64) |
+| Fedora Linux | 45 (COSMIC 1.12) | `.rpm` | Tested in VM (x86_64) |
+| openSUSE Tumbleweed | rolling OSS (COSMIC 1.7) | `.rpm` | Tested in VM (x86_64); headless stock session has EGL warnings |
+| Ubuntu | 26.04 LTS | — | Unsupported: no official COSMIC packages |
+| Debian | stable/testing | — | Unsupported: no official COSMIC packages |
+| NixOS | flake | Nix | Supported via flake |
+| Arch-family orb distros | rolling | pacman | Untested inference: cachyos, endeavouros, garuda, manjaro |
+| Ubuntu/Debian orb distros | stable | `.deb` | Untested inference: elementary, kali, linuxmint, mx, zorin |
+| RPM-family orb distros | rolling | `.rpm` | Untested inference: almalinux, bazzite, nobara, rocky |
+| Other orb distros | — | native | Untested inference: alpine, gentoo, slackware, solus, void |
+| Generic Linux | — | — | `cosmic` fallback orb |
+
+All VM proof is x86_64 only; aarch64 is not validated. Build inputs: `packaging/build.py <target>`. Orb mapping: `packaging/orb-support.toml`.
+
 ## Credits & license
 
 - **Project:** COSMIC Aerospace, maintained by [aean0x](https://github.com/aean0x).
