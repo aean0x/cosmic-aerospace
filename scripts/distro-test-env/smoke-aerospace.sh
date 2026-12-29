@@ -50,7 +50,7 @@ elif [ "$RPM_TOOL" = dnf ]; then
   "$D" "$IMAGE" run "sudo dnf install -y $REMOTE_PKG" >"$OUT/install.log" 2>&1
   "$D" "$IMAGE" run 'rpm -q cosmic-aerospace' | tee "$OUT/installed-version.txt"
 else
-  "$D" "$IMAGE" run "sudo zypper --non-interactive --no-gpg-checks install $REMOTE_PKG" >"$OUT/install.log" 2>&1
+  "$D" "$IMAGE" run "sudo zypper --non-interactive --allow-unsigned-rpm install $REMOTE_PKG" >"$OUT/install.log" 2>&1
   "$D" "$IMAGE" run 'rpm -q cosmic-aerospace' | tee "$OUT/installed-version.txt"
 fi
 

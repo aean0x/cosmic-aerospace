@@ -4,6 +4,7 @@ set -euo pipefail
 [ -n "${VM_HOME:-}" ] || { echo "fetch.sh: VM_HOME is unset" >&2; exit 1; }
 snapshot="${OPENSUSE_SNAPSHOT:-20261227}"
 url="${OPENSUSE_CLOUD_URL:-https://download.opensuse.org/tumbleweed/appliances/openSUSE-Tumbleweed-Minimal-VM.x86_64-1.0.0-Cloud-Snapshot${snapshot}.qcow2}"
+expected="${OPENSUSE_CLOUD_SHA256:-06daeb6544083458f65399a98e87f4006f618e6658b225f052dd036ee8ab27a3}"
 mkdir -p "$VM_CACHE_DIR" "$VM_HOME/images/opensuse"
 target="$VM_CACHE_DIR/opensuse-cloud.qcow2"
 if [ ! -s "$target" ]; then
@@ -13,7 +14,12 @@ if [ ! -s "$target" ]; then
   mv -f "$part" "$target"
 fi
 sha=$(sha256sum "$target" | awk '{print $1}')
-jq -n --arg url "$url" --arg sha256 "$sha" --arg fetched_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  '{snapshot: "20261227", url: $url, sha256: $sha256, fetched_at: $fetched_at}' \
+if [ "$sha" != "$expected" ]; then
+  rm -f "$target"
+  echo "fetch.sh: sha256 mismatch for $url: expected $expected, got $sha" >&2
+  exit 1
+fi
+jq -n --arg url "$url" --arg sha256 "$sha" --arg snapshot "$snapshot" --arg fetched_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  '{snapshot: $snapshot, url: $url, sha256: $sha256, fetched_at: $fetched_at}' \
   >"$VM_HOME/images/opensuse/media.json"
 printf '%s\n' "$target"
