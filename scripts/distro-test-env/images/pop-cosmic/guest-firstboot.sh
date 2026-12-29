@@ -24,6 +24,12 @@ install -m 600 -o tester -g tester \
   /usr/local/share/distro-test-env/authorized_keys \
   /home/tester/.ssh/authorized_keys
 
+# Suppress the COSMIC first-login setup wizard so automated screenshots start clean.
+install -d -m 0755 -o tester -g tester /home/tester/.config
+touch /home/tester/.config/cosmic-initial-setup-done
+chown tester:tester /home/tester/.config/cosmic-initial-setup-done
+chmod 0644 /home/tester/.config/cosmic-initial-setup-done
+
 printf '%s\n' 'tester ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/90-distro-test-env
 chmod 440 /etc/sudoers.d/90-distro-test-env
 
