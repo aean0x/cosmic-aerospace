@@ -104,6 +104,12 @@ Runtime lifecycle, QEMU args, SSH/scp, QMP snapshots, screenshots, collection, a
 - `arch` uses the official rolling `Arch-Linux-x86_64-cloudimg.qcow2` (UEFI) with a NoCloud cloud-init seed creating `tester`, installing the COSMIC package set (`cosmic-session`, `cosmic-comp`, `cosmic-panel`, `cosmic-workspaces`, `cosmic-applets`, `cosmic-settings`, `cosmic-files`, greeter/components), enabling `cosmic-greeter.service`, and writing the initial-setup suppression marker. `set-session.sh` rewrites `/etc/greetd/cosmic-greeter.toml`.
 - `packaging/targets/arch.toml` builds in `localhost/arch-builder:rolling`, applies Arch's libdisplay-info 0.4 compatibility patch for `cosmic-comp`, and packages an Arch package with nFPM. Smoke tests use `pacman -U`, `pacman -R`, and remove only dependency packages that were absent before install so baseline package lists match.
 
+## Fedora COSMIC image
+
+- `fedora` uses the official Fedora 45 UEFI UKI cloud image (`Fedora-Cloud-Base-UEFI-UKI-45-1.4.x86_64.qcow2`) with a NoCloud seed, installs COSMIC 1.12 packages from Fedora, enables `cosmic-greeter.service`, and writes `/etc/greetd/cosmic-greeter.toml` plus the initial-setup marker.
+- `packaging/targets/fedora.toml` builds in `localhost/fedora-builder:45` and packages an RPM with nFPM. The Fedora 45 builder registers `cups-filesystem` in the RPM database only because the single-ID userns cannot chown its `lp` files; `TMPDIR` is a bind-mounted `/target/tmp` to avoid the GCC 16 temp-file link failure under rootless overlay storage.
+- Smoke tests use `dnf install`, `dnf remove`, and remove only dependency packages that were absent before install; directory entries for Aerospace roots are included in packages so RPM uninstall removes them.
+
 ## Gotchas
 
 - Headless display: `-vga qxl -display none` with software rendering in the guest. If `cosmic-comp` fails EGL, switch only the display device in `lib.sh` to `-display egl-headless -device virtio-vga-gl` and re-verify; never open a host window.

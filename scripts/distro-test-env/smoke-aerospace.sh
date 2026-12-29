@@ -10,6 +10,8 @@ OUT="${3:-$HOME/vm/aerospace-test/results/smoke-$IMAGE}"
 case "$IMAGE" in
   pop-*) PKG_MANAGER=deb ;;
   arch*) PKG_MANAGER=arch ;;
+  fedora*) PKG_MANAGER=rpm; RPM_TOOL=dnf ;;
+  opensuse*) PKG_MANAGER=rpm; RPM_TOOL=zypper ;;
   *) echo "smoke-aerospace: unsupported image family $IMAGE" >&2; exit 2 ;;
 esac
 [ -f "$PKG" ] || { echo "smoke-aerospace: missing package $PKG" >&2; exit 1; }
@@ -22,24 +24,34 @@ echo "[smoke] reset $IMAGE"
 "$D" "$IMAGE" reset >/dev/null
 if [ "$PKG_MANAGER" = deb ]; then
   "$D" "$IMAGE" run 'dpkg-query -W -f="\${Package}\t\${Version}\n" | sort' >"$OUT/baseline-packages.txt"
-else
+elif [ "$PKG_MANAGER" = arch ]; then
   "$D" "$IMAGE" run 'pacman -Q | sort' >"$OUT/baseline-packages.txt"
+else
+  "$D" "$IMAGE" run 'rpm -qa --qf "%{NAME}\t%{EVR}.%{ARCH}\n" | sort' >"$OUT/baseline-packages.txt"
 fi
 "$D" "$IMAGE" run "$baseline_paths_cmd" >"$OUT/baseline-paths.txt"
 
 echo "[smoke] install $PKG"
 if [ "$PKG_MANAGER" = deb ]; then
   REMOTE_PKG=/tmp/cosmic-aerospace.deb
-else
+elif [ "$PKG_MANAGER" = arch ]; then
   REMOTE_PKG=/tmp/cosmic-aerospace.pkg.tar.zst
+else
+  REMOTE_PKG=/tmp/cosmic-aerospace.rpm
 fi
 "$D" "$IMAGE" push "$PKG" "$REMOTE_PKG"
 if [ "$PKG_MANAGER" = deb ]; then
   "$D" "$IMAGE" run "sudo apt-get install -y --no-install-recommends $REMOTE_PKG" >"$OUT/install.log" 2>&1
   "$D" "$IMAGE" run 'dpkg-query -W -f="\${Package}\t\${Version}\n" cosmic-aerospace' | tee "$OUT/installed-version.txt"
-else
+elif [ "$PKG_MANAGER" = arch ]; then
   "$D" "$IMAGE" run "sudo pacman -U --noconfirm $REMOTE_PKG" >"$OUT/install.log" 2>&1
   "$D" "$IMAGE" run 'pacman -Q cosmic-aerospace' | tee "$OUT/installed-version.txt"
+elif [ "$RPM_TOOL" = dnf ]; then
+  "$D" "$IMAGE" run "sudo dnf install -y $REMOTE_PKG" >"$OUT/install.log" 2>&1
+  "$D" "$IMAGE" run 'rpm -q cosmic-aerospace' | tee "$OUT/installed-version.txt"
+else
+  "$D" "$IMAGE" run "sudo zypper --non-interactive --no-gpg-checks install $REMOTE_PKG" >"$OUT/install.log" 2>&1
+  "$D" "$IMAGE" run 'rpm -q cosmic-aerospace' | tee "$OUT/installed-version.txt"
 fi
 
 echo "[smoke] launch COSMIC Aerospace session"
@@ -83,7 +95,7 @@ grep -q 'user-restore-ok' "$OUT/user-restore.txt"
 if [ "$PKG_MANAGER" = deb ]; then
   "$D" "$IMAGE" run 'sudo apt-get remove -y cosmic-aerospace' >"$OUT/uninstall.log" 2>&1
   "$D" "$IMAGE" run 'dpkg-query -W -f="\${Package}\t\${Version}\n" | sort' >"$OUT/after-packages.txt"
-else
+elif [ "$PKG_MANAGER" = arch ]; then
   "$D" "$IMAGE" run 'sudo pacman -R --noconfirm cosmic-aerospace' >"$OUT/uninstall.log" 2>&1
   "$D" "$IMAGE" run 'pacman -Q | sort' >"$OUT/after-packages.txt"
   # Remove only dependency packages that were absent before install; keep baseline packages.
@@ -92,6 +104,23 @@ else
     extra=$(tr '\n' ' ' <"$OUT/added-deps.txt")
     "$D" "$IMAGE" run "sudo pacman -R --noconfirm $extra" >>"$OUT/uninstall.log" 2>&1 || true
     "$D" "$IMAGE" run 'pacman -Q | sort' >"$OUT/after-packages.txt"
+  fi
+else
+  if [ "$RPM_TOOL" = dnf ]; then
+    "$D" "$IMAGE" run 'sudo dnf remove -y cosmic-aerospace' >"$OUT/uninstall.log" 2>&1
+  else
+    "$D" "$IMAGE" run 'sudo zypper --non-interactive remove cosmic-aerospace' >"$OUT/uninstall.log" 2>&1
+  fi
+  "$D" "$IMAGE" run 'rpm -qa --qf "%{NAME}\t%{EVR}.%{ARCH}\n" | sort' >"$OUT/after-packages.txt"
+  comm -13 <(awk '{print $1}' "$OUT/baseline-packages.txt" | sort) <(awk '{print $1}' "$OUT/after-packages.txt" | sort) >"$OUT/added-deps.txt"
+  if [ -s "$OUT/added-deps.txt" ]; then
+    extra=$(tr '\n' ' ' <"$OUT/added-deps.txt")
+    if [ "$RPM_TOOL" = dnf ]; then
+      "$D" "$IMAGE" run "sudo dnf remove -y $extra" >>"$OUT/uninstall.log" 2>&1 || true
+    else
+      "$D" "$IMAGE" run "sudo zypper --non-interactive remove $extra" >>"$OUT/uninstall.log" 2>&1 || true
+    fi
+    "$D" "$IMAGE" run 'rpm -qa --qf "%{NAME}\t%{EVR}.%{ARCH}\n" | sort' >"$OUT/after-packages.txt"
   fi
 fi
 diff -u "$OUT/baseline-packages.txt" "$OUT/after-packages.txt" >"$OUT/packages.diff" || true
