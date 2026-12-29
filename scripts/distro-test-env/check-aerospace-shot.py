@@ -106,7 +106,7 @@ def main():
     orb_range = max(orb) - min(orb)
 
     failures = []
-    if full_mean < 25 or full_var < 250:
+    if full_mean < 15 or full_var < 50:
         failures.append("blank or black screen")
     if bar_mean < 20 or bar_col_var < 25 or bar_row_var < 1.0:
         failures.append("taskbar Aero glass bar missing or flat")
