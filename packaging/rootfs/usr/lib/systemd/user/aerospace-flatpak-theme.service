@@ -1,0 +1,12 @@
+[Unit]
+Description=Materialize real Aero GTK, icon/cursor, Qt, and fontconfig files for Flatpak
+After=cosmic-session.target
+ConditionEnvironment=AEROSPACE_SESSION=1
+
+[Service]
+Environment=XDG_CONFIG_HOME=%h/.config/aerospace AEROSPACE_ASSETS_DIR=/usr/share/aerospace
+Type=oneshot
+ExecStart=/usr/lib/aerospace/bin/aerospace-flatpak-theme
+
+[Install]
+WantedBy=cosmic-session.target

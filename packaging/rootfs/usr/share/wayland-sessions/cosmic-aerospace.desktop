@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=COSMIC Aerospace
+Comment=Windows 7 Aero-evolved COSMIC desktop
+Exec=/usr/lib/aerospace/bin/cosmic-aerospace-session
+Type=Application
+DesktopNames=COSMIC

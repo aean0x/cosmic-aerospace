@@ -1,0 +1,12 @@
+[Unit]
+Description=Restore Windows 7 Aero icon_theme in qt5ct/qt6ct.conf after cosmic-settings-daemon login export
+After=cosmic-session.target
+ConditionEnvironment=AEROSPACE_SESSION=1
+
+[Service]
+Environment=XDG_CONFIG_HOME=%h/.config/aerospace AEROSPACE_ASSETS_DIR=/usr/share/aerospace
+Type=oneshot
+ExecStart=/usr/lib/aerospace/bin/aerospace-qt-icon-restore
+
+[Install]
+WantedBy=cosmic-session.target

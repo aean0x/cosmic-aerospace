@@ -1,0 +1,8 @@
+[Unit]
+Description=Re-render the accent-derived Qt palette/QSS and re-apply the GTK Aero CSS
+ConditionEnvironment=AEROSPACE_SESSION=1
+
+[Service]
+Environment=XDG_CONFIG_HOME=%h/.config/aerospace AEROSPACE_ASSETS_DIR=/usr/share/aerospace
+Type=oneshot
+ExecStart=/usr/lib/aerospace/bin/aerospace-qt-icon-restore
