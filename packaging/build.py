@@ -106,7 +106,7 @@ def run_container_build(target: dict) -> None:
         "-v", f"{WORK}:/work",
         "-e", "CARGO_HOME=/cargo", "-e", "CARGO_TARGET_DIR=/target",
         "-e", "CARGO_INCREMENTAL=0", "-e", "REPO=/repo",
-        "-e", "SOURCES=/sources", "-e", "WORK=/work",
+        "-e", "SOURCES=/sources", "-e", "WORK=/work", "-e", "TMPDIR=/target/tmp",
         "-e", f"TARGET_ID={target['id']}",
         target["container_image"], "python3", "/repo/packaging/build_inside.py",
     ]
@@ -314,11 +314,25 @@ def stage_package(target: dict) -> None:
     rewrite_store_paths(STAGE)
 
 
+PACKAGED_DIR_ROOTS = (
+    "usr/lib/aerospace",
+    "usr/share/aerospace",
+    "usr/share/themes/Win7Aero",
+    "usr/share/icons/Windows 7 Aero",
+    "usr/share/icons/Win7OS-cursors",
+    "usr/share/sounds/Windows 7",
+    "usr/share/fonts/truetype/aerospace",
+    "etc/xdg/aerospace",
+)
+
 def write_nfpm_config(target: dict, out_yaml: Path) -> None:
     contents = []
     for p in sorted(STAGE.rglob("*")):
-        rel_abs = "/" + str(p.relative_to(STAGE))
-        if p.is_symlink():
+        rel = str(p.relative_to(STAGE))
+        rel_abs = "/" + rel
+        if p.is_dir() and any(rel == root or rel.startswith(root + "/") for root in PACKAGED_DIR_ROOTS):
+            contents.append({"src": str(p), "dst": rel_abs, "type": "dir"})
+        elif p.is_symlink():
             contents.append({"src": os.readlink(p), "dst": rel_abs, "type": "symlink"})
         elif p.is_file():
             contents.append({"src": str(p), "dst": rel_abs})
@@ -350,8 +364,8 @@ def write_nfpm_config(target: dict, out_yaml: Path) -> None:
     for entry in contents:
         lines.append("  - src: " + json.dumps(entry["src"]))
         lines.append("    dst: " + json.dumps(entry["dst"]))
-        if entry.get("type") == "symlink":
-            lines.append("    type: symlink")
+        if entry.get("type"):
+            lines.append(f"    type: {entry['type']}")
     out_yaml.write_text("\n".join(lines) + "\n")
 
 
@@ -389,6 +403,7 @@ def main() -> None:
     PACKAGE_DIR.mkdir(parents=True, exist_ok=True)
     for d in (CARGO, TARGET_DIR, WORK, STAGE, DIST):
         d.mkdir(parents=True, exist_ok=True)
+    (TARGET_DIR / "tmp").mkdir(parents=True, exist_ok=True)
     sums = ensure_sources(patches["components"])
     ensure_image(target)
     if not args.skip_build:
