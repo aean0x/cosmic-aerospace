@@ -110,6 +110,12 @@ Runtime lifecycle, QEMU args, SSH/scp, QMP snapshots, screenshots, collection, a
 - `packaging/targets/fedora.toml` builds in `localhost/fedora-builder:45` and packages an RPM with nFPM. The Fedora 45 builder registers `cups-filesystem` in the RPM database only because the single-ID userns cannot chown its `lp` files; `TMPDIR` is a bind-mounted `/target/tmp` to avoid the GCC 16 temp-file link failure under rootless overlay storage.
 - Smoke tests use `dnf install`, `dnf remove`, and remove only dependency packages that were absent before install; directory entries for Aerospace roots are included in packages so RPM uninstall removes them.
 
+## openSUSE Tumbleweed image
+
+- `opensuse` uses the official Tumbleweed Minimal VM Cloud snapshot qcow2 (pinned snapshot date in `fetch.sh`/`media.json`), creates user `tester`, installs OSS COSMIC packages (`cosmic-session` 1.7.0 at observation), enables `cosmic-greeter.service`, and writes `/etc/greetd/cosmic-greeter.toml` and `config.toml`.
+- `packaging/targets/opensuse.toml` builds in `localhost/opensuse-builder:tumbleweed`; the builder registers `system-user-lp` and `dbus-1-daemon` in the RPM DB only to avoid non-root chown failures in the single-ID userns, and supplies a pkg-config shim for `libseat` (Tumbleweed ships only `libseat1`). RPM filenames include the target id (`...-1.opensuse.x86_64.rpm`).
+- Stock openSUSE 1.7 logs EGL driver warnings under headless QEMU and can capture a dark first frame; the smoke check still verifies stock `/usr/bin` binaries, no Aerospace processes, and empty package/path diffs after uninstall.
+
 ## Gotchas
 
 - Headless display: `-vga qxl -display none` with software rendering in the guest. If `cosmic-comp` fails EGL, switch only the display device in `lib.sh` to `-display egl-headless -device virtio-vga-gl` and re-verify; never open a host window.

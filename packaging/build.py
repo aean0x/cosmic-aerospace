@@ -380,7 +380,7 @@ def package_it(target: dict) -> Path:
     elif fmt == "archlinux":
         name = f"cosmic-aerospace-{VERSION}-1-{arch}.pkg.tar.zst"
     elif fmt == "rpm":
-        name = f"cosmic-aerospace-{VERSION}-1.{arch}.rpm"
+        name = f"cosmic-aerospace-{VERSION}-1.{target['id']}.{arch}.rpm"
     else:
         raise SystemExit(f"build: unsupported package format {fmt}")
     pkg = DIST / name
