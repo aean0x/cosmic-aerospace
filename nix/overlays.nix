@@ -59,6 +59,9 @@ in
       "0026-aero-fractional-output-and-popup-workarea.patch"
       "0027-aero-window-close-animation.patch"
       "0028-aero-snap-csd-frame-inset.patch"
+      # Upstream candidate (not Aerospace-specific): hold KMS client buffers until vblank.
+      # Submit upstream after shell polishing stabilizes; remove when merged.
+      "0029-hold-client-buffers-until-vblank.patch"
     ];
   }));
 

@@ -1,0 +1,136 @@
+From: aean <3682177+aean0x@users.noreply.github.com>
+Subject: [PATCH] kms: hold client buffers until vblank to release them safely
+
+Upstream cosmic-comp/Smithay issue: Smithay signals a client buffer's explicit-sync
+release point when the last Buffer clone drops. The KMS surface thread drops the
+frame's render elements immediately after queue_frame, before the vblank (and GPU
+read) completes. On drivers without implicit dmabuf fences, such as NVIDIA, the
+client can then rewrite a buffer while the compositor GPU is still sampling it,
+causing stale or flickering content (text snapbacks, video frame jumps, resize
+glitches). Keep clones of the sampled client buffers alive until vblank so release
+points fire only after the flip has completed. Clipped surface elements now expose
+ their underlying Wayland buffer for this lifetime tracking, while their Kind is
+ Unspecified so they remain ineligible for direct scanout.
+Upstream contribution: this is a generic cosmic-comp/Smithay fix, not Aerospace
+behavior. Submit upstream once the shell polishing phase reaches a stable point;
+drop this patch after the upstream fix lands.
+---
+diff --git a/src/backend/kms/surface/mod.rs b/src/backend/kms/surface/mod.rs
+--- a/src/backend/kms/surface/mod.rs
++++ b/src/backend/kms/surface/mod.rs
+@@ -43,7 +43,8 @@
+             TextureFilter, buffer_dimensions, buffer_type,
+             damage::Error as RenderError,
+             element::{
+-                Element, Kind, RenderElementStates,
++                Element, Kind, RenderElement, RenderElementStates,
++                UnderlyingStorage,
+                 texture::TextureRenderElement,
+                 utils::{
+                     ConstrainAlign, ConstrainScaleBehavior, Relocate, RelocateRenderElement,
+@@ -56,7 +57,9 @@
+             glow::GlowRenderer,
+             multigpu::{ApiDevice, Error as MultiError, GpuManager},
+             sync::SyncPoint,
+-            utils::with_renderer_surface_state,
++            utils::{
++                Buffer as RendererBuffer, with_renderer_surface_state,
++            },
+         },
+     },
+     desktop::utils::OutputPresentationFeedback,
+@@ -139,6 +142,9 @@
+     compositor: Option<GbmDrmOutput>,
+ 
+     state: QueueState,
++    /// Client buffers sampled by the queued KMS frame. Hold them until vblank so explicit-sync
++    /// release points do not fire while the GPU is still reading the buffer.
++    pending_buffers: Vec<RendererBuffer>,
+     timings: Timings,
+     frame_callback_seq: usize,
+     thread_sender: Sender<SurfaceCommand>,
+@@ -538,6 +544,7 @@
+         vrr_mode: AdaptiveSync::Disabled,
+ 
+         state: QueueState::Idle,
++        pending_buffers: Vec::new(),
+         timings: Timings::new(None, None, false, target_node),
+         frame_callback_seq: 0,
+         thread_sender,
+@@ -639,6 +646,7 @@
+                         }
+                     };
+                 }
++                state.pending_buffers.clear();
+             }
+             Event::Msg(ThreadCommand::AllowFrameFlags(flag, mut flags)) => {
+                 if crate::utils::env::bool_var("COSMIC_DISABLE_DIRECT_SCANOUT").unwrap_or(false) {
+@@ -668,6 +676,7 @@
+ impl SurfaceThreadState {
+     fn suspend(&mut self, tx: SyncSender<()>) {
+         self.active.store(false, Ordering::SeqCst);
++        self.pending_buffers.clear();
+         let _ = self.compositor.take();
+ 
+         match std::mem::replace(&mut self.state, QueueState::Idle) {
+@@ -745,6 +754,12 @@
+ 
+     #[profiling::function]
+     fn on_vblank(&mut self, metadata: Option<DrmEventMetadata>) {
++        // Upstream cosmic-comp/Smithay issue: the flip completed, so the GPU has finished
++        // sampling the frame's client buffers. Release them now; they must stay alive until here
++        // on drivers without implicit dmabuf fences (for example NVIDIA), otherwise explicit sync
++        // release points are signaled while the compositor's GPU still reads the buffer.
++        self.pending_buffers.clear();
++
+         let Some(compositor) = self.compositor.as_mut() else {
+             return;
+         };
+@@ -1308,6 +1323,15 @@
+                     .difference(remove_frame_flags),
+             )
+         };
++        // Clone the sampled client buffers while the renderer borrow is still live. They stay
++        // alive until vblank so explicit-sync release points fire after the GPU has finished.
++        let pending_buffers = elements
++            .iter()
++            .filter_map(|element| match element.underlying_storage(&mut renderer) {
++                Some(UnderlyingStorage::Wayland(buffer)) => Some(buffer.clone()),
++                _ => None,
++            })
++            .collect::<Vec<_>>();
+         self.timings.draw_done(&self.clock);
+ 
+         match res {
+@@ -1382,6 +1406,7 @@
+                                 self.frame_callback_seq = self.frame_callback_seq.wrapping_add(1);
+                                 self.send_frame_callbacks();
+                             }
++                            self.pending_buffers = pending_buffers;
+                         } else {
+                             // we don't expect a vblank
+                             let _ = self.vblank_frame.take();
+diff --git a/src/backend/render/wayland/clipped_surface.rs b/src/backend/render/wayland/clipped_surface.rs
+--- a/src/backend/render/wayland/clipped_surface.rs
++++ b/src/backend/render/wayland/clipped_surface.rs
+@@ -241,7 +241,9 @@
+     }
+ 
+     fn kind(&self) -> Kind {
+-        self.inner.kind()
++        // The clipping shader is not a valid direct-scanout producer; keep the element out of
++        // scanout selection while still exposing its buffer for lifetime tracking.
++        Kind::Unspecified
+     }
+ }
+ 
+@@ -268,7 +270,7 @@
+         Ok(())
+     }
+ 
+-    fn underlying_storage(&self, _renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
+-        None
++    fn underlying_storage(&self, renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
++        self.inner.underlying_storage(renderer)
+     }
+ }
