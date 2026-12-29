@@ -34,7 +34,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "=== preparing Arch cloud disk and NoCloud seed ==="
+echo "=== preparing Fedora cloud disk and NoCloud seed ==="
 qemu-img convert -O qcow2 "$VM_MEDIA" "$STAGING/disk.qcow2"
 qemu-img resize "$STAGING/disk.qcow2" "${DISK_GB}G" >/dev/null
 cp "$OVMF_VARS" "$STAGING/efivars.fd"
@@ -84,14 +84,14 @@ qemu-system-x86_64 -name "distro-test-build-$IMAGE" \
   -qmp "unix:$WORK/qmp.sock,server=on,wait=off" \
   -serial "file:$WORK/serial.log" \
   -pidfile "$WORK/qemu.pid" -daemonize >>"$WORK/qemu.log" 2>&1 9>&- \
-  || die "Arch base VM failed to start"
+  || die "Fedora base VM failed to start"
 qpid=$(cat "$WORK/qemu.pid" 2>/dev/null || true)
 
 echo "=== waiting for cloud image boot and cloud-init ==="
 if ! wait_ssh 600 'test -f /var/lib/cloud/instance/boot-finished'; then
   die "Fedora cloud image did not boot/SSH in 600s"
 fi
-echo "=== installing Arch COSMIC packages ==="
+echo "=== installing Fedora COSMIC packages ==="
 cat >"$WORK/guest-install.sh" <<'GUEST'
 #!/usr/bin/env bash
 set -euxo pipefail
