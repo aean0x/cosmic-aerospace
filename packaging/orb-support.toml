@@ -1,0 +1,169 @@
+# Start-orb distribution support map. Tested entries have VM proof on x86_64;
+# untested entries are inferred from the nearest tested package family.
+version = 1
+
+[[distros]]
+orb = "popos"
+version = "26.04 LTS"
+family = "pop-26.04"
+format = "deb"
+status = "tested"
+
+[[distros]]
+orb = "arch"
+version = "rolling"
+family = "arch"
+format = "pacman"
+status = "tested"
+
+[[distros]]
+orb = "fedora"
+version = "45"
+family = "fedora"
+format = "rpm"
+status = "tested"
+
+[[distros]]
+orb = "opensuse"
+version = "Tumbleweed"
+family = "opensuse"
+format = "rpm"
+status = "tested"
+
+[[distros]]
+orb = "ubuntu"
+version = "26.04 LTS"
+family = "pop-26.04"
+format = "deb"
+status = "unsupported"
+reason = "no official COSMIC packages in Ubuntu 26.04"
+
+[[distros]]
+orb = "debian"
+version = "stable/testing"
+family = "pop-26.04"
+format = "deb"
+status = "unsupported"
+reason = "no official COSMIC packages in Debian stable/testing"
+
+[[distros]]
+orb = "nixos"
+version = "flake"
+family = "nixos"
+format = "nix"
+status = "supported"
+
+[[distros]]
+orb = "cosmic"
+family = "generic"
+format = "none"
+status = "fallback"
+
+[[distros]]
+orb = "cachyos"
+family = "arch"
+format = "pacman"
+status = "untested"
+
+[[distros]]
+orb = "endeavouros"
+family = "arch"
+format = "pacman"
+status = "untested"
+
+[[distros]]
+orb = "garuda"
+family = "arch"
+format = "pacman"
+status = "untested"
+
+[[distros]]
+orb = "manjaro"
+family = "arch"
+format = "pacman"
+status = "untested"
+
+[[distros]]
+orb = "elementary"
+version = "Ubuntu family"
+family = "pop-26.04"
+format = "deb"
+status = "untested"
+
+[[distros]]
+orb = "kali"
+family = "pop-26.04"
+format = "deb"
+status = "untested"
+
+[[distros]]
+orb = "linuxmint"
+family = "pop-26.04"
+format = "deb"
+status = "untested"
+
+[[distros]]
+orb = "mx"
+family = "pop-26.04"
+format = "deb"
+status = "untested"
+
+[[distros]]
+orb = "zorin"
+family = "pop-26.04"
+format = "deb"
+status = "untested"
+
+[[distros]]
+orb = "almalinux"
+family = "fedora"
+format = "rpm"
+status = "untested"
+
+[[distros]]
+orb = "bazzite"
+family = "fedora"
+format = "rpm"
+status = "untested"
+
+[[distros]]
+orb = "nobara"
+family = "fedora"
+format = "rpm"
+status = "untested"
+
+[[distros]]
+orb = "rocky"
+family = "fedora"
+format = "rpm"
+status = "untested"
+
+[[distros]]
+orb = "alpine"
+family = "generic"
+format = "apk"
+status = "untested"
+
+[[distros]]
+orb = "gentoo"
+family = "generic"
+format = "portage"
+status = "untested"
+
+[[distros]]
+orb = "slackware"
+family = "generic"
+format = "pkgtools"
+status = "untested"
+
+[[distros]]
+orb = "solus"
+family = "generic"
+format = "eopkg"
+status = "untested"
+
+[[distros]]
+orb = "void"
+family = "generic"
+format = "xbps"
+status = "untested"
