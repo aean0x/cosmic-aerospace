@@ -12,8 +12,8 @@ Aero where the shell owns the surface, Fluent where modern toolkits already do. 
 
 <table>
   <tr>
-    <td width="58%" valign="middle">
-      <a href="https://www.youtube.com/watch?v=LSyov36LXhE"><img src="assets/screenshots/launch-demo.webp" alt="Watch the COSMIC Aerospace launch demo on YouTube"></a>
+    <td valign="middle">
+      <a href="https://www.youtube.com/watch?v=LSyov36LXhE"><img src="assets/screenshots/launch-demo.webp" alt="Watch the COSMIC Aerospace launch demo on YouTube" width="520"></a>
     </td>
     <td valign="middle">
       <p><strong><a href="https://www.youtube.com/watch?v=LSyov36LXhE">Watch the launch demo</a></strong></p>
