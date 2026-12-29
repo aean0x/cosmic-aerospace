@@ -48,8 +48,8 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 
 Read `reference/PERFORMANCE_GUIDE.md` before changing rendering, redraw, animation, popup, blur, or shadow code in any applet or patch. Short form:
 
-1. Render animated or resized applet surfaces with `wgpu` (discrete Vulkan), not `tiny_skia` + `softbuffer`. Keep panel dmabuf v4 default feedback so panel applets pick the right GPU.
-2. Never redraw on every `CursorMoved`; coalesce pointer motion onto `window::frames()` ticks. Never velocity-gate drags. Do not keep idle text inputs `always_active()`. Skip no-op presents and send partial damage.
+1. Render animated or resized applet surfaces with `wgpu` (discrete Vulkan), not `tiny_skia` + `softbuffer`, except `aero-tasks`: its shallow localised hover animation is cheaper on tiny-skia's partial-damage path (measured 5.5-11% vs 16-22% CPU). Keep panel dmabuf v4 default feedback so panel applets pick the right GPU.
+2. Never redraw on every `CursorMoved`; coalesce pointer motion onto frame-paced ticks (`window::frames()` or a bounded 60 Hz timer when panel frame callbacks are not vblank-throttled). Never velocity-gate drags. Do not keep idle text inputs `always_active()`. Skip no-op presents and send partial damage.
 3. Drive every transition of one property through one clock-evaluated, frame-paced animation. Queue blur rects before `request_redraw`.
 4. Keep popup dirtiness separate from the Superbar, render popups before the bar, never commit an empty frame-0 popup, and keep the panel `blur_hook` forwarding changed regions.
 5. In `cosmic-comp`, keep blur FBOs grow-only with active-subrect viewports, cap software-GL blur, restore the outer EGL surface and GL framebuffer/viewport/scissor/blend after offscreen blur passes, and never flash full-surface shadows before inset blur rects arrive.

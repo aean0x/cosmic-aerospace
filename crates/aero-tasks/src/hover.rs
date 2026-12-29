@@ -1,9 +1,118 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use aero_common::animation::EasedTransition;
 use aero_common::radial_glow::hot_track_x_norm;
+use cosmic::iced::window;
 
 pub const HOVER_GLOW_MS: u64 = 150;
+/// Upper bound on taskbar hover redraws. The panel-hosted applet's frame
+/// callbacks are not reliably vblank-throttled on every compositor backend, so
+/// the glow animation must cap its own cadence instead of spinning on frames.
+pub const HOVER_FRAME_MS: u64 = 16;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HoverInputSample {
+    pub x: Option<f32>,
+    pub left: bool,
+}
+
+/// Coalesces raw pointer motion into the 60 Hz hover frame tick.
+/// The first move of a burst requests an immediate redraw; later moves only
+/// mark the track dirty and are consumed by the next timer tick.
+#[derive(Debug, Default)]
+pub struct HoverPointerTrack {
+    main_window: Option<window::Id>,
+    zone: Option<(f32, f32)>,
+    in_zone: bool,
+    x: Option<f32>,
+    left: bool,
+    dirty: bool,
+    watching: bool,
+}
+
+impl HoverPointerTrack {
+    pub fn set_zone(&mut self, zone: Option<(f32, f32)>) { self.zone = zone; }
+
+    fn queue(&mut self, x: Option<f32>, left: bool) -> bool {
+        self.x = x;
+        self.left = left;
+        self.dirty = true;
+        if self.watching {
+            false
+        } else {
+            self.watching = true;
+            true
+        }
+    }
+
+    pub fn record_motion(&mut self, id: window::Id, x: f32) -> bool {
+        if self.main_window != Some(id) || !x.is_finite() { return false; }
+        let in_zone = self.zone.is_some_and(|(x0, x1)| x >= x0 && x <= x1);
+        if !in_zone {
+            if !self.in_zone { return false; }
+            self.in_zone = false;
+            return self.queue(None, true);
+        }
+        self.in_zone = true;
+        self.queue(Some(x), false)
+    }
+
+    pub fn record_leave(&mut self, id: window::Id) -> bool {
+        if self.main_window != Some(id) { return false; }
+        let was_active = self.in_zone || self.has_pending();
+        self.in_zone = false;
+        if !was_active { return false; }
+        self.queue(None, true)
+    }
+
+    pub fn take_pending(&mut self) -> Option<HoverInputSample> {
+        if !self.dirty { return None; }
+        self.dirty = false;
+        let sample = HoverInputSample { x: self.x, left: std::mem::take(&mut self.left) };
+        Some(sample)
+    }
+
+    pub fn has_pending(&self) -> bool { self.left || self.dirty }
+    pub fn stop_watching(&mut self) { self.watching = false; }
+    pub fn reset_pointer(&mut self) {
+        self.in_zone = false;
+        self.x = None;
+        self.left = false;
+        self.dirty = false;
+        self.watching = false;
+    }
+}
+
+static HOVER_POINTER: LazyLock<Mutex<HoverPointerTrack>> = LazyLock::new(Default::default);
+
+pub fn set_main_window(id: Option<window::Id>) {
+    if let Some(id) = id && let Ok(mut track) = HOVER_POINTER.lock() { track.main_window = Some(id); }
+}
+pub fn set_zone(zone: Option<(f32, f32)>) {
+    if let Ok(mut track) = HOVER_POINTER.lock() { track.set_zone(zone); }
+}
+pub fn is_main_window(id: window::Id) -> bool {
+    HOVER_POINTER.lock().map_or(false, |t| t.main_window == Some(id))
+}
+pub fn record_motion(id: window::Id, x: f32) -> bool {
+    HOVER_POINTER.lock().map_or(false, |mut t| t.record_motion(id, x))
+}
+pub fn record_leave(id: window::Id) -> bool {
+    HOVER_POINTER.lock().map_or(false, |mut t| t.record_leave(id))
+}
+pub fn take_pending() -> Option<HoverInputSample> {
+    HOVER_POINTER.lock().ok()?.take_pending()
+}
+pub fn has_pending() -> bool {
+    HOVER_POINTER.lock().map_or(false, |t| t.has_pending())
+}
+pub fn stop_watching() {
+    if let Ok(mut track) = HOVER_POINTER.lock() { track.stop_watching(); }
+}
+pub fn reset_pointer() {
+    if let Ok(mut track) = HOVER_POINTER.lock() { track.reset_pointer(); }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HoverHit {
@@ -139,6 +248,40 @@ mod tests {
 
     fn slot(slot_idx: usize, group_idx: usize, x0: f32, x1: f32) -> HoverSlotSpan {
         HoverSlotSpan { slot_idx, group_idx, x0, x1 }
+    }
+
+    #[test]
+    fn pointer_track_coalesces_motion_and_leaves() {
+        let id = window::Id::unique();
+        let other = window::Id::unique();
+        let mut track = HoverPointerTrack::default();
+        track.main_window = Some(id);
+        track.set_zone(Some((0.0, 100.0)));
+        assert!(!track.record_motion(other, 10.0));
+        assert!(track.record_motion(id, 10.0));
+        assert!(!track.record_motion(id, 11.0));
+        assert!(track.has_pending());
+        assert_eq!(track.take_pending(), Some(HoverInputSample { x: Some(11.0), left: false }));
+        assert!(!track.has_pending());
+        // Consuming input must not disarm the watch; the next tick stays bounded.
+        assert!(track.watching);
+        assert_eq!(track.take_pending(), None);
+        assert!(!track.record_motion(id, 12.0));
+        track.stop_watching();
+        // Crossing out of the task strip queues one leave and ignores the rest.
+        assert!(track.record_motion(id, 200.0));
+        assert_eq!(track.take_pending(), Some(HoverInputSample { x: None, left: true }));
+        assert!(!track.record_motion(id, 201.0));
+        assert!(!track.has_pending());
+        track.stop_watching();
+        assert!(track.record_motion(id, 20.0));
+        assert_eq!(track.take_pending(), Some(HoverInputSample { x: Some(20.0), left: false }));
+        track.stop_watching();
+        assert!(track.record_leave(id));
+        assert_eq!(track.take_pending(), Some(HoverInputSample { x: None, left: true }));
+        assert!(!track.has_pending());
+        track.stop_watching();
+        assert!(!track.record_leave(id));
     }
 
     #[test]

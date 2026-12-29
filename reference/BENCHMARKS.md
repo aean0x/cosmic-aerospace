@@ -93,3 +93,15 @@ Baseline client: `tiny_skia`. After client: `wgpu` on the `llvmpipe` Vulkan CPU 
 - Idle cursor-blink commits disappear, so a static open menu no longer commits at 2 Hz.
 - On `llvmpipe`, client draw cost also falls (`S6a` p95 49.32 → 4.59 ms), and drawer visual FPS rises only modestly (10.93 → 13.13 and 9.40 → 13.21). The software path remains compositor-bound: drawer compositor rate stays near 20 FPS, and static `S0d` still drops most frames (83.7%, down from 99.7%).
 - The design goal of a locked 60 visual FPS through drawer and resize animation is not met. The remaining ceiling is the ~30 Hz client/panel commit cadence, plus the software compositor on `llvmpipe`.
+
+## Taskbar hover underglow
+
+Isolated nested `Xvfb` (`1280x800`) + `cosmic-comp` winit + patched `cosmic-panel`, with `aero-tasks` CPU sampled from `/proc/<pid>/stat`. Scenarios: six pinned-only tasks (no previews) or four labeled running apps. Phases: stationary entry warm-up (`180 ms`), leave cool-down (`180 ms`), 120 Hz pointer sweep across the task strip. Temporary trace counters (removed before commit) measured frame ticks; CPU uses 10 ms jiffies, so a single 180 ms sample reads `0`, `~5.5`, or `~11%` per jiffy.
+
+| Build | Pinned warm-up / cool-down | Pinned sweep | wgpu warm-up | tiny-skia warm-up |
+|---|---:|---:|---:|---:|
+| `0e127c1` (window::frames, uncapped) | 83–89% / 83–88% | 18–26% | 50–72% | — |
+| Frame-paced `HOVER_FRAME_MS = 16`, wgpu | 16.6% / 5.5% | 8.0% | 16–22% | — |
+| Frame-paced, tiny-skia partial damage | 5.5–11% / 5.5–11% | 4–7% | — | 5.5–11% (four apps) |
+
+The uncapped `window::frames()` subscription ran at up to ~5000 redraws/s (138–312 ticks per 50 ms) in the nested panel-hosted applet because frame callbacks were not vblank-throttled. The 60 Hz timer bound plus coalesced pointer track removes that spin; tiny-skia keeps the 150 ms animation at one to two 10 ms jiffies and avoids the full-surface wgpu present cost.
