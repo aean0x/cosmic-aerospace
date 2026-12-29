@@ -32,6 +32,9 @@ echo "[smoke] launch COSMIC Aerospace session"
   'test "$(readlink -f /proc/$(pgrep -n -x cosmic-comp)/exe)" = /usr/lib/aerospace/bin/cosmic-comp && test "$(readlink -f /proc/$(pgrep -n -x cosmic-panel)/exe)" = /usr/lib/aerospace/bin/cosmic-panel && pgrep -u tester -x aero-start >/dev/null && pgrep -u tester -x aero-tasks >/dev/null' \
   >"$OUT/aerospace-session.txt" 2>&1
 sleep 4
+"$D" "$IMAGE" shot "$OUT/aerospace-session.png" >/dev/null
+python3 "$(dirname "$SELF")/check-aerospace-shot.py" "$OUT/aerospace-session.png" | tee "$OUT/aerospace-visual.txt"
+grep -q '^visual: PASS' "$OUT/aerospace-visual.txt"
 launch_env='p=$(pgrep -n -x cosmic-comp); for v in $(tr "\0" "\n" </proc/$p/environ | grep -E "^(XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS|XDG_CONFIG_HOME|XDG_DATA_DIRS)="); do export "$v"; done; export WAYLAND_DISPLAY=$(basename $(ls /run/user/1000/wayland-* | grep -v lock | head -1))'
 "$D" "$IMAGE" run "$launch_env"'; nohup /usr/lib/aerospace/bin/cosmic-files /home/tester >/tmp/smoke-files.log 2>&1 & sleep 4; echo files=$(readlink -f /proc/$(pgrep -n -x cosmic-files)/exe)' | tee "$OUT/activation-files.txt"
 grep -q 'files=/usr/lib/aerospace/bin/cosmic-files' "$OUT/activation-files.txt"
