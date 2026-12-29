@@ -18,12 +18,12 @@ VM_HOME = Path(os.environ.get("VM_HOME", Path.home() / "vm/aerospace-test"))
 PACKAGE_DIR = VM_HOME / "packaging"
 SOURCES = VM_HOME / "containers/sources"
 CARGO = PACKAGE_DIR / "cargo"
-TARGET_DIR = PACKAGE_DIR / "target"
-WORK = PACKAGE_DIR / "work"
-STAGE = PACKAGE_DIR / "stage"
 DIST = PACKAGE_DIR / "dist"
 PODMAN = REPO / "scripts/distro-install/podman.sh"
 VERSION = "0.1.0"
+TARGET_DIR = PACKAGE_DIR / "target"
+WORK = PACKAGE_DIR / "work"
+STAGE = PACKAGE_DIR / "stage"
 
 UPSTREAM_REQUIRED = [
     "cosmic-comp", "cosmic-panel", "cosmic-workspaces", "cosmic-settings",
@@ -107,6 +107,7 @@ def run_container_build(target: dict) -> None:
         "-e", "CARGO_HOME=/cargo", "-e", "CARGO_TARGET_DIR=/target",
         "-e", "CARGO_INCREMENTAL=0", "-e", "REPO=/repo",
         "-e", "SOURCES=/sources", "-e", "WORK=/work",
+        "-e", f"TARGET_ID={target['id']}",
         target["container_image"], "python3", "/repo/packaging/build_inside.py",
     ]
     run(cmd)
@@ -174,11 +175,25 @@ def nix_build_outputs() -> tuple[Path, Path, Path]:
     return paths["glass"], paths["atp"], paths["openxplorer"]
 
 
+def bundle_adw_gtk3(stage: Path) -> None:
+    css = stage / "usr/share/themes/Win7Aero/gtk-3.0/gtk.css"
+    if not css.is_file():
+        return
+    m = re.search(r"file://(/nix/store/[^/\s\"')]+)/share/themes/adw-gtk3", css.read_text())
+    if not m:
+        return
+    root = Path(m.group(1))
+    for theme in ("adw-gtk3", "adw-gtk3-dark"):
+        src = root / "share/themes" / theme
+        if src.is_dir():
+            copy_tree_deref(src, stage / "usr/share/aerospace/adw-gtk3" / theme)
+
+
 def rewrite_store_paths(stage: Path) -> None:
     patterns = [
-        (re.compile(r"file:///nix/store/[^/\"'\s]+/share/themes/"), "file:///usr/share/themes/"),
+        (re.compile(r"file:///nix/store/[^/\"'\s]+/share/themes/"), "file:///usr/share/aerospace/adw-gtk3/"),
         (re.compile(r"file:///nix/store/[^/\"'\s]+/share/aerospace/"), "file:///usr/share/aerospace/"),
-        (re.compile(r"/nix/store/[^/\"'\s]+/share/themes/"), "/usr/share/themes/"),
+        (re.compile(r"/nix/store/[^/\"'\s]+/share/themes/"), "/usr/share/aerospace/adw-gtk3/"),
         (re.compile(r"/nix/store/[^/\"'\s]+/share/aerospace/"), "/usr/share/aerospace/"),
     ]
     asset_roots = [
@@ -223,6 +238,7 @@ def stage_package(target: dict) -> None:
 
     copy_tree_deref(glass_out / "share/aerospace", STAGE / "usr/share/aerospace")
     copy_tree_deref(glass_out / "share/themes/Win7Aero", STAGE / "usr/share/themes/Win7Aero")
+    bundle_adw_gtk3(STAGE)
     for icon in ("Windows 7 Aero", "Win7OS-cursors"):
         copy_tree_deref(atp_out / "share/icons" / icon, STAGE / "usr/share/icons" / icon)
     for sound in (atp_out / "share/sounds").iterdir():
@@ -343,9 +359,19 @@ def package_it(target: dict) -> Path:
     DIST.mkdir(parents=True, exist_ok=True)
     yaml_path = DIST / f"nfpm-{target['id']}.yaml"
     write_nfpm_config(target, yaml_path)
-    pkg = DIST / f"cosmic-aerospace_{VERSION}_1_{target['package_arch']}.deb"
+    fmt = target["package_format"]
+    arch = target["package_arch"]
+    if fmt == "deb":
+        name = f"cosmic-aerospace_{VERSION}_1_{arch}.deb"
+    elif fmt == "archlinux":
+        name = f"cosmic-aerospace-{VERSION}-1-{arch}.pkg.tar.zst"
+    elif fmt == "rpm":
+        name = f"cosmic-aerospace-{VERSION}-1.{arch}.rpm"
+    else:
+        raise SystemExit(f"build: unsupported package format {fmt}")
+    pkg = DIST / name
     pkg.unlink(missing_ok=True)
-    run(["nfpm", "package", "--config", str(yaml_path), "--target", str(pkg), "--packager", "deb"])
+    run(["nfpm", "package", "--config", str(yaml_path), "--target", str(pkg), "--packager", fmt])
     return pkg
 
 
@@ -356,6 +382,10 @@ def main() -> None:
     args = ap.parse_args()
     target = tomllib.loads((REPO / "packaging/targets" / f"{args.target}.toml").read_text())
     patches = tomllib.loads((REPO / "packaging/patches.toml").read_text())
+    global TARGET_DIR, WORK, STAGE
+    TARGET_DIR = PACKAGE_DIR / f"target-{target['id']}"
+    WORK = PACKAGE_DIR / f"work-{target['id']}"
+    STAGE = PACKAGE_DIR / f"stage-{target['id']}"
     PACKAGE_DIR.mkdir(parents=True, exist_ok=True)
     for d in (CARGO, TARGET_DIR, WORK, STAGE, DIST):
         d.mkdir(parents=True, exist_ok=True)

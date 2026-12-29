@@ -52,12 +52,21 @@ def extract(name: str) -> Path:
     return dest
 
 
+def apply_file(dest: Path, path: Path) -> None:
+    log(f"patch {path}")
+    with open(path, "rb") as f:
+        run(["patch", "-d", str(dest), "-p1", "-s", "--batch"], stdin=f)
+
+
 def apply_direct(component: dict, dest: Path) -> None:
+    target_id = os.environ.get("TARGET_ID", "")
+    target_cfg = {}
+    if target_id:
+        target_cfg = tomllib.loads((REPO / "packaging/targets" / f"{target_id}.toml").read_text())
+    for rel in target_cfg.get("component_patches", {}).get(component["name"], []):
+        apply_file(dest, REPO / rel)
     for rel in component.get("patches", []):
-        path = REPO / "patches" / rel
-        log(f"patch {rel}")
-        with open(path, "rb") as f:
-            run(["patch", "-d", str(dest), "-p1", "-s", "--batch"], stdin=f)
+        apply_file(dest, REPO / "patches" / rel)
 
 
 def find_checkouts(project: str) -> list[Path]:

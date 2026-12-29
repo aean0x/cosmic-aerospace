@@ -8,8 +8,9 @@ IMAGE="${1:?usage: smoke-aerospace.sh <image> <package-file> [output-dir]}"
 PKG="${2:?usage: smoke-aerospace.sh <image> <package-file> [output-dir]}"
 OUT="${3:-$HOME/vm/aerospace-test/results/smoke-$IMAGE}"
 case "$IMAGE" in
-  pop-*) ;;
-  *) echo "smoke-aerospace: only the pop image is implemented so far" >&2; exit 2 ;;
+  pop-*) PKG_MANAGER=deb ;;
+  arch*) PKG_MANAGER=arch ;;
+  *) echo "smoke-aerospace: unsupported image family $IMAGE" >&2; exit 2 ;;
 esac
 [ -f "$PKG" ] || { echo "smoke-aerospace: missing package $PKG" >&2; exit 1; }
 rm -rf "$OUT"
@@ -19,13 +20,27 @@ baseline_paths_cmd='for p in /usr/lib/aerospace /usr/share/aerospace /usr/share/
 
 echo "[smoke] reset $IMAGE"
 "$D" "$IMAGE" reset >/dev/null
-"$D" "$IMAGE" run 'dpkg-query -W -f="\${Package}\t\${Version}\n" | sort' >"$OUT/baseline-packages.txt"
+if [ "$PKG_MANAGER" = deb ]; then
+  "$D" "$IMAGE" run 'dpkg-query -W -f="\${Package}\t\${Version}\n" | sort' >"$OUT/baseline-packages.txt"
+else
+  "$D" "$IMAGE" run 'pacman -Q | sort' >"$OUT/baseline-packages.txt"
+fi
 "$D" "$IMAGE" run "$baseline_paths_cmd" >"$OUT/baseline-paths.txt"
 
 echo "[smoke] install $PKG"
-"$D" "$IMAGE" push "$PKG" /tmp/cosmic-aerospace.deb
-"$D" "$IMAGE" run 'sudo apt-get install -y --no-install-recommends /tmp/cosmic-aerospace.deb' >"$OUT/install.log" 2>&1
-"$D" "$IMAGE" run 'dpkg-query -W -f="\${Package}\t\${Version}\n" cosmic-aerospace' | tee "$OUT/installed-version.txt"
+if [ "$PKG_MANAGER" = deb ]; then
+  REMOTE_PKG=/tmp/cosmic-aerospace.deb
+else
+  REMOTE_PKG=/tmp/cosmic-aerospace.pkg.tar.zst
+fi
+"$D" "$IMAGE" push "$PKG" "$REMOTE_PKG"
+if [ "$PKG_MANAGER" = deb ]; then
+  "$D" "$IMAGE" run "sudo apt-get install -y --no-install-recommends $REMOTE_PKG" >"$OUT/install.log" 2>&1
+  "$D" "$IMAGE" run 'dpkg-query -W -f="\${Package}\t\${Version}\n" cosmic-aerospace' | tee "$OUT/installed-version.txt"
+else
+  "$D" "$IMAGE" run "sudo pacman -U --noconfirm $REMOTE_PKG" >"$OUT/install.log" 2>&1
+  "$D" "$IMAGE" run 'pacman -Q cosmic-aerospace' | tee "$OUT/installed-version.txt"
+fi
 
 echo "[smoke] launch COSMIC Aerospace session"
 "$D" "$IMAGE" session set '/usr/lib/aerospace/bin/cosmic-aerospace-session' \
@@ -65,8 +80,20 @@ grep -q 'no-aerospace-processes' "$OUT/stock-session.txt"
 echo "[smoke] restore user state and uninstall"
 "$D" "$IMAGE" run '/usr/lib/aerospace/bin/aerospace-user-restore; test ! -e ~/.config/aerospace && test ! -e ~/.local/share/themes/Win7Aero && test ! -e ~/.local/share/icons/Windows\ 7\ Aero && echo user-restore-ok' | tee "$OUT/user-restore.txt"
 grep -q 'user-restore-ok' "$OUT/user-restore.txt"
-"$D" "$IMAGE" run 'sudo apt-get remove -y cosmic-aerospace' >"$OUT/uninstall.log" 2>&1
-"$D" "$IMAGE" run 'dpkg-query -W -f="\${Package}\t\${Version}\n" | sort' >"$OUT/after-packages.txt"
+if [ "$PKG_MANAGER" = deb ]; then
+  "$D" "$IMAGE" run 'sudo apt-get remove -y cosmic-aerospace' >"$OUT/uninstall.log" 2>&1
+  "$D" "$IMAGE" run 'dpkg-query -W -f="\${Package}\t\${Version}\n" | sort' >"$OUT/after-packages.txt"
+else
+  "$D" "$IMAGE" run 'sudo pacman -R --noconfirm cosmic-aerospace' >"$OUT/uninstall.log" 2>&1
+  "$D" "$IMAGE" run 'pacman -Q | sort' >"$OUT/after-packages.txt"
+  # Remove only dependency packages that were absent before install; keep baseline packages.
+  comm -13 <(awk '{print $1}' "$OUT/baseline-packages.txt" | sort) <(awk '{print $1}' "$OUT/after-packages.txt" | sort) >"$OUT/added-deps.txt"
+  if [ -s "$OUT/added-deps.txt" ]; then
+    extra=$(tr '\n' ' ' <"$OUT/added-deps.txt")
+    "$D" "$IMAGE" run "sudo pacman -R --noconfirm $extra" >>"$OUT/uninstall.log" 2>&1 || true
+    "$D" "$IMAGE" run 'pacman -Q | sort' >"$OUT/after-packages.txt"
+  fi
+fi
 diff -u "$OUT/baseline-packages.txt" "$OUT/after-packages.txt" >"$OUT/packages.diff" || true
 if [ -s "$OUT/packages.diff" ]; then
   echo "smoke-aerospace: package list changed after uninstall" >&2

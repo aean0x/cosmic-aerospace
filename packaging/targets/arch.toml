@@ -1,0 +1,57 @@
+id = "arch"
+distro = "Arch Linux (rolling, COSMIC)"
+package_format = "archlinux"
+package_arch = "x86_64"
+container_image = "localhost/arch-builder:rolling"
+base_image = "docker.io/library/archlinux@sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c"
+runtime_deps = [
+  "cosmic-session",
+  "cosmic-settings-daemon",
+  "cosmic-icon-theme",
+  "cosmic-launcher",
+  "cosmic-notifications",
+  "cosmic-osd",
+  "cosmic-screenshot",
+  "cosmic-bg",
+  "cosmic-app-library",
+  "glibc",
+  "gcc-libs",
+  "libdisplay-info",
+  "mesa",
+  "libinput",
+  "seatd",
+  "systemd-libs",
+  "libxkbcommon",
+  "wayland",
+  "libxcb",
+  "dbus",
+  "gtk3",
+  "gtk4",
+  "libadwaita",
+  "glib2",
+  "sqlite",
+  "libsoup3",
+  "gstreamer",
+  "gst-plugins-base-libs",
+  "gdk-pixbuf2",
+  "pango",
+  "graphene",
+  "cairo",
+  "pipewire",
+  "libpulse",
+  "dav1d",
+  "pciutils",
+  "acl",
+  "libcap",
+  "alsa-lib",
+  "fontconfig",
+  "freetype2",
+  "zlib",
+  "xz",
+  "bzip2",
+  "zstd",
+  "openssl",
+]
+
+[component_patches]
+cosmic-comp = ["packaging/targets/arch-libdisplay-info-0.4.patch"]
