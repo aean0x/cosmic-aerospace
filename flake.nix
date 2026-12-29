@@ -39,6 +39,7 @@
       {
         packages = pkgs.lib.genAttrs pkgNames (n: pkgs.${n}) // { default = pkgs.aero-applets; };
         devShells.default = import ./nix/devshell.nix { inherit pkgs; };
+        devShells.distro-test-env = import ./nix/distro-test-env.nix { inherit pkgs; };
         checks = pkgs.lib.genAttrs checkPkgNames (n: pkgs.${n}) // { inherit (multiHostChecks) laptop-eval desktop-pc-eval; };
       }
     );

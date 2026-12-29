@@ -1,0 +1,121 @@
+---
+name: distro-test-env
+description: "Build, reset, drive, and inspect disposable headless QEMU VMs of other distributions (Pop!_OS COSMIC baseline) to test COSMIC Aerospace installs, with snapshots, SSH, screenshots, and log collection."
+---
+
+# Disposable distro test environment
+
+Use for testing COSMIC Aerospace installs on non-NixOS distributions. Each image is a real KVM guest with headless graphical output, an immutable fresh-install baseline, and a qcow2 overlay that resets in seconds. The VM tier proves the graphical COSMIC session; keep image definitions free of VM-only assumptions so a future lightweight container tier can reuse their package/session facts for fast non-graphical checks.
+
+## Design
+
+Use rootless `qemu-system-x86_64` from a Nix dev shell, KVM, OVMF UEFI, QMP, SSH over a loopback `hostfwd`, and qcow2 backing overlays. Rejected alternatives:
+
+- libvirt/quickemu: needs a daemon/root or another configuration layer; direct QEMU is scriptable and rootless.
+- NixOS VM tests: NixOS-specific; cannot install a foreign distro.
+- microvm: not a full distro boot; containers/systemd-nspawn/distrobox cannot prove a COSMIC Wayland compositor session.
+- A container tier was not added: a KVM overlay boot is fast enough and install-script tests need real systemd/package state.
+
+No window, VNC viewer, SPICE UI, or host display is used. QEMU renders to a headless QXL framebuffer and QMP `screendump` captures it. Do not touch a live desktop or `display-manager.service`.
+
+## Prerequisites
+
+- Nix with flakes; enter with `nix develop .#distro-test-env` or let `distro-vm` re-exec automatically.
+- `/dev/kvm` read-write. No `sudo`, no system configuration changes.
+- At least 25 GiB free under `$VM_HOME` (default `~/vm/aerospace-test`).
+
+## Commands
+
+Run from the repo root; `distro-vm` re-execs into the dev shell:
+
+```bash
+scripts/distro-test-env/distro-vm pop-cosmic rebuild      # fetch current ISO, build baseline (detached worker)
+scripts/distro-test-env/distro-vm pop-cosmic up           # boot overlay from baseline, wait for SSH + ready
+scripts/distro-test-env/distro-vm pop-cosmic reset        # discard overlay/efivars/known_hosts, boot pristine
+scripts/distro-test-env/distro-vm pop-cosmic run 'cat /etc/os-release'
+scripts/distro-test-env/distro-vm pop-cosmic push ./file /tmp/file
+scripts/distro-test-env/distro-vm pop-cosmic pull /tmp/result ./result
+scripts/distro-test-env/distro-vm pop-cosmic shot out.png
+scripts/distro-test-env/distro-vm pop-cosmic collect outdir
+scripts/distro-test-env/distro-vm pop-cosmic session show
+scripts/distro-test-env/distro-vm pop-cosmic session set 'start-aerospace' 'pgrep -f start-aerospace'
+scripts/distro-test-env/distro-vm pop-cosmic down
+scripts/distro-test-env/distro-vm pop-cosmic status
+scripts/distro-test-env/distro-vm pop-cosmic destroy      # delete base, cache, runtime for this image
+```
+
+`run` executes `bash -lc` as the guest harness user and returns its exit status. `push`/`pull` use scp over the forwarded port. `shot` defaults to `~/vm/aerospace-test/shots/<image>-<UTC>.png`. `collect` defaults to `~/vm/aerospace-test/results/<image>-<UTC>/` and writes `os-release.txt`, `journal.txt`, `failed-units.txt`, `sessions.txt`, `processes.txt`, `meta.json`, QEMU/serial logs, and `artifacts.tar` if the guest has `/tmp/distro-test-artifacts`.
+
+`rebuild` runs a detached worker (survives tool timeouts) and logs to `~/vm/aerospace-test/build/<image>.log`; repeated invocation waits for the running worker. `reset` and `down` never touch other images.
+
+## Session selection and capture
+
+Every VM boots the baseline autologin session. To test an alternative session (for example an "Aerospace" Wayland session next to stock COSMIC), run `session set <command> [ready-cmd]`. The image's `set-session.sh` hook writes the guest autologin/display-manager configuration and records the chosen command; core reboots the VM and waits for SSH plus `ready-cmd` (saved in `instances/<image>/ready.cmd`, overriding `READY_CMD`). Omit `ready-cmd` to reuse the image default. `reset` removes the override and restores the baseline session.
+
+`session show` prints the selected command marker, `loginctl list-sessions`, per-session details (`Type`, `Desktop`, `Service`, `Leader`), and COSMIC processes. `collect` saves the same report as `session.txt`. Always capture `session show` or `session.txt` with a screenshot so the running session is provable. `README`/scripts using this must not assume the stock `start-cosmic` command; pass the installed session command explicitly.
+
+Runtime state stays under `instances/<image>/`; a future fast container tier can use `containers/<image>/` and optional image hooks without changing VM lifecycle. `image.conf` may carry distro version variables (`POP_VERSION`, `POP_CHANNEL`) so a second release is another image directory with the same contract.
+
+## State and reset model
+
+Under `$VM_HOME`:
+
+```
+cache/<image>/                     media (ISO or cloud image)
+images/<image>/base.qcow2          golden fresh install, read-only
+images/<image>/base-efivars.fd     golden OVMF NVRAM boot entries
+images/<image>/provenance.json     source URL, sha256, version, build time
+instances/<image>/                 overlay.qcow2, efivars.fd, qmp.sock, logs, known_hosts
+build/<image>.log                  detached rebuild log
+results/<image>-<UTC>/             collect output
+```
+
+UEFI variables are part of the snapshot: `up` copies `base-efivars.fd` to the instance and creates `overlay.qcow2` with `-b base.qcow2`. `reset` deletes the instance directory (overlay, vars copy, known_hosts, logs) and boots a fresh overlay. A marker in `/var/tmp` or `/etc` disappears after reset; `/tmp` may be tmpfs and is not a valid reset proof. The base disk is never booted writable.
+
+## Image contract
+
+Add a distribution as one directory `scripts/distro-test-env/images/<name>/`; core code has no image-name branches.
+
+- `image.conf`: shell variables `IMAGE_LABEL`, `DISK_GB`, `MEMORY_MB`, `VCPUS`, `GUEST_USER`, `READY_CMD` (guest shell test run after SSH succeeds).
+- `fetch.sh`: populate `$VM_CACHE_DIR`, verify hashes, print only the absolute media path on stdout. May write `$VM_HOME/images/<image>/media.json`.
+- `build.sh <staging-dir>`: source `scripts/distro-test-env/lib.sh`, load image env (`IMAGE`, `VM_MEDIA`, `VM_SSH_PUBKEY`, `DISK_GB`, `OVMF_CODE`, `OVMF_VARS`), create `disk.qcow2` and `efivars.fd` in staging. It must produce a bootable fresh install that accepts the supplied SSH key for `GUEST_USER` and starts SSH. All distro-specific installer logic lives here.
+- Optional `set-session.sh <command>`: host-side hook (SSH env exported) that writes the guest display-manager autologin command and records it under `/var/lib/distro-test-env/session-command`. Required for `session set`.
+- Optional per-image first-boot/post-install hook: used by the image's own `build.sh` during baseline construction (never by shared lifecycle code) for harness setup and first-login suppression. Pop ships `guest-firstboot.sh`, which also writes the COSMIC `~/.config/cosmic-initial-setup-done` marker so screenshots start on a clean desktop.
+
+Runtime lifecycle, QEMU args, SSH/scp, QMP snapshots, screenshots, collection, and locks stay in `lib.sh`/`distro-vm`.
+
+## Pop!_OS COSMIC image
+
+- `fetch.sh` resolves the current generic amd64 build from `https://api.pop-os.org/builds/26.04/generic?arch=amd64`; observed 2026-12-29: 26.04 LTS, build 9, COSMIC Epoch 1.12, SHA-256 recorded in `provenance.json`. It verifies SHA-256 and records provenance.
+- Pop has no supported unattended installer (open issue pop-os/iso#352). `build.sh` boots the ISO's kernel/initrd through a generated systemd-boot FAT disk with `rd.break=pre-pivot`, reaches the dracut shell over serial, uses the already-mounted live root `/sysroot` and live ISO `/run/initramfs/live`, and runs `distinst` from the live chroot on a virtio disk (GPT: 1 GiB ESP + ext4 root, user `tester`, UEFI). Omit `--tz` because distinst's timezone step fails when the base lacks `/etc/timezone`; firstboot sets the timezone. Pop 24.04 is a second image directory with the same contract, its own version/channel variables and installer hook if its live boot differs.
+- A firstboot systemd unit on the installed disk runs `guest-firstboot.sh`: sets the timezone, installs `openssh-server`, installs the SSH key, adds NOPASSWD sudo for `tester`, configures `sshd`, writes `/etc/greetd/cosmic-greeter.toml` to auto-login `start-cosmic` (falls back to `cosmic-session`), writes `~/.config/cosmic-initial-setup-done` for `tester` to suppress the first-login setup wizard, runs `bootctl install`, marks `/var/lib/distro-test-env/ready`, and removes itself. `set-session.sh` rewrites `[initial_session].command` for a chosen session. The baseline therefore contains test-harness state beyond stock Pop; this is required for headless automation.
+- The installed boot is verified by waiting for SSH + `ready`, then powering off cleanly. `base-efivars.fd` and `base.qcow2` are the resulting state.
+- The proof screenshot is saved at `~/vm/aerospace-test/proof-cosmic-session.png`; proof logs at `~/vm/aerospace-test/results/proof/`.
+
+## Gotchas
+
+- Headless display: `-vga qxl -display none` with software rendering in the guest. If `cosmic-comp` fails EGL, switch only the display device in `lib.sh` to `-display egl-headless -device virtio-vga-gl` and re-verify; never open a host window.
+- Never edit or boot the base disk directly. Keep UEFI vars paired with the disk in every reset.
+- `reset` must remove `known_hosts`; a fresh overlay regenerates SSH host keys.
+- Long builds and downloads must outlive tool timeouts; `rebuild` and fetch are detached and logged. Check `status` and the build log rather than rerunning blindly.
+- First boot needs guest network (QEMU user networking) for `apt-get`; failure leaves logs in the build workdir and fails the build. Do not fix it with host/root networking changes.
+- Do not install root/system packages or change host config. If `/dev/kvm` or disk limits block work, report `Blocked: <exact requirement>`.
+- Screenshots capture the virtual framebuffer, not a host window. Verify the PNG is non-blank and shows COSMIC before claiming a session works.
+- Disk use (measured): Pop ISO ~3 GiB, installed base ~9 GiB, overlay ~0.2 GiB, total under `~/vm/aerospace-test/` about 12 GiB after the proof run. Measured timings: `up`/`reset` ~16 s, full `rebuild` ~2-3 min with a cached ISO. Check `distro-vm <image> status` before builds. Failed builds keep `build/<image>-work/` for logs; successful builds delete it.
+
+## Verification loop
+
+```bash
+D=scripts/distro-test-env/distro-vm
+$D pop-cosmic rebuild
+$D pop-cosmic reset
+$D pop-cosmic run 'cat /etc/os-release; pgrep -a cosmic-comp; pgrep -af cosmic-panel'
+$D pop-cosmic shot ~/vm/aerospace-test/proof-cosmic-session.png
+$D pop-cosmic collect ~/vm/aerospace-test/results/proof
+$D pop-cosmic session show
+$D pop-cosmic run 'touch /var/tmp/distro-test-dirty'
+$D pop-cosmic reset
+$D pop-cosmic run 'test ! -e /var/tmp/distro-test-dirty'
+```
+
+Static checks for changes to this harness: `bash -n scripts/distro-test-env/distro-vm scripts/distro-test-env/lib.sh scripts/distro-test-env/images/*/*.sh`, `python3 -m py_compile scripts/distro-test-env/vmqmp.py scripts/distro-test-env/serial_exec.py`, `bash scripts/proofread.sh`, `nix flake check --no-build`. CI runs only static checks; never add VM builds to CI.
