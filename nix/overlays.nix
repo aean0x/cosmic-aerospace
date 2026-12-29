@@ -71,6 +71,7 @@ in
       "0004-decouple-popup-dirty-and-render-order.patch"
       "0005-dmabuf-v4-default-feedback.patch"
       "0006-focus-start-popup-and-preserve-popup-focus.patch"
+      "0007-recreate-popup-egl-surface.patch"
     ];
   });
 
