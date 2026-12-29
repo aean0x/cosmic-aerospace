@@ -30,6 +30,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | run nested visual captures and metrics | `scripts/stage1-validate.sh`; `scripts/stage2-visual-loop/` |
 | verify glass borders, GTK/browser titlebar seams, taskbar parity, or caption hover glows, or whether a frame has an Aero glass border at all (mathematical pixel checks, corner-anchored) | `scripts/stage2-visual-loop/glass_seam_verify.py` (`--check seam,taskbar-parity,caption-glow,glass-border,freshness`; tests: `scripts/stage2-visual-loop/test_glass_seam_verify.py`) |
 | re-film the product demo | `scripts/demo-video/` |
+| test distro VM installs or rebase COSMIC Epoch | `.omp/skills/distro-vm-testing/SKILL.md`; `.omp/skills/cosmic-rebase/SKILL.md` |
 
 ## Reuse & Lean Codebase Rules
 
