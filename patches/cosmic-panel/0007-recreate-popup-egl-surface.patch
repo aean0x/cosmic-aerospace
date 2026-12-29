@@ -38,17 +38,19 @@ diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs b/cosmic-pane
  use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1;
  use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
  use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
-@@ -130,6 +132,51 @@
+@@ -130,6 +132,53 @@
              tracing::warn!("Ignoring `grab` request for a popup that is already mapped");
          }
      }
 +
 +    /// Ensure the popup's EGL window surface has the requested physical size.
 +    ///
-+    /// `wl_egl_window_resize` only takes effect on the next buffer swap, so
-+    /// drawing into a resized surface before that swap hits the stale tiny
-+    /// back buffer (e.g. the 1x1 placeholder initial configure). Recreate the
-+    /// EGL surface instead so the first frame renders at the final size.
++    /// Upstream cosmic-panel bug: the popup wrapper resized its EGL surface in
++    /// place after the real configure arrived. `wl_egl_window_resize` only
++    /// takes effect on the next buffer swap, so drawing before that swap hits
++    /// the stale tiny back buffer (e.g. the 1x1 placeholder initial configure).
++    /// Recreate the EGL surface instead so the first frame renders at the final
++    /// size.
 +    pub fn ensure_egl_surface(&mut self, renderer: &GlesRenderer, width: i32, height: i32) {
 +        let (width, height) = (width.max(1), height.max(1));
 +        let desired = Size::<i32, smithay::utils::Physical>::from((width, height));
@@ -90,7 +92,7 @@ diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs b/cosmic-pane
  }
  
  impl WrapperPopup {
-@@ -145,11 +192,7 @@
+@@ -145,11 +194,7 @@
              self.popup.rectangle = Rectangle::new((x, y).into(), (width, height).into());
              let scaled_size: Size<i32, _> =
                  self.popup.rectangle.size.to_f64().to_physical(self.popup.scale).to_i32_round();
