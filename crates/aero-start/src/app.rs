@@ -48,6 +48,16 @@ define_config_watch!(StartSettingsTriggerWatch, "open_settings_nonce", u64, |c| 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum ActivateMod { Normal, NonDefaultGpu, ContextMenu }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum KeyNavDir { Up, Down, Left, Right, PageUp, PageDown, Home, End, TabNext, TabPrev }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum ScrollPane { Sidebar = 0, Categories = 1, Results = 2 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum SearchListSource { Empty, Local, Launcher }
+fn select_search_list_source(launcher_unavailable: bool, search_active: bool, search_pending: bool, launcher_len: usize, local_len: usize) -> SearchListSource {
+    if !search_active { return SearchListSource::Empty; }
+    if !launcher_unavailable {
+        if launcher_len > 0 { SearchListSource::Launcher }
+        else if search_pending && local_len > 0 { SearchListSource::Local }
+        else { SearchListSource::Empty }
+    } else if local_len > 0 { SearchListSource::Local }
+    else { SearchListSource::Empty }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortcutKindTab { Place, Path, Command, DesktopEntry }
 impl ShortcutKindTab {
@@ -256,6 +266,7 @@ pub struct AeroStart {
     pub search_query: String, pub search_input_id: widget::Id, scroll_ids: [widget::Id; 3], scroll_y: [f32; 3], viewport_h: [f32; 3],
     pub nav: NavState, launcher_tx: Option<mpsc::UnboundedSender<LauncherRequest>>,
     pub launcher_unavailable: bool, pub search_pending: bool, search_seq: u64,
+    pending_search_activate: Option<ActivateMod>,
     last_refresh_at: Option<Instant>, refresh_in_flight: bool,
     pub search_results: Vec<SearchResult>, pub search_icons: Vec<Option<widget::icon::Handle>>,
     pub search_category_icons: Vec<Option<widget::icon::Handle>>, pending_context_result: Option<SearchResult>,
@@ -272,6 +283,16 @@ pub struct AeroStart {
 
 impl AeroStart {
     pub fn search_active(&self) -> bool { !self.search_query.trim().is_empty() }
+    pub(crate) fn search_list_source(&self) -> SearchListSource {
+        select_search_list_source(self.launcher_unavailable, self.search_active(), self.search_pending, self.search_results.len(), self.cached_local_search_indices.len())
+    }
+    fn search_list_len(&self) -> usize {
+        match self.search_list_source() {
+            SearchListSource::Launcher => self.search_results.len(),
+            SearchListSource::Local => self.cached_local_search_indices.len(),
+            SearchListSource::Empty => 0,
+        }
+    }
     pub fn user_display_name(&self) -> &str { &self.user_name }
     pub fn scroll_id(&self, p: ScrollPane) -> widget::Id { self.scroll_ids[p as usize].clone() }
     pub fn scroll_y(&self, p: ScrollPane) -> f32 { self.scroll_y[p as usize] }
@@ -459,8 +480,9 @@ impl AeroStart {
         self.sync_bleed_render();
     }
     fn send_launcher(&self, r: LauncherRequest) { if let Some(tx) = &self.launcher_tx { let _ = tx.send(r); } }
+    fn clear_launcher_results(&mut self) { self.search_results.clear(); self.search_icons.clear(); self.search_category_icons.clear(); }
     fn nav_counts(&self) -> NavCounts {
-        let results = if self.search_active() { if !self.launcher_unavailable { self.search_results.len() } else { self.cached_local_search_indices.len() } }
+        let results = if self.search_active() { self.search_list_len() }
             else if self.active_category == CategoryId::RecentFiles { if self.recent_files.is_empty() { 0 } else { self.recent_files.len() + 1 } }
             else { self.cached_browse_indices.len() };
         NavCounts { sidebar: self.resolved_shortcuts.len() + self.cached_favorite_indices.len(), categories: if self.search_active() { 0 } else { self.categories.len() }, results, power_rail: self.config.power_rail_layout().focus_slot_count() }
@@ -640,8 +662,9 @@ impl AeroStart {
         self.divider_hovered = false; self.corner_grip_hovered = false; self.power_overflow_open = false; self.power_overflow_selected = 0;
         self.customizer_open = false; self.shortcut_editor = None;
         self.search_query.clear(); self.cached_local_search_indices.clear();
-        self.search_results.clear(); self.search_icons.clear(); self.search_category_icons.clear();
+        self.clear_launcher_results();
         self.search_pending = false; self.search_seq = self.search_seq.wrapping_add(1);
+        self.pending_search_activate = None;
         self.pending_context_result = None; self.action_menu = None;
         self.drawer_open = false;
         self.drawer.snap(0.0);
@@ -828,7 +851,7 @@ impl Application for AeroStart {
             search_query: String::new(), search_input_id: widget::Id::new("aero-start-search"),
             scroll_ids: [widget::Id::new("aero-start-sidebar-scroll"), widget::Id::new("aero-start-categories-scroll"), widget::Id::new("aero-start-results-scroll")],
             scroll_y: [0.0; 3], viewport_h: [0.0; 3], nav: NavState::default(),
-            launcher_tx: None, launcher_unavailable: false, search_pending: false, search_seq: 0,
+            launcher_tx: None, launcher_unavailable: false, search_pending: false, search_seq: 0, pending_search_activate: None,
             last_refresh_at: Some(Instant::now()), refresh_in_flight: false, search_results: Vec::new(),
             search_icons: Vec::new(), search_category_icons: Vec::new(), pending_context_result: None, action_menu: None,
             launch_env: LaunchEnv::default(), customizer_open: false, shortcut_editor: None, shortcuts_gen: 0, panel_height: panel_height_px(),
@@ -1075,8 +1098,10 @@ impl Application for AeroStart {
                 self.search_query = q; self.search_seq = self.search_seq.wrapping_add(1); self.nav.reset_for_search();
                 if self.search_active() { self.category_hover_expand.cancel(); }
                 self.rebuild_local_search_cache();
+                self.clear_launcher_results();
+                self.pending_search_activate = None;
                 if self.search_query.trim().is_empty() {
-                    self.search_results.clear(); self.search_icons.clear(); self.search_category_icons.clear(); self.search_pending = false; self.send_launcher(LauncherRequest::Interrupt);
+                    self.search_pending = false; self.send_launcher(LauncherRequest::Interrupt);
                 } else if !self.launcher_unavailable { self.search_pending = true; self.send_launcher(LauncherRequest::Search { seq: self.search_seq, query: self.search_query.clone() }); }
                 self.sync_cursor_track();
                 let dr = self.sync_drawer();
@@ -1089,7 +1114,8 @@ impl Application for AeroStart {
             Message::ClearSearch => {
                 self.action_menu = None; self.power_overflow_open = false; self.pending_context_result = None; reset_tracked_hover_aim();
                 self.search_query.clear(); self.cached_local_search_indices.clear();
-                self.search_results.clear(); self.search_icons.clear(); self.search_category_icons.clear();
+                self.clear_launcher_results();
+                self.pending_search_activate = None;
                 self.search_pending = false; self.send_launcher(LauncherRequest::Interrupt); self.nav.reset_for_search();
                 self.sync_cursor_track();
                 let dr = self.sync_drawer();
@@ -1156,7 +1182,10 @@ impl Application for AeroStart {
                 }
                 let (sa, c) = (self.search_active(), self.nav_counts());
                 match dir {
-                    KeyNavDir::TabNext if sa => { if !self.launcher_unavailable && let Some(it) = self.search_results.get(self.nav.result_idx) { self.send_launcher(LauncherRequest::Complete(it.id)); } return Task::none(); }
+                    KeyNavDir::TabNext if sa => {
+                        if self.search_list_source() == SearchListSource::Launcher && let Some(it) = self.search_results.get(self.nav.result_idx) { self.send_launcher(LauncherRequest::Complete(it.id)); }
+                        return Task::none();
+                    }
                     KeyNavDir::TabPrev | KeyNavDir::Left | KeyNavDir::Right | KeyNavDir::Home | KeyNavDir::End if sa => return Task::none(),
                     KeyNavDir::Up => self.nav.move_vertical(-1, true, c), KeyNavDir::Down => self.nav.move_vertical(1, true, c),
                     KeyNavDir::PageUp => self.nav.move_vertical(-PAGE_STEP, false, c), KeyNavDir::PageDown => self.nav.move_vertical(PAGE_STEP, false, c),
@@ -1189,14 +1218,20 @@ impl Application for AeroStart {
                 let gpu = if mode == ActivateMod::NonDefaultGpu { GpuPreference::NonDefault } else { GpuPreference::Default };
                 if self.search_active() {
                     let i = self.nav.result_idx;
-                    if !self.launcher_unavailable {
-                        let Some(it) = self.search_results.get(i).cloned() else { return Task::none() };
-                        if mode == ActivateMod::ContextMenu { return self.update(Message::RequestSearchContext(i)); }
-                        if mode == ActivateMod::NonDefaultGpu && it.window.is_none() && let Some(a) = self.catalog.find_by_name(&it.name).cloned() { return self.launch_entry(a.entry, GpuPreference::NonDefault, None); }
-                        self.send_launcher(LauncherRequest::Activate(it.id));
-                    } else if let Some(&ci) = self.cached_local_search_indices.get(i) && let Some(it) = self.catalog.apps.get(ci).cloned() {
-                        if mode == ActivateMod::ContextMenu { return self.open_ctx(self.app_menu(&it, None), last_tracked_cursor_pos()); }
-                        return self.launch_entry(it.entry, gpu, None);
+                    match self.search_list_source() {
+                        SearchListSource::Launcher => {
+                            let Some(it) = self.search_results.get(i).cloned() else { return Task::none() };
+                            if mode == ActivateMod::ContextMenu { return self.update(Message::RequestSearchContext(i)); }
+                            if mode == ActivateMod::NonDefaultGpu && it.window.is_none() && let Some(a) = self.catalog.find_by_name(&it.name).cloned() { return self.launch_entry(a.entry, GpuPreference::NonDefault, None); }
+                            self.send_launcher(LauncherRequest::Activate(it.id));
+                        }
+                        SearchListSource::Local => if let Some(&ci) = self.cached_local_search_indices.get(i) && let Some(it) = self.catalog.apps.get(ci).cloned() {
+                            if mode == ActivateMod::ContextMenu { return self.open_ctx(self.app_menu(&it, None), last_tracked_cursor_pos()); }
+                            return self.launch_entry(it.entry, gpu, None);
+                        },
+                        SearchListSource::Empty => {
+                            if !self.launcher_unavailable && self.search_pending { self.pending_search_activate = Some(mode); }
+                        }
                     }
                     return Task::none();
                 }
@@ -1238,14 +1273,19 @@ impl Application for AeroStart {
             Message::OpenShortcutContext(i) => if let Some(m) = self.shortcut_context_menu(i) { return self.open_ctx(m, last_tracked_cursor_pos()); }
             Message::OpenRecentFile(u) => { xdg_open(u); return self.close_popup(); }
             Message::ClearRecentFiles => { if clear_recent_files().is_ok() { self.recent_files.clear(); self.recent_file_icons.clear(); self.nav.clamp(self.nav_counts()); } if !self.search_query.is_empty() { return self.focus_search(); } }
-            Message::ActivateSearchResult(i) => if !self.launcher_unavailable { if let Some(it) = self.search_results.get(i) { self.send_launcher(LauncherRequest::Activate(it.id)); } } else if let Some(&ci) = self.cached_local_search_indices.get(i) && let Some(it) = self.catalog.apps.get(ci).cloned() { return self.launch_entry(it.entry, GpuPreference::Default, None); }
+            Message::ActivateSearchResult(i) => match self.search_list_source() {
+                SearchListSource::Launcher => if let Some(it) = self.search_results.get(i) { self.send_launcher(LauncherRequest::Activate(it.id)); },
+                SearchListSource::Local => if let Some(&ci) = self.cached_local_search_indices.get(i) && let Some(it) = self.catalog.apps.get(ci).cloned() { return self.launch_entry(it.entry, GpuPreference::Default, None); },
+                SearchListSource::Empty => {}
+            },
             Message::OpenAppContext(id) => if let Some(a) = self.catalog.find_by_id(&id).cloned() { return self.open_ctx(self.app_menu(&a, None), last_tracked_cursor_pos()); }
             Message::OpenFavoriteContext(fi, id) => if let Some(a) = self.catalog.find_by_id(&id).cloned() { return self.open_ctx(self.app_menu(&a, Some(fi)), last_tracked_cursor_pos()); }
             Message::OpenRecentFileContext(u) => { let t = self.recent_files.iter().find(|f| f.uri == u).map_or_else(|| "Recent File".into(), |f| f.name.clone()); return self.open_ctx(Self::recent_menu(t, u), last_tracked_cursor_pos()); }
-            Message::RequestSearchContext(i) => if let Some(it) = self.search_results.get(i).cloned() {
+            Message::RequestSearchContext(i) if self.search_list_source() == SearchListSource::Launcher => if let Some(it) = self.search_results.get(i).cloned() {
                 if it.window.is_none() && let Some(a) = self.catalog.find_by_name(&it.name).cloned() { return self.open_ctx(self.app_menu(&a, None), last_tracked_cursor_pos()); }
                 self.pending_context_result = Some(it.clone()); self.send_launcher(LauncherRequest::Context(it.id));
             }
+            Message::RequestSearchContext(_) => {}
             Message::ExecuteActionMenuItem(i) => return self.exec_menu(i),
             Message::CloseActionMenu => { let cc = self.close_ctx(); return if !self.search_query.is_empty() { Task::batch([cc, self.focus_search()]) } else { cc }; }
             Message::Power(a) => { trigger_power_action(a); return self.close_popup(); }
@@ -1278,14 +1318,18 @@ impl Application for AeroStart {
                 LauncherEvent::Started(tx) => { let _ = tx.send(LauncherRequest::Warmup); self.launcher_tx = Some(tx); self.launcher_unavailable = false; }
                 LauncherEvent::SearchResults { seq, results, icons, category_icons } if self.popup.is_some() && self.search_active() && seq == self.search_seq => {
                     self.search_results = results; self.search_icons = icons; self.search_category_icons = category_icons;
-                    self.search_pending = false; self.nav.reset_for_search(); if self.scroll_y[2] > 0.0 { return self.scroll_results_top(); }
+                    self.search_pending = false; self.nav.reset_for_search();
+                    if let Some(mode) = self.pending_search_activate.take() {
+                        if !self.search_results.is_empty() { return self.update(Message::KeyActivate(mode)); }
+                    }
+                    if self.scroll_y[2] > 0.0 { return self.scroll_results_top(); }
                 }
                 LauncherEvent::SearchResults { .. } => {}
-                LauncherEvent::Unavailable => { self.launcher_unavailable = true; self.search_pending = false; }
-                LauncherEvent::ServiceIsClosed => { self.send_launcher(LauncherRequest::ServiceIsClosed); self.search_pending = false; }
+                LauncherEvent::Unavailable => { self.launcher_unavailable = true; self.search_pending = false; self.pending_search_activate = None; }
+                LauncherEvent::ServiceIsClosed => { self.send_launcher(LauncherRequest::ServiceIsClosed); self.search_pending = false; self.pending_search_activate = None; }
                 LauncherEvent::Response(r) => match r {
                     Response::Close => return self.close_popup(),
-                    Response::Fill(t) if self.popup.is_some() && self.search_active() => { self.search_query = t.clone(); self.rebuild_local_search_cache(); self.sync_cursor_track(); self.search_seq = self.search_seq.wrapping_add(1); self.search_pending = true; self.send_launcher(LauncherRequest::Search { seq: self.search_seq, query: t }); return self.focus_search(); }
+                    Response::Fill(t) if self.popup.is_some() && self.search_active() => { self.search_query = t.clone(); self.rebuild_local_search_cache(); self.clear_launcher_results(); self.pending_search_activate = None; self.sync_cursor_track(); self.search_seq = self.search_seq.wrapping_add(1); self.search_pending = true; self.send_launcher(LauncherRequest::Search { seq: self.search_seq, query: t }); return self.focus_search(); }
                     Response::DesktopEntry { path, gpu_preference, action_name } => return match cosmic::desktop::load_desktop_file(&self.locales, path.clone()).or_else(|| self.catalog.find_by_path(&path).map(|a| a.entry.clone())) { Some(e) => self.launch_entry(e, gpu_preference, action_name), None => self.close_popup() },
                     Response::Context { id, options } if self.popup.is_some() && self.search_active() => if let Some(res) = self.pending_context_result.take().filter(|r| r.id == id) {
                         let mut items: Vec<_> = options.into_iter().map(|o| ActionMenuItem::new(o.name, ActionMenuAction::LauncherContext { result_id: id, context_id: o.id })).collect();
@@ -1314,6 +1358,14 @@ impl Application for AeroStart {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn search_list_source_matches_rendered_and_activated_results() {
+        assert_eq!(select_search_list_source(false, true, true, 0, 2), SearchListSource::Local);
+        assert_eq!(select_search_list_source(false, true, true, 25, 2), SearchListSource::Launcher);
+        assert_eq!(select_search_list_source(false, true, false, 0, 2), SearchListSource::Empty);
+        assert_eq!(select_search_list_source(false, true, true, 0, 0), SearchListSource::Empty);
+        assert_eq!(select_search_list_source(true, true, false, 0, 2), SearchListSource::Local);
+        assert_eq!(select_search_list_source(false, false, true, 0, 2), SearchListSource::Empty);
+    }
     #[test] fn pop_search_query_handles_single_char_utf8_and_word_delete() {
         assert_eq!(pop_search_query("", false), "");
         assert_eq!(pop_search_query("fire", false), "fir");

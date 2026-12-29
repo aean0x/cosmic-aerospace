@@ -4,7 +4,7 @@ use aero_common::ui::bg_class;
 use cosmic::iced::widget::scrollable::Scrollbar;
 use pop_launcher::GpuPreference;
 use super::pane_scroll;
-use crate::app::{AeroStart, Message, ScrollPane};
+use crate::app::{AeroStart, Message, ScrollPane, SearchListSource};
 use crate::catalog::{AppItem, CategoryId};
 use crate::config::compute_virtual_window;
 use crate::nav::FocusColumn;
@@ -81,8 +81,8 @@ pub fn view_results(app: &AeroStart, p: AeroPalette) -> Element<'_, Message> {
     let vp_h = { let v = app.viewport_h(ScrollPane::Results); if v > 10.0 { v } else { app.view_geometry().list_viewport_h } };
 
     let content: Element<'_, Message> = if app.search_active() {
-        if !app.launcher_unavailable && !app.search_results.is_empty() {
-            virtualized_list(app.search_results.len(), sy, vp_h, rh, |i| {
+        match app.search_list_source() {
+            SearchListSource::Launcher => virtualized_list(app.search_results.len(), sy, vp_h, rh, |i| {
                 let it = &app.search_results[i];
                 let (pri, sec) = if it.window.is_some() { (&it.description, &it.name) } else { (&it.name, &it.description) };
                 let icon_h = app.search_icons.get(i).and_then(Option::as_ref).cloned().unwrap_or_else(|| app.icons.default_app.clone());
@@ -93,16 +93,12 @@ pub fn view_results(app: &AeroStart, p: AeroPalette) -> Element<'_, Message> {
                     shortcut: Some(i), sel: is_sel(i), h: rh, sp: 8, compact,
                     press: Message::ActivateSearchResult(i), right: Message::RequestSearchContext(i), tip,
                 }, p)
-            }, None)
-        } else if !app.launcher_unavailable && !app.search_pending {
-            empty("No items match your search.", p)
-        } else if app.cached_local_search_indices.is_empty() {
-            empty(if !app.launcher_unavailable && app.search_pending { "Searching..." } else { "No items match your search." }, p)
-        } else {
-            virtualized_list(app.cached_local_search_indices.len(), sy, vp_h, rh, |i| {
+            }, None),
+            SearchListSource::Local => virtualized_list(app.cached_local_search_indices.len(), sy, vp_h, rh, |i| {
                 let it = &app.catalog.apps[app.cached_local_search_indices[i]];
                 app_row(i, it, is_sel(i), p, rh, desc_on, ipx, true)
-            }, None)
+            }, None),
+            SearchListSource::Empty => empty(if !app.launcher_unavailable && app.search_pending { "Searching..." } else { "No items match your search." }, p),
         }
     } else if app.active_category == CategoryId::RecentFiles {
         if app.recent_files.is_empty() {
