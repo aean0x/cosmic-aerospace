@@ -6,7 +6,9 @@
 
 Aero where the shell owns the surface, Fluent where modern toolkits already do. Windows 7 glass, frames, Superbar, and Start menu, evolved for [System76 COSMIC](https://system76.com/cosmic).
 
-![COSMIC Aerospace desktop with translucent Firefox and OpenXplorer in unified Aero glass frames](assets/screenshots/hero-desktop.png)
+<a href="https://www.youtube.com/watch?v=LSyov36LXhE"><img src="assets/screenshots/launch-demo.webp" alt="COSMIC Aerospace launch demo showing Start menu live search, Brave in unified Aero glass, and the glass Superbar" width="100%"></a>
+
+<sub>**[▶ Watch the launch demo](https://www.youtube.com/watch?v=LSyov36LXhE)**</sub>
 
 </div>
 
