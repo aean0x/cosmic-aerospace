@@ -10,6 +10,24 @@ Aero where the shell owns the surface, Fluent where modern toolkits already do. 
 
 </div>
 
+<table>
+  <tr>
+    <td width="58%" valign="middle">
+      <a href="https://www.youtube.com/watch?v=LSyov36LXhE"><img src="assets/screenshots/launch-demo.webp" alt="Watch the COSMIC Aerospace launch demo on YouTube"></a>
+    </td>
+    <td valign="middle">
+      <p><strong><a href="https://www.youtube.com/watch?v=LSyov36LXhE">Watch the launch demo</a></strong></p>
+      <ul>
+        <li><strong>Start menu:</strong> live search across apps, files, and settings</li>
+        <li><strong>Unified glass frames:</strong> Brave and OpenXplorer in shared Aero glass</li>
+        <li><strong>Alt-Tab live Aero Peek:</strong> live window preview with glass outlines</li>
+        <li><strong>Live accent-color tinting:</strong> compositor glass updates in real time</li>
+        <li><strong>Glass taskbar:</strong> labeled buttons, thumbnail previews, and close animations</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
 ## Visual tour
 
 ### Unified glass frames
