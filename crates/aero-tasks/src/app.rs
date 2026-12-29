@@ -25,7 +25,9 @@ use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1;
 
 use crate::config::*;
 use aero_common::preview_glass::{preview_glass_accent, preview_glass_frame};
-use crate::hover::{HoverGlowState, HoverSlotSpan, group_preview_anchor, hover_hit_test};
+use crate::hover::{
+    HOVER_FRAME_MS, HoverGlowState, HoverSlotSpan, group_preview_anchor, hover_hit_test,
+};
 use crate::reorder::*;
 use crate::task_button::{ButtonSpec, TilePosition, view_task_button, view_task_button_parts, wrap_shared_group_frame};
 use aero_common::preview_layout::*;
@@ -89,7 +91,7 @@ impl TaskGroup {
 #[derive(Debug, Clone)]
 pub enum Message {
     Wayland(Box<WaylandUpdate>),
-    HoverAt { x: f32 }, HoverLeave, HoverAnimTick(Instant),
+    HoverFrameTick(Instant),
     PreviewDelayElapsed { group_idx: usize, token: u64 },
     ClosePreviewIfUnhovered(u64),
     PointerSurfaceEvent { id: window::Id, entered: bool }, PointerMoved { id: window::Id, x: f32 },
@@ -112,6 +114,7 @@ pub struct AeroTasks {
     groups: Vec<TaskGroup>, active_ws: HashSet<ExtWorkspaceHandleV1>, initial_sync_done: bool,
     urgency: UrgencyTracker<ExtWorkspaceHandleV1, ExtForeignToplevelHandleV1>,
     hovered: Option<usize>, hover_glows: HoverGlowState, hover_gen: u64, pending_preview_gen: Option<u64>, preview_popup: Option<PreviewPopup>,
+    hover_watch: bool,
     hovered_preview_win: Option<ExtForeignToplevelHandleV1>, popup_hovered: bool, peek_active: bool, jump_list: Option<JumpListPopup>,
     launch_flashes: HashMap<String, Instant>, pending_launches: PendingLaunches,
     thumbnails: HashMap<ExtForeignToplevelHandleV1, image::Handle>, panel_height: u32, output_width: Option<u32>,
@@ -119,7 +122,7 @@ pub struct AeroTasks {
     reorder_anims: HashMap<String, ReorderSnapAnim>, settling_key: Option<String>,
     task_anims: TaskAnimState<ExtForeignToplevelHandleV1>, last_scroll_at: Option<Instant>,
     system_accent_rgb: [f32; 3], follow_cosmic_accent: bool,
-    minimize_rects: HashMap<String, ButtonRect>,
+    minimize_rects: HashMap<String, ButtonRect>, layout_dirty: bool,
 }
 
 fn window_observation(w: &ToplevelInfo) -> WindowObservation<ExtWorkspaceHandleV1> {
@@ -354,6 +357,12 @@ impl AeroTasks {
         slots.sort_by(|a, b| a.x0.total_cmp(&b.x0));
         (spans, slots)
     }
+    fn sync_hover_zone(&self) {
+        let pm = PanelMetrics::for_height(self.panel_height);
+        let l = self.compute_layout(&pm);
+        let (_, slots) = self.hover_geometry(&pm, &l, Instant::now());
+        crate::hover::set_zone(slots.first().zip(slots.last()).map(|(a, b)| (a.x0, b.x1)));
+    }
     fn preview_anchor(&self, gi: usize) -> (i32, i32) {
         let pm = PanelMetrics::for_height(self.panel_height);
         let l = self.compute_layout(&pm);
@@ -538,6 +547,7 @@ impl AeroTasks {
             }
         }
         reconcile_pinned_slots(&mut self.groups, &pins, |g| &g.app_id, |g| g.pinned);
+        self.layout_dirty = true;
         if let Some((pm, kb, sb)) = before {
             let ka = self.group_keys();
             self.reorder_anims.retain(|k, _| ka.contains(k));
@@ -658,6 +668,7 @@ impl AeroTasks {
         let (right, Some(&dw)) = (spans_total_width(&sb), wb.get(di)) else { return Task::none() };
         if started {
             self.hovered = None; self.hover_glows.clear_all(); self.pending_preview_gen = None; self.settling_key = None;
+            self.hover_watch = false; crate::hover::reset_pointer();
             self.task_anims.clear_closing_ghosts();
             let lo = self.reorder_anims.remove(&key).map_or(0.0, |a| a.current_offset(Instant::now()));
             if (caught || lo.abs() >= 0.01) && let Some(&(sx, _)) = sb.get(di) {
@@ -672,6 +683,7 @@ impl AeroTasks {
             let (sa, ka) = (self.group_spans(&pm, &self.compute_layout(&pm)), self.group_keys());
             retarget_displaced_anims(&mut self.reorder_anims, &kb, &sb, &ka, &sa, &key, Instant::now());
             if let Some(d) = self.drag_state.as_mut() { d.group_idx = tgt; }
+            self.layout_dirty = true;
         }
         if started { Task::batch([self.close_preview(), self.close_jl()]) } else { Task::none() }
     }
@@ -754,16 +766,16 @@ impl AeroTasks {
         match msg {
             Message::Wayland(u) => match *u {
                 WaylandUpdate::Ready(tx) => self.tx = Some(tx),
-                WaylandUpdate::OutputWidth(w) => self.output_width = Some(w),
-                WaylandUpdate::InitialSyncDone => self.initial_sync_done = true,
+                WaylandUpdate::OutputWidth(w) => { self.output_width = Some(w); self.layout_dirty = true; }
+                WaylandUpdate::InitialSyncDone => { self.initial_sync_done = true; self.layout_dirty = true; }
                 WaylandUpdate::Workspaces { active, urgent } => {
                     let ws_changed = self.active_ws != active;
                     self.active_ws = active;
-                    if ws_changed { self.task_anims.clear(); }
+                    if ws_changed { self.task_anims.clear(); self.layout_dirty = true; }
                     self.urgency.on_workspaces_updated(&urgent, self.initial_sync_done, Instant::now());
                 }
-                WaylandUpdate::Add(i) | WaylandUpdate::Update(i) => { self.upsert_window(i); return self.sync_preview(); }
-                WaylandUpdate::Remove(h) => { self.remove_window(&h); return self.sync_preview(); }
+                WaylandUpdate::Add(i) | WaylandUpdate::Update(i) => { self.upsert_window(i); self.layout_dirty = true; return self.sync_preview(); }
+                WaylandUpdate::Remove(h) => { self.remove_window(&h); self.layout_dirty = true; return self.sync_preview(); }
                 WaylandUpdate::Thumbnail { handle, width, height, rgba } if self.preview_popup.is_some() => { self.thumbnails.insert(handle, image::Handle::from_rgba(width, height, rgba.to_vec())); }
                 WaylandUpdate::Thumbnail { .. } => {}
                 WaylandUpdate::ActivateSlot(s) => if let Some(i) = s.checked_sub(1).filter(|&i| i < self.groups.len()) {
@@ -790,50 +802,67 @@ impl AeroTasks {
             }
             Message::ButtonPress { .. } => {}
             Message::LeftMouseReleased => if let Some(d) = self.drag_state.take() {
-                if d.dragging { self.hovered = None; self.hover_glows.clear_all(); self.finish_drag(d); } else { return self.click_slot(d.group_idx, d.win_idx); }
+                if d.dragging {
+                    self.hovered = None; self.hover_glows.clear_all();
+                    self.hover_watch = false; crate::hover::reset_pointer();
+                    self.layout_dirty = true;
+                    self.finish_drag(d);
+                } else { return self.click_slot(d.group_idx, d.win_idx); }
             }
             Message::ScrollGroup { group_idx, delta } => {
                 let (y, now) = (match delta { mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. } => y }, Instant::now());
                 if y.abs() > 0.01 && self.last_scroll_at.is_none_or(|p| now.duration_since(p) >= Duration::from_millis(90)) { self.last_scroll_at = Some(now); self.cycle_window(group_idx, y < 0.0); }
             }
-            Message::HoverAt { x } if self.drag_state.is_none() => {
-                let now = Instant::now();
-                let pm = PanelMetrics::for_height(self.panel_height);
-                let l = self.compute_layout(&pm);
-                let (_, slots) = self.hover_geometry(&pm, &l, now);
-                match hover_hit_test(x, &slots) {
-                    Some(hit) => {
-                        self.last_pointer_x = Some(x);
-                        let entered = self.hover_glows.hover(hit.slot_idx, hit.x_norm, now);
-                        self.hovered = Some(hit.slot_idx);
-                        if entered
-                            || (self.preview_popup.is_none()
-                                && self.jump_list.is_none()
-                                && self.pending_preview_gen.is_none()
-                                && self.groups.get(hit.group_idx).is_some_and(|g| !g.visible_windows(&self.active_ws).is_empty()))
-                        {
-                            return self.schedule_preview(hit.group_idx);
+            Message::HoverFrameTick(now) => {
+                self.hover_watch = true;
+                let mut task = Task::none();
+                let sample = crate::hover::take_pending();
+                let quiet_tick = sample.is_none();
+                if let Some(sample) = sample {
+                    if sample.left || sample.x.is_none() {
+                        self.last_pointer_x = None;
+                        if self.hovered.take().is_some() {
+                            self.hover_glows.clear(now);
+                            self.pending_preview_gen = None;
+                            task = self.schedule_close();
+                        }
+                        if let Some(d) = self.drag_state.take() && d.dragging { self.finish_drag(d); }
+                    } else if self.drag_state.is_none() {
+                        let x = sample.x.unwrap();
+                        let pm = PanelMetrics::for_height(self.panel_height);
+                        let l = self.compute_layout(&pm);
+                        let (_, slots) = self.hover_geometry(&pm, &l, now);
+                        crate::hover::set_zone(slots.first().zip(slots.last()).map(|(a, b)| (a.x0, b.x1)));
+                        match hover_hit_test(x, &slots) {
+                            Some(hit) => {
+                                self.last_pointer_x = Some(x);
+                                let entered = self.hover_glows.hover(hit.slot_idx, hit.x_norm, now);
+                                self.hovered = Some(hit.slot_idx);
+                                if entered
+                                    || (self.preview_popup.is_none()
+                                        && self.jump_list.is_none()
+                                        && self.pending_preview_gen.is_none()
+                                        && self.groups.get(hit.group_idx).is_some_and(|g| !g.visible_windows(&self.active_ws).is_empty()))
+                                {
+                                    task = self.schedule_preview(hit.group_idx);
+                                }
+                            }
+                            None => if self.hovered.take().is_some() {
+                                self.last_pointer_x = None;
+                                self.hover_glows.clear(now);
+                                self.pending_preview_gen = None;
+                                task = self.schedule_close();
+                            },
                         }
                     }
-                    None => if self.hovered.take().is_some() {
-                        self.hover_glows.clear(now);
-                        self.pending_preview_gen = None;
-                        return self.schedule_close();
-                    }
                 }
-            }
-            Message::HoverAt { .. } => {}
-            Message::HoverLeave => {
-                if self.drag_state.is_none() {
-                    self.last_pointer_x = None;
-                    if self.hovered.take().is_some() {
-                        self.hover_glows.clear(Instant::now());
-                        self.pending_preview_gen = None;
-                        return self.schedule_close();
-                    }
+                self.hover_glows.tick(now);
+                if quiet_tick && !self.hover_glows.is_animating() && !crate::hover::has_pending() {
+                    self.hover_watch = false;
+                    crate::hover::stop_watching();
                 }
+                return task;
             }
-            Message::HoverAnimTick(now) => self.hover_glows.tick(now),
             Message::PreviewDelayElapsed { group_idx, token } if self.pending_preview_gen == Some(token) && self.hover_gen == token && should_allow_hover_preview(self.drag_state.is_some(), self.jump_list.is_some(), self.hovered.is_some()) => {
                 self.pending_preview_gen = None; return self.open_preview(group_idx);
             }
@@ -842,6 +871,7 @@ impl AeroTasks {
                 if self.core.main_window_id() == Some(id) && !entered {
                     self.hovered = None; self.last_pointer_x = None; self.pending_preview_gen = None;
                     self.hover_glows.clear(Instant::now());
+                    self.hover_watch = false; crate::hover::reset_pointer();
                     if let Some(d) = self.drag_state.take() && d.dragging { self.finish_drag(d); }
                     return self.schedule_close();
                 } else if self.preview_popup.as_ref().is_some_and(|p| p.id == id) {
@@ -859,7 +889,11 @@ impl AeroTasks {
             Message::LaunchDesktopAction(exec) => {
                 let c = self.close_jl();
                 let cmd: String = exec.split_whitespace().filter(|t| !matches!(*t, "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%i" | "%c" | "%k" | "%v" | "%m")).collect::<Vec<_>>().join(" ");
-                if !cmd.is_empty() { let _ = aero_common::process::spawn_and_reap(std::process::Command::new("sh").arg("-c").arg(cmd)); }
+                if !cmd.is_empty() {
+                    let mut command = std::process::Command::new("sh");
+                    command.arg("-c").arg(cmd).env_remove("ICED_BACKEND");
+                    let _ = aero_common::process::spawn_and_reap(&mut command);
+                }
                 return c;
             }
             Message::ActivateWindow(h) => { self.hover_gen = self.hover_gen.wrapping_add(1); self.clear_peek(); self.send_req(WaylandRequest::Activate(h)); return self.close_preview(); }
@@ -892,8 +926,8 @@ impl AeroTasks {
             }
             Message::OpenJumpList { .. } => {}
             Message::TogglePinApp(id) => { let c = self.close_jl(); if let Ok((u, _)) = toggle_pinned_task(&id) { self.sync_pins(u); } return c; }
-            Message::TasksConfigUpdated => { self.config = load_tasks_config(); self.task_anims.clear(); self.hovered = None; self.hover_glows.clear_all(); }
-            Message::PanelHeightChanged(h) => { self.panel_height = h; self.task_anims.clear(); self.hovered = None; self.hover_glows.clear_all(); }
+            Message::TasksConfigUpdated => { self.config = load_tasks_config(); self.task_anims.clear(); self.hovered = None; self.hover_glows.clear_all(); self.hover_watch = false; crate::hover::reset_pointer(); self.layout_dirty = true; }
+            Message::PanelHeightChanged(h) => { self.panel_height = h; self.task_anims.clear(); self.hovered = None; self.hover_glows.clear_all(); self.hover_watch = false; crate::hover::reset_pointer(); self.layout_dirty = true; }
             Message::CaptureTick => if let Some(p) = &self.preview_popup && let Some(g) = self.preview_group(p) {
                 let vis = g.visible_windows(&self.active_ws);
                 let hs: Vec<_> = vis.iter().take(compute_preview_layout(vis.len(), self.output_width).visible_count).map(|(_, w)| w.foreign_toplevel.clone()).collect();
@@ -911,7 +945,7 @@ impl AeroTasks {
                 if self.jump_list.as_ref().is_some_and(|j| j.id == id) { self.jump_list = None; }
             }
             Message::PinsUpdated => if self.drag_state.is_none() { self.sync_pins(load_pinned_tasks()); },
-            Message::OpenSettings(p) => ui::spawn_settings(Some(p)),
+            Message::OpenSettings(p) => ui::spawn_settings_clean_env(Some(p)),
             Message::OpenAeroSettings => { let _ = request_open_aero_settings(); }
             Message::Surface(a) => return surface::surface_task(a),
         }
@@ -927,18 +961,20 @@ impl cosmic::Application for AeroTasks {
     fn core(&self) -> &app::Core { &self.core }
     fn core_mut(&mut self) -> &mut app::Core { &mut self.core }
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
+        crate::hover::set_main_window(core.main_window_id());
+        crate::hover::reset_pointer();
         let (loc, sys) = (fde::get_languages_from_env(), cosmic::theme::system_preference());
         let groups = load_pinned_tasks().into_iter().map(|p| TaskGroup::from_app(&loc, p.clone(), p, true, Vec::new())).collect();
         (Self {
             core, locales: Arc::from(loc), tx: None, config: load_tasks_config(), groups, active_ws: HashSet::new(),
             initial_sync_done: false, urgency: UrgencyTracker::default(),
-            hovered: None, hover_glows: HoverGlowState::default(), hover_gen: 0, pending_preview_gen: None, preview_popup: None, hovered_preview_win: None, popup_hovered: false,
+            hovered: None, hover_glows: HoverGlowState::default(), hover_watch: false, hover_gen: 0, pending_preview_gen: None, preview_popup: None, hovered_preview_win: None, popup_hovered: false,
             peek_active: false, jump_list: None, launch_flashes: HashMap::new(), pending_launches: PendingLaunches::default(),
             thumbnails: HashMap::new(), panel_height: panel_height_px(), output_width: None, modifiers: keyboard::Modifiers::empty(),
             last_pointer_x: None, drag_state: None, reorder_anims: HashMap::new(), settling_key: None,
             task_anims: TaskAnimState::default(), last_scroll_at: None,
             system_accent_rgb: system_accent_rgb(sys.cosmic()), follow_cosmic_accent: load_follow_cosmic_accent(),
-            minimize_rects: HashMap::new(),
+            minimize_rects: HashMap::new(), layout_dirty: true,
         }, Task::none())
     }
     fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
@@ -952,20 +988,31 @@ impl cosmic::Application for AeroTasks {
     fn style(&self) -> Option<cosmic::iced::theme::Style> { Some(cosmic::applet::style()) }
 
     fn subscription(&self) -> Subscription<Message> {
+        crate::hover::set_main_window(self.core.main_window_id());
         let mut subs = vec![
             crate::wayland::subscription().map(|u| Message::Wayland(Box::new(u))),
             AppListFavorites::subscription("com.system76.CosmicAppList").map(|_| Message::PinsUpdated),
             panel_size_subscription().map(Message::PanelHeightChanged),
             TasksConfigWatch::subscription(AERO_TASKS_CONFIG_ID).map(|_| Message::TasksConfigUpdated),
             cosmic::iced::event::listen_with(|ev, _, id| match ev {
-                Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Unfocused) => Some(Message::PointerSurfaceEvent { id, entered: false }),
-                Event::Mouse(mouse::Event::CursorEntered) => Some(Message::PointerSurfaceEvent { id, entered: true }),
-                // Pointer motion only matters while the left button is held (drag reorder).
-                // Hover glow is driven by the taskbar-level `MouseArea` (`HoverAt`), which
-                // also records the pointer position while the pointer is over the tasks.
+                Event::Mouse(mouse::Event::CursorLeft) => {
+                    if crate::hover::is_main_window(id) {
+                        if crate::hover::record_leave(id) { Some(Message::HoverFrameTick(Instant::now())) } else { None }
+                    } else { Some(Message::PointerSurfaceEvent { id, entered: false }) }
+                }
+                Event::Window(window::Event::Unfocused) => Some(Message::PointerSurfaceEvent { id, entered: false }),
+                Event::Mouse(mouse::Event::CursorEntered) => {
+                    if crate::hover::is_main_window(id) { None } else { Some(Message::PointerSurfaceEvent { id, entered: true }) }
+                }
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => { LEFT_BUTTON_DOWN.store(true, Ordering::Relaxed); None }
                 Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => { LEFT_BUTTON_DOWN.store(false, Ordering::Relaxed); Some(Message::LeftMouseReleased) }
-                Event::Mouse(mouse::Event::CursorMoved { position }) if LEFT_BUTTON_DOWN.load(Ordering::Relaxed) => Some(Message::PointerMoved { id, x: position.x }),
+                Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                    if LEFT_BUTTON_DOWN.load(Ordering::Relaxed) {
+                        Some(Message::PointerMoved { id, x: position.x })
+                    } else if crate::hover::record_motion(id, position.x) {
+                        Some(Message::HoverFrameTick(Instant::now()))
+                    } else { None }
+                }
                 Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::ModifiersChanged(m)),
                 _ => None,
             }),
@@ -973,15 +1020,22 @@ impl cosmic::Application for AeroTasks {
         if self.preview_popup.is_some() && (self.hovered.is_some() || self.popup_hovered) { subs.push(cosmic::iced::time::every(Duration::from_millis(500)).map(|_| Message::CaptureTick)); }
         if !self.launch_flashes.is_empty() || self.urgency.any_animating(Instant::now()) { subs.push(cosmic::iced::time::every(Duration::from_millis(33)).map(|_| Message::FlashTick)); }
         if needs_anim_tick(self.is_dragging(), self.reorder_anims.is_empty(), &self.task_anims) { subs.push(cosmic::iced::time::every(Duration::from_millis(16)).map(|_| Message::ReorderAnimTick)); }
-        if self.hover_glows.is_animating() && let Some(main) = self.core.main_window_id() {
-            subs.push(cosmic::iced::window::frames().with(main).filter_map(|(main, (id, now))| (id == main).then_some(Message::HoverAnimTick(now))));
+        if self.hover_watch || self.hover_glows.is_animating() {
+            subs.push(cosmic::iced::time::every(Duration::from_millis(HOVER_FRAME_MS)).map(|_| Message::HoverFrameTick(Instant::now())));
         }
         Subscription::batch(subs)
     }
 
     fn update(&mut self, msg: Message) -> app::Task<Message> {
         let task = self.handle_message(msg);
-        self.publish_minimize_rects();
+        let layout_changed = self.layout_dirty;
+        if layout_changed {
+            self.publish_minimize_rects();
+            self.layout_dirty = false;
+        }
+        if layout_changed || !self.reorder_anims.is_empty() || !self.task_anims.is_empty() {
+            self.sync_hover_zone();
+        }
         task
     }
 
@@ -1151,15 +1205,13 @@ impl cosmic::Application for AeroTasks {
             } else {
                 row::with_children(tasks).spacing(0).align_y(Vertical::Center).into()
             };
-            // Taskbar-level hover track: includes the inter-group gaps so the underglow
-            // transfers at the gap center line instead of dropping while traversing a gap.
-            let tasks = mouse_area(tasks).on_move(|pt| Message::HoverAt { x: pt.x }).on_exit(Message::HoverLeave).into();
+            // Hover is tracked by the global pointer listener, which maps pointer x across
+            // the task strip and its interior gaps into one coalesced frame tick.
             row::with_children(vec![tasks, ectx]).spacing(0).align_y(Vertical::Center).into()
         } else {
             let sw = tx + ew;
             let base: Element<'_, Message> = if tx < 0.1 { ectx } else {
-                let track = mouse_area(widget::space::horizontal().width(Length::Fixed(tx)).height(Length::Fixed(pm.bar_h)))
-                    .on_move(|pt| Message::HoverAt { x: pt.x }).on_exit(Message::HoverLeave);
+                let track = widget::space::horizontal().width(Length::Fixed(tx)).height(Length::Fixed(pm.bar_h));
                 row::with_children(vec![track.into(), ectx]).spacing(0).align_y(Vertical::Center).into()
             };
             let put = |el, x: f32| Element::from(container(el).width(Length::Fixed(sw)).height(Length::Fixed(pm.bar_h)).padding(Padding::new(0.0).left(x)).align_x(Horizontal::Left).align_y(Vertical::Center));

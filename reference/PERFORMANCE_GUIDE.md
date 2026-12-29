@@ -5,6 +5,7 @@ Durable engineering rules distilled from the Start menu rendering overhaul (PR #
 ## 1. Render clients on the GPU
 
 - Draw animated or frequently resized applet surfaces with `wgpu`, not `tiny_skia` + `softbuffer`. Enable it per crate: `libcosmic = { workspace = true, features = ["wgpu"] }`.
+- Exception: `aero-tasks` explicitly selects `tiny_skia`/softbuffer (`main.rs`, unless `ICED_BACKEND` is set). Its shallow 40px strip changes only one button-sized region for a hover glow animation; in isolated nested captures its 150ms warm-up/cool-down used 16-22% CPU with full-surface `wgpu` redraws vs 5.5-11% with tiny-skia partial damage, and a 120Hz pointer sweep used about 28% vs 4-7%. Keep the partial-damage patch and re-measure before changing this.
 - Why: on the RTX 3060 Ti, `aero-start` binds the discrete NVIDIA Vulkan adapter. Resize client draw p95 fell from 10–30 ms to about 0.3 ms, drawer p95 from 45.02 ms to 2.08 ms, and Start menu CPU from 34–62% to 4–11%. Medium and snap resizes went from 0–4 visual FPS to about 28–29.
 - `wgpu` also helped on the software path (`llvmpipe` Vulkan CPU adapter): drawer p95 49.32 ms to 4.59 ms. Do not assume software GL makes GPU rendering pointless; measure both.
 - Panel applets only see the right GPU when `cosmic-panel` advertises dmabuf v4 default feedback with its render node (`patches/cosmic-panel/0005-dmabuf-v4-default-feedback.patch`). Without it the client can pick the wrong adapter. Keep that patch when adding GPU-rendered applets hosted by the panel.
@@ -14,6 +15,7 @@ Durable engineering rules distilled from the Start menu rendering overhaul (PR #
 ## 2. Redraw and damage hygiene
 
 - Never turn every `CursorMoved` into an app message that redraws. Record the latest pointer position in shared state and return `None` from the event listener. Pointer motion alone must not commit a frame.
+- Do not assume `window::frames()` is vblank-throttled in a panel-hosted applet: nested testing showed the taskbar frame subscription spinning at up to about 5000 redraws/s (83-89% CPU) during a 150ms animation. `aero-tasks` caps hover animation at one 60Hz clock tick (`HOVER_FRAME_MS = 16`) and coalesces raw `CursorMoved` into that same tick; use a bounded timer when frame callbacks can outpace the display.
 - Coalesce drags onto frame callbacks: the first motion of a drag sends one kick so the first change is immediate; later motions only set a dirty flag that the next `window::frames()` tick consumes. If a frame passes with no motion, disarm so the next motion kicks again.
 - Never velocity-gate pointer drags. Deferring updates while the pointer moves fast produced 0 visual FPS on snap resizes. Apply the latest coalesced position once per frame instead.
 - Do not keep text inputs `always_active()`. The idle cursor blink committed the static Start menu at 2 Hz. Focus the field only when it is actually used (for example when the query is non-empty).

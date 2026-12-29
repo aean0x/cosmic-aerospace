@@ -123,8 +123,18 @@ pub fn destroy_popup<M: Send + 'static>(id: Option<window::Id>) -> cosmic::app::
 }
 
 pub fn spawn_settings(page: Option<&str>) {
+    spawn_settings_with_env(page, false);
+}
+
+/// Spawn Cosmic Settings without inheriting a parent applet's renderer override.
+pub fn spawn_settings_clean_env(page: Option<&str>) {
+    spawn_settings_with_env(page, true);
+}
+
+fn spawn_settings_with_env(page: Option<&str>, clean_iced_backend: bool) {
     let mut cmd = std::process::Command::new("cosmic-settings");
     if let Some(p) = page { cmd.arg(p); }
+    if clean_iced_backend { cmd.env_remove("ICED_BACKEND"); }
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     let _ = crate::process::spawn_and_reap(&mut cmd);
 }
