@@ -100,7 +100,7 @@ Runtime lifecycle, QEMU args, SSH/scp, QMP snapshots, screenshots, collection, a
 - First boot needs guest network (QEMU user networking) for `apt-get`; failure leaves logs in the build workdir and fails the build. Do not fix it with host/root networking changes.
 - Do not install root/system packages or change host config. If `/dev/kvm` or disk limits block work, report `Blocked: <exact requirement>`.
 - Screenshots capture the virtual framebuffer, not a host window. Verify the PNG is non-blank and shows COSMIC before claiming a session works.
-- Disk use: measured Pop ISO ~3 GiB, installed base ~9 GiB, overlay ~0.2 GiB; total under `~/vm/aerospace-test/` is about 13 GiB after the proof run. Check `distro-vm <image> status` before builds. Failed builds keep `build/<image>-work/` for logs; successful builds delete it.
+- Disk use (measured): Pop ISO ~3 GiB, installed base ~9 GiB, overlay ~0.2 GiB, total under `~/vm/aerospace-test/` about 12 GiB after the proof run. Measured timings: `up`/`reset` ~16 s, full `rebuild` ~2-3 min with a cached ISO. Check `distro-vm <image> status` before builds. Failed builds keep `build/<image>-work/` for logs; successful builds delete it.
 
 ## Verification loop
 
