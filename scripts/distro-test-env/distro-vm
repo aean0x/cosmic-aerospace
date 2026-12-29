@@ -247,8 +247,8 @@ cmd_build_worker() {
     rm -f "$BASE_DISK"
   fi
   mv "$BASE_DISK.new" "$BASE_DISK"
-  # Media is re-fetchable from provenance.json; do not keep ISOs after a base exists.
-  find "$VM_CACHE_DIR" -maxdepth 1 -type f \( -name '*.iso' -o -name '*.part' \) -delete 2>/dev/null || true
+  # Media is re-fetchable from provenance.json; do not keep images after a base exists.
+  find "$VM_CACHE_DIR" -maxdepth 1 -type f \( -name '*.iso' -o -name '*.qcow2' -o -name '*.img' -o -name '*.part' \) -delete 2>/dev/null || true
   echo "[$(date -u +%FT%TZ)] removed fetched media after base build"
   local built_at
   built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -313,7 +313,7 @@ cmd_session() {
       ssh_shell 'sudo systemctl reboot' >/dev/null 2>&1 || true
       local start=$SECONDS
       while [ $((SECONDS - start)) -lt 60 ]; do
-        if ! ssh_exec true >/dev/null 2>&1; then
+        if ! SSH_EXEC_TIMEOUT=5 ssh_exec true >/dev/null 2>&1; then
           break
         fi
         sleep 1
@@ -444,7 +444,7 @@ cmd_gc() {
     if [ -f "$base" ] && [ -d "$cache" ]; then
       local before after
       before=$(du -sk "$cache" | awk '{print $1}')
-      find "$cache" -maxdepth 1 -type f \( -name '*.iso' -o -name '*.part' \) -delete 2>/dev/null || true
+      find "$cache" -maxdepth 1 -type f \( -name '*.iso' -o -name '*.qcow2' -o -name '*.img' -o -name '*.part' \) -delete 2>/dev/null || true
       after=$(du -sk "$cache" | awk '{print $1}')
       freed=$((freed + before - after))
     fi
@@ -468,7 +468,7 @@ cmd_gc() {
   local pkg="$VM_HOME/packaging"
   if [ -d "$pkg" ]; then
     build_before=$(du -sk "$pkg" 2>/dev/null | awk '{print $1}')
-    rm -rf "$pkg/work" "$pkg/stage" "$pkg/target"
+    rm -rf "$pkg/work" "$pkg/stage" "$pkg/target" "$pkg"/work-* "$pkg"/stage-* "$pkg"/target-*
     build_after=$(du -sk "$pkg" 2>/dev/null | awk '{print $1}')
     freed=$((freed + build_before - build_after))
   fi

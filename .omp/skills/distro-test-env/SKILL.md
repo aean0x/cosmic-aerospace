@@ -99,6 +99,11 @@ Runtime lifecycle, QEMU args, SSH/scp, QMP snapshots, screenshots, collection, a
 - The installed boot is verified by waiting for SSH + `ready`, then powering off cleanly. `base-efivars.fd` and `base.qcow2` are the resulting state.
 - The proof screenshot is saved at `~/vm/aerospace-test/proof-cosmic-session.png`; proof logs at `~/vm/aerospace-test/results/proof/`.
 
+## Arch Linux image
+
+- `arch` uses the official rolling `Arch-Linux-x86_64-cloudimg.qcow2` (UEFI) with a NoCloud cloud-init seed creating `tester`, installing the COSMIC package set (`cosmic-session`, `cosmic-comp`, `cosmic-panel`, `cosmic-workspaces`, `cosmic-applets`, `cosmic-settings`, `cosmic-files`, greeter/components), enabling `cosmic-greeter.service`, and writing the initial-setup suppression marker. `set-session.sh` rewrites `/etc/greetd/cosmic-greeter.toml`.
+- `packaging/targets/arch.toml` builds in `localhost/arch-builder:rolling`, applies Arch's libdisplay-info 0.4 compatibility patch for `cosmic-comp`, and packages an Arch package with nFPM. Smoke tests use `pacman -U`, `pacman -R`, and remove only dependency packages that were absent before install so baseline package lists match.
+
 ## Gotchas
 
 - Headless display: `-vga qxl -display none` with software rendering in the guest. If `cosmic-comp` fails EGL, switch only the display device in `lib.sh` to `-display egl-headless -device virtio-vga-gl` and re-verify; never open a host window.

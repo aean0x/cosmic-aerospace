@@ -369,7 +369,7 @@ flatpak_theme() {
     rm -rf "$theme_dst"
     mkdir -p "$theme_dst/assets"
     cp -R --no-dereference --no-preserve=mode "$SYS_SHARE/themes/Win7Aero/." "$theme_dst/"
-    cp -R --no-dereference --no-preserve=mode "$SYS_SHARE/themes/adw-gtk3" "$SYS_SHARE/themes/adw-gtk3-dark" "$theme_dst/assets/"
+    cp -R --no-dereference --no-preserve=mode "$ASSETS/adw-gtk3/adw-gtk3" "$ASSETS/adw-gtk3/adw-gtk3-dark" "$theme_dst/assets/"
     cp -R --no-dereference --no-preserve=mode "$ASSETS/captions" "$theme_dst/assets/"
     printf 'distro v1\n' >"$theme_dst/.aerospace-theme-stamp"
   fi

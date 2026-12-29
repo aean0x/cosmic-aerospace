@@ -159,7 +159,11 @@ ssh_options() {
 ssh_exec() {
   [ -n "$SSH_PORT" ] || die "SSH_PORT is unset"
   ssh_options
-  ssh "${SSH_OPTS[@]}" "$GUEST_USER@127.0.0.1" -- "$@"
+  if [ -n "${SSH_EXEC_TIMEOUT:-}" ]; then
+    timeout "$SSH_EXEC_TIMEOUT" ssh "${SSH_OPTS[@]}" "$GUEST_USER@127.0.0.1" -- "$@"
+  else
+    ssh "${SSH_OPTS[@]}" "$GUEST_USER@127.0.0.1" -- "$@"
+  fi
 }
 
 ssh_shell() {
@@ -188,7 +192,7 @@ scp_from() {
 wait_ssh() {
   local timeout="${1:-180}" ready="${2:-}" start=$SECONDS
   while [ $((SECONDS - start)) -lt "$timeout" ]; do
-    if [ -n "$SSH_PORT" ] && ssh_exec true >/dev/null 2>&1; then
+    if [ -n "$SSH_PORT" ] && SSH_EXEC_TIMEOUT=8 ssh_exec true >/dev/null 2>&1; then
       if [ -z "$ready" ] || ssh_shell "$ready" >/dev/null 2>&1; then
         return 0
       fi
