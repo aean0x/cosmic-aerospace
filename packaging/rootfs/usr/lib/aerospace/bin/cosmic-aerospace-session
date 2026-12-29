@@ -1,0 +1,31 @@
+#!/bin/sh
+# COSMIC Aerospace Wayland session launcher. Stock COSMIC stays on its own session
+# entry and its own $HOME/.config; Aerospace uses $HOME/.config/aerospace.
+set -e
+if [ -n "${SHELL:-}" ] && [ "${1:-}" != "--in-aerospace-login-shell" ]; then
+  exec "$SHELL" -l -c 'exec "$1" --in-aerospace-login-shell' sh "$0"
+fi
+export AEROSPACE_SESSION=1
+export XDG_CONFIG_HOME="${HOME}/.config/aerospace"
+export XDG_DATA_DIRS="/usr/lib/aerospace/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export PATH="/usr/lib/aerospace/bin:${PATH}"
+export AERO_GLASS_ASSETS_DIR=/usr/share/aerospace
+export XCURSOR_THEME=Win7OS-cursors
+export XCURSOR_SIZE=24
+export FREETYPE_PROPERTIES="truetype:interpreter-version=40 cff:no-stem-darkening=0 autofitter:no-stem-darkening=0"
+export QT_QPA_PLATFORM=wayland
+export QT_QPA_PLATFORMTHEME=qt5ct
+export QT_QUICK_CONTROLS_STYLE=Fusion
+export QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+export GTK_CSD=0
+export GTK_OVERLAY_SCROLLING=0
+export MOZ_ENABLE_WAYLAND=1
+export MOZ_GTK_TITLEBAR_DECORATION=client
+/usr/lib/aerospace/bin/aerospace-seed-config || true
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user import-environment AEROSPACE_SESSION XDG_CONFIG_HOME XDG_DATA_DIRS PATH \
+    AERO_GLASS_ASSETS_DIR XCURSOR_THEME XCURSOR_SIZE FREETYPE_PROPERTIES \
+    QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME QT_QUICK_CONTROLS_STYLE QT_WAYLAND_DISABLE_WINDOWDECORATION \
+    GTK_CSD GTK_OVERLAY_SCROLLING MOZ_ENABLE_WAYLAND MOZ_GTK_TITLEBAR_DECORATION >/dev/null 2>&1 || true
+fi
+exec /usr/bin/start-cosmic --in-login-shell

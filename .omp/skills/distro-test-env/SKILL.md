@@ -14,7 +14,7 @@ Use rootless `qemu-system-x86_64` from a Nix dev shell, KVM, OVMF UEFI, QMP, SSH
 - libvirt/quickemu: needs a daemon/root or another configuration layer; direct QEMU is scriptable and rootless.
 - NixOS VM tests: NixOS-specific; cannot install a foreign distro.
 - microvm: not a full distro boot; containers/systemd-nspawn/distrobox cannot prove a COSMIC Wayland compositor session.
-- A container tier was not added: a KVM overlay boot is fast enough and install-script tests need real systemd/package state.
+- A separate lightweight container tier was not added: the KVM boot is fast enough, and install-script tests need real systemd/package state. Packaging uses project-local rootless Podman builder containers (`scripts/distro-install/podman.sh`) for fast compile/package loops.
 
 No window, VNC viewer, SPICE UI, or host display is used. QEMU renders to a headless QXL framebuffer and QMP `screendump` captures it. Do not touch a live desktop or `display-manager.service`.
 
@@ -39,14 +39,21 @@ scripts/distro-test-env/distro-vm pop-cosmic shot out.png
 scripts/distro-test-env/distro-vm pop-cosmic collect outdir
 scripts/distro-test-env/distro-vm pop-cosmic session show
 scripts/distro-test-env/distro-vm pop-cosmic session set 'start-aerospace' 'pgrep -f start-aerospace'
-scripts/distro-test-env/distro-vm pop-cosmic down
+scripts/distro-test-env/distro-vm pop-cosmic down           # power off and delete overlay/UEFI vars copy
 scripts/distro-test-env/distro-vm pop-cosmic status
 scripts/distro-test-env/distro-vm pop-cosmic destroy      # delete base, cache, runtime for this image
+scripts/distro-test-env/distro-vm gc                      # prune ISOs, stale overlays, build caches, dangling Podman images
+scripts/distro-test-env/distro-vm du                      # report footprint against the 40 GiB cap
+scripts/distro-test-env/smoke-aerospace.sh pop-cosmic ~/vm/aerospace-test/packaging/dist/cosmic-aerospace_0.1.0_1_amd64.deb
 ```
 
 `run` executes `bash -lc` as the guest harness user and returns its exit status. `push`/`pull` use scp over the forwarded port. `shot` defaults to `~/vm/aerospace-test/shots/<image>-<UTC>.png`. `collect` defaults to `~/vm/aerospace-test/results/<image>-<UTC>/` and writes `os-release.txt`, `journal.txt`, `failed-units.txt`, `sessions.txt`, `processes.txt`, `meta.json`, QEMU/serial logs, and `artifacts.tar` if the guest has `/tmp/distro-test-artifacts`.
 
-`rebuild` runs a detached worker (survives tool timeouts) and logs to `~/vm/aerospace-test/build/<image>.log`; repeated invocation waits for the running worker. `reset` and `down` never touch other images.
+`rebuild` runs a detached worker (survives tool timeouts) and logs to `~/vm/aerospace-test/build/<image>.log`; repeated invocation waits for the running worker. `reset` and `down` never touch other images. After a base is built the worker compresses `base.qcow2` with `qemu-img convert -c` and deletes fetched ISOs (URL/SHA-256 stay in `provenance.json`). `gc` also prunes stale overlays and project packaging caches; `du` fails above the 40 GiB cap.
+
+## Distro install smoke test
+
+`scripts/distro-test-env/smoke-aerospace.sh <image> <package-file> [outdir]` is the one-command proof for a distro install: reset -> install package -> launch the Aerospace session non-interactively -> activate cosmic-files/cosmic-settings and screenshot -> switch to stock COSMIC and screenshot -> restore user state -> uninstall -> diff package and system-path lists against baseline. It writes `aerospace.png`, `aerospace-files.png`, `aerospace-settings.png`, `stock-clean.png`, session/activation logs, `collect` logs, and empty `packages.diff`/`paths.diff` on success. The Pop build wrapper is `scripts/distro-install/build.sh pop-26.04` (with `--skip-build` to restage); staged packaging lives under `packaging/` (manifest, ordered patch list, rootfs session/config, nFPM config generation).
 
 ## Session selection and capture
 
@@ -61,8 +68,8 @@ Runtime state stays under `instances/<image>/`; a future fast container tier can
 Under `$VM_HOME`:
 
 ```
-cache/<image>/                     media (ISO or cloud image)
-images/<image>/base.qcow2          golden fresh install, read-only
+cache/<image>/                     media cache; empty after a base is built (re-fetchable)
+images/<image>/base.qcow2          golden fresh install, read-only and compressed
 images/<image>/base-efivars.fd     golden OVMF NVRAM boot entries
 images/<image>/provenance.json     source URL, sha256, version, build time
 instances/<image>/                 overlay.qcow2, efivars.fd, qmp.sock, logs, known_hosts
@@ -101,7 +108,7 @@ Runtime lifecycle, QEMU args, SSH/scp, QMP snapshots, screenshots, collection, a
 - First boot needs guest network (QEMU user networking) for `apt-get`; failure leaves logs in the build workdir and fails the build. Do not fix it with host/root networking changes.
 - Do not install root/system packages or change host config. If `/dev/kvm` or disk limits block work, report `Blocked: <exact requirement>`.
 - Screenshots capture the virtual framebuffer, not a host window. Verify the PNG is non-blank and shows COSMIC before claiming a session works.
-- Disk use (measured): Pop ISO ~3 GiB, installed base ~9 GiB, overlay ~0.2 GiB, total under `~/vm/aerospace-test/` about 12 GiB after the proof run. Measured timings: `up`/`reset` ~16 s, full `rebuild` ~2-3 min with a cached ISO. Check `distro-vm <image> status` before builds. Failed builds keep `build/<image>-work/` for logs; successful builds delete it.
+- Disk use (measured after `gc` at phase 1): compressed Pop base 3.9 GiB, no ISO cached, project packaging cache 2.8 GiB, Podman builder storage 2.0 GiB, total 8.5 GiB against the 40 GiB cap (`distro-vm du`). Before `gc` the full package build used 22 GiB; `gc` freed 14 GiB by pruning target/work/stage and overlays. Measured timings: `up`/`reset` ~16 s, full Pop rebuild ~2-3 min, full native package build ~13 min warm cargo cache. Check `distro-vm du` before builds; failed builds keep `build/<image>-work/` for logs, successful builds delete it.
 
 ## Verification loop
 

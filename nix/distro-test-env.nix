@@ -14,6 +14,9 @@ pkgs.mkShell {
     coreutils
     bash
     systemd
+    just
+    nfpm
+    crun
     (python3.withPackages (ps: [ ps.pexpect ]))
   ];
   shellHook = ''

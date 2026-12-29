@@ -1,0 +1,55 @@
+version = 1
+
+[session]
+id = "cosmic-aerospace"
+name = "COSMIC Aerospace"
+comment = "Windows 7 Aero-evolved COSMIC desktop"
+exec = "/usr/lib/aerospace/bin/cosmic-aerospace-session"
+
+[workspace]
+bins = [
+  "aero-start",
+  "aero-tasks",
+  "aero-show-desktop",
+  "aero-clock",
+  "aero-workspaces",
+  "aero-clipboard",
+  "aero-alttab",
+]
+
+[[applets]]
+id = "com.aerospace.AeroStart"
+bin = "aero-start"
+desktop = "crates/aero-start/data/com.aerospace.AeroStart.desktop"
+
+[[applets]]
+id = "com.aerospace.AeroTasks"
+bin = "aero-tasks"
+desktop = "crates/aero-tasks/data/com.aerospace.AeroTasks.desktop"
+
+[[applets]]
+id = "com.aerospace.AeroShowDesktop"
+bin = "aero-show-desktop"
+desktop = "crates/aero-show-desktop/data/com.aerospace.AeroShowDesktop.desktop"
+
+[[applets]]
+id = "com.aerospace.AeroClock"
+bin = "aero-clock"
+desktop = "crates/aero-clock/data/com.aerospace.AeroClock.desktop"
+
+[[applets]]
+id = "com.aerospace.AeroWorkspaces"
+bin = "aero-workspaces"
+desktop = "crates/aero-workspaces/data/com.aerospace.AeroWorkspaces.desktop"
+
+[[applets]]
+id = "com.aerospace.AeroClipboard"
+bin = "aero-clipboard"
+desktop = "crates/aero-clipboard/data/com.aerospace.AeroClipboard.desktop"
+
+[layout]
+prefix = "/usr/lib/aerospace"
+assets = "/usr/share/aerospace"
+system_config = "/etc/xdg/aerospace"
+wayland_sessions = "/usr/share/wayland-sessions"
+user_units = "/usr/lib/systemd/user"

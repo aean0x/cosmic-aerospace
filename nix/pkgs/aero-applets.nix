@@ -1,5 +1,19 @@
 { lib, rustPlatform, pkg-config, libcosmicAppHook, pop-launcher, wl-clipboard, coreutils }:
 
+let
+  manifestData = builtins.fromTOML (builtins.readFile ../../packaging/manifest.toml);
+  patchData = builtins.fromTOML (builtins.readFile ../../packaging/patches.toml);
+  aeroApplets =
+    let found = builtins.filter (c: c.name == "aero-applets") patchData.components;
+    in if found == [ ] then throw "packaging/patches.toml: missing component aero-applets" else builtins.head found;
+  vendoredPatches = subdir:
+    map (p: ../../patches + "/${p}")
+      (lib.concatMap (v:
+        if v.project == "libcosmic" && (v.subdir or "") == subdir then (v.patches or [ ]) else [ ])
+        (aeroApplets.vendored or [ ]));
+  icedPatches = vendoredPatches "iced";
+  libcosmicPatches = vendoredPatches "";
+in
 rustPlatform.buildRustPackage {
   pname = "aerospace-applets";
   version = "0.1.0";
@@ -15,13 +29,13 @@ rustPlatform.buildRustPackage {
     iced_root="''${iced_file%/tiny_skia/src/window/compositor.rs}"
     iced_vendor=$(dirname "$iced_root")
     chmod -R u+w "$iced_root"
-    patch -d "$iced_root" -p1 < ${../../patches/cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch}
+    ${lib.concatMapStringsSep "\n" (p: ''patch -d "$iced_root" -p1 < ${p}'') icedPatches}
     # Create layer surfaces before libcosmic applies live-settings blur, so the
     # blur request finds the surface instead of logging "Failed to find surface".
     lc=$(find "$NIX_BUILD_TOP" -type d -name 'libcosmic-*' -path '*vendor*' | head -n 1)
     [ -n "$lc" ] || { echo "ERROR: vendored libcosmic not found" >&2; exit 1; }
     chmod -R u+w "$lc"
-    patch -d "$lc" -p1 < ${../../patches/cosmic-apps/0003-libcosmic-layer-live-settings-after-surface-creation.patch}
+    ${lib.concatMapStringsSep "\n" (p: ''patch -d "$lc" -p1 < ${p}'') libcosmicPatches}
     if [ -f "$lc/.cargo-checksum.json" ]; then
       chmod u+w "$lc/.cargo-checksum.json"
       printf '%s' '{"files":{}}' > "$lc/.cargo-checksum.json"
@@ -44,9 +58,9 @@ rustPlatform.buildRustPackage {
     done
   '';
   postInstall = ''
-    for p in aero-start:AeroStart aero-tasks:AeroTasks aero-show-desktop:AeroShowDesktop aero-clock:AeroClock aero-workspaces:AeroWorkspaces aero-clipboard:AeroClipboard; do
-      install -Dm644 "crates/''${p%%:*}/data/com.aerospace.''${p#*:}.desktop" "$out/share/applications/com.aerospace.''${p#*:}.desktop"
-    done
+    ${lib.concatMapStringsSep "\n" (a:
+      ''install -Dm644 "${a.desktop}" "$out/share/applications/${a.id}.desktop"'')
+      manifestData.applets}
   '';
   preFixup = ''libcosmicAppWrapperArgs+=(--suffix PATH : "${lib.makeBinPath [ pop-launcher wl-clipboard coreutils ]}")'';
   meta = {
