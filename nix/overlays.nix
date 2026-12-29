@@ -1,6 +1,7 @@
 final: prev:
 let
   patchData = builtins.fromTOML (builtins.readFile ../packaging/patches.toml);
+  icedPatch = import ./lib/iced-patch.nix { inherit (final) lib; };
   component = name:
     let found = builtins.filter (c: c.name == name) patchData.components;
     in if found == [ ] then throw "packaging/patches.toml: missing component ${name}" else builtins.head found;
@@ -54,12 +55,13 @@ in
   });
 
   # Stock COSMIC audio applet: middle-click on the tray icon toggles output mute.
-  # Its vendored iced crate also receives the Aero present/damage patch from patches.toml.
-  cosmic-applets = patchVendoredCrate "iced" (vendoredPatches "cosmic-applets" "libcosmic" "iced")
-    (prev.cosmic-applets.overrideAttrs (old: {
-      doCheck = false; separateDebugInfo = false;
-      patches = (old.patches or [ ]) ++ componentPatches "cosmic-applets";
-    }));
+  # Its vendored iced workflow also receives the Aero present/damage patch from patches.toml.
+  cosmic-applets = prev.cosmic-applets.overrideAttrs (old: {
+    doCheck = false; separateDebugInfo = false;
+    patches = (old.patches or [ ]) ++ componentPatches "cosmic-applets";
+    postConfigure = (old.postConfigure or "") + icedPatch.applyIcedPatches
+      (vendoredPatches "cosmic-applets" "libcosmic" "iced");
+  });
 
   cosmic-settings = patchVendoredLibcosmic "cosmic-settings"
     (vendoredPatches "cosmic-settings" "libcosmic" "") prev.cosmic-settings;

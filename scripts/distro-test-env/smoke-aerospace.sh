@@ -51,7 +51,7 @@ echo "[smoke] switch to stock COSMIC session"
 "$D" "$IMAGE" session set 'start-cosmic' \
   'test "$(readlink -f /proc/$(pgrep -n -x cosmic-comp)/exe)" = /usr/bin/cosmic-comp && test "$(readlink -f /proc/$(pgrep -n -x cosmic-panel)/exe)" = /usr/bin/cosmic-panel' \
   >"$OUT/stock-session.txt" 2>&1
-sleep 2
+sleep 4
 "$D" "$IMAGE" shot "$OUT/stock-clean.png" >/dev/null
 "$D" "$IMAGE" run 'echo "comp=$(readlink -f /proc/$(pgrep -n -x cosmic-comp)/exe)"; echo "panel=$(readlink -f /proc/$(pgrep -n -x cosmic-panel)/exe)"; pgrep -af "/usr/lib/aerospace|aero-alttab" || echo no-aerospace-processes; echo ---; ls -la ~/.config/cosmic 2>/dev/null | head -12 || echo no-stock-config; echo ---; grep -R "aero" ~/.config/cosmic 2>/dev/null | head -5 || true' >"$OUT/stock-session.txt" 2>&1
 grep -q 'comp=/usr/bin/cosmic-comp' "$OUT/stock-session.txt"
