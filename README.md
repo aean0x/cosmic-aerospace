@@ -80,7 +80,7 @@ NixOS configuration:
       modules = [
         { nixpkgs.overlays = [ aerospace.overlays.default ]; }
         aerospace.nixosModules.default
-        { programs.aerospace = { enable = true; scaleFactor = 1.0; panel.height = 40; greeter.enable = true; }; }
+        { programs.aerospace = { enable = true; panel.height = 40; greeter.enable = true; }; }
       ];
     };
   };

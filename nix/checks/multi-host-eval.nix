@@ -36,7 +36,6 @@ let
         fontconfig_hint = c.fonts.fontconfig.hinting.style;
         fontconfig_subpixel = c.fonts.fontconfig.subpixel.rgba;
         panel_height = toString c.programs.aerospace.panel.height;
-        scale_factor = toString c.programs.aerospace.scaleFactor;
         has_session_sounds = builtins.toJSON (c.systemd.user.services ? aero-session-sounds);
         has_legacy_sound_daemon = builtins.toJSON (c.systemd.user.services ? aero-sound-daemon);
         has_qt_icon_restore = builtins.toJSON (c.systemd.user.services ? aero-qt-icon-theme);
@@ -66,10 +65,10 @@ let
 in
 {
   laptop-eval = evalProfile "laptop" {
-    programs.aerospace = { enable = true; scaleFactor = 1.25; panel.height = 40; greeter.enable = true; };
+    programs.aerospace = { enable = true; panel.height = 40; greeter.enable = true; };
   } [ "glass_preset=sky" "glass_hue=${toString 210.0}" "glass_saturation=${toString 54.0}" "glass_brightness=${toString 98.8}" "glass_intensity=107" "glass_reflection_intensity=50" "glass_enable_corner_glow=true" ];
 
   desktop-pc-eval = evalProfile "desktop-pc" {
-    programs.aerospace = { enable = true; scaleFactor = 1.0; panel.height = 40; greeter.enable = true; glass = { preset = "twilight"; intensity = 140; opaqueMaximized = false; }; };
+    programs.aerospace = { enable = true; panel.height = 40; greeter.enable = true; glass = { preset = "twilight"; intensity = 140; opaqueMaximized = false; }; };
   } [ "glass_preset=twilight" "glass_hue=${toString 215.7}" "glass_saturation=${toString 100.0}" "glass_brightness=${toString 67.8}" "glass_intensity=140" "glass_reflection_intensity=50" "glass_enable_corner_glow=true" ];
 }

@@ -88,7 +88,6 @@ in
     in
     {
       enable = lib.mkEnableOption (if isNixos then "COSMIC Aerospace (Windows 7 Aero for COSMIC DE)" else "COSMIC Aerospace user configuration (Home Manager)");
-      scaleFactor = opt lib.types.float 1.0 "Per-host DPI scale factor hint.";
       cursorSize = opt (lib.types.ints.between 16 64) 24 "Logical Wayland cursor size in px (compositor scales by output scale).";
       workspaces.hideInactive = lib.mkOption {
         type = lib.types.bool;
