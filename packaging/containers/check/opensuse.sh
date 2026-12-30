@@ -17,7 +17,8 @@ fi
 zypper --non-interactive --gpg-auto-import-keys install --no-recommends -y --allow-unsigned-rpm "$PKG" >/dev/null
 if [ "$LINT" = 1 ]; then
   echo "== rpmlint =="
-  rpmlint -r /repo/packaging/containers/check/rpmlintrc "$PKG"
+  rpmlint -r /repo/packaging/containers/check/rpmlintrc \
+    -r /repo/packaging/containers/check/rpmlintrc-opensuse "$PKG"
   echo "rpmlint: PASS"
 fi
 check_ldd

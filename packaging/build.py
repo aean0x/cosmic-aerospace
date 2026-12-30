@@ -196,7 +196,9 @@ def stage_release(src_root: Path, bin_dir: Path, stage: Path, version: str, libs
         for lib in libs_dir.iterdir():
             if lib.is_file():
                 shutil.copy2(lib, dst_lib / lib.name)
-                os.chmod(dst_lib / lib.name, 0o755)
+                # Keep tarballs/debs/Arch at 0644 (Debian lintian); rpm config
+                # overrides this to 0755 (Fedora/openSUSE rpmlint).
+                os.chmod(dst_lib / lib.name, 0o644)
 
     copy_tree_deref(glass_out / "share/aerospace", stage / "usr/share/aerospace")
     copy_tree_deref(glass_out / "share/themes/Win7Aero", stage / "usr/share/themes/Win7Aero")

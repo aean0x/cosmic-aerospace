@@ -9,4 +9,3 @@ addFilter("files-duplicated-waste")
 # ldconfig library; it is outside the loader cache by design.
 addFilter("library-without-ldconfig-postin")
 addFilter("library-without-ldconfig-postun")
-addFilter("missing-hash-section")
