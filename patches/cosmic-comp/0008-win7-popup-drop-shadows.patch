@@ -143,10 +143,10 @@ index a88f910..5cf1f64 100644
              Stage::LayerSurface {
                  layer,
 diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
-index 532d701..ae4e997 100644
+index 532d701..441f218 100644
 --- a/src/backend/render/shadow.rs
 +++ b/src/backend/render/shadow.rs
-@@ -8,15 +8,36 @@ use smithay::{
+@@ -8,15 +8,31 @@ use smithay::{
              GlesPixelProgram, GlesRenderer, Uniform, UniformValue, element::PixelShaderElement,
          },
      },
@@ -168,11 +168,6 @@ index 532d701..ae4e997 100644
 +/// shared by popup drop-shadow filtering (`0008`) and CSD caption tooltip suppression (`0019`).
 +pub const POPUP_TOOLTIP_MAX_WIDTH: i32 = 240;
 +pub const POPUP_TOOLTIP_MAX_HEIGHT: i32 = 48;
-+/// Minimum logical popup dimensions that qualify for a compositor-level Aero window drop shadow,
-+/// excluding hover tooltips and degenerate surfaces while covering taskbar previews, Jump Lists,
-+/// Window Menus, Start Menu, and all panel applet popovers.
-+pub const POPUP_SHADOW_MIN_WIDTH: i32 = 120;
-+pub const POPUP_SHADOW_MIN_HEIGHT: i32 = POPUP_TOOLTIP_MAX_HEIGHT + 1;
 +
 +/// Returns `true` when `(w, h)` represents a compact hover tooltip (`<= 240 x 48` logical px)
 +/// or a degenerate (`<= 0`) popup surface.
@@ -185,7 +180,7 @@ index 532d701..ae4e997 100644
  pub static SHADOW_SHADER: &str = include_str!("./shaders/shadow.frag");
  pub struct ShadowShader(pub GlesPixelProgram);
  
-@@ -30,6 +51,71 @@ pub struct ShadowParameters {
+@@ -30,6 +46,68 @@ pub struct ShadowParameters {
  }
  type ShadowCache = RefCell<HashMap<CosmicMappedKey, (ShadowParameters, PixelShaderElement)>>;
  
@@ -239,10 +234,7 @@ index 532d701..ae4e997 100644
 +        local_geo
 +    };
 +
-+    if is_tooltip_popup_size(shadow_geo.size.w, shadow_geo.size.h)
-+        || shadow_geo.size.w < POPUP_SHADOW_MIN_WIDTH
-+        || shadow_geo.size.h < POPUP_SHADOW_MIN_HEIGHT
-+    {
++    if is_tooltip_popup_size(shadow_geo.size.w, shadow_geo.size.h) {
 +        return None;
 +    }
 +
@@ -257,7 +249,7 @@ index 532d701..ae4e997 100644
  impl ShadowShader {
      pub fn get<R: AsGlowRenderer>(renderer: &R) -> GlesPixelProgram {
          Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
-@@ -41,6 +127,130 @@ impl ShadowShader {
+@@ -41,6 +119,130 @@ impl ShadowShader {
              .clone()
      }
  
@@ -388,7 +380,7 @@ index 532d701..ae4e997 100644
      pub fn element<R: AsGlowRenderer>(
          renderer: &R,
          key: CosmicMappedKey,
-@@ -57,14 +267,6 @@ impl ShadowShader {
+@@ -57,14 +259,6 @@ impl ShadowShader {
              radius,
              dark_mode,
          };
@@ -403,7 +395,7 @@ index 532d701..ae4e997 100644
  
          let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
              .egl_context()
-@@ -74,112 +276,110 @@ impl ShadowShader {
+@@ -74,112 +268,110 @@ impl ShadowShader {
          let mut cache = user_data.get::<ShadowCache>().unwrap().borrow_mut();
          cache.retain(|k, _| k.alive());
  
