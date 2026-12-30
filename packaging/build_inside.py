@@ -2,6 +2,7 @@
 """Compile the patched aerospace-src tree once inside the pinned release container."""
 import glob
 import os
+import shutil
 import subprocess
 import time
 import tomllib
@@ -9,6 +10,8 @@ from pathlib import Path
 
 REPO = Path(os.environ.get("REPO", "/repo"))
 SRC = Path(os.environ.get("SRC", "/src"))
+WORK_ROOT = Path(os.environ.get("WORK", "/work"))
+SOURCE_ROOT = WORK_ROOT / "src"
 CARGO_HOME = Path(os.environ.get("CARGO_HOME", "/cargo"))
 
 RECIPES = {
@@ -68,9 +71,17 @@ def run(cmd, cwd=None, stdin=None):
     subprocess.run(cmd, cwd=cwd, stdin=stdin, check=True)
 
 
+def prepare_source() -> None:
+    if SOURCE_ROOT.exists():
+        shutil.rmtree(SOURCE_ROOT)
+    log(f"copy {SRC} -> {SOURCE_ROOT}")
+    shutil.copytree(SRC, SOURCE_ROOT, symlinks=True)
+    subprocess.run(["chmod", "-R", "u+w", str(SOURCE_ROOT)], check=True)
+
+
 def source_dir(component: dict) -> Path:
     recipe = RECIPES[component["name"]]
-    path = SRC / recipe["src"]
+    path = SOURCE_ROOT / recipe["src"]
     if recipe["cwd"]:
         path = path / recipe["cwd"]
     if not path.is_dir():
@@ -129,6 +140,7 @@ def main() -> None:
     cargo_home = CARGO_HOME
     if not cargo_home.is_dir():
         raise SystemExit(f"build_inside: CARGO_HOME {cargo_home} is not a directory")
+    prepare_source()
 
     # Fetch every component first so vendored git checkouts exist before patching.
     for comp in components:
