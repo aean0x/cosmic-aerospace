@@ -1,22 +1,28 @@
 let
   glassPresets = import ./glass-presets.nix;
   assetPath = rel: name: builtins.path { path = ../../assets + "/${rel}"; inherit name; };
+  themeNames = {
+    gtk = "Win7Aero";
+    icon = "Windows 7 Aero";
+    cursor = "Win7OS-cursors";
+    sound = "Windows 7";
+  };
   accentWatchPaths = [
     "%h/.config/cosmic/com.system76.CosmicTheme.Light/v2/accent"
     "%h/.config/cosmic/com.system76.CosmicTheme.Dark/v2/accent"
     "%h/.config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"
   ];
   gtkSettings = { lib, cfg, decorationLayout }: [
-    { k = "gtk-theme-name"; v = "Win7Aero"; }
-    { k = "gtk-icon-theme-name"; v = "Windows 7 Aero"; }
-    { k = "gtk-cursor-theme-name"; v = "Win7OS-cursors"; }
+    { k = "gtk-theme-name"; v = themeNames.gtk; }
+    { k = "gtk-icon-theme-name"; v = themeNames.icon; }
+    { k = "gtk-cursor-theme-name"; v = themeNames.cursor; }
     { k = "gtk-cursor-theme-size"; v = toString cfg.cursorSize; }
     { k = "gtk-application-prefer-dark-theme"; v = "0"; }
     { k = "gtk-dialogs-use-header"; v = "0"; }
     { k = "gtk-decoration-layout"; v = decorationLayout; }
     { k = "gtk-overlay-scrolling"; v = "0"; }
   ] ++ lib.optionals cfg.sounds.enable [
-    { k = "gtk-sound-theme-name"; v = "Windows 7"; }
+    { k = "gtk-sound-theme-name"; v = themeNames.sound; }
     { k = "gtk-enable-event-sounds"; v = "1"; }
   ] ++ [
     { k = "gtk-xft-antialias"; v = "1"; }
@@ -42,7 +48,13 @@ let
   '';
 in
 {
-  inherit glassPresets assetPath accentWatchPaths gtkSettings fontconfigConf;
+  inherit glassPresets assetPath themeNames accentWatchPaths gtkSettings fontconfigConf;
+
+  mkAssetDirs = pkgs: {
+    assetsDir = if pkgs ? aero-glass-assets then "${pkgs.aero-glass-assets}/share/aerospace" else "/run/current-system/sw/share/aerospace";
+    atpSoundsDir = if pkgs ? atp-assets then "${pkgs.atp-assets}/share/sounds" else "/run/current-system/sw/share/sounds";
+    adwGtk3ThemesDir = if pkgs ? adw-gtk3 then "${pkgs.adw-gtk3}/share/themes" else "/run/current-system/sw/share/themes";
+  };
 
   aerothemeplasmaSrc = fetchFromGitLab: fetchFromGitLab {
     domain = "gitgud.io";
@@ -130,7 +142,6 @@ in
       clients = {
         qt.enable = boolOpt true "Configure Qt6/Qt5 apps with COSMIC's qt6ct bridge and Wayland SSD.";
         gtk.enable = boolOpt true "Configure GTK3/GTK4 Win7Aero theme and SSD hints.";
-      } // lib.optionalAttrs isNixos {
         firefox.enable = boolOpt true "Configure Firefox Wayland & Aero Glass CSD titlebar.";
         chromium.enable = boolOpt true "Configure Chromium/Electron Wayland ozone hints.";
       };
@@ -138,7 +149,8 @@ in
       greeter.enable = boolOpt true "Enable native cosmic-greeter with Evolved Aero theme, font, icon, and cursor defaults.";
     };
 
-  mkCommonSessionVars = { lib, cfg }: [
+  mkCommonSessionVars = { lib, cfg, assetsDir }: [
+    { AERO_GLASS_ASSETS_DIR = lib.mkDefault assetsDir; }
     (lib.mkIf cfg.fonts.enable {
       FREETYPE_PROPERTIES = lib.mkDefault "truetype:interpreter-version=40 cff:no-stem-darkening=0 autofitter:no-stem-darkening=0";
     })
@@ -152,8 +164,10 @@ in
       GTK_CSD = lib.mkDefault "0";
       GTK_OVERLAY_SCROLLING = lib.mkDefault "0";
     })
+    (lib.mkIf cfg.clients.firefox.enable {
+      MOZ_GTK_TITLEBAR_DECORATION = lib.mkDefault "client";
+    })
   ];
-
   mkGtkSettingsIni = args: "[Settings]\n" + args.lib.concatMapStrings (s: "${s.k}=${s.v}\n") (gtkSettings args);
 
   mkUserSystemd = { lib, pkgs, cfg, writer, isNixos }:

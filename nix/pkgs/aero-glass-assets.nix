@@ -31,17 +31,17 @@ stdenvNoCC.mkDerivation {
     cp "${atpSrc}/plasma/plasmoids/io.gitgud.wackyideas.win7showdesktop/contents/ui/svgs/showdesktop.svg" "$out/share/aerospace/showdesktop.svg"
     cp "${userFrameSrc}" "$out/share/aerospace/start-user-frame.png"
     ${python3}/bin/python3 "${configSrc}/render-assets.py" --captions-dir "$out/share/aerospace/captions" --out "$out/share/aerospace"
-    cat > "$out/share/themes/Win7Aero/index.theme" <<'EOF'
+    cat > "$out/share/themes/${common.themeNames.gtk}/index.theme" <<'EOF'
 [Desktop Entry]
 Type=X-GNOME-Metatheme
-Name=Win7Aero
+Name=${common.themeNames.gtk}
 Comment=Windows 7 Aero Light theme built on adw-gtk3 (preserves app dark themes like GIMP 3)
 Encoding=UTF-8
 
 [X-GNOME-Metatheme]
-GtkTheme=Win7Aero
-IconTheme=Windows 7 Aero
-CursorTheme=Win7OS-cursors
+GtkTheme=${common.themeNames.gtk}
+IconTheme=${common.themeNames.icon}
+CursorTheme=${common.themeNames.cursor}
 EOF
     for pair in "gtk-3.0:gtk-aero-csd-native.css" "gtk-4.0:gtk4-aero-ssd.css"; do
       gd="''${pair%%:*}"; extra="''${pair#*:}"

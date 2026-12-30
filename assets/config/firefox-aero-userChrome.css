@@ -75,22 +75,12 @@ body {
 /* Maximized windows: opaque Win7 Aero glass tint (matching Brave & SSD) */
 :root[sizemode="maximized"] #TabsToolbar {
   background-color: #9ec8f0 !important;
-  background-image: linear-gradient(
-    to bottom,
-    #cce3f9 0%,
-    #9ec8f0 48%,
-    #8bbde9 100%
-  ) !important;
+  background-image: @AERO_MAX_BAR@ !important;
 }
 
 :root[sizemode="maximized"]:-moz-window-inactive #TabsToolbar {
   background-color: #d4e3f1 !important;
-  background-image: linear-gradient(
-    to bottom,
-    #eaf2fa 0%,
-    #dae7f4 50%,
-    #c8d9eb 100%
-  ) !important;
+  background-image: @AERO_MAX_BAR_BACKDROP@ !important;
 }
 
 /* Add 5px breathing room above restored tabs while keeping caption buttons flush top-right */
@@ -152,7 +142,7 @@ body {
 
 /* Clean opaque Aero navigation bar below the glass tabstrip */
 #nav-bar {
-  background-color: #eef4fa !important;
+  background-color: var(--toolbar-bgcolor) !important;
   background-image: linear-gradient(
     to bottom,
     #f5f9fd 0%,

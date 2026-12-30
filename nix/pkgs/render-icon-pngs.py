@@ -2,7 +2,7 @@
 import ctypes, os, sys, time
 from multiprocessing import Pool
 
-SIZES = (16, 22, 24, 32, 48)
+SIZES = tuple(int(x) for x in os.environ.get("AERO_ICON_SIZES", "16,22,24,32,48").split(","))
 
 class GError(ctypes.Structure):
     _fields_ = [("domain", ctypes.c_uint32), ("code", ctypes.c_int), ("message", ctypes.c_char_p)]

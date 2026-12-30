@@ -161,12 +161,14 @@ def render_cosmic_theme(out_root):
                     f.write(v + "\n")
 
 # --- Shared Aero CSS/QSS generators (captions, homogenous light/dark palettes, axis-paired Qt controls) ---
+CAPTION_WIDTHS = {"min": 29, "max": 27, "restore": 27, "close": 48}
+
 def _render_captions_gtk3(cdir):
     specs = (
-        ("Minimize (29x20 logical, 2x PNG sprite)", "minimize", "min", 29, "-5px 14px 20px -3px", "0 14px 14px -3px", False),
-        ("Maximize (27x20 logical, 2x PNG sprite)", "maximize", "max", 27, "-5px -3px 20px -3px", None, False),
+        ("Minimize (29x20 logical, 2x PNG sprite)", "minimize", "min", CAPTION_WIDTHS["min"], "-5px 14px 20px -3px", "0 14px 14px -3px", False),
+        ("Maximize (27x20 logical, 2x PNG sprite)", "maximize", "max", CAPTION_WIDTHS["max"], "-5px -3px 20px -3px", None, False),
         ("Restore when window is maximized (27x20 logical, 2x PNG sprite)", "maximize", "restore", None, None, "0 -3px 14px -3px", True),
-        ("Close (48x20 logical, 2x PNG sprite)", "close", "close", 48, "-5px -3px 20px 0", "0 -3px 14px 0", False),
+        ("Close (48x20 logical, 2x PNG sprite)", "close", "close", CAPTION_WIDTHS["close"], "-5px -3px 20px 0", "0 -3px 14px 0", False),
     )
     blocks = []
     for comment, cls, sp, w, mn, mm, is_max in specs:
@@ -184,10 +186,10 @@ def _render_captions_gtk3(cdir):
 
 def _render_captions_gtk4(cdir):
     specs = (
-        ("window.ox:not(.ox-dialog) .ox-titlebar button.caption.minimize", "min", 29),
-        ("window.ox:not(.ox-dialog) .ox-titlebar button.caption.maximize", "max", 27),
+        ("window.ox:not(.ox-dialog) .ox-titlebar button.caption.minimize", "min", CAPTION_WIDTHS["min"]),
+        ("window.ox:not(.ox-dialog) .ox-titlebar button.caption.maximize", "max", CAPTION_WIDTHS["max"]),
         ("window.ox:not(.ox-dialog).maximized .ox-titlebar button.caption.maximize", "restore", None),
-        ("window.ox:not(.ox-dialog) .ox-titlebar button.caption.close", "close", 48),
+        ("window.ox:not(.ox-dialog) .ox-titlebar button.caption.close", "close", CAPTION_WIDTHS["close"]),
     )
     return "\n\n".join("\n".join([
         f'{s} {{\n  min-width: {w}px;\n  margin-left: 0;\n  margin-right: 0;\n  background-image: url("file://{cdir}/{sp}_normal_2x.png");\n}}' if w else f'{s} {{ background-image: url("file://{cdir}/{sp}_normal_2x.png"); }}',
@@ -202,7 +204,29 @@ def _render_captions_ff(cdir):
         f'{s}:-moz-window-inactive {{\n  background-image: url("file://{cdir}/{sp}_inactive_2x.png") !important;\n}}',
         f'{s}:hover {{\n  background-image: url("file://{cdir}/{sp}_hover_2x.png") !important;\n}}',
         f'{s}:hover:active {{\n  background-image: url("file://{cdir}/{sp}_pressed_2x.png") !important;\n}}',
-    ]) for s, sp, w in ((".titlebar-min", "min", 29), (".titlebar-max", "max", 27), (".titlebar-restore", "restore", 27), (".titlebar-close", "close", 48)))
+    ]) for s, sp, w in ((f".titlebar-{k}", k, CAPTION_WIDTHS[k]) for k in ("min", "max", "restore", "close")))
+
+# Shared Aero homogenous light/dark accent-mix tokens reused across GTK3, GTK4, and OpenXplorer.
+PALETTE_BASE = {
+    False: dict(
+        chrome="mix(#fbfcfd, @accent_color, 0.07)", chrome_bd="mix(#fbfcfd, @accent_color, 0.05)",
+        side="mix(#f8fafb, @accent_color, 0.09)", view="mix(#ffffff, @accent_color, 0.015)",
+        status="mix(#f8fafb, @accent_color, 0.07)", spec="0.90", status_spec="0.80",
+        line="alpha(mix(@accent_color, #ffffff, 0.55), 0.55)",
+        status_line="alpha(mix(@accent_color, #ffffff, 0.55), 0.50)",
+        sep="alpha(mix(@accent_color, #ffffff, 0.50), 0.55)",
+        ha="0.13", hb="0.27", hg="0.68", sa="0.23", sb="0.44", sg="0.72",
+    ),
+    True: dict(
+        chrome="mix(#202020, @accent_color, 0.10)", chrome_bd="mix(#202020, @accent_color, 0.07)",
+        side="mix(#191919, @accent_color, 0.10)", view="mix(#191919, @accent_color, 0.04)",
+        status="mix(#191919, @accent_color, 0.08)", spec="0.16", status_spec="0.10",
+        line="alpha(mix(@accent_color, #000000, 0.35), 0.70)",
+        status_line="alpha(mix(@accent_color, #000000, 0.30), 0.70)",
+        sep="alpha(mix(@accent_color, #000000, 0.30), 0.70)",
+        ha="0.15", hb="0.29", hg="0.13", sa="0.27", sb="0.49", sg="0.17",
+    ),
+}
 
 def _indent(text, pad):
     return "\n".join((pad + l if l else "") for l in text.splitlines())
@@ -221,20 +245,17 @@ def _render_gtk3_palette():
         "opaque": "dialog,\nmessagedialog,\n.dialog-vbox,\nmenu,\n.menu,\n.context-menu",
     }
     T = {
-        False: dict(c="mix(#fbfcfd, @accent_color, 0.07)", c_bd="mix(#fbfcfd, @accent_color, 0.05)", spec="0.90",
-                    cb="border-bottom: 1px solid alpha(mix(@accent_color, #ffffff, 0.55), 0.55);",
-                    side="mix(#f8fafb, @accent_color, 0.09)", view="mix(#ffffff, @accent_color, 0.015)",
-                    ha="0.13", hb="0.27", hg="0.68", sa="0.23", sb="0.44", sg="0.72",
-                    sep="alpha(mix(@accent_color, #ffffff, 0.50), 0.55)", nb_bg="mix(#fbfcfd, @accent_color, 0.05)",
-                    nb_b="alpha(mix(@accent_color, #ffffff, 0.55), 0.55)",
-                    st_bg="mix(#f8fafb, @accent_color, 0.07)", st_b="border-top: 1px solid alpha(mix(@accent_color, #ffffff, 0.55), 0.50);", st_s="0.80"),
-        True: dict(c="mix(#202020, @accent_color, 0.10)", c_bd="mix(#202020, @accent_color, 0.07)", spec="0.16",
-                   cb="border-bottom-color: alpha(mix(@accent_color, #000000, 0.35), 0.70);",
-                   side="mix(#191919, @accent_color, 0.10)", view="mix(#191919, @accent_color, 0.04)",
-                   ha="0.15", hb="0.29", hg="0.13", sa="0.27", sb="0.49", sg="0.17",
-                   sep="alpha(mix(@accent_color, #000000, 0.30), 0.70)", nb_bg="mix(#202020, @accent_color, 0.07)",
-                   nb_b="alpha(mix(@accent_color, #000000, 0.35), 0.70)",
-                   st_bg="mix(#191919, @accent_color, 0.08)", st_b="border-top-color: alpha(mix(@accent_color, #000000, 0.30), 0.70);", st_s="0.10"),
+        dark: dict(
+            c=b["chrome"], c_bd=b["chrome_bd"], spec=b["spec"],
+            cb=f"border-bottom-color: {b['line']};" if dark else f"border-bottom: 1px solid {b['line']};",
+            side=b["side"], view=b["view"],
+            ha=b["ha"], hb=b["hb"], hg=b["hg"], sa=b["sa"], sb=b["sb"], sg=b["sg"],
+            sep=b["sep"], nb_bg=b["chrome_bd"], nb_b=b["line"],
+            st_bg=b["status"],
+            st_b=f"border-top-color: {b['status_line']};" if dark else f"border-top: 1px solid {b['status_line']};",
+            st_s=b["status_spec"],
+        )
+        for dark, b in PALETTE_BASE.items()
     }
     def emit(dark):
         t = T[dark]
@@ -278,20 +299,16 @@ def _render_gtk4_global_palette():
         "stat": "statusbar,\nactionbar > revealer > box,\n.statusbar",
     }
     T = {
-        False: dict(hb="mix(#fbfcfd, @accent_color, 0.07)", hb_bd="mix(#fbfcfd, @accent_color, 0.05)",
-                    sb="mix(#f8fafb, @accent_color, 0.09)", sb_bd="mix(#f8fafb, @accent_color, 0.06)",
-                    sb2="mix(#f8fafb, @accent_color, 0.07)", vw="mix(#ffffff, @accent_color, 0.015)",
-                    hl="alpha(mix(@accent_color, #ffffff, 0.55), 0.55)", rb="alpha(mix(@accent_color, #000000, 0.35), 0.22)",
-                    sp="0.90", ha="0.13", hb2="0.27", hg="0.68", sa="0.23", sb3="0.44", sg="0.72",
-                    sep="alpha(mix(@accent_color, #ffffff, 0.50), 0.55)", st="mix(#f8fafb, @accent_color, 0.07)",
-                    stl="alpha(mix(@accent_color, #ffffff, 0.55), 0.50)", sts="0.80"),
-        True: dict(hb="mix(#202020, @accent_color, 0.10)", hb_bd="mix(#202020, @accent_color, 0.07)",
-                   sb="mix(#191919, @accent_color, 0.10)", sb_bd="mix(#191919, @accent_color, 0.07)",
-                   sb2="mix(#1c1c1c, @accent_color, 0.09)", vw="mix(#191919, @accent_color, 0.04)",
-                   hl="alpha(mix(@accent_color, #000000, 0.35), 0.70)", rb="alpha(mix(@accent_color, #ffffff, 0.35), 0.18)",
-                   sp="0.16", ha="0.15", hb2="0.29", hg="0.13", sa="0.27", sb3="0.49", sg="0.17",
-                   sep="alpha(mix(@accent_color, #000000, 0.30), 0.70)", st="mix(#191919, @accent_color, 0.08)",
-                   stl="alpha(mix(@accent_color, #000000, 0.30), 0.70)", sts="0.10"),
+        dark: dict(
+            hb=b["chrome"], hb_bd=b["chrome_bd"], sb=b["side"],
+            sb_bd="mix(#191919, @accent_color, 0.07)" if dark else "mix(#f8fafb, @accent_color, 0.06)",
+            sb2="mix(#1c1c1c, @accent_color, 0.09)" if dark else "mix(#f8fafb, @accent_color, 0.07)",
+            vw=b["view"], hl=b["line"],
+            rb="alpha(mix(@accent_color, #ffffff, 0.35), 0.18)" if dark else "alpha(mix(@accent_color, #000000, 0.35), 0.22)",
+            sp=b["spec"], ha=b["ha"], hb2=b["hb"], hg=b["hg"], sa=b["sa"], sb3=b["sb"], sg=b["sg"],
+            sep=b["sep"], st=b["status"], stl=b["status_line"], sts=b["status_spec"],
+        )
+        for dark, b in PALETTE_BASE.items()
     }
     def emit(dark):
         t = T[dark]
@@ -331,27 +348,28 @@ def _render_gtk4_global_palette():
     return emit(False) + "\n\n" + emit(True)
 
 def _render_gtk4_ox_palette():
+    b0, b1 = PALETTE_BASE[False], PALETTE_BASE[True]
     T = {
         False: dict(tab="mix(#ffffff, @accent_color, 0.05)", ta="0.74", tab_sh="inset 0 1px alpha(#ffffff, 0.85), 0 -1px 2px alpha(shade(@accent_color, 0.45), 0.22)",
                     tab_bd="alpha(mix(#ffffff, @accent_color, 0.04), 0.60)", it_c="#0b1620", it_sh="0 0 3px alpha(#ffffff, 0.85), 0 1px 1px alpha(#ffffff, 0.70)",
                     it_h="alpha(#ffffff, 0.30)", it_hs="inset 0 1px alpha(#ffffff, 0.55)", it_bd="#14202a", tsep="0.45", cap="#101820", cap_h="0.34",
-                    nav="@aero_ox_bridge", nav_s="0.90", nav_b="alpha(mix(@accent_color, #ffffff, 0.55), 0.55)",
-                    cmd="mix(#fbfcfd, @accent_color, 0.05)", cmd_b="alpha(mix(@accent_color, #ffffff, 0.55), 0.50)",
-                    side="mix(#f8fafb, @accent_color, 0.09)", side_b="alpha(mix(@accent_color, #ffffff, 0.55), 0.45)",
+                    nav="@aero_ox_bridge", nav_s=b0["spec"], nav_b=b0["line"],
+                    cmd=b0["chrome_bd"], cmd_b=b0["status_line"],
+                    side=b0["side"], side_b="alpha(mix(@accent_color, #ffffff, 0.55), 0.45)",
                     sh="0.14", sh_b="0.28", sh_g="0.70", ss="0.24", ss_b="0.42", ss_g="0.75",
-                    pane="mix(#ffffff, @accent_color, 0.015)", ch="0.35", ch_b="alpha(mix(@accent_color, #ffffff, 0.50), 0.55)",
+                    pane=b0["view"], ch="0.35", ch_b=b0["sep"],
                     fh="0.12", fh_b="0.26", fh_g="0.65", fs="0.22", fs_b="0.45", fs_g="0.70", fsh="0.28",
-                    st="mix(#f8fafb, @accent_color, 0.07)", st_b="alpha(mix(@accent_color, #ffffff, 0.55), 0.50)", st_s="0.80"),
+                    st=b0["status"], st_b=b0["status_line"], st_s=b0["status_spec"]),
         True: dict(tab="mix(#2b2b2b, @accent_color, 0.10)", ta="0.72", tab_sh="inset 0 1px alpha(#ffffff, 0.22), 0 -1px 2px alpha(#000000, 0.35)",
                    tab_bd="alpha(mix(#2b2b2b, @accent_color, 0.08), 0.58)", it_c="#f1f1f1", it_sh="0 0 3px alpha(#000000, 0.70), 0 1px 1px alpha(#000000, 0.55)",
                    it_h="alpha(#ffffff, 0.12)", it_hs="inset 0 1px alpha(#ffffff, 0.20)", it_bd="#d0d0d0", tsep="0.22", cap="#f1f1f1", cap_h="0.14",
-                   nav="mix(#202020, @accent_color, 0.10)", nav_s="0.16", nav_b="alpha(mix(@accent_color, #000000, 0.35), 0.70)",
+                   nav=b1["chrome"], nav_s=b1["spec"], nav_b=b1["line"],
                    cmd="mix(#242424, @accent_color, 0.08)", cmd_b="alpha(mix(@accent_color, #000000, 0.35), 0.65)",
-                   side="mix(#191919, @accent_color, 0.10)", side_b="alpha(mix(@accent_color, #000000, 0.30), 0.60)",
+                   side=b1["side"], side_b="alpha(mix(@accent_color, #000000, 0.30), 0.60)",
                    sh="0.16", sh_b="0.30", sh_g="0.14", ss="0.28", ss_b="0.48", ss_g="0.18",
-                   pane="mix(#191919, @accent_color, 0.04)", ch="0.30", ch_b="alpha(mix(@accent_color, #000000, 0.30), 0.70)",
+                   pane=b1["view"], ch="0.30", ch_b=b1["sep"],
                    fh="0.14", fh_b="0.28", fh_g="0.12", fs="0.26", fs_b="0.50", fs_g="0.16", fsh="0.32",
-                   st="mix(#191919, @accent_color, 0.08)", st_b="alpha(mix(@accent_color, #000000, 0.30), 0.70)", st_s="0.10"),
+                   st=b1["status"], st_b=b1["status_line"], st_s=b1["status_spec"]),
     }
     def core(dark):
         t = T[dark]
@@ -509,6 +527,8 @@ STATIC_TOKENS = {
     "@GTK_PRESS@": "linear-gradient(to bottom, #e5f4fc 0%, #c4e5f6 30%, #c4e5f6 50%, #98d1ef 50%, #68b3db 100%)",
     "@GTK_REST46@": "linear-gradient(to bottom, #f2f2f2 0%, #f2f2f2 45%, #ebebeb 46%, #cfcfcf 100%)",
     "@GTK_HOVER46@": "linear-gradient(to bottom, #eaf6fd 0%, #eaf6fd 45%, #bee6fd 46%, #a7d9f5 100%)",
+    "@AERO_MAX_BAR@": "linear-gradient(\n    to bottom,\n    #cce3f9 0%,\n    #9ec8f0 48%,\n    #8bbde9 100%\n  )",
+    "@AERO_MAX_BAR_BACKDROP@": "linear-gradient(\n    to bottom,\n    #eaf2fa 0%,\n    #dae7f4 50%,\n    #c8d9eb 100%\n  )",
     "@QSS_REST@": "qlineargradient(x1:0, y1:0, x2:0, y2:1,\n        stop:0 #f2f2f2, stop:0.45 #f2f2f2, stop:0.46 #ebebeb, stop:1 #cfcfcf)",
     "@QSS_HOVER@": "qlineargradient(x1:0, y1:0, x2:0, y2:1,\n        stop:0 #eaf6fd, stop:0.45 #eaf6fd, stop:0.46 #bee6fd, stop:1 #a7d9f5)",
     "@QSS_PRESS@": "qlineargradient(x1:0, y1:0, x2:0, y2:1,\n        stop:0 #e5f4fc, stop:0.30 #c4e5f6, stop:0.50 #c4e5f6, stop:0.51 #98d1ef, stop:1 #68b3db)",

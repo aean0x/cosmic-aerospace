@@ -50,7 +50,10 @@ let
   pref32Cmds = lib.concatStringsSep "\n" (lib.flatten (lib.mapAttrsToList (src: dsts: map (d: ''render_32 "$THEME/scalable/${src}.svg" "$THEME/preferences/32/${d}.png"'') dsts) pref32Groups));
   pngContexts = { actions = "Actions"; apps = "Applications"; categories = "Categories"; devices = "Devices"; emblems = "Emblems"; emotes = "Emotes"; mimetypes = "MimeTypes"; places = "Places"; preferences = "Categories"; status = "Status"; };
   pngSizes = [ [ 16 8 18 ] [ 22 19 22 ] [ 24 23 28 ] [ 32 29 40 ] [ 48 41 64 ] ];
-  existingDirs = [ "preferences/32" "devices/32" "mimetypes/32" "status/16" "status/22" "status/24" "status/32" "status/48" ];
+  pngSizeInts = map (z: builtins.elemAt z 0) pngSizes;
+  pngSizesCsv = lib.concatMapStringsSep "," toString pngSizeInts;
+  pngSizesSp = lib.concatMapStringsSep " " toString pngSizeInts;
+  existingDirs = [ "preferences/32" "devices/32" "mimetypes/32" ] ++ map (z: "status/${toString z}") pngSizeInts;
   pngDirs = lib.filter (d: !(builtins.elem (builtins.elemAt d 0) existingDirs)) (lib.concatMap (c: map (z: [ "${c}/${toString (builtins.elemAt z 0)}" (builtins.elemAt z 0) pngContexts.${c} (builtins.elemAt z 1) (builtins.elemAt z 2) "Fixed" ]) pngSizes) (builtins.attrNames pngContexts));
   scalableContexts = [ "apps" "places" "categories" "preferences" "devices" "mimetypes" "emblems" "emotes" "status" "actions" ];
   indexDirs = map (z: [ "status/${toString (builtins.elemAt z 0)}" (builtins.elemAt z 0) "Status" (builtins.elemAt z 1) (builtins.elemAt z 2) "Fixed" ]) pngSizes
@@ -146,7 +149,7 @@ PYEOF
     render_32 "$THEME/scalable/devices/audio-input-microphone.svg" "$THEME/devices/32/audio-input-microphone-symbolic.png"
     render_32 "$THEME/scalable/mimetypes/text-x-generic.svg" "$THEME/mimetypes/32/text-x-generic-symbolic.png"
     rm -f "$THEME"/scalable/status/{network-wireless-*,network-wired-*,network-offline*,network-vpn*,airplane-mode*,audio-volume-*,microphone-sensitivity-*,cosmic-applet-notification*,notification-*,bluetooth-*,cosmic-applet-bluetooth-*,display-brightness*,keyboard-brightness*,plugged-into-power*,battery-*,cosmic-applet-battery-*}-symbolic.svg
-    python3 - "$THEME/status" <<'PYEOF'
+    AERO_ICON_SIZES="${pngSizesCsv}" python3 - "$THEME/status" <<'PYEOF'
 import os, subprocess, sys, tempfile
 
 # All tray status icons share one 24x24 optical grid:
@@ -155,7 +158,7 @@ import os, subprocess, sys, tempfile
 #   matching 96 DPI rasterization at 16, 22, 24, 32, and 48 px
 #   Win7 Aero tray contrast: crisp #ffffff glyph with #2a3138 dark halo (legible on both
 #   translucent dark Superbar glass and light #F0F0F0 popups without SVG tinting).
-OUT, SIZES = sys.argv[1], (16, 22, 24, 32, 48)
+OUT, SIZES = sys.argv[1], tuple(int(x) for x in os.environ["AERO_ICON_SIZES"].split(","))
 
 def svg_wrap(body):
     return f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">{body}</svg>'
@@ -342,7 +345,7 @@ PYEOF
         if [ -e "$src" ]; then cp -L "$src" "$dst"; chmod 644 "$dst"; else echo "missing Windows 7 source icon $rel" >&2; exit 1; fi
       fi
     done
-    AERO_LIBRSVG="${lib.getLib librsvg}/lib/librsvg-2.so.2" AERO_CAIRO="${lib.getLib cairo}/lib/libcairo.so.2" AERO_GIO="${lib.getLib glib}/lib/libgio-2.0.so.0" AERO_GOBJECT="${lib.getLib glib}/lib/libgobject-2.0.so.0" python3 "${renderIconPngs}" "$THEME"
+    AERO_ICON_SIZES="${pngSizesCsv}" AERO_LIBRSVG="${lib.getLib librsvg}/lib/librsvg-2.so.2" AERO_CAIRO="${lib.getLib cairo}/lib/libcairo.so.2" AERO_GIO="${lib.getLib glib}/lib/libgio-2.0.so.0" AERO_GOBJECT="${lib.getLib glib}/lib/libgobject-2.0.so.0" python3 "${renderIconPngs}" "$THEME"
     # OpenXplorer ox-* colour icons (folders, places, mimetypes) -> Windows 7 Aero art.
     # OpenXplorer adds its bundled ox-* icons as an icon-theme resource path, which GTK
     # searches after the active theme, so a theme entry of the same name wins.
@@ -356,7 +359,7 @@ PYEOF
     for z in 20 32 48; do for p in document:text-x-generic document-text:text-plain headphones:audio-x-generic image:image-jpeg table:libreoffice-oasis-spreadsheet video:video-x-generic; do ox_link mimetypes "ox-''${p%%:*}-$z-color" "''${p#*:}.svg"; done; done
     for z in 20 24; do ox_link mimetypes "ox-code-$z-color" text-x-script.svg; done
     mirror_pngs() { # mirror_pngs <ctx> <name> <tctx> <tb>
-      for z in 16 22 24 32 48; do
+      for z in ${pngSizesSp}; do
         if [ -e "$THEME/$3/$z/$4.png" ] && [ ! -e "$THEME/$1/$z/$2.png" ]; then
           mkdir -p "$THEME/$1/$z"
           if [ "$1" = "$3" ]; then ln -s "$4.png" "$THEME/$1/$z/$2.png"; else ln -s "../../$3/$z/$4.png" "$THEME/$1/$z/$2.png"; fi

@@ -107,9 +107,6 @@ popover.menu {
 window.ox:not(.ox-dialog),
 window.ox:not(.ox-dialog):backdrop { background-color: transparent; }
 
-window.ox .ox-titlebar,
-window.ox:backdrop .ox-titlebar { background-color: transparent; background-image: none; }
-
 @AERO_GTK4_OX_PALETTE@
 
 /* ---- OpenXplorer splitters, selection ring and glass titlebar handle ----
