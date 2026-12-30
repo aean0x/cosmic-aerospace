@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Build a distro package for one target: container compile, asset staging, nFPM."""
+"""Stage the portable release tree and package it for each distro family."""
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -8,22 +9,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
-import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-VM_HOME = Path(os.environ.get("VM_HOME", Path.home() / "vm/aerospace-test"))
-PACKAGE_DIR = VM_HOME / "packaging"
-SOURCES = VM_HOME / "containers/sources"
-CARGO = PACKAGE_DIR / "cargo"
-DIST = PACKAGE_DIR / "dist"
-PODMAN = REPO / "scripts/distro-install/podman.sh"
-VERSION = "0.1.0"
-TARGET_DIR = PACKAGE_DIR / "target"
-WORK = PACKAGE_DIR / "work"
-STAGE = PACKAGE_DIR / "stage"
+TARGETS = REPO / "packaging/targets"
 
 UPSTREAM_REQUIRED = [
     "cosmic-comp", "cosmic-panel", "cosmic-workspaces", "cosmic-settings",
@@ -37,16 +29,28 @@ UPSTREAM_REQUIRED = [
     "cosmic-panel-button", "openxplorer-native",
 ]
 
+PACKAGED_DIR_ROOTS = (
+    "usr/lib/aerospace",
+    "usr/share/aerospace",
+    "usr/share/themes/Win7Aero",
+    "usr/share/icons/Windows 7 Aero",
+    "usr/share/icons/Win7OS-cursors",
+    "usr/share/sounds/Windows 7",
+    "usr/share/fonts/truetype/aerospace",
+    "etc/xdg/aerospace",
+    "usr/share/doc/cosmic-aerospace",
+)
+
 
 def log(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S', time.gmtime())}] {msg}", flush=True)
 
 
-def run(cmd, cwd=None, env=None, capture=False):
+def run(cmd, cwd=None, capture=False):
     log("run: " + " ".join(str(c) for c in cmd))
     if capture:
-        return subprocess.run(cmd, cwd=cwd, env=env, check=True, text=True, capture_output=True).stdout
-    subprocess.run(cmd, cwd=cwd, env=env, check=True)
+        return subprocess.run(cmd, cwd=cwd, check=True, text=True, capture_output=True).stdout
+    subprocess.run(cmd, cwd=cwd, check=True)
     return None
 
 
@@ -56,61 +60,6 @@ def sha256(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def ensure_sources(components: list[dict]) -> dict[str, str]:
-    SOURCES.mkdir(parents=True, exist_ok=True)
-    pins = json.loads((REPO / "packaging/sha256sums.json").read_text())
-    verified = {}
-    for comp in components:
-        url = comp.get("source")
-        if not url:
-            continue
-        name = comp["name"]
-        expected = pins.get(name)
-        if not expected:
-            raise SystemExit(f"build: no committed sha256 pin for source {name}")
-        dest = SOURCES / f"{name}.tar.gz"
-        if not dest.is_file() or dest.stat().st_size == 0:
-            tmp = dest.with_suffix(".part")
-            log(f"fetch {url}")
-            with urllib.request.urlopen(url) as r, open(tmp, "wb") as f:
-                shutil.copyfileobj(r, f)
-            tmp.replace(dest)
-        actual = sha256(dest)
-        if actual != expected:
-            dest.unlink(missing_ok=True)
-            raise SystemExit(f"build: sha256 mismatch for {name}: expected {expected}, got {actual}")
-        verified[name] = actual
-    return verified
-
-
-def ensure_image(target: dict) -> None:
-    image = target["container_image"]
-    print_images = run([str(PODMAN), "images", "--format", "{{.Repository}}:{{.Tag}}"], capture=True)
-    if image in print_images.splitlines():
-        return
-    build_script = REPO / "scripts/distro-install/container-build.sh"
-    run([str(build_script), target["id"]])
-
-
-def run_container_build(target: dict) -> None:
-    env = os.environ.copy()
-    env.update(CARGO_HOME="/cargo", CARGO_TARGET_DIR="/target", CARGO_INCREMENTAL="0")
-    cmd = [
-        str(PODMAN), "run", "--rm", "--network=host", "--cgroups=disabled",
-        "-v", f"{REPO}:/repo:ro",
-        "-v", f"{SOURCES}:/sources:ro",
-        "-v", f"{CARGO}:/cargo",
-        "-v", f"{TARGET_DIR}:/target",
-        "-v", f"{WORK}:/work",
-        "-e", "CARGO_HOME=/cargo", "-e", "CARGO_TARGET_DIR=/target",
-        "-e", "CARGO_INCREMENTAL=0", "-e", "REPO=/repo",
-        "-e", "SOURCES=/sources", "-e", "WORK=/work", "-e", "TMPDIR=/target/tmp",
-        "-e", f"TARGET_ID={target['id']}",
-        target["container_image"], "python3", "/repo/packaging/build_inside.py",
-    ]
-    run(cmd)
 
 
 def remove_tree(path: Path) -> None:
@@ -132,12 +81,16 @@ def copy_tree_deref(src: Path, dst: Path) -> None:
         remove_tree(dst)
     shutil.copytree(src, dst, symlinks=True)
     for root, dirs, files in os.walk(dst):
+        os.chmod(root, 0o755)
+    for root, dirs, files in os.walk(dst):
         for name in list(dirs) + list(files):
             p = Path(root) / name
             if p.is_symlink():
                 tgt = os.readlink(p)
                 if tgt.startswith("/nix/store"):
                     real = p.resolve()
+                    if not real.exists():
+                        continue
                     p.unlink()
                     if real.is_dir():
                         shutil.copytree(real, p, symlinks=False)
@@ -153,11 +106,11 @@ def copy_tree_deref(src: Path, dst: Path) -> None:
                 os.chmod(p, 0o644)
 
 
-def nix_build_outputs() -> tuple[Path, Path, Path]:
+def nix_build_asset_outputs() -> tuple[Path, Path]:
     out = run([
         "nix", "--extra-experimental-features", "nix-command flakes", "build",
-        ".#aero-glass-assets", ".#atp-assets", ".#openxplorer", "--no-link", "--print-out-paths",
-    ], capture=True)
+        ".#aero-glass-assets", ".#atp-assets", "--no-link", "--print-out-paths",
+    ], cwd=REPO, capture=True)
     paths = {}
     for p in out.splitlines():
         p = p.strip()
@@ -167,12 +120,10 @@ def nix_build_outputs() -> tuple[Path, Path, Path]:
             paths["glass"] = Path(p)
         elif "aerospace-atp-assets" in p:
             paths["atp"] = Path(p)
-        elif "openxplorer-native" in p:
-            paths["openxplorer"] = Path(p)
-    missing = {"glass", "atp", "openxplorer"} - paths.keys()
+    missing = {"glass", "atp"} - paths.keys()
     if missing:
-        raise SystemExit(f"build: missing Nix outputs {sorted(missing)}: {out}")
-    return paths["glass"], paths["atp"], paths["openxplorer"]
+        raise SystemExit(f"build: missing Nix asset outputs {sorted(missing)}: {out}")
+    return paths["glass"], paths["atp"]
 
 
 def bundle_adw_gtk3(stage: Path) -> None:
@@ -223,34 +174,49 @@ def rewrite_store_paths(stage: Path) -> None:
                 p.write_text(text, encoding="utf-8")
 
 
-def stage_package(target: dict) -> None:
-    if STAGE.exists():
-        remove_tree(STAGE)
-    STAGE.mkdir(parents=True)
-    glass_out, atp_out, ox_out = nix_build_outputs()
+def stage_release(src_root: Path, bin_dir: Path, stage: Path, version: str, libs_dir: Path | None = None) -> None:
+    """Build the complete root tree from aerospace-src binaries and Nix assets."""
+    if stage.exists():
+        remove_tree(stage)
+    stage.mkdir(parents=True)
+    glass_out, atp_out = nix_build_asset_outputs()
 
-    env = os.environ.copy()
-    env["CARGO_TARGET_DIR"] = str(TARGET_DIR)
-    run(["just", "--justfile", str(REPO / "justfile"),
-         f"rootdir={STAGE}", "prefix=/usr/lib/aerospace", "install"], cwd=REPO, env=env)
+    run([
+        sys.executable, str(REPO / "packaging/install_workspace.py"),
+        "--rootdir", str(stage), "--prefix", "/usr/lib/aerospace", "--bin-dir", str(bin_dir),
+    ], cwd=REPO)
 
-    shutil.copytree(REPO / "packaging/rootfs", STAGE, dirs_exist_ok=True, symlinks=True)
+    shutil.copytree(REPO / "packaging/rootfs", stage, dirs_exist_ok=True, symlinks=True)
 
-    copy_tree_deref(glass_out / "share/aerospace", STAGE / "usr/share/aerospace")
-    copy_tree_deref(glass_out / "share/themes/Win7Aero", STAGE / "usr/share/themes/Win7Aero")
-    bundle_adw_gtk3(STAGE)
+    if libs_dir is not None:
+        if not (libs_dir / "libdisplay-info.so.3").is_file():
+            raise SystemExit(f"build: missing bundled libdisplay-info.so.3 in {libs_dir}")
+        dst_lib = stage / "usr/lib/aerospace/lib"
+        dst_lib.mkdir(parents=True, exist_ok=True)
+        for lib in libs_dir.iterdir():
+            if lib.is_file():
+                shutil.copy2(lib, dst_lib / lib.name)
+                # Keep tarballs/debs/Arch at 0644 (Debian lintian); rpm config
+                # overrides this to 0755 (Fedora/openSUSE rpmlint).
+                os.chmod(dst_lib / lib.name, 0o644)
+
+    copy_tree_deref(glass_out / "share/aerospace", stage / "usr/share/aerospace")
+    copy_tree_deref(glass_out / "share/themes/Win7Aero", stage / "usr/share/themes/Win7Aero")
+    bundle_adw_gtk3(stage)
     for icon in ("Windows 7 Aero", "Win7OS-cursors"):
-        copy_tree_deref(atp_out / "share/icons" / icon, STAGE / "usr/share/icons" / icon)
+        copy_tree_deref(atp_out / "share/icons" / icon, stage / "usr/share/icons" / icon)
     for sound in (atp_out / "share/sounds").iterdir():
         if sound.is_dir():
-            copy_tree_deref(sound, STAGE / "usr/share/sounds" / sound.name)
-    fonts_dst = STAGE / "usr/share/fonts/truetype/aerospace"
+            copy_tree_deref(sound, stage / "usr/share/sounds" / sound.name)
+    fonts_dst = stage / "usr/share/fonts/truetype/aerospace"
     fonts_dst.mkdir(parents=True, exist_ok=True)
     for font in (atp_out / "share/fonts/truetype").glob("*"):
-        shutil.copy2(font.resolve() if font.is_symlink() else font, fonts_dst / font.name)
+        dst_font = fonts_dst / font.name
+        shutil.copy2(font.resolve() if font.is_symlink() else font, dst_font)
+        os.chmod(dst_font, 0o644)
 
-    rel = TARGET_DIR / "release"
-    bin_dst = STAGE / "usr/lib/aerospace/bin"
+    rel = bin_dir
+    bin_dst = stage / "usr/lib/aerospace/bin"
     bin_dst.mkdir(parents=True, exist_ok=True)
     missing = [b for b in UPSTREAM_REQUIRED if not (rel / b).is_file()]
     if missing:
@@ -266,14 +232,8 @@ def stage_package(target: dict) -> None:
     (bin_dst / "openxplorer").unlink(missing_ok=True)
     os.symlink("openxplorer-native", bin_dst / "openxplorer")
 
-    appdir = STAGE / "usr/lib/aerospace/share/applications"
+    appdir = stage / "usr/lib/aerospace/share/applications"
     appdir.mkdir(parents=True, exist_ok=True)
-    ox_desc = ox_out / "share/applications/io.winspace.Development.desktop"
-    if ox_desc.is_file():
-        t = ox_desc.read_text()
-        t = t.replace("Exec=openxplorer-native", "Exec=/usr/lib/aerospace/bin/openxplorer-native")
-        t = t.replace("TryExec=openxplorer-native", "TryExec=/usr/lib/aerospace/bin/openxplorer-native")
-        (appdir / "io.winspace.Development.desktop").write_text(t)
     (appdir / "com.system76.CosmicSettings.desktop").write_text(
         "[Desktop Entry]\nType=Application\nName=COSMIC Settings\nComment=Settings for the COSMIC desktop\n"
         "Exec=/usr/lib/aerospace/bin/cosmic-settings\nTryExec=/usr/lib/aerospace/bin/cosmic-settings\n"
@@ -285,20 +245,22 @@ def stage_package(target: dict) -> None:
         "Icon=system-file-manager\nTerminal=false\nCategories=System;FileTools;FileManager;\n"
         "MimeType=inode/directory;\nStartupNotify=true\n"
     )
-    ws_desktop = WORK / "cosmic-workspaces-epoch/data/com.system76.CosmicWorkspaces.desktop"
-    if ws_desktop.is_file():
-        t = ws_desktop.read_text()
-        t = re.sub(r"^Exec=.*cosmic-workspaces", "Exec=/usr/lib/aerospace/bin/cosmic-workspaces", t, flags=re.M)
-        t = re.sub(r"^TryExec=cosmic-workspaces", "TryExec=/usr/lib/aerospace/bin/cosmic-workspaces", t, flags=re.M)
-        (appdir / "com.system76.CosmicWorkspaces.desktop").write_text(t)
-    dbus_dir = STAGE / "usr/lib/aerospace/share/dbus-1/services"
+    ws_desktop = src_root / "cosmic-workspaces-epoch/data/com.system76.CosmicWorkspaces.desktop"
+    if not ws_desktop.is_file():
+        raise SystemExit(f"build: missing workspace desktop entry at {ws_desktop}")
+    t = ws_desktop.read_text()
+    t = re.sub(r"^Exec=.*cosmic-workspaces", "Exec=/usr/lib/aerospace/bin/cosmic-workspaces", t, flags=re.M)
+    t = re.sub(r"^TryExec=cosmic-workspaces", "TryExec=/usr/lib/aerospace/bin/cosmic-workspaces", t, flags=re.M)
+    (appdir / "com.system76.CosmicWorkspaces.desktop").write_text(t)
+
+    dbus_dir = stage / "usr/lib/aerospace/share/dbus-1/services"
     dbus_dir.mkdir(parents=True, exist_ok=True)
     (dbus_dir / "com.system76.CosmicStatusNotifierWatcher.service").write_text(
         "[D-BUS Service]\nName=com.system76.CosmicStatusNotifierWatcher\n"
         "Exec=/usr/lib/aerospace/bin/cosmic-applet-status-area --status-notifier-watcher\n"
     )
 
-    wants = STAGE / "usr/lib/systemd/user/cosmic-session.target.wants"
+    wants = stage / "usr/lib/systemd/user/cosmic-session.target.wants"
     wants.mkdir(parents=True, exist_ok=True)
     for unit in ("aerospace-qt-icon-theme.service", "aerospace-accent-sync.path",
                  "aerospace-flatpak-theme.service", "aerospace-alttab.service",
@@ -307,45 +269,49 @@ def stage_package(target: dict) -> None:
         link.unlink(missing_ok=True)
         os.symlink(f"../{unit}", link)
 
-    for p in (STAGE / "usr/lib/aerospace").rglob("*"):
-        if p.is_file() and p.parent.name in ("bin", "libexec"):
-            os.chmod(p, 0o755)
+    doc_dir = stage / "usr/share/doc/cosmic-aerospace"
+    doc_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime())
+    changelog = (
+        f"cosmic-aerospace ({version}-1) unstable; urgency=medium\n\n"
+        "  * Release package from the portable COSMIC Aerospace build.\n\n"
+        f" -- aean <3682177+aean0x@users.noreply.github.com>  {stamp}\n"
+    )
+    (doc_dir / "changelog.Debian.gz").write_bytes(gzip.compress(changelog.encode(), mtime=0))
 
-    rewrite_store_paths(STAGE)
+    rewrite_store_paths(stage)
 
 
-PACKAGED_DIR_ROOTS = (
-    "usr/lib/aerospace",
-    "usr/share/aerospace",
-    "usr/share/themes/Win7Aero",
-    "usr/share/icons/Windows 7 Aero",
-    "usr/share/icons/Win7OS-cursors",
-    "usr/share/sounds/Windows 7",
-    "usr/share/fonts/truetype/aerospace",
-    "etc/xdg/aerospace",
-)
-
-def write_nfpm_config(target: dict, out_yaml: Path) -> None:
+def write_nfpm_config(target: dict, stage: Path, out_yaml: Path, version: str) -> None:
     contents = []
-    for p in sorted(STAGE.rglob("*")):
-        rel = str(p.relative_to(STAGE))
+    for p in sorted(stage.rglob("*")):
+        rel = str(p.relative_to(stage))
         rel_abs = "/" + rel
         if p.is_dir() and any(rel == root or rel.startswith(root + "/") for root in PACKAGED_DIR_ROOTS):
             contents.append({"src": str(p), "dst": rel_abs, "type": "dir"})
         elif p.is_symlink():
             contents.append({"src": os.readlink(p), "dst": rel_abs, "type": "symlink"})
         elif p.is_file():
-            contents.append({"src": str(p), "dst": rel_abs})
+            entry = {"src": str(p), "dst": rel_abs}
+            if rel.startswith("etc/"):
+                entry["type"] = "config"
+            # Fedora/openSUSE rpmlint requires shared libraries to be executable,
+            # while Debian lintian rejects executable shared libraries. Keep the
+            # tarball/deb/Arch mode 0644 and set 0755 only for rpm.
+            if (target["package_format"] == "rpm"
+                    and rel.startswith("usr/lib/aerospace/lib/")):
+                entry["file_info"] = {"mode": "0o755"}
+            contents.append(entry)
     cfg = {
         "name": "cosmic-aerospace",
         "arch": target["package_arch"],
         "platform": "linux",
-        "version": VERSION,
+        "version": version,
         "release": "1",
         "section": "x11",
         "priority": "optional",
         "maintainer": "aean <3682177+aean0x@users.noreply.github.com>",
-        "description": "COSMIC Aerospace: Windows 7 Aero-evolved COSMIC desktop",
+        "description": "COSMIC Aerospace: Windows 7 Aero-evolved COSMIC desktop\n Aero glass, frames, Superbar and Start menu for System76 COSMIC",
         "license": "GPL-3.0-only",
         "depends": target["runtime_deps"],
         "contents": contents,
@@ -366,62 +332,132 @@ def write_nfpm_config(target: dict, out_yaml: Path) -> None:
         lines.append("    dst: " + json.dumps(entry["dst"]))
         if entry.get("type"):
             lines.append(f"    type: {entry['type']}")
+        if entry.get("file_info"):
+            lines.append("    file_info:")
+            for fk, fv in entry["file_info"].items():
+                lines.append(f"      {fk}: {fv}")
     out_yaml.write_text("\n".join(lines) + "\n")
 
 
-def package_it(target: dict) -> Path:
-    DIST.mkdir(parents=True, exist_ok=True)
-    yaml_path = DIST / f"nfpm-{target['id']}.yaml"
-    write_nfpm_config(target, yaml_path)
+def package_name(target: dict, version: str) -> str:
     fmt = target["package_format"]
     arch = target["package_arch"]
     if fmt == "deb":
-        name = f"cosmic-aerospace_{VERSION}_1_{arch}.deb"
-    elif fmt == "archlinux":
-        name = f"cosmic-aerospace-{VERSION}-1-{arch}.pkg.tar.zst"
-    elif fmt == "rpm":
-        name = f"cosmic-aerospace-{VERSION}-1.{target['id']}.{arch}.rpm"
-    else:
-        raise SystemExit(f"build: unsupported package format {fmt}")
-    pkg = DIST / name
+        return f"cosmic-aerospace_{version}_1_{arch}.deb"
+    if fmt == "archlinux":
+        return f"cosmic-aerospace-{version}-1-{arch}.pkg.tar.zst"
+    if fmt == "rpm":
+        return f"cosmic-aerospace-{version}-1.{target['id']}.{arch}.rpm"
+    raise SystemExit(f"build: unsupported package format {fmt}")
+
+
+def package_target(target: dict, stage: Path, out_dir: Path, version: str) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    yaml_path = out_dir / f"nfpm-{target['id']}.yaml"
+    write_nfpm_config(target, stage, yaml_path, version)
+    pkg = out_dir / package_name(target, version)
     pkg.unlink(missing_ok=True)
-    run(["nfpm", "package", "--config", str(yaml_path), "--target", str(pkg), "--packager", fmt])
+    run(["nfpm", "package", "--config", str(yaml_path), "--target", str(pkg),
+         "--packager", target["package_format"]])
     return pkg
+
+
+def load_manifest(path: Path) -> dict:
+    manifest = json.loads(path.read_text())
+    for key in ("version", "cosmic_version", "source_commit",
+                "aerospace_src_nar_hash", "aerospace_src_nar_hash_nix32",
+                "tarball", "sha256"):
+        if key not in manifest:
+            raise SystemExit(f"build: manifest {path} missing {key}")
+    if manifest["aerospace_src_nar_hash_nix32"] not in manifest["tarball"]:
+        raise SystemExit(
+            f"build: manifest tarball {manifest['tarball']} is not keyed by "
+            f"aerospace-src NAR hash {manifest['aerospace_src_nar_hash_nix32']}")
+    return manifest
+
+
+def verify_tarball(manifest: dict, tarball: Path) -> None:
+    if not tarball.is_file():
+        raise SystemExit(f"build: missing tarball {tarball}")
+    if tarball.name != manifest["tarball"]:
+        raise SystemExit(f"build: tarball name {tarball.name} does not match manifest {manifest['tarball']}")
+    actual = sha256(tarball)
+    if actual != manifest["sha256"]:
+        raise SystemExit(f"build: sha256 mismatch for {tarball.name}: expected {manifest['sha256']}, got {actual}")
+
+
+def extract_tarball(tarball: Path, dest: Path) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    zstd = subprocess.Popen(["zstd", "-dc", str(tarball)], stdout=subprocess.PIPE)
+    try:
+        subprocess.run(["tar", "-xf", "-", "-C", str(dest)], stdin=zstd.stdout, check=True)
+    finally:
+        if zstd.stdout:
+            zstd.stdout.close()
+        rc = zstd.wait()
+    if rc != 0:
+        raise SystemExit(f"build: zstd failed with exit code {rc}")
+
+
+def load_target(target_id: str) -> dict:
+    path = TARGETS / f"{target_id}.toml"
+    if not path.is_file():
+        raise SystemExit(f"build: unknown target {target_id} ({path})")
+    return tomllib.loads(path.read_text())
+
+
+def cmd_package(args: argparse.Namespace) -> None:
+    manifest = load_manifest(Path(args.manifest))
+    tarball = Path(args.tarball)
+    verify_tarball(manifest, tarball)
+    target = load_target(args.target)
+    with tempfile.TemporaryDirectory(prefix="aerospace-stage-") as td:
+        extract_tarball(tarball, Path(td))
+        pkg = package_target(target, Path(td), Path(args.out), manifest["version"])
+    print(pkg)
+
+
+def cmd_package_all(args: argparse.Namespace) -> None:
+    manifest = load_manifest(Path(args.manifest))
+    tarball = Path(args.tarball)
+    verify_tarball(manifest, tarball)
+    targets = [tomllib.loads(p.read_text()) for p in sorted(TARGETS.glob("*.toml"))]
+    with tempfile.TemporaryDirectory(prefix="aerospace-stage-") as td:
+        extract_tarball(tarball, Path(td))
+        for target in targets:
+            pkg = package_target(target, Path(td), Path(args.out), manifest["version"])
+            print(pkg)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("target", help="target id from packaging/targets/*.toml")
-    ap.add_argument("--skip-build", action="store_true", help="reuse existing target/release binaries")
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    stage = sub.add_parser("stage", help="stage release tree from built binaries")
+    stage.add_argument("--src", required=True, help="aerospace-src output path")
+    stage.add_argument("--bin-dir", required=True, help="cargo release binary directory")
+    stage.add_argument("--stage", required=True, help="destination root tree")
+    stage.add_argument("--version", required=True, help="package version for generated docs")
+    stage.add_argument("--libs", default="", help="bundled runtime libraries directory")
+    stage.set_defaults(func=lambda a: stage_release(
+        Path(a.src), Path(a.bin_dir), Path(a.stage), a.version,
+        Path(a.libs) if a.libs else None))
+
+    pkg = sub.add_parser("package", help="package one family from a verified release tarball")
+    pkg.add_argument("--manifest", required=True)
+    pkg.add_argument("--tarball", required=True)
+    pkg.add_argument("--target", required=True)
+    pkg.add_argument("--out", required=True)
+    pkg.set_defaults(func=cmd_package)
+
+    allp = sub.add_parser("package-all", help="package every family from a verified release tarball")
+    allp.add_argument("--manifest", required=True)
+    allp.add_argument("--tarball", required=True)
+    allp.add_argument("--out", required=True)
+    allp.set_defaults(func=cmd_package_all)
+
     args = ap.parse_args()
-    target = tomllib.loads((REPO / "packaging/targets" / f"{args.target}.toml").read_text())
-    patches = tomllib.loads((REPO / "packaging/patches.toml").read_text())
-    global TARGET_DIR, WORK, STAGE
-    TARGET_DIR = PACKAGE_DIR / f"target-{target['id']}"
-    WORK = PACKAGE_DIR / f"work-{target['id']}"
-    STAGE = PACKAGE_DIR / f"stage-{target['id']}"
-    PACKAGE_DIR.mkdir(parents=True, exist_ok=True)
-    for d in (CARGO, TARGET_DIR, WORK, STAGE, DIST):
-        d.mkdir(parents=True, exist_ok=True)
-    (TARGET_DIR / "tmp").mkdir(parents=True, exist_ok=True)
-    sums = ensure_sources(patches["components"])
-    ensure_image(target)
-    if not args.skip_build:
-        run_container_build(target)
-    stage_package(target)
-    pkg = package_it(target)
-    prov = {
-        "target": target["id"],
-        "distro": target["distro"],
-        "container_image": target["container_image"],
-        "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "sources": sums,
-        "package": str(pkg),
-        "package_sha256": sha256(pkg),
-    }
-    (DIST / f"{target['id']}-provenance.json").write_text(json.dumps(prov, indent=2) + "\n")
-    log(f"package: {pkg} ({pkg.stat().st_size} bytes)")
-    print(pkg)
+    args.func(args)
 
 
 if __name__ == "__main__":

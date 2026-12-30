@@ -21,6 +21,10 @@
       overlays.default = overlay;
       nixosModules.default = nixosModule;
       homeManagerModules.default = homeManagerModule;
+      nixConfig = {
+        extra-substituters = [ "https://cosmic-aerospace.cachix.org" ];
+        extra-trusted-public-keys = [ "cosmic-aerospace.cachix.org-1:bEOORXpTEiM8F99TLXvnGBNH8uO0cPzewX/ESB0JYBU=" ];
+      };
     }
     // flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (
       system:
@@ -33,8 +37,8 @@
           inherit nixpkgs system;
           aerospace = self;
         };
-      pkgNames = [ "cosmic-comp" "cosmic-panel" "cosmic-settings" "cosmic-files" "cosmic-workspaces-epoch" "aero-applets" "openxplorer" "atp-assets" "aero-glass-assets" ];
-      checkPkgNames = [ "aero-glass-assets" "atp-assets" "aero-applets" "cosmic-panel" "cosmic-settings" "cosmic-files" "cosmic-comp" ];
+      pkgNames = [ "cosmic-comp" "cosmic-panel" "cosmic-settings" "cosmic-files" "cosmic-workspaces-epoch" "aero-applets" "openxplorer" "atp-assets" "aero-glass-assets" "aerospace-src" ];
+      checkPkgNames = [ "aero-glass-assets" "atp-assets" "aero-applets" "cosmic-panel" "cosmic-settings" "cosmic-files" "cosmic-comp" "aerospace-src" ];
       in
       {
         packages = pkgs.lib.genAttrs pkgNames (n: pkgs.${n}) // { default = pkgs.aero-applets; };

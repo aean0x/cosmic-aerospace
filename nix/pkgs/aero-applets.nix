@@ -2,26 +2,18 @@
 
 let
   manifestData = builtins.fromTOML (builtins.readFile ../../packaging/manifest.toml);
-  patchData = builtins.fromTOML (builtins.readFile ../../packaging/patches.toml);
-  aeroApplets =
-    let found = builtins.filter (c: c.name == "aero-applets") patchData.components;
-    in if found == [ ] then throw "packaging/patches.toml: missing component aero-applets" else builtins.head found;
-  vendoredPatches = subdir:
-    map (p: ../../patches + "/${p}")
-      (lib.concatMap (v:
-        if v.project == "libcosmic" && (v.subdir or "") == subdir then (v.patches or [ ]) else [ ])
-        (aeroApplets.vendored or [ ]));
-  icedPatches = vendoredPatches "iced";
-  libcosmicPatches = vendoredPatches "";
+  patches = import ../lib/patches.nix { inherit lib; root = ../..; };
+  icedPatches = patches.vendoredPatches "aero-applets" "libcosmic" "iced";
+  libcosmicPatches = patches.vendoredPatches "aero-applets" "libcosmic" "";
 in
 rustPlatform.buildRustPackage {
   pname = "aerospace-applets";
-  version = "0.1.0";
+  version = manifestData.package_version;
   src = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.difference (lib.fileset.unions [ ../../Cargo.toml ../../Cargo.lock ../../crates ]) ../../crates/AGENTS.md;
   };
-  cargoHash = "sha256-6+Z8SYfVJxBRzV9DBAqOo800dXFVLoJ4KFrg7RSBQxU=";
+  cargoHash = "sha256-enbYd3b6GuIHT0Ua47x1gqSVpPgykqXL33tf3OBrre4=";
   nativeBuildInputs = [ pkg-config libcosmicAppHook ];
   postConfigure = ''
     ${(import ../lib/iced-patch.nix { inherit lib; }).applyIcedPatches icedPatches}

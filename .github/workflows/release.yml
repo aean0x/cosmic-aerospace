@@ -1,0 +1,189 @@
+name: Release packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing v* release tag whose commit is on main
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package release asset (no compilation)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl ca-certificates zstd gnupg jq
+          packaging/install-nfpm.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Verify manifest source matches checked-out source
+        run: |
+          set -euo pipefail
+          name="$(jq -r .tarball packaging/release-manifest.json)"
+          nar_sri="$(jq -r .aerospace_src_nar_hash packaging/release-manifest.json)"
+          nar_nix32="$(jq -r .aerospace_src_nar_hash_nix32 packaging/release-manifest.json)"
+          test -n "$nar_sri" && [ "$nar_sri" != "null" ] || {
+            echo "manifest is missing aerospace_src_nar_hash" >&2; exit 1;
+          }
+          test -n "$nar_nix32" && [ "$nar_nix32" != "null" ] || {
+            echo "manifest is missing aerospace_src_nar_hash_nix32" >&2; exit 1;
+          }
+          case "$name" in
+            *"$nar_nix32"*) ;;
+            *) echo "manifest tarball $name is not keyed by aerospace-src NAR hash $nar_nix32" >&2; exit 1 ;;
+          esac
+          manifest_commit="$(jq -r .source_commit packaging/release-manifest.json)"
+          if git cat-file -e "${manifest_commit}^{commit}" 2>/dev/null; then
+            git merge-base --is-ancestor "$manifest_commit" HEAD
+            if ! git diff --quiet "$manifest_commit" HEAD -- \
+              Cargo.toml Cargo.lock crates packaging/manifest.toml \
+              packaging/patches.toml packaging/sha256sums.json patches \
+              nix/lib/patches.nix nix/lib/iced-patch.nix \
+              nix/pkgs/aerospace-src.nix nix/pkgs/aero-applets.nix; then
+              echo "manifest source_commit $manifest_commit does not match aerospace-src inputs at $GITHUB_SHA" >&2
+              exit 1
+            fi
+          else
+            echo "manifest source_commit $manifest_commit is not in this checkout (rebased PR); relying on the NAR-hash-keyed tarball and checksum"
+          fi
+      - name: Verify v* tag points at a main commit
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+        run: scripts/check-release-tag.sh "$RELEASE_TAG"
+      - name: Find and verify hash-keyed release tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name="$(jq -r .tarball packaging/release-manifest.json)"
+          nar_sri="$(jq -r .aerospace_src_nar_hash packaging/release-manifest.json)"
+          nar_nix32="$(jq -r .aerospace_src_nar_hash_nix32 packaging/release-manifest.json)"
+          expected="$(jq -r .sha256 packaging/release-manifest.json)"
+          test -n "$nar_sri" && [ "$nar_sri" != "null" ] || {
+            echo "manifest is missing aerospace_src_nar_hash" >&2; exit 1;
+          }
+          test -n "$nar_nix32" && [ "$nar_nix32" != "null" ] || {
+            echo "manifest is missing aerospace_src_nar_hash_nix32" >&2; exit 1;
+          }
+          case "$name" in
+            *"$nar_nix32"*) ;;
+            *) echo "manifest tarball $name is not keyed by aerospace-src NAR hash $nar_nix32" >&2; exit 1 ;;
+          esac
+          source_tag="$(packaging/find-release-asset.sh "$name")"
+          if [ -z "$source_tag" ]; then
+            echo "no release or draft contains portable tarball $name for aerospace-src NAR hash $nar_sri; run packaging/build-binaries.sh on the build host first" >&2
+            exit 1
+          fi
+          echo "reusing $name for aerospace-src NAR hash $nar_sri from release $source_tag"
+          mkdir -p dist/portable
+          gh release download "$source_tag" --pattern "$name" --dir dist/portable
+          gh release download "$source_tag" --pattern "$name.sha256" --dir dist/portable 2>/dev/null || true
+          test -f "dist/portable/$name" || { echo "missing downloaded asset $name from $source_tag" >&2; exit 1; }
+          actual="$(sha256sum "dist/portable/$name" | awk '{print $1}')"
+          if [ "$actual" != "$expected" ]; then
+            echo "sha256 mismatch for $name: expected $expected, got $actual" >&2
+            exit 1
+          fi
+          printf '%s  %s\n' "$actual" "$name" > "dist/portable/$name.sha256"
+      - name: Package .deb, .rpm and pacman files with nfpm
+        run: |
+          name="$(jq -r .tarball packaging/release-manifest.json)"
+          packaging/build.py package-all \
+            --manifest packaging/release-manifest.json \
+            --tarball "dist/portable/$name" \
+            --out dist/packages
+      - name: Lintian, rpmlint, namcap and per-family ldd checks
+        run: |
+          packaging/check-release.sh \
+            --manifest packaging/release-manifest.json \
+            --packages dist/packages \
+            --log-dir dist/checks
+      - name: Remove nfpm config files from artifact
+        run: rm -f dist/packages/nfpm-*.yaml
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aerospace-packages
+          path: |
+            dist/packages/*
+            dist/checks/*
+            dist/portable/*
+
+  publish:
+    name: Sign and attach release packages
+    needs: package
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify v* tag points at a main commit
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+        run: scripts/check-release-tag.sh "$RELEASE_TAG"
+      - name: Download package artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: aerospace-packages
+          path: dist
+      - name: Sign packages with repository release key
+        env:
+          RELEASE_GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.RELEASE_GPG_PASSPHRASE }}
+          RELEASE_GPG_KEY_ID: ${{ secrets.RELEASE_GPG_KEY_ID }}
+        run: |
+          if [ -z "${RELEASE_GPG_PRIVATE_KEY:-}" ]; then
+            echo "RELEASE_GPG_PRIVATE_KEY not configured; skipping package signing"
+            exit 0
+          fi
+          packaging/sign-packages.sh dist/packages
+      - name: Attach tarball, packages, and check logs to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_TAG"
+          name="$(jq -r .tarball packaging/release-manifest.json)"
+          test -f "dist/portable/$name" || { echo "missing reusable tarball $name in artifact" >&2; exit 1; }
+          files=(dist/portable/* dist/checks/*)
+          for f in dist/packages/*; do
+            case "$(basename "$f")" in
+              nfpm-*.yaml) continue ;;
+            esac
+            files+=("$f")
+          done
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            gh release create "$RELEASE_TAG" --verify-tag \
+              --title "$RELEASE_TAG" \
+              --notes "COSMIC Aerospace packages and checks for $RELEASE_TAG" \
+              "${files[@]}"
+          else
+            echo "release $RELEASE_TAG does not exist" >&2
+            exit 1
+          fi

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Portable COSMIC Aerospace user configuration, mirroring nix/lib/cosmic-config-writer.nix.
 # Writes only into the session-private $HOME/.config/aerospace by default and records
 # any changes outside it so `restore` returns the user to the pre-install state.

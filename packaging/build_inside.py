@@ -1,27 +1,65 @@
 #!/usr/bin/env python3
-"""Build the Aerospace workspace and patched COSMIC components inside the target container."""
+"""Compile the patched aerospace-src tree once inside the pinned release container."""
 import glob
 import os
 import shutil
 import subprocess
-import tarfile
 import time
 import tomllib
 from pathlib import Path
 
 REPO = Path(os.environ.get("REPO", "/repo"))
-SOURCES = Path(os.environ.get("SOURCES", "/sources"))
-WORK = Path(os.environ.get("WORK", "/work"))
+SRC = Path(os.environ.get("SRC", "/src"))
+WORK_ROOT = Path(os.environ.get("WORK", "/work"))
+SOURCE_ROOT = WORK_ROOT / "src"
 CARGO_HOME = Path(os.environ.get("CARGO_HOME", "/cargo"))
+TARGET_DIR = Path(os.environ.get("CARGO_TARGET_DIR", "/target"))
 
 RECIPES = {
-    "cosmic-comp": {"dir": "cosmic-comp", "cwd": "", "cmd": ["cargo", "build", "--release", "--locked", "--bin", "cosmic-comp"]},
-    "cosmic-panel": {"dir": "cosmic-panel", "cwd": "", "cmd": ["cargo", "build", "--release", "--locked", "--bin", "cosmic-panel"]},
-    "cosmic-workspaces-epoch": {"dir": "cosmic-workspaces-epoch", "cwd": "", "cmd": ["cargo", "build", "--release", "--locked", "--bin", "cosmic-workspaces"]},
-    "cosmic-applets": {"dir": "cosmic-applets", "cwd": "", "cmd": ["cargo", "build", "--release", "--locked", "--workspace", "--bins"]},
-    "cosmic-settings": {"dir": "cosmic-settings", "cwd": "", "cmd": ["cargo", "build", "--release", "--locked", "--bin", "cosmic-settings"]},
-    "cosmic-files": {"dir": "cosmic-files", "cwd": "", "cmd": ["cargo", "build", "--release", "--locked", "--workspace", "--bins"]},
-    "openxplorer": {"dir": "openxplorer", "cwd": "native", "cmd": ["cargo", "build", "--release", "--locked", "--package", "ox-app", "--bin", "openxplorer-native", "--package", "ox-core"]},
+    "cosmic-comp": {
+        "src": "cosmic-comp",
+        "cwd": "",
+        "cmd": ["cargo", "build", "--release", "--locked", "--bin", "cosmic-comp"],
+    },
+    "cosmic-panel": {
+        "src": "cosmic-panel",
+        "cwd": "",
+        "cmd": ["cargo", "build", "--release", "--locked", "--bin", "cosmic-panel"],
+    },
+    "cosmic-workspaces-epoch": {
+        "src": "cosmic-workspaces-epoch",
+        "cwd": "",
+        "cmd": ["cargo", "build", "--release", "--locked", "--bin", "cosmic-workspaces"],
+    },
+    "cosmic-applets": {
+        "src": "cosmic-applets",
+        "cwd": "",
+        "cmd": ["cargo", "build", "--release", "--locked", "--workspace", "--bins"],
+    },
+    "cosmic-settings": {
+        "src": "cosmic-settings",
+        "cwd": "",
+        "cmd": ["cargo", "build", "--release", "--locked", "--bin", "cosmic-settings"],
+    },
+    "cosmic-files": {
+        "src": "cosmic-files",
+        "cwd": "",
+        "cmd": ["cargo", "build", "--release", "--locked", "--workspace", "--bins"],
+    },
+    "aero-applets": {
+        "src": "aero-applets",
+        "cwd": "",
+        "cmd": ["cargo", "build", "--release", "--locked", "--bins"],
+    },
+    "openxplorer": {
+        "src": "openxplorer",
+        "cwd": "native",
+        "cmd": [
+            "cargo", "build", "--release", "--locked",
+            "--package", "ox-app", "--bin", "openxplorer-native",
+            "--package", "ox-core",
+        ],
+    },
 }
 
 
@@ -34,39 +72,22 @@ def run(cmd, cwd=None, stdin=None):
     subprocess.run(cmd, cwd=cwd, stdin=stdin, check=True)
 
 
-def extract(name: str) -> Path:
-    dest = WORK / name
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
-    with tarfile.open(SOURCES / f"{name}.tar.gz", "r:gz") as tf:
-        tf.extractall(dest, filter="tar")
-    entries = list(dest.iterdir())
-    if len(entries) == 1 and entries[0].is_dir():
-        tmp = WORK / f".{name}.root"
-        if tmp.exists():
-            shutil.rmtree(tmp)
-        entries[0].rename(tmp)
-        dest.rmdir()
-        tmp.rename(dest)
-    return dest
+def prepare_source() -> None:
+    if SOURCE_ROOT.exists():
+        shutil.rmtree(SOURCE_ROOT)
+    log(f"copy {SRC} -> {SOURCE_ROOT}")
+    shutil.copytree(SRC, SOURCE_ROOT, symlinks=True)
+    subprocess.run(["chmod", "-R", "u+w", str(SOURCE_ROOT)], check=True)
 
 
-def apply_file(dest: Path, path: Path) -> None:
-    log(f"patch {path}")
-    with open(path, "rb") as f:
-        run(["patch", "-d", str(dest), "-p1", "-s", "--batch"], stdin=f)
-
-
-def apply_direct(component: dict, dest: Path) -> None:
-    target_id = os.environ.get("TARGET_ID", "")
-    target_cfg = {}
-    if target_id:
-        target_cfg = tomllib.loads((REPO / "packaging/targets" / f"{target_id}.toml").read_text())
-    for rel in target_cfg.get("component_patches", {}).get(component["name"], []):
-        apply_file(dest, REPO / rel)
-    for rel in component.get("patches", []):
-        apply_file(dest, REPO / "patches" / rel)
+def source_dir(component: dict) -> Path:
+    recipe = RECIPES[component["name"]]
+    path = SOURCE_ROOT / recipe["src"]
+    if recipe["cwd"]:
+        path = path / recipe["cwd"]
+    if not path.is_dir():
+        raise SystemExit(f"build_inside: missing source directory {path}")
+    return path
 
 
 def find_checkouts(project: str) -> list[Path]:
@@ -75,7 +96,10 @@ def find_checkouts(project: str) -> list[Path]:
 
 def reset_checkout(checkout: Path) -> None:
     if (checkout / ".git").exists():
-        subprocess.run(["git", "-C", str(checkout), "checkout", "--", "."], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            ["git", "-C", str(checkout), "checkout", "--", "."],
+            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
 
 
 def apply_vendored_patches(components: list[dict]) -> None:
@@ -108,42 +132,72 @@ def apply_vendored_patches(components: list[dict]) -> None:
                     path = REPO / "patches" / rel
                     log(f"  {project}/{subdir or '.'} <- {rel}")
                     with open(path, "rb") as f:
-                        run(["patch", "-d", str(target), "-p1", "-s", "--batch"], stdin=f)
+                        run(["patch", "-d", str(target), "-p1", "-s", "--batch", "--no-backup-if-mismatch"], stdin=f)
 
 
 def main() -> None:
     data = tomllib.loads((REPO / "packaging/patches.toml").read_text())
     components = data["components"]
-    by_name = {c["name"]: c for c in components}
+    cargo_home = CARGO_HOME
+    if not cargo_home.is_dir():
+        raise SystemExit(f"build_inside: CARGO_HOME {cargo_home} is not a directory")
+    prepare_source()
 
-    # Extract and fetch everything first so vendored git checkouts exist before patching.
+    # Fetch every component first so vendored git checkouts exist before patching.
     for comp in components:
         name = comp["name"]
-        if name == "aero-applets":
-            continue
         if name not in RECIPES:
             raise SystemExit(f"build_inside: no recipe for component {name}")
-        recipe = RECIPES[name]
-        dest = extract(name)
-        apply_direct(comp, dest)
-        cwd = dest / recipe["cwd"] if recipe["cwd"] else dest
-        run(["cargo", "fetch", "--locked"], cwd=cwd)
-    # Our workspace also uses libcosmic; fetch before patching.
-    run(["cargo", "fetch", "--locked"], cwd=REPO)
+        run(["cargo", "fetch", "--locked"], cwd=source_dir(comp))
 
     apply_vendored_patches(components)
 
     for comp in components:
         name = comp["name"]
-        if name == "aero-applets":
-            continue
         recipe = RECIPES[name]
-        cwd = WORK / recipe["dir"] / recipe["cwd"] if recipe["cwd"] else WORK / recipe["dir"]
+        cwd = source_dir(comp)
         log(f"== build {name}")
         run(recipe["cmd"], cwd=cwd)
 
-    log("== build aero-applets workspace")
-    run(["just", "build"], cwd=REPO)
+    log("== strip release binaries")
+    release = TARGET_DIR / "release"
+    for p in sorted(release.iterdir()):
+        if not p.is_file() or p.is_symlink() or not os.access(p, os.X_OK):
+            continue
+        with open(p, "rb") as f:
+            if f.read(4) != b"\x7fELF":
+                continue
+        log(f"strip {p.name}")
+        run(["strip", "--strip-unneeded", str(p)])
+
+    # Arch rolling ships libdisplay-info 0.4 (soname 4); Pop/Fedora/openSUSE
+    # ship 0.3 (soname 3). Carry the 0.3 runtime library for cosmic-comp and
+    # give that binary a private $ORIGIN/../lib RPATH so one portable build runs
+    # on every supported family.
+    libs_dir = TARGET_DIR / "aerospace-libs"
+    libs_dir.mkdir(parents=True, exist_ok=True)
+    ldd_out = subprocess.run(["ldd", str(release / "cosmic-comp")],
+                             capture_output=True, text=True, check=True).stdout
+    lib_path = None
+    for line in ldd_out.splitlines():
+        if "libdisplay-info.so.3 =>" in line:
+            lib_path = Path(line.split("=>", 1)[1].strip().split()[0])
+            break
+    if lib_path is None or not lib_path.is_file():
+        raise SystemExit(f"build_inside: could not resolve libdisplay-info.so.3: {ldd_out}")
+    shutil.copy2(lib_path, libs_dir / "libdisplay-info.so.3")
+    for p in sorted(release.iterdir()):
+        if not p.is_file() or p.is_symlink() or not os.access(p, os.X_OK):
+            continue
+        with open(p, "rb") as f:
+            if f.read(4) != b"\x7fELF":
+                continue
+        needed = subprocess.run(["patchelf", "--print-needed", str(p)],
+                                capture_output=True, text=True, check=True).stdout.splitlines()
+        if "libdisplay-info.so.3" in needed:
+            log(f"set RPATH on {p.name}")
+            run(["patchelf", "--set-rpath", "$ORIGIN/../lib", str(p)])
+
     log("ALL BUILT")
 
 

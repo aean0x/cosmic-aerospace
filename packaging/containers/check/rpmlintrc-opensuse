@@ -1,0 +1,2 @@
+# openSUSE rpmlint's hash-section rule flags the private RPATH library.
+addFilter("missing-hash-section")

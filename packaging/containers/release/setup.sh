@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Pop!_OS 26.04 ABI builder image (Ubuntu 26.04 + Pop release repo).
+# Build the single pinned Ubuntu 26.04 (glibc 2.43) release compiler image.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 cp /keys/pop-archive-keyring.gpg /usr/share/keyrings/pop-archive-keyring.gpg
@@ -18,7 +18,7 @@ for c in chown chgrp dpkg-statoverride; do
 done
 apt-get update -qq
 apt-get install -y --no-install-recommends \
-  build-essential pkg-config git curl ca-certificates just rustc cargo file \
+  build-essential pkg-config git curl ca-certificates xz-utils patch just rustc cargo file patchelf \
   libssl-dev libwayland-dev libwayland-cursor0 libwayland-egl-backend-dev \
   libxkbcommon-dev libxkbcommon-x11-dev libudev-dev libinput-dev libseat-dev \
   libgbm-dev libegl1-mesa-dev libgles2-mesa-dev libdisplay-info-dev \
@@ -33,6 +33,7 @@ apt-get install -y --no-install-recommends \
   libcairo2-dev librsvg2-bin gettext desktop-file-utils libsystemd-dev \
   libdav1d-dev libpci-dev libacl1-dev libcap-dev libflatpak-dev python3
 dpkg --configure -a || apt-get -f install -y
+rustc --version | grep -q '^rustc 1\.95\.0' || { echo "release-builder: expected rustc 1.95.0" >&2; exit 1; }
 rm -f /usr/local/bin/chown /usr/local/bin/chgrp /usr/local/bin/dpkg-statoverride
 rm -f /usr/sbin/policy-rc.d
 apt-get clean

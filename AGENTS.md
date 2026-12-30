@@ -23,7 +23,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | change compositor glass, SSD frames, captions, animations, Peek, or shadows | `patches/cosmic-comp/` |
 | change the Superbar background or unified tray hover framing | `patches/cosmic-panel/` |
 | change COSMIC app header-bar behavior (SSD close-button hide) | `patches/cosmic-apps/` |
-| share Nix option tables, session vars, GTK settings, systemd user units, glass config fields, asset sources, or iced vendored patches | `nix/lib/common.nix`; `nix/lib/icon-aliases.nix`; `nix/lib/iced-patch.nix` |
+| share Nix option tables, session vars, GTK settings, systemd user units, glass config fields, asset sources, patch lists, or iced vendored patches | `nix/lib/common.nix`; `nix/lib/icon-aliases.nix`; `nix/lib/patches.nix`; `nix/lib/iced-patch.nix`; `nix/pkgs/aerospace-src.nix` |
 | wire theme tokens, activation, GTK/Qt/sound themes, or module options | `nix/modules/{nixos,home-manager}.nix`; `nix/lib/cosmic-config-writer.nix`; `nix/overlays.nix`; `nix/pkgs/{aero-applets,aero-glass-assets,atp-assets}.nix` |
 | generate/change GTK/Qt/Firefox CSS, theme RON, caption, orb, or icon assets | `assets/config/render-assets.py`; `assets/config/`; `assets/captions/`; `assets/orbs/`; `assets/icons/` |
 | look up Aero/DWM design constants and guardrails | `.agents/skills/aero-design-reference/SKILL.md` |
@@ -31,6 +31,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | verify glass borders, GTK/browser titlebar seams, taskbar parity, or caption hover glows, or whether a frame has an Aero glass border at all (mathematical pixel checks, corner-anchored) | `scripts/stage2-visual-loop/glass_seam_verify.py` (`--check seam,taskbar-parity,caption-glow,glass-border,freshness`; tests: `scripts/stage2-visual-loop/test_glass_seam_verify.py`) |
 | re-film the product demo | `scripts/demo-video/` |
 | test distro VM installs or rebase COSMIC Epoch | `.omp/skills/distro-vm-testing/SKILL.md`; `.omp/skills/cosmic-rebase/SKILL.md` |
+| build portable release binaries/packages, run release checks, or push the Nix cache | `packaging/build-binaries.sh`; `packaging/build.py`; `packaging/check-release.sh`; `scripts/check-release-tag.sh`; `scripts/push-cache.sh`; `.github/workflows/release.yml` |
 
 ## Reuse & Lean Codebase Rules
 
@@ -78,7 +79,7 @@ Read `reference/PERFORMANCE_GUIDE.md` before changing rendering, redraw, animati
 5. **Assets:** Prefer vector/shader/CSS. Never commit an AI-upscaled or regenerated bitmap without explicit owner side-by-side (Original vs. New) sign-off.
 6. **Hosts:** Compile and test only on `nix-pc`; never run `cargo` or `nix build` on an edit-only host. Take every screenshot in an isolated nested Wayland session. Never touch the live desktop, reboot `nix-pc`, or kill `display-manager.service`.
 7. **Host-agnostic Nix:** Never hardcode hostnames, display names, GPU PCI IDs, or private IPs in `nix/` or repo docs.
-8. **Git:** Branch from `origin/main`; stage files by name (never `git add .`, `git add -A`, or `git commit -a`). Attribute every commit to `aean <3682177+aean0x@users.noreply.github.com>`. One change lands as one PR into `main`, with verification evidence (nested screenshots for visual changes).
+8. **Git:** Branch from `origin/dev`; stage files by name (never `git add .`, `git add -A`, or `git commit -a`). Attribute every commit to `aean <3682177+aean0x@users.noreply.github.com>`. One change lands as one PR into `dev`; PRs must be up to date with `dev` before merging (auto-merge rebases them onto `dev`, and the building lane re-tests after a rebase). Only the owner promotes `dev` to `main`, fast-forward only: `git push origin <dev-sha>:main`; releases/tags are cut from `main` only. The release workflow publishes only `v*` tags that point at `main` commits. Include verification evidence (nested screenshots for visual changes).
 9. **Blockers are valid:** `"Blocked: <reason>, tried <x>"` is a finished report.
 
 ## Verify

@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=OpenXplorer
+GenericName=File Explorer
+Keywords=File Explorer;file explorer;File Manager;files;folders;openxplorer;SMB;NAS;network;archives;
+Comment=Windows-style native file manager for COSMIC Aerospace
+Exec=/usr/lib/aerospace/bin/openxplorer-native %U
+TryExec=/usr/lib/aerospace/bin/openxplorer-native
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;
+StartupNotify=true
+StartupWMClass=io.winspace.Development
+Actions=NewWindow;
+
+[Desktop Action NewWindow]
+Name=New window
+Exec=/usr/lib/aerospace/bin/openxplorer-native --new-window

@@ -12,8 +12,9 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 | `nix/lib/cosmic-config-writer.nix` | Helper for writing COSMIC RON/v2 config files idempotently |
 | `nix/lib/glass-presets.nix` | Stock Windows 7 `themecpl.dll` glass colorization presets (Sky default `#74B8FC` and all 16 presets) |
 | `nix/lib/icon-aliases.nix` | Target-grouped cross-framework icon alias table for Windows 7 Aero icons |
-| `nix/overlays.nix` | Applies `patches/` overlays to `cosmic-comp`, `cosmic-panel`, `cosmic-workspaces`, `cosmic-settings`, `cosmic-files` (`cosmic-applets` runs stock from nixpkgs) and exposes `aero-applets` & asset packages |
-| `nix/pkgs/{aero-applets,aero-glass-assets,atp-assets}.nix` | Package derivations for Rust applets and theme/glass assets |
+| `nix/lib/patches.nix` | Single reader for `packaging/patches.toml` direct and vendored patch lists |
+| `nix/overlays.nix` | Applies `patches/` overlays to COSMIC components and exposes `aero-applets`, `aerospace-src`, and asset packages |
+| `nix/pkgs/{aero-applets,aerospace-src,aero-glass-assets,atp-assets}.nix` | Package derivations for Rust applets, the patched release source tree, and theme/glass assets |
 | `nix/checks/multi-host-eval.nix` | Multi-host (`laptop` + `desktop-pc`) evaluation check ensuring modules stay host-agnostic |
 
 ## Non-negotiables for `nix/`

@@ -2,8 +2,7 @@ id = "opensuse"
 distro = "openSUSE Tumbleweed (COSMIC)"
 package_format = "rpm"
 package_arch = "x86_64"
-container_image = "localhost/opensuse-builder:tumbleweed"
-base_image = "docker.io/opensuse/tumbleweed:latest"
+base_image = "docker.io/opensuse/tumbleweed@sha256:3bb1bff7332c93670a93dba5a8a39ca36503e38287ffa050039cb614294e3884"
 runtime_deps = [
   "cosmic-bg",
   "cosmic-launcher",
