@@ -8,9 +8,32 @@ Vulkan adapters reported the panel display surface as unsupported, forcing a sof
 Retry display binding once the renderer is available, build default feedback from the panel
 EGL render node when available, and keep the v3 global as fallback.
 ---
---- a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs	1970-01-01 01:00:01.000000000 +0100
-+++ b/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs	2026-12-25 19:22:31.493838001 +0100
-@@ -6,6 +6,7 @@
+ cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs      |  6 +++++
+ .../src/xdg_shell_wrapper/shared_state.rs          | 29 ++++++++++++++++++++--
+ 2 files changed, 33 insertions(+), 2 deletions(-)
+
+diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs
+index f9fc5f5..1443edf 100644
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs
+@@ -138,6 +138,12 @@ pub fn run(
+ 
+         event_loop.dispatch(dispatch_timeout, &mut global_state)?;
+ 
++        if global_state.server_state.dmabuf_state.is_none()
++            && global_state.space.renderer().is_some()
++        {
++            global_state.bind_display(&s_dh);
++        }
++
+         // rendering
+         {
+             let space = &mut global_state.space;
+diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs
+index 80584db..441a565 100644
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs
+@@ -6,6 +6,7 @@ use cctk::wayland_client::Proxy;
  use itertools::Itertools;
  use sctk::reexports::client::protocol::wl_surface::WlSurface;
  use sctk::shell::WaylandSurface;
@@ -18,7 +41,7 @@ EGL render node when available, and keep the v3 global as fallback.
  use smithay::backend::input::KeyState;
  use smithay::backend::renderer::damage::OutputDamageTracker;
  use smithay::backend::renderer::element::surface::{
-@@ -18,7 +19,7 @@
+@@ -18,7 +19,7 @@ use smithay::input::keyboard::FilterResult;
  use smithay::reexports::wayland_server::DisplayHandle;
  use smithay::utils::SERIAL_COUNTER;
  use smithay::wayland::compositor::with_states;
@@ -26,8 +49,8 @@ EGL render node when available, and keep the v3 global as fallback.
 +use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
  use smithay::wayland::fractional_scale::with_fractional_scale;
  use tracing::{error, info};
-
-@@ -138,14 +139,38 @@
+ 
+@@ -138,14 +139,38 @@ impl GlobalState {
  impl GlobalState {
      /// bind the display for the space
      pub fn bind_display(&mut self, dh: &DisplayHandle) {
@@ -67,18 +90,3 @@ EGL render node when available, and keep the v3 global as fallback.
                  self.server_state.dmabuf_state.replace((state, global));
              }
          }
---- a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs	1970-01-01 01:00:01.000000000 +0100
-+++ b/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs	2026-12-25 19:22:31.494837989 +0100
-@@ -138,6 +138,12 @@
-
-         event_loop.dispatch(dispatch_timeout, &mut global_state)?;
-
-+        if global_state.server_state.dmabuf_state.is_none()
-+            && global_state.space.renderer().is_some()
-+        {
-+            global_state.bind_display(&s_dh);
-+        }
-+
-         // rendering
-         {
-             let space = &mut global_state.space;

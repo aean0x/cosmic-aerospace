@@ -1,28 +1,28 @@
 diff --git a/cosmic-panel-bin/src/space/overflow.rs b/cosmic-panel-bin/src/space/overflow.rs
-index fc3bb67..c71b225 100644
+index be3db39..094ce76 100644
 --- a/cosmic-panel-bin/src/space/overflow.rs
 +++ b/cosmic-panel-bin/src/space/overflow.rs
-@@ -166,6 +166,7 @@ impl PanelSpace {
+@@ -147,6 +147,7 @@ impl PanelSpace {
                  input_region: None,
                  parent: self.layer.as_ref().unwrap().wl_surface().clone(),
                  grab: true,
 +                grab_forwarded: true,
                  pending_initial_commit: false,
                  blur_surface,
-                 corner_radius,
+                 corner_radius: None,
 diff --git a/cosmic-panel-bin/src/space/wrapper_space.rs b/cosmic-panel-bin/src/space/wrapper_space.rs
-index 9843875..c237a31 100644
+index 4667cb9..f78baef 100644
 --- a/cosmic-panel-bin/src/space/wrapper_space.rs
 +++ b/cosmic-panel-bin/src/space/wrapper_space.rs
-@@ -437,6 +437,7 @@ impl WrapperSpace for PanelSpace {
+@@ -435,6 +435,7 @@ impl WrapperSpace for PanelSpace {
                      .map(|p| p.wl_surface().clone())
                      .unwrap_or(self.layer.as_ref().unwrap().wl_surface().clone()),
                  grab: true,
 +                grab_forwarded: false,
                  pending_initial_commit: true,
                  blur_surface: None,
-                 corner_radius: None,
-@@ -466,7 +467,7 @@ impl WrapperSpace for PanelSpace {
+                 corner_radius: start_corner_radius,
+@@ -451,7 +452,7 @@ impl WrapperSpace for PanelSpace {
          seat: wl_seat::WlSeat,
          serial: u32,
      ) -> anyhow::Result<()> {
@@ -163,7 +163,7 @@ index 208ce88..d017aa0 100644
              self.space.dirty_popup(&dh, surface);
          } else if role == "zwlr_layer_surface_v1".into() {
 diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
-index d48d491..313660f 100644
+index 5840bb5..4525eaa 100644
 --- a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
 +++ b/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
 @@ -95,6 +95,9 @@ pub struct PanelPopup {
@@ -176,7 +176,7 @@ index d48d491..313660f 100644
      /// `c_popup` has not been committed yet, so it is not mapped and may still
      /// be grabbed. See [`PanelPopup::map`].
      pub pending_initial_commit: bool,
-@@ -119,10 +122,11 @@ impl PanelPopup {
+@@ -117,10 +120,11 @@ impl PanelPopup {
      }
  
      /// Forward an `xdg_popup.grab` request from the embedded client.

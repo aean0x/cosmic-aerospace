@@ -23,7 +23,7 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 | `patches/cosmic-comp/0015-clip-corner-glow-damage.patch` | Clips corner-glow shader work to visible corner regions |
 | `patches/cosmic-comp/0016-universal-aero-glass-parity.patch` | Unifies glass gradient and border strokes across window frames, CSD apps, and the Superbar |
 | `patches/cosmic-comp/0017-aero-caption-hover-glow.patch` | AeroThemePlasma `smodglow` caption-button hover glow textures on SSD titlebars |
-| `patches/cosmic-comp/0018-config-driven-glass-layer-frames.patch` | Default-on config-driven Aero glass frame for layer-shell surfaces (e.g. `cosmic-launcher`) with exclusion list |
+| `patches/cosmic-comp/0018-config-driven-glass-layer-frames.patch` | Default-on universal Aero glass frame for floating Top/Overlay layer surfaces (e.g. `cosmic-launcher`) and depth-1 layer xdg popups; self-glassed surfaces opt out with a protocol corner radius |
 | `patches/cosmic-comp/0022-aero-perf-hotpaths.patch` | Stabilizes caption/indicator/peek element ids, shares resolved Aero config and assets via `Arc`, clips ring/shadow interior damage, skips dead frost/no-op work, and removes hot-path allocations |
 | `patches/cosmic-comp/0026-aero-fractional-output-and-popup-workarea.patch` | Ceils logical output geometry at fractional scale and constrains layer-shell popups to the non-exclusive work area, keeping panel popups above the bar and panel/background surfaces flush to the physical output edge |
 | `patches/cosmic-comp/0027-aero-window-close-animation.patch` | Reverse-open Aero close animation for floating windows, deferred close dispatch through shell/SSD/toplevel-management close requests |
@@ -31,9 +31,9 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 | `patches/cosmic-comp/0029-hold-client-buffers-until-vblank.patch` | Upstream candidate, not Aerospace-specific: holds queued KMS frame client buffers until vblank so explicit-sync release points do not fire while the GPU still samples them on drivers without implicit dmabuf fences (NVIDIA); clipped surface elements expose their buffer for lifetime tracking while staying ineligible for scanout. Submit upstream after shell polishing stabilizes; drop after merge |
 | `patches/smithay/0001-output-logical-size-ceil.patch` | Vendored `smithay` layer-map and xdg-output logical size ceiling at fractional scale (matches `Space::output_geometry`) |
 | `patches/cosmic-panel/0001-win7-superbar-gloss-background.patch` | `40 px` glossy Superbar background surface |
-| `patches/cosmic-panel/0002-win7-tray-hover-framing.patch` | Unified Win7 tray hover framing (twin faded 1px vertical glass borders + bottom-anchored triangular glow spike, full panel height), ~25% narrower single-icon right-wing tray cells, and universal Win7 Aero glass framing around stock COSMIC applet popups without double-framing `com.aerospace.*` flyouts |
+| `patches/cosmic-panel/0002-win7-tray-hover-framing.patch` | Unified Win7 tray hover framing (twin faded 1px vertical glass borders + bottom-anchored triangular glow spike, full panel height), ~25% narrower single-icon right-wing tray cells, and an explicit corner-radius self-glass marker on the Start menu popup |
 | `patches/cosmic-panel/0003-fix-inverted-blur-hook-and-unset.patch` | Isolated fix for inverted `blur_hook` comparison and missing `unset_blur_region` commit hook in `ext_background_effect.rs` |
-| `patches/cosmic-panel/0004-decouple-popup-dirty-and-render-order.patch` | Stops `dirty_popup` from dirtying/relayouting the Superbar and renders dirty popups ahead of the bar |
+| `patches/cosmic-panel/0004-decouple-popup-dirty-and-render-order.patch` | Stops `dirty_popup` from dirtying/relayouting the Superbar and renders dirty popups ahead of the bar, skipping empty frame-0 popup commits |
 | `patches/cosmic-panel/0005-dmabuf-v4-default-feedback.patch` | Advertises `zwp_linux_dmabuf_v1` v4 default feedback on the embedded panel server so `wgpu` applets pick the hardware GPU |
 | `patches/cosmic-panel/0007-recreate-popup-egl-surface.patch` | Recreates popup EGL surfaces at the configured size instead of in-place `wl_egl_window_resize`, so the first popup frame after a configure does not draw into the stale placeholder back buffer and flash shadow-only |
 | `patches/cosmic-workspaces/0001-aero-glass-overview.patch` | `cosmic-workspaces-epoch` overview: Aero glass sidebar rail and per-window glass cards (blur tracked on the outer card), shadowed icon+title headers, small Aero close buttons |
@@ -48,6 +48,7 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 3. **Preserve locked CSD browser geometry:** Do not regress the `8 px` hollow `ShadowShader` cutout or break seamless titlebar-to-side-border luminance parity on Chromium/Brave. Keep dark-wallpaper tab legibility via subtle frosted `colorBalance` / shimmer floor without turning bright-wallpaper glass opaque.
 4. **Update hunk counts & tests cleanly:** When editing unified diffs by hand, verify `@@` hunk line counts and matching unit tests in `aero_config.rs` before building on `nix-pc`.
 5. **Glass tint follows the live COSMIC theme accent:** Derive every client-side glass overlay from `theme.cosmic().accent_color()` with the shared `glass_overlay_stops` curve (`aero-common` `dwm.rs`). Never bake Sky, slate, or any other fixed blue RGB into a new glass surface.
+6. **Universal popup frames live in `cosmic-comp`:** Applets and `cosmic-panel` submit popup content only; mark a self-glassed popup with an explicit protocol corner radius instead of adding a namespace exception.
 
 ## Verify
 

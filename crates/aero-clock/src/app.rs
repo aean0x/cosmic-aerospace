@@ -3,8 +3,9 @@ use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aero_common::prelude::*;
+use crate::notifications;
 use cosmic::cosmic_config::{self, ConfigGet, CosmicConfigEntry};
-use cosmic::iced::core::text::{LineHeight, Wrapping};
+use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, LineHeight, Wrapping};
 use cosmic::iced::futures::{SinkExt, channel::mpsc};
 use cosmic::iced::stream;
 use cosmic::widget::calendar::{CalendarModel, calendar};
@@ -13,11 +14,10 @@ use jiff::ZonedDateTime;
 use jiff::civil::{Date, Weekday};
 
 const COSMIC_TIME_CONFIG_ID: &str = "com.system76.CosmicAppletTime";
-const POPUP_W: u32 = 388;
-/// Fixed frame height so preview_glass_frame (whose base stack layer is the 96 px corner-glow
-/// sprite) never clips the COSMIC month calendar below the clock header.
-const POPUP_H: f32 = 396.0;
+const POPUP_W: u32 = 372;
+const POPUP_MAX_H: f32 = 680.0;
 static CLOCK_POPUP_AUTOSIZE_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("aero-clock-popup-autosize"));
+aero_common::define_config_watch!(NotificationsDndWatch, "do_not_disturb", bool, |cfg| cfg.get("do_not_disturb").unwrap_or(false));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DateOrder { MdySlash, DmyDot, DmySlash, YmdDash }
@@ -93,13 +93,18 @@ impl CosmicConfigEntry for CosmicTimeConfig {
 pub enum Message {
     Tick, TogglePopup, PopupClosed(window::Id), SelectDate(Date), PrevMonth, NextMonth,
     OpenDateTimeSettings, TimeConfigChanged(CosmicTimeConfig), PanelHeightChanged(u32),
+    NotificationEvent(notifications::Output), DismissNotification(u32), ActivateNotification(u32),
+    ClearNotifications, SetDoNotDisturb(bool), DndChanged(bool),
     Surface(surface::Action<Message>), Pointer(window::Id, bool, Option<bool>),
 }
 
 pub struct AeroClock {
     core: app::Core, now: ZonedDateTime, popup: Option<window::Id>, calendar_model: CalendarModel,
     time_config: CosmicTimeConfig, locale: LocalePrefs, panel_height: u32,
-    system_accent_rgb: [f32; 3], follow_cosmic_accent: bool, hovered: bool, pressed: bool,
+    notifications: Vec<notifications::Notification>,
+    notifications_tx: Option<tokio::sync::mpsc::Sender<notifications::Input>>,
+    do_not_disturb: bool,
+    hovered: bool, pressed: bool,
 }
 
 impl AeroClock {
@@ -116,15 +121,108 @@ impl AeroClock {
         };
         stack(vec![mk(content.clone(), 1.0, Color::from_rgba(0.0, 0.0, 0.0, 0.65)), mk(content, 0.0, Color::WHITE)]).width(Length::Fill).into()
     }
+    fn notification_icon(icon: &str) -> Option<Element<'static, Message>> {
+        if icon.is_empty() { return None; }
+        let path = icon.strip_prefix("file://").unwrap_or(icon);
+        let path = std::path::Path::new(path);
+        let sized = if path.is_absolute() && path.exists() {
+            widget::icon::from_path(path.to_path_buf()).icon()
+        } else {
+            widget::icon::from_name(icon).size(16).icon()
+        };
+        Some(sized.size(16).into())
+    }
+
+    fn notification_item(n: &notifications::Notification) -> Element<'_, Message> {
+        let (navy, ink, muted) = (
+            Color::from_rgb8(0, 51, 153),
+            Color::from_rgb8(34, 34, 34),
+            Color::from_rgb8(90, 102, 112),
+        );
+        let mut meta_items: Vec<Element<'_, Message>> = Vec::new();
+        if let Some(icon) = Self::notification_icon(&n.app_icon) { meta_items.push(icon); }
+        meta_items.push(ui::txt1(&n.app_name, 11.5, navy, true, true));
+        meta_items.push(ui::txt1(n.age_label(), 11.0, muted, false, false));
+        let mut body_items: Vec<Element<'_, Message>> = vec![row::with_children(meta_items).spacing(4).align_y(Vertical::Center).into()];
+        if !n.summary.is_empty() { body_items.push(ui::txt1(&n.summary, 12.0, ink, true, true)); }
+        if !n.body.is_empty() {
+            body_items.push(
+                widget::text::text(n.body.clone()).size(11.5).font(segoe_ui())
+                    .class(cosmic::theme::Text::Color(ink)).wrapping(Wrapping::Word)
+                    .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(2))).width(Length::Fill).into()
+            );
+        }
+        let click: Element<'_, Message> = mouse_area(column::with_children(body_items).spacing(1).width(Length::Fill))
+            .on_press(Message::ActivateNotification(n.id)).into();
+        let close = widget::button::custom(widget::icon::from_name("window-close-symbolic").size(13).symbolic(true).icon())
+            .padding([2, 2]).on_press(Message::DismissNotification(n.id)).class(cosmic::theme::Button::Text);
+        container(row::with_children(vec![click, close.into()]).spacing(4).align_y(Vertical::Center).width(Length::Fill))
+            .width(Length::Fill).padding([5, 6])
+            .class(ui::box_class(Some(Background::Color(Color::from_rgb8(248, 251, 255))), Color::from_rgb8(205, 215, 219), 1.0, 3.0))
+            .into()
+    }
+
+    fn notifications_section(&self) -> Element<'_, Message> {
+        let (navy, link) = (Color::from_rgb8(0, 51, 153), Color::from_rgb8(0, 102, 204));
+        let mut rows: Vec<Element<'_, Message>> = Vec::new();
+        let mut header_items: Vec<Element<'_, Message>> = vec![ui::txt("Notifications", 12.5, navy, true), widget::space::horizontal().width(Length::Fill).into()];
+        if !self.notifications.is_empty() {
+            let clear = widget::button::custom(ui::txt("Clear all", 11.5, link, false))
+                .padding([1, 4]).on_press(Message::ClearNotifications)
+                .class(ui::btn_class(move |hov, _| ui::btn_style(None, Color::TRANSPARENT, 0.0, 2.0, Some(if hov { Color::from_rgb8(51, 153, 255) } else { link }))));
+            header_items.push(clear.into());
+        }
+        rows.push(row::with_children(header_items).width(Length::Fill).align_y(Vertical::Center).into());
+        rows.push(
+            row::with_children(vec![
+                widget::toggler(self.do_not_disturb).on_toggle(Message::SetDoNotDisturb).text_size(11.5).width(Length::Fill).label("Do not disturb".to_string()).into()
+            ]).align_y(Vertical::Center).into()
+        );
+        if !self.notifications.is_empty() {
+            let items: Vec<Element<'_, Message>> = self.notifications.iter().rev().map(Self::notification_item).collect();
+            let list_h = self.notifications.iter().map(|n| 34.0 + if n.summary.is_empty() { 0.0 } else { 16.0 } + if n.body.is_empty() { 0.0 } else { 30.0 }).sum::<f32>()
+                + self.notifications.len().saturating_sub(1) as f32 * 4.0;
+            let list = widget::scrollable(column::with_children(items).spacing(4).width(Length::Fill))
+                .height(Length::Fixed(list_h.clamp(36.0, 220.0)));
+            rows.push(list.into());
+        }
+        container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill).padding([2, 4, 2, 4]).into()
+    }
+
+    fn notification_puck(pm: &PanelMetrics) -> Element<'static, Message> {
+        let d = if pm.small_icons { 10.0 } else { 12.0 };
+        let base = container(widget::space::horizontal())
+            .width(Length::Fixed(d)).height(Length::Fixed(d))
+            .class(ui::box_class(Some(ui::vgrad(&[
+                (0.0, Color::from_rgb8(170, 220, 250)),
+                (0.42, Color::from_rgb8(74, 160, 224)),
+                (1.0, Color::from_rgb8(28, 100, 175)),
+            ])), Color::from_rgba(0.0, 0.0, 0.0, 0.55), 1.0, d / 2.0));
+        let gloss = container(widget::space::horizontal())
+            .width(Length::Fixed((d * 0.44).max(4.0))).height(Length::Fixed((d * 0.20).max(2.0)))
+            .class(ui::box_class(Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.58))), Color::TRANSPARENT, 0.0, 4.0));
+        stack(vec![
+            base.into(),
+            container(gloss).width(Length::Fixed(d)).height(Length::Fixed(d))
+                .align_x(Horizontal::Center).align_y(Vertical::Top)
+                .padding(Padding::new(0.0).top((d * 0.16).max(1.0))).into(),
+        ]).width(Length::Fixed(d)).height(Length::Fixed(d)).into()
+    }
+
     fn view_flyout(&self) -> Element<'_, Message> {
         let hdr = container(ui::txt(self.time_str(true), 22.0, Color::from_rgb8(19, 40, 61), false)).width(Length::Fill).align_x(Horizontal::Center);
         let cal = calendar(&self.calendar_model, Message::SelectDate, || Message::PrevMonth, || Message::NextMonth, self.first_day());
-        let card = container(column::with_children(vec![hdr.into(), ui::hline(Color::from_rgb8(214, 229, 245)), cal.into()]).spacing(4).width(Length::Fill))
+        let mut parts: Vec<Element<'_, Message>> = vec![hdr.into(), ui::hline(Color::from_rgb8(214, 229, 245))];
+        if !self.notifications.is_empty() || self.do_not_disturb {
+            parts.push(self.notifications_section());
+            parts.push(ui::hline(Color::from_rgb8(214, 229, 245)));
+        }
+        parts.push(cal.into());
+        let card = container(column::with_children(parts).spacing(4).width(Length::Fill))
             .width(Length::Fill).height(Length::Shrink).padding([8, 2, 6, 2])
             .class(ui::box_class(Some(Background::Color(Color::WHITE)), Color::from_rgb8(75, 100, 120), 1.0, 4.0));
-        let frame = aero_common::preview_glass::preview_glass_frame(card, aero_common::preview_glass::preview_glass_accent(self.follow_cosmic_accent, self.system_accent_rgb), Padding::from(7), POPUP_W as f32, Some(POPUP_H));
-        widget::autosize::autosize(frame, CLOCK_POPUP_AUTOSIZE_ID.clone())
-            .limits(Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(520.0)).into()
+        widget::autosize::autosize(card, CLOCK_POPUP_AUTOSIZE_ID.clone())
+            .limits(Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(POPUP_MAX_H)).into()
     }
 }
 
@@ -147,21 +245,19 @@ impl cosmic::Application for AeroClock {
     fn core(&self) -> &app::Core { &self.core }
     fn core_mut(&mut self) -> &mut app::Core { &mut self.core }
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
-        let (now, sys) = (ZonedDateTime::now(), cosmic::theme::system_preference());
+        let now = ZonedDateTime::now();
         let today = now.date();
         (Self {
             core, now, popup: None, calendar_model: CalendarModel::new(today, today), time_config: CosmicTimeConfig::load(),
             locale: parse_locale_prefs(&detect_system_locale_raw()), panel_height: panel_height_px(),
-            system_accent_rgb: system_accent_rgb(sys.cosmic()), follow_cosmic_accent: load_follow_cosmic_accent(),
+            notifications: Vec::new(), notifications_tx: None, do_not_disturb: notifications::load_do_not_disturb(),
             hovered: false, pressed: false,
         }, cosmic::command::set_theme(win7_light_menu_theme()))
     }
-    fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
-        self.system_accent_rgb = system_accent_rgb(t); self.follow_cosmic_accent = load_follow_cosmic_accent();
+    fn system_theme_update(&mut self, _: &[&'static str], _t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
         cosmic::command::set_theme(win7_light_menu_theme())
     }
     fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
-        self.system_accent_rgb = system_accent_rgb(cosmic::theme::system_preference().cosmic()); self.follow_cosmic_accent = load_follow_cosmic_accent();
         cosmic::command::set_theme(win7_light_menu_theme())
     }
     fn on_close_requested(&self, id: window::Id) -> Option<Message> { Some(Message::PopupClosed(id)) }
@@ -177,6 +273,8 @@ impl cosmic::Application for AeroClock {
             panel_size_subscription().map(Message::PanelHeightChanged),
             cosmic_config::config_subscription::<_, CosmicTimeConfig>(std::any::TypeId::of::<CosmicTimeConfig>(), std::borrow::Cow::Borrowed(COSMIC_TIME_CONFIG_ID), 1)
                 .map(|u| Message::TimeConfigChanged(u.config)),
+            NotificationsDndWatch::subscription(notifications::CONFIG_ID).map(Message::DndChanged),
+            notifications::subscription().map(Message::NotificationEvent),
             cosmic::iced::event::listen_with(|ev, _, id| match ev {
                 Event::Mouse(mouse::Event::CursorEntered | mouse::Event::CursorMoved { .. }) => Some(Message::Pointer(id, true, None)),
                 Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Unfocused) => Some(Message::Pointer(id, false, Some(false))),
@@ -207,7 +305,7 @@ impl cosmic::Application for AeroClock {
                         let (new_id, pm) = (window::Id::unique(), PanelMetrics::for_height(app.panel_height));
                         app.popup = Some(new_id);
                         let s = app.core.applet.get_popup_settings(app.core.main_window_id().unwrap(), new_id, None, None, None);
-                        ui::configure_taskbar_popup(s, Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(520.0),
+                        ui::configure_taskbar_popup(s, Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(POPUP_MAX_H),
                             true, Rectangle { x: 0, y: 0, width: app.slot_w(&pm).round() as i32, height: pm.bar_h.round() as i32 },
                             TASKBAR_POPUP_GAP_PX, (Anchor::Top, Gravity::Top))
                     },
@@ -220,6 +318,40 @@ impl cosmic::Application for AeroClock {
             Message::OpenDateTimeSettings => { ui::spawn_settings(Some("time")); return ui::destroy_popup(self.popup.take()); }
             Message::TimeConfigChanged(c) => { self.time_config = c; self.now = ZonedDateTime::now(); }
             Message::PanelHeightChanged(h) => self.panel_height = h,
+            Message::NotificationEvent(ev) => match ev {
+                notifications::Output::Ready(tx) => self.notifications_tx = Some(tx),
+                notifications::Output::Notification(n) => notifications::upsert(&mut self.notifications, n),
+                notifications::Output::Closed(id) => notifications::remove(&mut self.notifications, id),
+            },
+            Message::DismissNotification(id) => {
+                notifications::remove(&mut self.notifications, id);
+                if let Some(tx) = self.notifications_tx.clone() {
+                    tokio::spawn(async move { let _ = tx.send(notifications::Input::Dismiss(id)).await; });
+                }
+            }
+            Message::ActivateNotification(id) => {
+                let Some(n) = self.notifications.iter().find(|n| n.id == id) else { return Task::none(); };
+                let Some(action) = n.preferred_action().map(str::to_string) else {
+                    notifications::remove(&mut self.notifications, id);
+                    if let Some(tx) = self.notifications_tx.clone() {
+                        tokio::spawn(async move { let _ = tx.send(notifications::Input::Dismiss(id)).await; });
+                    }
+                    return Task::none();
+                };
+                if let Some(tx) = self.notifications_tx.clone() {
+                    tokio::spawn(async move { let _ = tx.send(notifications::Input::Activate { id, action }).await; });
+                }
+            }
+            Message::ClearNotifications => {
+                let ids: Vec<u32> = self.notifications.drain(..).map(|n| n.id).collect();
+                if let Some(tx) = self.notifications_tx.clone() {
+                    tokio::spawn(async move {
+                        for id in ids { let _ = tx.send(notifications::Input::Dismiss(id)).await; }
+                    });
+                }
+            }
+            Message::SetDoNotDisturb(v) => { self.do_not_disturb = v; notifications::save_do_not_disturb(v); }
+            Message::DndChanged(v) => self.do_not_disturb = v,
             Message::Surface(a) => return surface::surface_task(a),
         }
         Task::none()
@@ -236,7 +368,15 @@ impl cosmic::Application for AeroClock {
                 Self::centered_line(format_date(self.now.date(), self.locale.date_order), pm.clock_font_size, pm.clock_line_h),
             ]).spacing(1).align_x(Horizontal::Center).width(Length::Fill).height(Length::Shrink).into()
         };
-        let btn = widget::button::custom(ui::centered(content))
+        let button_content: Element<'_, Message> = if self.notifications.is_empty() {
+            ui::centered(content)
+        } else {
+            let base = container(content).width(Length::Fill).height(Length::Fill).align_x(Horizontal::Center).align_y(Vertical::Center);
+            let puck = container(Self::notification_puck(&pm)).width(Length::Fill).height(Length::Fill)
+                .align_x(Horizontal::Right).align_y(Vertical::Top).padding(Padding::new(0.0).right(2.0).top(1.0));
+            stack(vec![base.into(), puck.into()]).width(Length::Fill).height(Length::Fill).into()
+        };
+        let btn = widget::button::custom(button_content)
             .width(Length::Fixed((slot_w - 4.0).max(56.0))).height(Length::Fixed(pm.clock_pill_h)).padding([0, 4])
             .class(ui::btn_class(|_, _| ui::btn_style(None, Color::TRANSPARENT, 0.0, 0.0, Some(Color::WHITE))))
             .on_press(Message::TogglePopup);

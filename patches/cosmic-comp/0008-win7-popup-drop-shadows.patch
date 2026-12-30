@@ -1,5 +1,5 @@
 diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
-index 9d9be4a..0e66945 100644
+index a88f910..5cf1f64 100644
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
 @@ -16,7 +16,7 @@ use crate::{
@@ -47,7 +47,7 @@ index 9d9be4a..0e66945 100644
  };
  
  #[cfg(feature = "debug")]
-@@ -969,18 +973,29 @@ where
+@@ -1000,18 +1004,29 @@ where
                  })
              }
              Stage::LayerPopup {
@@ -83,7 +83,7 @@ index 9d9be4a..0e66945 100644
  
                  let namespace = output
                      .user_data()
-@@ -988,14 +1003,14 @@ where
+@@ -1019,14 +1034,14 @@ where
                      .map(|id| id.namespace_for_workspace(workspace_idx))
                      .unwrap_or(workspace_idx);
  
@@ -101,7 +101,7 @@ index 9d9be4a..0e66945 100644
                      Scale::from(scale),
                      1.0,
                      false,
-@@ -1004,13 +1019,39 @@ where
+@@ -1035,13 +1050,39 @@ where
                      blur_strength,
                      FRAME_TIME_FILTER,
                      &mut |elem| {
@@ -143,9 +143,10 @@ index 9d9be4a..0e66945 100644
              Stage::LayerSurface {
                  layer,
 diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
+index 532d701..772aa8f 100644
 --- a/src/backend/render/shadow.rs
 +++ b/src/backend/render/shadow.rs
-@@ -8,15 +8,26 @@
+@@ -8,15 +8,26 @@ use smithay::{
              GlesPixelProgram, GlesRenderer, Uniform, UniformValue, element::PixelShaderElement,
          },
      },
@@ -174,7 +175,7 @@ diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
  pub static SHADOW_SHADER: &str = include_str!("./shaders/shadow.frag");
  pub struct ShadowShader(pub GlesPixelProgram);
  
-@@ -30,6 +41,68 @@
+@@ -30,6 +41,68 @@ pub struct ShadowParameters {
  }
  type ShadowCache = RefCell<HashMap<CosmicMappedKey, (ShadowParameters, PixelShaderElement)>>;
  
@@ -243,7 +244,7 @@ diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
  impl ShadowShader {
      pub fn get<R: AsGlowRenderer>(renderer: &R) -> GlesPixelProgram {
          Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
-@@ -41,6 +114,130 @@
+@@ -41,6 +114,130 @@ impl ShadowShader {
              .clone()
      }
  
@@ -374,7 +375,7 @@ diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
      pub fn element<R: AsGlowRenderer>(
          renderer: &R,
          key: CosmicMappedKey,
-@@ -57,14 +254,6 @@
+@@ -57,14 +254,6 @@ impl ShadowShader {
              radius,
              dark_mode,
          };
@@ -389,7 +390,7 @@ diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
  
          let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
              .egl_context()
-@@ -74,112 +263,103 @@
+@@ -74,112 +263,103 @@ impl ShadowShader {
          let mut cache = user_data.get::<ShadowCache>().unwrap().borrow_mut();
          cache.retain(|k, _| k.alive());
  
@@ -534,12 +535,12 @@ diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
 +        let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
 +            .egl_context()
 +            .user_data();
- 
--            cache.insert(key.clone(), (params, element));
++
 +        user_data.insert_if_missing(|| PopupShadowCache::new(HashMap::new()));
 +        let mut cache = user_data.get::<PopupShadowCache>().unwrap().borrow_mut();
 +        cache.retain(|k, _| k.weak.upgrade().is_ok());
-+
+ 
+-            cache.insert(key.clone(), (params, element));
 +        if let Some((old_params, element)) = cache.get_mut(&key) {
 +            if *old_params != params {
 +                let (area, uniforms) = Self::compute_area_and_uniforms(&params);

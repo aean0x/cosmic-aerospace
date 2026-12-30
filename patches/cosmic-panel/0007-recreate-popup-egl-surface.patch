@@ -13,7 +13,29 @@ Destroy and recreate the popup EGLSurface when its queried size does not
 match the configured physical size, instead of resizing it in place.
 Apply the same helper to the overflow popup path.
 ---
+ cosmic-panel-bin/src/space/overflow.rs             |  6 +--
+ .../src/xdg_shell_wrapper/space/popup.rs           | 57 +++++++++++++++++++---
+ 2 files changed, 52 insertions(+), 11 deletions(-)
+
+diff --git a/cosmic-panel-bin/src/space/overflow.rs b/cosmic-panel-bin/src/space/overflow.rs
+index 094ce76..4088920 100644
+--- a/cosmic-panel-bin/src/space/overflow.rs
++++ b/cosmic-panel-bin/src/space/overflow.rs
+@@ -200,11 +200,7 @@ impl PanelSpace {
+                     let scaled_size: Size<i32, _> =
+                         p.rectangle.size.to_f64().to_physical(p.scale).to_i32_round();
+ 
+-                    if let Some(s) = p.egl_surface.as_ref() {
+-                        _ = unsafe { renderer.egl_context().make_current_with_surface(s) };
+-                        // TODO do we need to have the renderer for
+-                        s.resize(scaled_size.w.max(1), scaled_size.h.max(1), 0, 0);
+-                    }
++                    p.ensure_egl_surface(renderer, scaled_size.w, scaled_size.h);
+                     if let Some(viewport) = p.viewport.as_ref() {
+                         viewport
+                             .set_destination(p.rectangle.size.w.max(1), p.rectangle.size.h.max(1));
 diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
+index 4525eaa..559c1f1 100644
 --- a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
 +++ b/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
 @@ -1,5 +1,7 @@
@@ -24,7 +46,7 @@ diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs b/cosmic-pane
  use cctk::wayland_client::protocol::wl_seat::WlSeat;
  use cctk::wayland_client::protocol::wl_surface::WlSurface;
  use cosmic_protocols::corner_radius::v1::client::cosmic_corner_radius_toplevel_v1::CosmicCornerRadiusToplevelV1;
-@@ -7,12 +9,12 @@
+@@ -7,12 +9,12 @@ use sctk::compositor::Region;
  use sctk::shell::xdg::XdgPositioner;
  use sctk::shell::xdg::popup::Popup;
  use smithay::backend::egl::surface::EGLSurface;
@@ -38,7 +60,7 @@ diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs b/cosmic-pane
  use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1;
  use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
  use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
-@@ -130,6 +132,53 @@
+@@ -128,6 +130,53 @@ impl PanelPopup {
              tracing::warn!("Ignoring `grab` request for a popup that is already mapped");
          }
      }
@@ -92,7 +114,7 @@ diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs b/cosmic-pane
  }
  
  impl WrapperPopup {
-@@ -145,11 +194,7 @@
+@@ -143,11 +192,7 @@ impl WrapperPopup {
              self.popup.rectangle = Rectangle::new((x, y).into(), (width, height).into());
              let scaled_size: Size<i32, _> =
                  self.popup.rectangle.size.to_f64().to_physical(self.popup.scale).to_i32_round();
@@ -105,19 +127,3 @@ diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs b/cosmic-pane
              if let Some(viewport) = self.popup.viewport.as_ref() {
                  viewport.set_destination(
                      self.popup.rectangle.size.w.max(1),
-diff --git a/cosmic-panel-bin/src/space/overflow.rs b/cosmic-panel-bin/src/space/overflow.rs
---- a/cosmic-panel-bin/src/space/overflow.rs
-+++ b/cosmic-panel-bin/src/space/overflow.rs
-@@ -220,11 +220,7 @@
-                     let scaled_size: Size<i32, _> =
-                         p.rectangle.size.to_f64().to_physical(p.scale).to_i32_round();
- 
--                    if let Some(s) = p.egl_surface.as_ref() {
--                        _ = unsafe { renderer.egl_context().make_current_with_surface(s) };
--                        // TODO do we need to have the renderer for
--                        s.resize(scaled_size.w.max(1), scaled_size.h.max(1), 0, 0);
--                    }
-+                    p.ensure_egl_surface(renderer, scaled_size.w, scaled_size.h);
-                     if let Some(viewport) = p.viewport.as_ref() {
-                         viewport
-                             .set_destination(p.rectangle.size.w.max(1), p.rectangle.size.h.max(1));

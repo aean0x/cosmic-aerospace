@@ -65,7 +65,7 @@ index a8f6b9e..8152463 100644
  #[derive(Clone, Copy, Debug, PartialEq)]
  pub struct BrowserLuminescenceUniforms {
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
-index 0e3d8eb..9e03788 100644
+index 8b7c1e4..3b4f03b 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
 @@ -32,7 +32,7 @@ use crate::{
@@ -85,7 +85,7 @@ index 0e3d8eb..9e03788 100644
              ],
          )?;
          let aero_reflect = renderer.compile_custom_texture_shader(
-@@ -626,6 +627,13 @@ impl BlurElement {
+@@ -632,6 +633,13 @@ impl BlurElement {
                          UniformValue::_1f(browser_lum.chrome_height),
                      ),
                      Uniform::new("browser_frost_params", browser_lum.frost_params),

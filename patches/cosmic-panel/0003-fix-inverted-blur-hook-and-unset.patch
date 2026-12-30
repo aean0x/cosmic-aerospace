@@ -7,10 +7,14 @@ whenever a client updates its blur region for the incoming commit. The
 inverted condition dropped changed blur regions until two consecutive commits
 carried identical regions. Also hook commits in `unset_blur_region`.
 ---
+ .../src/xdg_shell_wrapper/server/handlers/ext_background_effect.rs   | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
 diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/ext_background_effect.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/ext_background_effect.rs
+index 950d8bb..e5587da 100644
 --- a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/ext_background_effect.rs
 +++ b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/ext_background_effect.rs
-@@ -116,7 +116,8 @@
+@@ -116,7 +116,8 @@ impl ExtBackgroundEffectHandler for GlobalState {
              let mut blur_state = states.cached_state.get::<ComputedBlurRegionCachedState>();
  
              blur_state.pending().blur_region.take();
@@ -20,7 +24,7 @@ diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/ext_backgrou
      }
  }
  
-@@ -149,7 +150,7 @@
+@@ -149,7 +150,7 @@ fn blur_hook<D: 'static + BlurHandler>(state: &mut D, _dh: &DisplayHandle, surfa
      let region = with_states(surface, |states| {
          let mut blur_state = states.cached_state.get::<ComputedBlurRegionCachedState>();
          let pending = blur_state.pending().clone();

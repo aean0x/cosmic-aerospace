@@ -1,7 +1,8 @@
-diff -ruN ang127-comp-orig/src/backend/render/shaders/aero_caption_glow.frag ang127-comp-src/src/backend/render/shaders/aero_caption_glow.frag
---- ang127-comp-orig/src/backend/render/shaders/aero_caption_glow.frag	2026-12-26 18:22:54.569522749 +0100
-+++ ang127-comp-src/src/backend/render/shaders/aero_caption_glow.frag	2026-12-26 18:34:27.679129009 +0100
-@@ -27,22 +27,25 @@
+diff --git a/src/backend/render/shaders/aero_caption_glow.frag b/src/backend/render/shaders/aero_caption_glow.frag
+index e09affb..6f74f3c 100644
+--- a/src/backend/render/shaders/aero_caption_glow.frag
++++ b/src/backend/render/shaders/aero_caption_glow.frag
+@@ -27,22 +27,25 @@ float map_range(float value, float originalMin, float originalMax, float newMin,
      return (value - originalMin) / (originalMax - originalMin) * (newMax - newMin) + newMin;
  }
  
@@ -34,10 +35,11 @@ diff -ruN ang127-comp-orig/src/backend/render/shaders/aero_caption_glow.frag ang
      );
      // Premultiplied texture * opacity (hover_progress * window alpha), as in smodglow.
      // smodglow's colorMatrix(brightness, saturation) is identity at the default
-diff -ruN ang127-comp-orig/src/backend/render/shaders/aero_glass.frag ang127-comp-src/src/backend/render/shaders/aero_glass.frag
---- ang127-comp-orig/src/backend/render/shaders/aero_glass.frag	2026-12-26 18:22:54.568075055 +0100
-+++ ang127-comp-src/src/backend/render/shaders/aero_glass.frag	2026-12-26 18:34:27.689050510 +0100
-@@ -156,27 +156,6 @@
+diff --git a/src/backend/render/shaders/aero_glass.frag b/src/backend/render/shaders/aero_glass.frag
+index 8f653b8..10c3d71 100644
+--- a/src/backend/render/shaders/aero_glass.frag
++++ b/src/backend/render/shaders/aero_glass.frag
+@@ -156,27 +156,6 @@ void main() {
          }
      }
  
@@ -65,7 +67,7 @@ diff -ruN ang127-comp-orig/src/backend/render/shaders/aero_glass.frag ang127-com
      // Shared Aero glass accent gradient. The Superbar maps it over its own height.
      // Window frames map the same curve over the Superbar height (40 logical px) from
      // the top of the frame, then hold the bottom stop, so titlebars match the taskbar
-@@ -190,6 +169,25 @@
+@@ -190,6 +169,25 @@ void main() {
          out_rgb = mix(out_rgb, g.rgb, clamp(g.a, 0.0, 1.0));
      }
  
@@ -91,23 +93,15 @@ diff -ruN ang127-comp-orig/src/backend/render/shaders/aero_glass.frag ang127-com
      if (noise > 0.0) {
          float noise_hash = hash(v_coords);
          float noise_amount = mod(noise_hash, 1.0) - 0.5;
-diff -ruN ang127-comp-orig/src/backend/render/shadow.rs ang127-comp-src/src/backend/render/shadow.rs
---- ang127-comp-orig/src/backend/render/shadow.rs	2026-12-26 18:22:54.568124678 +0100
-+++ ang127-comp-src/src/backend/render/shadow.rs	2026-12-26 18:38:14.372589347 +0100
-@@ -154,18 +154,38 @@
+diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
+index cf43d00..206f668 100644
+--- a/src/backend/render/shadow.rs
++++ b/src/backend/render/shadow.rs
+@@ -154,18 +154,38 @@ impl ShadowShader {
          let radius = radius.map(|r| if r > 0. { r.saturating_add(spread) } else { 0. });
          let shader_size = box_size + Size::from((width, width)).upscale(2.);
          let mut shader_geo = Rectangle::new(Point::from((-width, -width)), shader_size);
 +        shader_geo.loc += offset + geo.loc;
-+
-+        // Round the render element area to integer logical coordinates FIRST, then derive
-+        // both shadow and cutout transforms relative to that exact integer area. Previously
-+        // to_i32_up() was applied after building input_to_geo/window_input_to_geo, shifting
-+        // and stretching the shadow & cutout by 1-2 px during drag/resize at fractional
-+        // scales and opening a transparent seam against the window/applet border.
-+        let area = shader_geo.to_i32_up().as_logical();
-+        let area_loc = area.loc.to_f64();
-+        let area_size = Vec2::new(area.size.w as f32, area.size.h as f32);
  
 -        // The shadow box is inset by one logical pixel above, which left the 1 px Aero
 -        // outer border inside the drop shadow and made window borders darker than the
@@ -116,6 +110,15 @@ diff -ruN ang127-comp-orig/src/backend/render/shadow.rs ang127-comp-src/src/back
 -        let window_geo = Rectangle::new(
 -            Point::new(0., 0.) - offset - shader_geo.loc - Point::new(fractional_pixel, fractional_pixel),
 -            geo.size + Size::new(fractional_pixel, fractional_pixel).upscale(2.),
++        // Round the render element area to integer logical coordinates FIRST, then derive
++        // both shadow and cutout transforms relative to that exact integer area. Previously
++        // to_i32_up() was applied after building input_to_geo/window_input_to_geo, shifting
++        // and stretching the shadow & cutout by 1-2 px during drag/resize at fractional
++        // scales and opening a transparent seam against the window/applet border.
++        let area = shader_geo.to_i32_up().as_logical();
++        let area_loc = area.loc.to_f64();
++        let area_size = Vec2::new(area.size.w as f32, area.size.h as f32);
++
 +        let geo_loc = Vec2::new(
 +            ((geo.loc.x + offset.x) - area_loc.x) as f32,
 +            ((geo.loc.y + offset.y) - area_loc.y) as f32,
@@ -143,7 +146,7 @@ diff -ruN ang127-comp-orig/src/backend/render/shadow.rs ang127-comp-src/src/back
  
          let input_to_geo = Mat3::from(
              Affine2::from_scale(area_size)
-@@ -185,7 +205,7 @@
+@@ -185,7 +205,7 @@ impl ShadowShader {
          );
  
          (
@@ -152,10 +155,11 @@ diff -ruN ang127-comp-orig/src/backend/render/shadow.rs ang127-comp-src/src/back
              vec![
                  Uniform::new("shadow_color", color),
                  Uniform::new("sigma", sigma as f32),
-diff -ruN ang127-comp-orig/src/backend/render/wayland/aero_config.rs ang127-comp-src/src/backend/render/wayland/aero_config.rs
---- ang127-comp-orig/src/backend/render/wayland/aero_config.rs	2026-12-26 18:22:54.571433940 +0100
-+++ ang127-comp-src/src/backend/render/wayland/aero_config.rs	2026-12-26 18:34:27.688485261 +0100
-@@ -428,9 +428,9 @@
+diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
+index 7cc1c96..0f0f204 100644
+--- a/src/backend/render/wayland/aero_config.rs
++++ b/src/backend/render/wayland/aero_config.rs
+@@ -427,9 +427,9 @@ pub const BROWSER_FROST_RIM_LIFT: f32 = 0.0;
  /// Reflection streak brightness/strength multiplier over CSD browser upper chrome (~1.25x, softened peaks).
  pub const BROWSER_REFLECT_BOOST: f32 = 1.0;
  /// White Gaussian halo peak alpha behind CSD browser tab labels on focused windows.
@@ -167,10 +171,11 @@ diff -ruN ang127-comp-orig/src/backend/render/wayland/aero_config.rs ang127-comp
  
  /// Peak alpha of the browser tab-label halo (`0.0` when the window is not a CSD browser).
  pub fn browser_tab_halo_peak(chrome_height: f32, active: bool) -> f32 {
-diff -ruN ang127-comp-orig/src/input/mod.rs ang127-comp-src/src/input/mod.rs
---- ang127-comp-orig/src/input/mod.rs	2026-12-26 18:22:54.529363349 +0100
-+++ ang127-comp-src/src/input/mod.rs	2026-12-26 19:10:27.170127529 +0100
-@@ -2943,6 +2943,7 @@
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 496fa07..1f969d9 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -2943,6 +2943,7 @@ impl State {
          output: &Output,
          shell: &Shell,
      ) -> Option<(PointerFocusTarget, Point<f64, Global>)> {
@@ -178,7 +183,7 @@ diff -ruN ang127-comp-orig/src/input/mod.rs ang127-comp-src/src/input/mod.rs
          let (previous_workspace, workspace) = shell.workspaces.active(output)?;
          let (previous_idx, idx) = shell.workspaces.active_num(output);
          let previous_workspace = previous_workspace
-@@ -2961,7 +2962,7 @@
+@@ -2961,7 +2962,7 @@ impl State {
          let overview = shell.overview_mode().0;
          let seat = shell.seats.last_active();
  
@@ -187,7 +192,7 @@ diff -ruN ang127-comp-orig/src/input/mod.rs ang127-comp-src/src/input/mod.rs
              shell,
              output,
              previous_workspace,
-@@ -3089,7 +3090,9 @@
+@@ -3089,7 +3090,9 @@ impl State {
              },
          )
          .ok()
@@ -198,10 +203,11 @@ diff -ruN ang127-comp-orig/src/input/mod.rs ang127-comp-src/src/input/mod.rs
      }
  
      pub fn apply_cursor_hint(
-diff -ruN ang127-comp-orig/src/shell/element/aero_decorations.rs ang127-comp-src/src/shell/element/aero_decorations.rs
---- ang127-comp-orig/src/shell/element/aero_decorations.rs	2026-12-26 18:22:54.569807761 +0100
-+++ ang127-comp-src/src/shell/element/aero_decorations.rs	2026-12-26 18:34:27.680341960 +0100
-@@ -854,15 +854,55 @@
+diff --git a/src/shell/element/aero_decorations.rs b/src/shell/element/aero_decorations.rs
+index 1789662..0019948 100644
+--- a/src/shell/element/aero_decorations.rs
++++ b/src/shell/element/aero_decorations.rs
+@@ -854,15 +854,55 @@ pub fn caption_glow_rect(
      )
  }
  
@@ -263,10 +269,11 @@ diff -ruN ang127-comp-orig/src/shell/element/aero_decorations.rs ang127-comp-src
 +    }
 +    None
 +}
-diff -ruN ang127-comp-orig/src/shell/element/surface.rs ang127-comp-src/src/shell/element/surface.rs
---- ang127-comp-orig/src/shell/element/surface.rs	2026-12-26 18:22:54.551494592 +0100
-+++ ang127-comp-src/src/shell/element/surface.rs	2026-12-26 18:45:23.808600616 +0100
-@@ -896,6 +896,13 @@
+diff --git a/src/shell/element/surface.rs b/src/shell/element/surface.rs
+index 698fffa..f5f57a5 100644
+--- a/src/shell/element/surface.rs
++++ b/src/shell/element/surface.rs
+@@ -896,6 +896,13 @@ impl CosmicSurface {
          self.0.user_data()
      }
  
@@ -280,10 +287,11 @@ diff -ruN ang127-comp-orig/src/shell/element/surface.rs ang127-comp-src/src/shel
      pub fn push_popup_render_elements<R>(
          &self,
          renderer: &mut R,
-@@ -909,10 +916,40 @@
+@@ -908,11 +915,41 @@ impl CosmicSurface {
+     ) where
          R: Renderer + ImportAll + AsGlowRenderer,
          R::TextureId: Clone + 'static,
-     {
++    {
 +        self.push_popup_render_elements_filtered(
 +            renderer,
 +            location,
@@ -309,7 +317,7 @@ diff -ruN ang127-comp-orig/src/shell/element/surface.rs ang127-comp-src/src/shel
 +    ) where
 +        R: Renderer + ImportAll + AsGlowRenderer,
 +        R::TextureId: Clone + 'static,
-+    {
+     {
          match self.0.underlying_surface() {
              WindowSurface::Wayland(toplevel) => {
                  let surface = toplevel.wl_surface();
@@ -321,10 +329,11 @@ diff -ruN ang127-comp-orig/src/shell/element/surface.rs ang127-comp-src/src/shel
                      let offset = (self.0.geometry().loc + popup_offset - popup.geometry().loc)
                          .to_physical_precise_round(scale);
                      let mut geometry = popup.geometry().to_f64();
-diff -ruN ang127-comp-orig/src/shell/element/window.rs ang127-comp-src/src/shell/element/window.rs
---- ang127-comp-orig/src/shell/element/window.rs	2026-12-26 18:22:54.571784655 +0100
-+++ ang127-comp-src/src/shell/element/window.rs	2026-12-26 18:45:23.814999669 +0100
-@@ -516,11 +516,28 @@
+diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
+index 2f115a8..87452a2 100644
+--- a/src/shell/element/window.rs
++++ b/src/shell/element/window.rs
+@@ -516,11 +516,28 @@ impl CosmicWindow {
                  offset.y += m.top as f64;
              }
  
@@ -355,7 +364,7 @@ diff -ruN ang127-comp-orig/src/shell/element/window.rs ang127-comp-src/src/shell
          })
      }
  
-@@ -566,13 +583,15 @@
+@@ -566,13 +583,15 @@ impl CosmicWindow {
                  0
              };
  
@@ -372,7 +381,7 @@ diff -ruN ang127-comp-orig/src/shell/element/window.rs ang127-comp-src/src/shell
                  &mut |elem| push(elem.into()),
              )
          })
-@@ -637,13 +656,17 @@
+@@ -637,13 +656,17 @@ impl CosmicWindow {
              geo.size.w += m.horizontal() as f64;
              geo.size.h += m.vertical() as f64;
              if is_aero_csd_browser && geo.size.w > 0.0 && geo.size.h > 0.0 {
@@ -394,7 +403,7 @@ diff -ruN ang127-comp-orig/src/shell/element/window.rs ang127-comp-src/src/shell
              }
              geo = geo.upscale(scale);
              geo.loc += location.to_f64().to_logical(output_scale);
-@@ -689,6 +712,7 @@
+@@ -689,6 +712,7 @@ impl CosmicWindow {
              is_tiled,
              is_maximized,
              is_aero_csd_browser,
@@ -402,7 +411,7 @@ diff -ruN ang127-comp-orig/src/shell/element/window.rs ang127-comp-src/src/shell
              csd_top_h,
              activated,
              m,
-@@ -715,7 +739,8 @@
+@@ -715,7 +739,8 @@ impl CosmicWindow {
                  && !is_maximized
                  && !is_fullscreen
                  && super::aero_decorations::is_aero_csd_browser_app_id(&p.window.app_id());
@@ -412,7 +421,7 @@ diff -ruN ang127-comp-orig/src/shell/element/window.rs ang127-comp-src/src/shell
                  Self::csd_browser_titlebar_height(&p.window, SpaceElement::geometry(&p.window))
              } else {
                  0.0
-@@ -732,6 +757,7 @@
+@@ -732,6 +757,7 @@ impl CosmicWindow {
                  p.is_tiled(),
                  is_maximized,
                  is_aero_csd_browser,
@@ -420,7 +429,7 @@ diff -ruN ang127-comp-orig/src/shell/element/window.rs ang127-comp-src/src/shell
                  csd_top_h,
                  p.is_activated(),
                  m,
-@@ -772,10 +798,17 @@
+@@ -772,10 +798,17 @@ impl CosmicWindow {
          let mut blur_full_geo = geo;
          let csd_frame_geo = if is_aero_csd_browser && geo.size.w > 0.0 && geo.size.h > 0.0 {
              let border = FRAME_BORDER as f64;
@@ -442,7 +451,7 @@ diff -ruN ang127-comp-orig/src/shell/element/window.rs ang127-comp-src/src/shell
          } else {
              None
          };
-@@ -833,8 +866,12 @@
+@@ -833,8 +866,12 @@ impl CosmicWindow {
                  // reflection + corner glow fill the entire tabstrip and 8px L/R/B glass rim.
                  blur_full_geo = frame_geo;
                  let border = FRAME_BORDER as f64;
@@ -457,7 +466,7 @@ diff -ruN ang127-comp-orig/src/shell/element/window.rs ang127-comp-src/src/shell
                  let side_w = (border + 1.0).min(frame_geo.size.w * 0.5);
                  let bot_h = (border + 1.0).min((frame_geo.size.h - top_h).max(0.0));
                  let csd_radii = [7u8, 7u8, 6u8, 6u8];
-@@ -911,22 +948,52 @@
+@@ -913,22 +950,52 @@ impl CosmicWindow {
          //    sprites: the halo then paints over the outer black border stroke and the inner
          //    white bevel, as smodglow does on Windows 7. The glow centre is transparent, so
          //    the button face stays visible while the halo spills outside.
@@ -519,7 +528,7 @@ diff -ruN ang127-comp-orig/src/shell/element/window.rs ang127-comp-src/src/shell
                      let idx = slot as usize;
                      let progress = p.caption_glow[idx].progress(now);
                      if progress <= 0.001 {
-@@ -977,11 +1044,11 @@
+@@ -979,11 +1046,11 @@ impl CosmicWindow {
                          vec![
                              Uniform::new(
                                  "bordertop",
@@ -533,7 +542,7 @@ diff -ruN ang127-comp-orig/src/shell/element/window.rs ang127-comp-src/src/shell
                              ),
                              Uniform::new(
                                  "targetrect",
-@@ -2637,3 +2704,62 @@
+@@ -2639,3 +2706,62 @@ mod aero_window_tests {
          }
      }
  }

@@ -231,7 +231,7 @@ let
     seed_file_if_unset "$CFG/com.system76.CosmicComp/v1/edge_snap_threshold" '8'
     seed_file_if_unset "$CFG/com.system76.CosmicNotifications/v1/anchor" 'BottomRight'
     seed_file_if_unset "$CFG/com.system76.CosmicTerm/v1/font_name" '"Cascadia Mono"'
-    seed_file_if_unset "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_wings" 'Some((["com.aerospace.AeroStart", "com.aerospace.AeroTasks"], ["com.aerospace.AeroWorkspaces", "com.system76.CosmicAppletStatusArea", "com.system76.CosmicAppletNotifications", "com.system76.CosmicAppletBluetooth", "com.system76.CosmicAppletNetwork", "com.system76.CosmicAppletAudio", "com.system76.CosmicAppletBattery", "com.system76.CosmicAppletTiling", "com.aerospace.AeroClipboard", "com.aerospace.AeroClock", "com.aerospace.AeroShowDesktop"]))'
+    seed_file_if_unset "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_wings" 'Some((["com.aerospace.AeroStart", "com.aerospace.AeroTasks"], ["com.aerospace.AeroWorkspaces", "com.system76.CosmicAppletStatusArea", "com.system76.CosmicAppletBluetooth", "com.system76.CosmicAppletNetwork", "com.system76.CosmicAppletAudio", "com.system76.CosmicAppletBattery", "com.system76.CosmicAppletTiling", "com.aerospace.AeroClipboard", "com.aerospace.AeroClock", "com.aerospace.AeroShowDesktop"]))'
     if [ -f "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_wings" ]; then sed -i -e 's/"com.aerospace.AeroNetwork"/"com.system76.CosmicAppletNetwork"/g' -e 's/"com.aerospace.AeroAudio"/"com.system76.CosmicAppletAudio"/g' "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_wings"; fi
     if [ ! -e "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_center" ]; then write_file "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_center" 'None'; fi
     # AeroWorkspaces anchors the start of the right wing (left of the tray applets). Existing configs that
@@ -241,13 +241,17 @@ let
       sed -i -e 's/, *"com.aerospace.AeroWorkspaces"//g' -e 's/"com.aerospace.AeroWorkspaces", *//g' -e 's/"com.aerospace.AeroWorkspaces"//g' "$WINGS"
       sed -i -e 's/\], *\[/], ["com.aerospace.AeroWorkspaces", /' -e 's/\], *\["com.aerospace.AeroWorkspaces", \]/], ["com.aerospace.AeroWorkspaces"]/' "$WINGS"
     fi
-    # Modern quick-settings tray applets (notification center, Bluetooth, power profiles,
+    # Notifications live in AeroClock; drop the stock notification applet from existing panels.
+    if [ -f "$WINGS" ]; then
+      sed -i -e 's/, *"com.system76.CosmicAppletNotifications"//g' -e 's/"com.system76.CosmicAppletNotifications", *//g' -e 's/"com.system76.CosmicAppletNotifications"//g' "$WINGS"
+    fi
+    # Modern quick-settings tray applets (Bluetooth, power profiles,
     # tiling). Existing panels that predate them get each one inserted once, right after the
     # stock tray (StatusArea); a marker records the insertion so removing an applet sticks.
     QS_MARK="$XDG_CFG/aerospace/.quick_settings_seeded"
     if [ -f "$WINGS" ] && [ ! -e "$QS_MARK" ]; then
       prev="com.system76.CosmicAppletStatusArea"
-      for app in com.system76.CosmicAppletNotifications com.system76.CosmicAppletBluetooth com.system76.CosmicAppletBattery com.system76.CosmicAppletTiling; do
+      for app in com.system76.CosmicAppletBluetooth com.system76.CosmicAppletBattery com.system76.CosmicAppletTiling; do
         if ! grep -q "\"$app\"" "$WINGS"; then
           if grep -q "\"$prev\"" "$WINGS"; then
             sed -i "s/\"$prev\"/\"$prev\", \"$app\"/" "$WINGS"

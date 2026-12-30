@@ -7,15 +7,15 @@ Subject: [PATCH] aero: fix SSD minimize order and layer-shell fractional-scale
 ---
  src/shell/mod.rs                    |  2 +-
  src/shell/workspace.rs              |  2 +-
- src/state.rs                        | 12 +++++--
- src/wayland/handlers/layer_shell.rs | 36 ++++++++++++++++----
- 4 files changed, 40 insertions(+), 12 deletions(-)
+ src/state.rs                        | 12 +++++++++---
+ src/wayland/handlers/layer_shell.rs | 38 ++++++++++++++++++++++++++++---------
+ 4 files changed, 40 insertions(+), 14 deletions(-)
 
 diff --git a/src/shell/mod.rs b/src/shell/mod.rs
-index 8b9ea43..3e25ed6 100644
+index 07c4f8a..38a1cf3 100644
 --- a/src/shell/mod.rs
 +++ b/src/shell/mod.rs
-@@ -3232,8 +3232,8 @@ impl Shell {
+@@ -3252,8 +3252,8 @@ impl Shell {
          }
          for workspace in self.workspaces.spaces_mut() {
              workspace.tiling_layer.recalculate();
@@ -71,7 +71,7 @@ index e88f00c..d08edd8 100644
              for layer_surface in map.layers() {
                  layer_surface.with_surfaces(processor(Some(namespace)));
 diff --git a/src/wayland/handlers/layer_shell.rs b/src/wayland/handlers/layer_shell.rs
-index 9653557..0cfd92d 100644
+index 9653557..1c472c6 100644
 --- a/src/wayland/handlers/layer_shell.rs
 +++ b/src/wayland/handlers/layer_shell.rs
 @@ -5,11 +5,15 @@ use smithay::{
@@ -127,5 +127,3 @@ index 9653557..0cfd92d 100644
  
          if let Err(err) = popup.send_configure() {
              tracing::warn!("Unable to configure popup. {err:?}",);
--- 
-2.54.0

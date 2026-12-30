@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod app;
+mod notifications;
 
 fn main() -> cosmic::iced::Result {
     aero_common::init_tracing!();

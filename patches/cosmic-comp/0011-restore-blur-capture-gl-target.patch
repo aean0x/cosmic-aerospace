@@ -1,23 +1,8 @@
-From: aean <3682177+aean0x@users.noreply.github.com>
-Subject: [PATCH] comp: restore outer render target after blur capture
-
-BlurElement::capture_framebuffer renders the blur into its own FBO textures
-through temporary GlesFrames. Renderer::render binds each temporary target;
-for texture targets it makes the context current with EGL_NO_SURFACE, sets
-viewport/scissor/blend, and GlesFrame::finish disables blend and scissor-test.
-Nothing restored the outer EGL surface or target afterward, so the blur
-element and the popup content elements drawn after it either failed to draw
-or rendered into a blur scratch texture. Popup content therefore vanished
-whenever the blur rect or fade alpha changed every frame (vertical resize,
-width sweep, open fade) and returned once the blur element had no damage and
-was skipped. Rebind the outer target through a no-op one-pixel blit into the
-scratch texture (Smithay's BlitFrame restores the target's EGL surface and
-framebuffer), then restore viewport, scissor box, scissor test, blend and
-blend func.
----
+diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
+index 4a5c6e7..8b7c1e4 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
-@@ -789,6 +789,20 @@
+@@ -795,6 +795,20 @@ where
          let active_size = Size::<i32, Buffer>::from((raw_active.w.max(1), raw_active.h.max(1)));
          let glow_frame = <R as AsGlowRenderer>::glow_frame_mut(frame);
          let gles_frame = BorrowMut::<GlesFrame<'_, '_>>::borrow_mut(glow_frame);
@@ -36,9 +21,9 @@ blend func.
 +            })
 +            .map_err(R::from_gles_error)?;
          let mut renderer = gles_frame.renderer();
-
+ 
          let texture_ref = cache.get_or_insert_threadsafe(BlurTexture::<R::TextureId>::default);
-@@ -862,6 +876,33 @@
+@@ -868,6 +882,33 @@ where
              self.passes,
          )
          .map_err(R::from_gles_error)?;
@@ -69,6 +54,6 @@ blend func.
 +                gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
 +            })
 +            .map_err(R::from_gles_error)?;
-
+ 
          Ok(())
      }

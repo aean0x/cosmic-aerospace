@@ -12,10 +12,10 @@ index 6015ff8..65633fa 100644
              }
  
 diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
-index 9cee9e4..f3ee4b5 100644
+index c0a46f6..065abe5 100644
 --- a/src/shell/element/window.rs
 +++ b/src/shell/element/window.rs
-@@ -1525,7 +1525,12 @@ impl Program for CosmicWindowInternal {
+@@ -1527,7 +1527,12 @@ impl Program for CosmicWindowInternal {
                      });
                  }
              }

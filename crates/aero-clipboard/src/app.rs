@@ -3,14 +3,13 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use aero_common::prelude::*;
-use aero_common::preview_glass::{preview_glass_accent, preview_glass_frame};
 use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
 
 use crate::history::{self, History, preview, relative_time};
 use crate::watch;
 
-const POPUP_W: u32 = 340;
-const POPUP_MAX_H: f32 = 520.0;
+const POPUP_W: u32 = 324;
+const POPUP_MAX_H: f32 = 504.0;
 const LIST_MAX_H: f32 = 380.0;
 const PREVIEW_CHARS: usize = 110;
 static POPUP_AUTOSIZE_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("aero-clipboard-popup-autosize"));
@@ -44,8 +43,6 @@ pub struct AeroClipboard {
     path: std::path::PathBuf,
     popup: Option<window::Id>,
     panel_height: u32,
-    system_accent_rgb: [f32; 3],
-    follow_cosmic_accent: bool,
     hovered: bool,
     pressed: bool,
     now: u64,
@@ -113,14 +110,12 @@ impl AeroClipboard {
         let list: Element<'_, Message> = if ordered.len() > 8 {
             widget::scrollable(list).width(Length::Fill).height(Length::Fixed(LIST_MAX_H)).into()
         } else { list };
+        // Fixed content height: the header, divider and card padding add 38 px around the list.
+        let card_h = if ordered.len() > 8 { LIST_MAX_H } else if ordered.is_empty() { 48.0 } else { list_h } + 38.0;
         let card = container(column::with_children(vec![header.into(), ui::hline(Color::from_rgb8(214, 229, 245)), list.into()]).spacing(4).width(Length::Fill))
-            .width(Length::Fill).height(Length::Shrink).padding([6, 4, 6, 4])
+            .width(Length::Fill).height(Length::Fixed(card_h)).padding([6, 4, 6, 4])
             .class(ui::box_class(Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.92))), Color::from_rgb8(75, 100, 120), 1.0, 4.0));
-        // Fixed height: a shrink-to-fit frame collapses the popup to a single row. 54 px covers the
-        // header, card padding and glass rim so the bottom rim matches the top and side rims.
-        let frame_h = if ordered.len() > 8 { LIST_MAX_H } else if ordered.is_empty() { 48.0 } else { list_h } + 54.0;
-        let frame = preview_glass_frame(card, preview_glass_accent(self.follow_cosmic_accent, self.system_accent_rgb), Padding::from(7), POPUP_W as f32, Some(frame_h));
-        widget::autosize::autosize(frame, POPUP_AUTOSIZE_ID.clone())
+        widget::autosize::autosize(card, POPUP_AUTOSIZE_ID.clone())
             .limits(Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(POPUP_MAX_H)).into()
     }
 }
@@ -136,22 +131,16 @@ impl cosmic::Application for AeroClipboard {
 
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
         let path = history::history_path();
-        let sys = cosmic::theme::system_preference();
         (Self {
             core, history: history::load(&path), path, popup: None, panel_height: panel_height_px(),
-            system_accent_rgb: system_accent_rgb(sys.cosmic()), follow_cosmic_accent: load_follow_cosmic_accent(),
             hovered: false, pressed: false, now: history::now_secs(),
         }, cosmic::command::set_theme(win7_light_menu_theme()))
     }
 
-    fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
-        self.system_accent_rgb = system_accent_rgb(t);
-        self.follow_cosmic_accent = load_follow_cosmic_accent();
+    fn system_theme_update(&mut self, _: &[&'static str], _t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
         cosmic::command::set_theme(win7_light_menu_theme())
     }
     fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
-        self.system_accent_rgb = system_accent_rgb(cosmic::theme::system_preference().cosmic());
-        self.follow_cosmic_accent = load_follow_cosmic_accent();
         cosmic::command::set_theme(win7_light_menu_theme())
     }
     fn on_close_requested(&self, id: window::Id) -> Option<Message> { Some(Message::PopupClosed(id)) }

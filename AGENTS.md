@@ -13,7 +13,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | render context menus, radial hover glow, or Aero Peek IPC | `crates/aero-common/src/{context_menu,radial_glow,peek}.rs` |
 | draw shared Aero UI widgets, recessed Aero glass tiles, Wayland subscriptions, or reuse the applet prelude | `crates/aero-common/src/{lib,ui,glass_tile,workspace_preview}.rs` |
 | ease or frame-pace an animation | `crates/aero-common/src/animation.rs` |
-| draw Aero window-preview glass frames, preview card layout, card colors, close button, or downscale thumbnails | `crates/aero-common/src/{preview_glass,preview_layout}.rs` |
+| draw the fullscreen Alt-Tab overlay glass frame, preview card layout, card colors, close button, or downscale thumbnails | `crates/aero-common/src/{preview_glass,preview_layout}.rs` |
 | capture foreign-toplevel thumbnails via cosmic-screencopy | `crates/aero-common/src/screencopy.rs` |
 | share process helpers across applets | `crates/aero-common/src/process.rs` |
 | change the Start orb or Start menu | `crates/aero-start/src/`; `crates/aero-start/src/view/` |
@@ -43,7 +43,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 ## Design standard (high precedence)
 
 - **Aero where possible, Fluent where not.** Read `reference/FLUENT_AERO_DESIGN.md` before styling any glass, popup, flyout, titlebar, or app surface.
-- **All Aero glass popups and flyouts must use `aero_common::preview_glass::preview_glass_frame`** (shared 62% `framecornereffect.png` corner glow + live accent tint; `Some(height)` for fixed frames, `None` to shrink to fit). Never render flat vertical linear-gradient glass frames.
+- **Universal compositor Aero frames:** `cosmic-comp` draws the Aero glass frame (blurred rim, dark outer and white inner bevels, 62% corner glow, content backdrop) for every floating Top/Overlay layer surface and depth-1 layer xdg popup. Applets submit popup content only. `aero_common::preview_glass::preview_glass_frame` is only for the fullscreen `aero-alttab` overlay. Self-glassed surfaces (the Start menu popup) are marked with an explicit `cosmic_corner_radius_v1` corner-radius request. Never render flat vertical linear-gradient glass frames.
 
 ## Performance rules (high precedence)
 

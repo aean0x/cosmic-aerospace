@@ -8,7 +8,7 @@ Modern toolkits (GTK 4, Qt 6, WinUI-style apps) already speak Fluent. Fluent's n
 
 | Surface | Treatment |
 | --- | --- |
-| Shell chrome, SSD frames, taskbar, popups and flyouts | **Aero Glass.** `cosmic-comp` live blur + live COSMIC accent tint + the 62% `framecornereffect.png` top-left corner glow, drawn through `aero_common::preview_glass::preview_glass_frame` (pass `Some(height)` for fixed frames, `None` to shrink to fit). **Flat vertical linear-gradient glass frames are forbidden.** |
+| Shell chrome, SSD frames, taskbar, popups and flyouts | **Aero Glass.** `cosmic-comp` live blur + live COSMIC accent tint + the 62% `framecornereffect.png` top-left corner glow. `cosmic-comp` draws the universal frame (rim, bevels, corner glow, backdrop) for every floating Top/Overlay layer surface and depth-1 layer xdg popup; applets submit content only, and only the fullscreen `aero-alttab` overlay uses `aero_common::preview_glass::preview_glass_frame`. **Flat vertical linear-gradient glass frames are forbidden.** |
 | Tabbed CSD titlebars (Firefox, OpenXplorer) | **Aero Glass tab strip.** Transparent CSD `headerbar` + `cosmic-comp` blur behind the CSD header and a feathered halo, so tabs sit directly on live glass. Role inspired by Fluent *Mica Alt*, which tints tabbed titlebars more strongly. |
 | App body and navigation panes | **Fluent two-layer neutral surfaces.** Mica-inspired recessed base + elevated content/card layer (`LayerFillColorDefaultBrush`: `#80FFFFFF` light, `#4D3A3A3A` dark), nudged cooler and clearer so it harmonizes with Aero glass instead of clashing like Metro. |
 | Modal backdrops | **Smoke** dim scrim (Fluent / standard COSMIC). |

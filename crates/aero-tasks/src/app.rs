@@ -24,7 +24,6 @@ use cosmic::iced::{Point, Size};
 use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1;
 
 use crate::config::*;
-use aero_common::preview_glass::{preview_glass_accent, preview_glass_frame};
 use crate::hover::{
     HoverGlowState, HoverSlotSpan, group_preview_anchor, hover_frame_ms, hover_hit_test,
 };
@@ -121,7 +120,6 @@ pub struct AeroTasks {
     modifiers: keyboard::Modifiers, last_pointer_x: Option<f32>, drag_state: Option<DragState>,
     reorder_anims: HashMap<String, ReorderSnapAnim>, settling_key: Option<String>,
     task_anims: TaskAnimState<ExtForeignToplevelHandleV1>, last_scroll_at: Option<Instant>,
-    system_accent_rgb: [f32; 3], follow_cosmic_accent: bool,
     minimize_rects: HashMap<String, ButtonRect>, layout_dirty: bool,
 }
 
@@ -154,33 +152,27 @@ fn menu_row<'a>(icon: Element<'a, Message>, label: impl ui::StrArg<'a>, en: bool
 
 /// Jump list popup width. Wide enough that "Unpin this program from taskbar" stays on one line
 /// inside the inner card, so the row-count popup height stays exact.
-const JL_POPUP_W: f32 = 320.0;
-const WM_POPUP_W: f32 = 178.0;
+const JL_POPUP_W: f32 = 304.0;
+const WM_POPUP_W: f32 = 162.0;
 /// Applet menu button: 21 px body line + `space_xxs` (8 px) vertical padding on each side.
 const MENU_ROW_H: f32 = 37.0;
 /// "Tasks" caption: 17 px line + 2 px vertical padding on each side.
 const MENU_HEADER_H: f32 = 21.0;
 const MENU_DIVIDER_H: f32 = 1.0;
 const MENU_CARD_PAD: f32 = 4.0;
-/// `preview_glass_frame`: 1 px outer padding + 7 px glass rim, on each side.
-const MENU_GLASS_RIM: f32 = 8.0;
 
-/// Exact glass popup height for a menu column: every row, divider and header, the column spacing,
-/// the inner card padding and the Aero glass rim on both sides.
+/// Exact content height for a menu column: every row, divider and header, the column spacing
+/// and the inner card padding on both sides.
 fn menu_popup_height(items: &[f32], spacing: f32) -> f32 {
-    items.iter().sum::<f32>() + spacing * items.len().saturating_sub(1) as f32 + 2.0 * (MENU_GLASS_RIM + MENU_CARD_PAD)
+    items.iter().sum::<f32>() + spacing * items.len().saturating_sub(1) as f32 + 2.0 * MENU_CARD_PAD
 }
 
-/// Right-click task menus (jump list and window menu) use the same shared Aero glass
-/// flyout frame as the hover preview, clock calendar and other applet popups, with the
-/// rows on an opaque light inner card (as in the clock calendar and clipboard flyouts).
-/// The frame gets a fixed height: a shrink-to-fit `preview_glass_frame` is sized by its
-/// corner-glow sprite (the stack base layer), which clipped the lower menu rows.
-fn glass_menu_popup<'a>(content: impl Into<Element<'a, Message>>, id: widget::Id, width: f32, height: f32, accent: Option<[f32; 3]>) -> Element<'a, Message> {
+/// Right-click task menus (jump list and window menu) submit content only on an opaque light
+/// card; the compositor draws the universal Aero glass frame around the popup.
+fn menu_popup<'a>(content: impl Into<Element<'a, Message>>, id: widget::Id, width: f32, height: f32) -> Element<'a, Message> {
     let card = container(content).width(Length::Fill).padding(MENU_CARD_PAD)
         .class(ui::box_class(Some(Background::Color(Color::WHITE)), Color::from_rgb8(75, 100, 120), 1.0, 4.0));
-    let frame = preview_glass_frame(card, accent, Padding::from(7), width, Some(height));
-    widget::autosize::autosize(frame, id).limits(Limits::NONE.min_width(width).max_width(width).min_height(height).max_height(height)).into()
+    widget::autosize::autosize(card, id).limits(Limits::NONE.min_width(width).max_width(width).min_height(height).max_height(height)).into()
 }
 
 
@@ -724,10 +716,8 @@ impl AeroTasks {
                 .on_press(Message::ActivateWindow(w.foreign_toplevel.clone()))
                 .on_middle_press(Message::CloseWindow(w.foreign_toplevel.clone())).into()
         }).collect();
-        preview_glass_frame(row::with_children(cards).spacing(l.card_gap), preview_glass_accent(self.follow_cosmic_accent, self.system_accent_rgb), Padding { top: l.inner_pad_v, right: l.inner_pad_h, bottom: l.inner_pad_v, left: l.inner_pad_h }, l.popup_w, Some(l.popup_h))
+        row::with_children(cards).spacing(l.card_gap).into()
     }
-
-    fn menu_glass_accent(&self) -> Option<[f32; 3]> { preview_glass_accent(self.follow_cosmic_accent, self.system_accent_rgb) }
 
     fn view_jl(&self, jl: &JumpListPopup) -> Element<'_, Message> {
         let Some(g) = self.groups.get(jl.group_idx) else { return widget::space::horizontal().into() };
@@ -741,7 +731,7 @@ impl AeroTasks {
                 widget::divider::horizontal::default().into(), menu_row(ui::svg_icon(JL_CLOSE_SVG, 16), "Close", true, Message::CloseWindow(h.clone())),
             ]).spacing(2).width(Length::Fill)).width(Length::Fixed(WM_POPUP_W));
             let h = menu_popup_height(&[MENU_ROW_H, MENU_ROW_H, MENU_ROW_H, MENU_DIVIDER_H, MENU_ROW_H], 2.0);
-            return glass_menu_popup(card, WM_ID.clone(), WM_POPUP_W, h, self.menu_glass_accent());
+            return menu_popup(card, WM_ID.clone(), WM_POPUP_W, h);
         }
         let mut rows = Vec::new();
         let mut items = Vec::new();
@@ -759,7 +749,7 @@ impl AeroTasks {
         let vc = g.visible_windows(&self.active_ws).len();
         if vc > 0 { rows.push(menu_row(ui::svg_icon(JL_CLOSE_SVG, 16), if jl.win_idx.is_some() || vc == 1 { "Close window" } else { "Close all windows" }, true, Message::CloseGroupWindows(jl.group_idx, jl.win_idx))); items.push(MENU_ROW_H); }
         let card = container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill);
-        glass_menu_popup(card, JL_ID.clone(), JL_POPUP_W, menu_popup_height(&items, 3.0), self.menu_glass_accent())
+        menu_popup(card, JL_ID.clone(), JL_POPUP_W, menu_popup_height(&items, 3.0))
     }
 
     fn handle_message(&mut self, msg: Message) -> app::Task<Message> {
@@ -966,7 +956,7 @@ impl cosmic::Application for AeroTasks {
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
         crate::hover::set_main_window(core.main_window_id());
         crate::hover::reset_pointer();
-        let (loc, sys) = (fde::get_languages_from_env(), cosmic::theme::system_preference());
+        let loc = fde::get_languages_from_env();
         let groups = load_pinned_tasks().into_iter().map(|p| TaskGroup::from_app(&loc, p.clone(), p, true, Vec::new())).collect();
         (Self {
             core, locales: Arc::from(loc), tx: None, config: load_tasks_config(), groups, active_ws: HashSet::new(),
@@ -976,15 +966,8 @@ impl cosmic::Application for AeroTasks {
             thumbnails: HashMap::new(), panel_height: panel_height_px(), output_width: None, modifiers: keyboard::Modifiers::empty(),
             last_pointer_x: None, drag_state: None, reorder_anims: HashMap::new(), settling_key: None,
             task_anims: TaskAnimState::default(), last_scroll_at: None,
-            system_accent_rgb: system_accent_rgb(sys.cosmic()), follow_cosmic_accent: load_follow_cosmic_accent(),
             minimize_rects: HashMap::new(), layout_dirty: true,
         }, Task::none())
-    }
-    fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
-        self.system_accent_rgb = system_accent_rgb(t); self.follow_cosmic_accent = load_follow_cosmic_accent(); Task::none()
-    }
-    fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
-        self.system_accent_rgb = system_accent_rgb(cosmic::theme::system_preference().cosmic()); self.follow_cosmic_accent = load_follow_cosmic_accent(); Task::none()
     }
     fn on_close_requested(&self, id: window::Id) -> Option<Message> { Some(Message::PopupClosed(id)) }
     fn on_escape(&mut self) -> app::Task<Message> { Task::batch([self.close_jl(), self.close_preview()]) }

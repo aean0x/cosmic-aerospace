@@ -73,7 +73,6 @@ in
     { k = "corner_glow_active_path"; v = ''"${assetsDir}/framecornereffect.png"''; }
     { k = "corner_glow_inactive_path"; v = ''"${assetsDir}/framecornereffect-unfocus.png"''; }
     { k = "csd_glass_app_ids"; v = ''["brave-browser", "brave-browser-beta", "brave-browser-nightly", "com.brave.browser", "io.github.ungoogled_software.ungoogled_chromium", "org.chromium.chromium", "com.google.chrome", "com.vivaldi.vivaldi", "com.microsoft.edge", "vivaldi", "vivaldi-stable", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "chromium", "chromium-browser", "google-chrome", "google-chrome-beta", "google-chrome-unstable", "firefox", "firefox-esr", "firefox-beta", "firefox-nightly", "firefox-devedition", "org.mozilla.firefox", "librewolf", "floorp", "zen", "zen-browser", "io.winspace.development", "io.winspace.development.native"]''; }
-    { k = "glass_layer_exclude_namespaces"; v = ''["Panel", "Dock", "panel", "dock", "cosmic-panel", "aero-panel", "aero-alttab", "aero-start", "aero-clock", "aero-clipboard", "aero-tasks", "aero-workspaces", "aero-show-desktop", "cosmic-workspaces", "cosmic-workspace-overview", "cosmic-greeter", "cosmic_launcher_dummy"]''; }
   ];
 
   mkOptions = { lib, cfg, isNixos }:

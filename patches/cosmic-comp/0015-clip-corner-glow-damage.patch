@@ -1,8 +1,9 @@
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
---- a/src/backend/render/wayland/blur_effect.rs	2026-12-26 10:18:10.106275659 +0100
-+++ b/backend/render/wayland/blur_effect.rs	2026-12-26 10:23:55.727628926 +0100
-@@ -1121,12 +1121,22 @@
-                             Uniform::new("glow_tex_size", (gsize.w as f32, gsize.h as f32)),
+index 3b4f03b..3bdfb3d 100644
+--- a/src/backend/render/wayland/blur_effect.rs
++++ b/src/backend/render/wayland/blur_effect.rs
+@@ -1135,12 +1135,22 @@ where
+                             Uniform::new("glow_scale", glow_scale),
                              Uniform::new("strip_to_win", strip_to_win),
                          ];
 +                        let glow_damage = corner_glow_damage(
@@ -24,8 +25,8 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
 +                                &glow_damage,
                                  &[],
                                  Transform::Normal,
-                                 balances.corner_glow_opacity,
-@@ -1142,6 +1152,76 @@
+                                 glow_opacity,
+@@ -1156,6 +1166,76 @@ where
      }
  }
  

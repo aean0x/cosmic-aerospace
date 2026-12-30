@@ -1,24 +1,8 @@
-From: aean <3682177+aean0x@users.noreply.github.com>
-Subject: [PATCH] kms: hold client buffers until vblank to release them safely
-
-Upstream cosmic-comp/Smithay issue: Smithay signals a client buffer's explicit-sync
-release point when the last Buffer clone drops. The KMS surface thread drops the
-frame's render elements immediately after queue_frame, before the vblank (and GPU
-read) completes. On drivers without implicit dmabuf fences, such as NVIDIA, the
-client can then rewrite a buffer while the compositor GPU is still sampling it,
-causing stale or flickering content (text snapbacks, video frame jumps, resize
-glitches). Keep clones of the sampled client buffers alive until vblank so release
-points fire only after the flip has completed. Clipped surface elements now expose
- their underlying Wayland buffer for this lifetime tracking, while their Kind is
- Unspecified so they remain ineligible for direct scanout.
-Upstream contribution: this is a generic cosmic-comp/Smithay fix, not Aerospace
-behavior. Submit upstream once the shell polishing phase reaches a stable point;
-drop this patch after the upstream fix lands.
----
 diff --git a/src/backend/kms/surface/mod.rs b/src/backend/kms/surface/mod.rs
+index cbc8938..75869e6 100644
 --- a/src/backend/kms/surface/mod.rs
 +++ b/src/backend/kms/surface/mod.rs
-@@ -43,7 +43,8 @@
+@@ -43,7 +43,8 @@ use smithay::{
              TextureFilter, buffer_dimensions, buffer_type,
              damage::Error as RenderError,
              element::{
@@ -28,7 +12,7 @@ diff --git a/src/backend/kms/surface/mod.rs b/src/backend/kms/surface/mod.rs
                  texture::TextureRenderElement,
                  utils::{
                      ConstrainAlign, ConstrainScaleBehavior, Relocate, RelocateRenderElement,
-@@ -56,7 +57,9 @@
+@@ -56,7 +57,9 @@ use smithay::{
              glow::GlowRenderer,
              multigpu::{ApiDevice, Error as MultiError, GpuManager},
              sync::SyncPoint,
@@ -39,7 +23,7 @@ diff --git a/src/backend/kms/surface/mod.rs b/src/backend/kms/surface/mod.rs
          },
      },
      desktop::utils::OutputPresentationFeedback,
-@@ -139,6 +142,9 @@
+@@ -139,6 +142,9 @@ pub struct SurfaceThreadState {
      compositor: Option<GbmDrmOutput>,
  
      state: QueueState,
@@ -49,7 +33,7 @@ diff --git a/src/backend/kms/surface/mod.rs b/src/backend/kms/surface/mod.rs
      timings: Timings,
      frame_callback_seq: usize,
      thread_sender: Sender<SurfaceCommand>,
-@@ -538,6 +544,7 @@
+@@ -538,6 +544,7 @@ fn surface_thread(
          vrr_mode: AdaptiveSync::Disabled,
  
          state: QueueState::Idle,
@@ -57,7 +41,7 @@ diff --git a/src/backend/kms/surface/mod.rs b/src/backend/kms/surface/mod.rs
          timings: Timings::new(None, None, false, target_node),
          frame_callback_seq: 0,
          thread_sender,
-@@ -639,6 +646,7 @@
+@@ -639,6 +646,7 @@ fn surface_thread(
                          }
                      };
                  }
@@ -65,7 +49,7 @@ diff --git a/src/backend/kms/surface/mod.rs b/src/backend/kms/surface/mod.rs
              }
              Event::Msg(ThreadCommand::AllowFrameFlags(flag, mut flags)) => {
                  if crate::utils::env::bool_var("COSMIC_DISABLE_DIRECT_SCANOUT").unwrap_or(false) {
-@@ -668,6 +676,7 @@
+@@ -668,6 +676,7 @@ fn surface_thread(
  impl SurfaceThreadState {
      fn suspend(&mut self, tx: SyncSender<()>) {
          self.active.store(false, Ordering::SeqCst);
@@ -73,7 +57,7 @@ diff --git a/src/backend/kms/surface/mod.rs b/src/backend/kms/surface/mod.rs
          let _ = self.compositor.take();
  
          match std::mem::replace(&mut self.state, QueueState::Idle) {
-@@ -745,6 +754,12 @@
+@@ -745,6 +754,12 @@ impl SurfaceThreadState {
  
      #[profiling::function]
      fn on_vblank(&mut self, metadata: Option<DrmEventMetadata>) {
@@ -86,7 +70,7 @@ diff --git a/src/backend/kms/surface/mod.rs b/src/backend/kms/surface/mod.rs
          let Some(compositor) = self.compositor.as_mut() else {
              return;
          };
-@@ -1308,6 +1323,15 @@
+@@ -1308,6 +1323,15 @@ impl SurfaceThreadState {
                      .difference(remove_frame_flags),
              )
          };
@@ -102,7 +86,7 @@ diff --git a/src/backend/kms/surface/mod.rs b/src/backend/kms/surface/mod.rs
          self.timings.draw_done(&self.clock);
  
          match res {
-@@ -1382,6 +1406,7 @@
+@@ -1382,6 +1406,7 @@ impl SurfaceThreadState {
                                  self.frame_callback_seq = self.frame_callback_seq.wrapping_add(1);
                                  self.send_frame_callbacks();
                              }
@@ -111,9 +95,10 @@ diff --git a/src/backend/kms/surface/mod.rs b/src/backend/kms/surface/mod.rs
                              // we don't expect a vblank
                              let _ = self.vblank_frame.take();
 diff --git a/src/backend/render/wayland/clipped_surface.rs b/src/backend/render/wayland/clipped_surface.rs
+index 5253526..a47e8ac 100644
 --- a/src/backend/render/wayland/clipped_surface.rs
 +++ b/src/backend/render/wayland/clipped_surface.rs
-@@ -241,7 +241,9 @@
+@@ -241,7 +241,9 @@ where
      }
  
      fn kind(&self) -> Kind {
@@ -124,7 +109,7 @@ diff --git a/src/backend/render/wayland/clipped_surface.rs b/src/backend/render/
      }
  }
  
-@@ -268,7 +270,7 @@
+@@ -268,7 +270,7 @@ where
          Ok(())
      }
  

@@ -1,15 +1,3 @@
-From: aean <3682177+aean0x@users.noreply.github.com>
-Subject: [PATCH] aero: unify glass gradient across window frames and the Superbar
-
- src/backend/render/shaders/aero_glass.frag | 17 +++++++
- src/backend/render/shadow.rs               |  9 +++-
- src/backend/render/wayland/aero_config.rs  | 80 +++++++++++++++++++++++++++---
- src/backend/render/wayland/blur_effect.rs  | 37 +++++++++++++-
- src/shell/element/aero_decorations.rs      | 35 +++----------
- src/shell/element/window.rs                |  5 +-
- src/wayland/handlers/layer_shell.rs        | 14 +++++-
- 7 files changed, 157 insertions(+), 40 deletions(-)
-
 diff --git a/src/backend/render/shaders/aero_glass.frag b/src/backend/render/shaders/aero_glass.frag
 index c6964e7..8f653b8 100644
 --- a/src/backend/render/shaders/aero_glass.frag
@@ -66,7 +54,7 @@ index 772aa8f..cf43d00 100644
          let geo_loc = Vec2::new(-shader_geo.loc.x as f32, -shader_geo.loc.y as f32);
          shader_geo.loc += offset + geo.loc;
 diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
-index 8152463..1197c70 100644
+index 8152463..7cc1c96 100644
 --- a/src/backend/render/wayland/aero_config.rs
 +++ b/src/backend/render/wayland/aero_config.rs
 @@ -34,6 +34,10 @@ pub struct AeroGlassConfig {
@@ -192,7 +180,7 @@ index 8152463..1197c70 100644
              u.frost_params,
              [
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
-index 385795f..a2eac52 100644
+index 3bdfb3d..503b11e 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
 @@ -32,7 +32,7 @@ use crate::{
@@ -232,14 +220,16 @@ index 385795f..a2eac52 100644
      pub browser_tab_frost_height: f32,
 +    /// Apply the shared Aero glass accent gradient (window frames and the Superbar).
 +    pub glass_gradient: bool,
- }
- 
- impl Default for AeroContext {
-@@ -319,10 +329,15 @@ impl Default for AeroContext {
+     /// Scale applied to the resolved corner glow opacity (light/dark theme parity).
+     pub corner_glow_scale: f32,
+     /// Full frame size used to map the corner glow sprite across a compositor-drawn popup frame.
+@@ -323,12 +333,17 @@ impl Default for AeroContext {
              enable_corner_glow: false,
              window_alpha: 1.0,
              browser_tab_frost_height: 0.0,
 +            glass_gradient: false,
+             corner_glow_scale: 1.0,
+             glow_frame_size: None,
          }
      }
  }
@@ -251,7 +241,7 @@ index 385795f..a2eac52 100644
  #[derive(Debug)]
  struct BlurTexturePair<T> {
      main: Option<T>,
-@@ -468,6 +483,7 @@ impl BlurElement {
+@@ -474,6 +489,7 @@ impl BlurElement {
          let state = states
              .data_map
              .get_or_insert_threadsafe::<Mutex<BlurState>, _>(Default::default);
@@ -259,7 +249,7 @@ index 385795f..a2eac52 100644
  
          // Honor inset `ext-background-effect-v1` blur regions (e.g. Start Menu popups with an
          // overhanging top avatar): shift blur geometry and rounded corners onto the exact inset
-@@ -501,7 +517,10 @@ impl BlurElement {
+@@ -507,7 +523,10 @@ impl BlurElement {
              output_scale,
              radii,
              strength,
@@ -271,7 +261,7 @@ index 385795f..a2eac52 100644
          )
      }
  
-@@ -550,6 +569,7 @@ impl BlurElement {
+@@ -556,6 +575,7 @@ impl BlurElement {
          let input_to_geo = Mat3::from(geo_scale * geo_translation);
  
          let browser_lum = resolve_browser_luminescence(aero_ctx.browser_tab_frost_height);
@@ -279,7 +269,7 @@ index 385795f..a2eac52 100644
          let strip_to_win = [
              (window_geometry.loc.x - full_window_geometry.loc.x) as f32,
              (window_geometry.loc.y - full_window_geometry.loc.y) as f32,
-@@ -634,6 +654,19 @@ impl BlurElement {
+@@ -640,6 +660,19 @@ impl BlurElement {
                              aero_ctx.active,
                          )),
                      ),
@@ -346,7 +336,7 @@ index 533aa55..6e330a2 100644
      }
      for prefix in [
 diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
-index ca5d1d6..521dcee 100644
+index 5e7e6d0..8f7689e 100644
 --- a/src/shell/element/window.rs
 +++ b/src/shell/element/window.rs
 @@ -867,6 +867,7 @@ impl CosmicWindow {
@@ -357,7 +347,7 @@ index ca5d1d6..521dcee 100644
                              browser_tab_frost_height: if is_aero_csd_browser {
                                  browser_tab_frost_height
                              } else {
-@@ -888,7 +889,7 @@ impl CosmicWindow {
+@@ -890,7 +891,7 @@ impl CosmicWindow {
              let window_key =
                  CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
              let outer_geo = geo.to_i32_round().as_local();
@@ -366,7 +356,7 @@ index ca5d1d6..521dcee 100644
              let white_a = if activated { 0.55 } else { 0.35 } * alpha;
  
              push_above(CosmicWindowRenderElement::Border(IndicatorShader::element(
-@@ -963,7 +964,7 @@ impl CosmicWindow {
+@@ -965,7 +966,7 @@ impl CosmicWindow {
                  CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
              let outer_geo = frame_geo.to_i32_round().as_local();
              let csd_radii = [7u8, 7u8, 6u8, 6u8];

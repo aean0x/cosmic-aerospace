@@ -1,7 +1,8 @@
 diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
+index b393e6c..c0a46f6 100644
 --- a/src/shell/element/window.rs
 +++ b/src/shell/element/window.rs
-@@ -1327,11 +1327,14 @@
+@@ -1329,11 +1329,14 @@ fn csd_browser_titlebar_height(
              .into_iter()
              .filter_map(|r| r.intersection(client_geo))
              .filter(|r| r.size.w >= min_body_w && r.size.h >= 24)

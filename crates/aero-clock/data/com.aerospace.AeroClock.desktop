@@ -10,4 +10,5 @@ Icon=com.aerospace.AeroClock
 StartupNotify=false
 NoDisplay=true
 X-CosmicApplet=true
+X-NotificationsApplet=true
 X-OverflowPriority=1000
