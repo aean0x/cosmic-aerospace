@@ -30,7 +30,7 @@ description: "Use to move COSMIC Aerospace to a new COSMIC Epoch: update Nix and
 - Asset path rewrites must scan only asset roots (`usr/share/aerospace`, themes, icons, sounds, fonts). Binaries may legitimately contain `/nix/store` build-path constants; do not reject all binaries.
 - Systemd user units: put `Environment=` under `[Service]`, never under `[Unit]`. `.path` units carry no `Environment=`; put it on the triggered service.
 - `aerospace-config.sh` must export `XDG_CONFIG_HOME` before calling `gsettings` or other config tools.
-- Packaging compatibility traps seen in the 1.12 stack: Arch needs the libdisplay-info 0.4 compatibility patch and target package names such as `seatd` and `dav1d`; Fedora/openSUSE builders need the DB-only user-package and `TMPDIR`/`libseat` workarounds; openSUSE keeps GPG checks on and uses a scoped `install --allow-unsigned-rpm` for the locally built RPM.
+- Packaging compatibility traps seen in the 1.12 stack: Arch needs the libdisplay-info 0.4 compatibility patch and target package names such as `seatd` and `dav1d`; Fedora/openSUSE builders need the DB-only user-package and `TMPDIR`/`libseat` workarounds; openSUSE keeps GPG checks on and uses a scoped `install --allow-unsigned-rpm` for the locally built RPM. Portable release builds bundle libdisplay-info 0.3 under `/usr/lib/aerospace/lib` with `$ORIGIN/../lib` RPATH on cosmic-comp; the tarball/deb/Arch keep mode 0644 while RPM config overrides it to 0755 for lint rules.
 - Do not fork COSMIC or libcosmic. Keep the private `/usr/lib/aerospace/bin` install and stock `/usr/bin` session isolated; `cosmic-applets`/`cosmic-panel`/`cosmic-comp` changes stay in numbered overlays under `patches/`.
 
 ## Build and proof on the build host
