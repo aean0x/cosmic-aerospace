@@ -9,15 +9,19 @@ if [ -z "${CACHIX_AUTH_TOKEN:-}" ] && [ ! -f "$HOME/.config/cachix/cachix.dhall"
   echo "push-cache: no Cachix auth token configured; skipping push to $CACHE"
   exit 0
 fi
+OUT_LOG="$(mktemp)"
 if ! OUTPUTS_TEXT="$(nix --extra-experimental-features 'nix-command flakes' build \
   "$ROOT#aero-applets" "$ROOT#aero-glass-assets" "$ROOT#atp-assets" \
   "$ROOT#openxplorer" "$ROOT#cosmic-comp" "$ROOT#cosmic-panel" \
   "$ROOT#cosmic-workspaces-epoch" "$ROOT#cosmic-settings" \
   "$ROOT#cosmic-files" "$ROOT#aerospace-src" \
-  --no-link --print-out-paths 2>&1)"; then
-  printf '%s\n' "$OUTPUTS_TEXT" >&2
+  --no-link --print-out-paths 2>"$OUT_LOG")"; then
+  cat "$OUT_LOG" >&2
+  rm -f "$OUT_LOG"
   exit 1
 fi
+cat "$OUT_LOG" >&2
+rm -f "$OUT_LOG"
 mapfile -t OUTPUTS <<<"$OUTPUTS_TEXT"
 set +e
 push_out="$(nix --extra-experimental-features 'nix-command flakes' run nixpkgs#cachix -- \
