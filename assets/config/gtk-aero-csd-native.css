@@ -13,34 +13,18 @@ popover.background {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
 }
 /* ============================================================================
- * 3. Native GTK3 CSD apps (`:not(.header-bar)`) — clean opaque Aero light bar
- *    with internal titlebuttons hidden (cosmic-comp SSD owns caption buttons)
+ * 3. Native GTK3 CSD apps (`:not(.header-bar)`) — geometry & foreground only
+ *    (accent-derived background/border/specular come from gtk3-aero-palette.css
+ *    at PRIORITY_USER=800; foreground text color is not set by the palette so
+ *    it stays here, and internal titlebuttons stay hidden under cosmic-comp SSD)
  * ============================================================================ */
 headerbar.titlebar:not(.header-bar) {
   padding: 4px 8px;
-  border-bottom: 1px solid #9cb6d0;
-  background-color: #cde2f6;
-  background-image: linear-gradient(
-    to bottom,
-    #e2f0fc 0%,
-    #cce2f7 52%,
-    #bcd7f2 100%
-  );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
   color: #101c2a;
   text-shadow: none;
 }
 
 headerbar.titlebar:not(.header-bar):backdrop {
-  border-bottom: 1px solid #b8c6d4;
-  background-color: #e3ebf3;
-  background-image: linear-gradient(
-    to bottom,
-    #eff4f9 0%,
-    #e2eaf2 55%,
-    #d6e1ec 100%
-  );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
   color: #3a4a5c;
   text-shadow: none;
 }
