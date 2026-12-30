@@ -76,7 +76,7 @@ def remove_tree(path: Path) -> None:
     shutil.rmtree(path)
 
 
-def copy_tree_deref(src: Path, dst: Path, deref_all: bool = False) -> None:
+def copy_tree_deref(src: Path, dst: Path) -> None:
     if dst.exists():
         remove_tree(dst)
     shutil.copytree(src, dst, symlinks=True)
@@ -87,7 +87,7 @@ def copy_tree_deref(src: Path, dst: Path, deref_all: bool = False) -> None:
             p = Path(root) / name
             if p.is_symlink():
                 tgt = os.readlink(p)
-                if deref_all or tgt.startswith("/nix/store"):
+                if tgt.startswith("/nix/store"):
                     real = p.resolve()
                     if not real.exists():
                         continue
@@ -192,8 +192,7 @@ def stage_release(src_root: Path, bin_dir: Path, stage: Path, version: str) -> N
     copy_tree_deref(glass_out / "share/themes/Win7Aero", stage / "usr/share/themes/Win7Aero")
     bundle_adw_gtk3(stage)
     for icon in ("Windows 7 Aero", "Win7OS-cursors"):
-        copy_tree_deref(atp_out / "share/icons" / icon, stage / "usr/share/icons" / icon,
-                        deref_all=(icon == "Windows 7 Aero"))
+        copy_tree_deref(atp_out / "share/icons" / icon, stage / "usr/share/icons" / icon)
     for sound in (atp_out / "share/sounds").iterdir():
         if sound.is_dir():
             copy_tree_deref(sound, stage / "usr/share/sounds" / sound.name)

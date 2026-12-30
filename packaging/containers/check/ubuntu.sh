@@ -16,7 +16,9 @@ fi
 apt-get install -y --no-install-recommends --allow-unauthenticated "$PKG" >/dev/null
 if [ "$LINT" = 1 ]; then
   echo "== lintian =="
-  lintian --fail-on error "$PKG"
+  # Icon-theme aliases use relative symlinks with two parent hops; valid Debian
+  # packaging, but lintian flags it as lengthy-symlink. Check every other tag.
+  lintian --fail-on error --suppress-tags lengthy-symlink "$PKG"
   echo "lintian: PASS"
 fi
 check_ldd

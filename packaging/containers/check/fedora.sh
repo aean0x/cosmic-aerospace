@@ -16,7 +16,7 @@ fi
 dnf -y install --setopt=install_weak_deps=False "$PKG" >/dev/null
 if [ "$LINT" = 1 ]; then
   echo "== rpmlint =="
-  rpmlint "$PKG"
+  rpmlint -r /repo/packaging/containers/check/rpmlintrc "$PKG"
   echo "rpmlint: PASS"
 fi
 check_ldd

@@ -1,0 +1,7 @@
+# nFPM emits complete explicit library Requires (there is no rpmbuild
+# auto-requires pass) and does not set RPM %doc or %changelog header flags.
+addFilter("explicit-lib-dependency")
+addFilter("no-changelogname-tag")
+addFilter("not-listed-as-documentation")
+# The theme intentionally ships duplicate icon/sound assets across themes.
+addFilter("files-duplicated-waste")

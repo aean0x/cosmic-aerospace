@@ -13,7 +13,9 @@ fi
 pacman -U --noconfirm "$PKG" >/dev/null
 if [ "$LINT" = 1 ]; then
   echo "== namcap =="
-  namcap "$PKG"
+  # nfpm's Arch packager writes uid/gid 0:0 but leaves uname/gname empty on
+  # regular files; pacman installs them as root:root. Skip only fileownership.
+  namcap --exclude fileownership "$PKG"
   echo "namcap: PASS"
 fi
 check_ldd
