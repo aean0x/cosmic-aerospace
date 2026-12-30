@@ -91,7 +91,7 @@ index 937fa31..c632f7a 100644
 +    }
 +}
 diff --git a/src/wayland/handlers/compositor.rs b/src/wayland/handlers/compositor.rs
-index 995ca0f..08663ad 100644
+index 995ca0f..45476d2 100644
 --- a/src/wayland/handlers/compositor.rs
 +++ b/src/wayland/handlers/compositor.rs
 @@ -36,6 +36,7 @@ use std::{collections::VecDeque, sync::Mutex, time::Duration};
@@ -146,7 +146,7 @@ index 995ca0f..08663ad 100644
 -            if changed {
 -                shell.workspaces.recalculate();
 +        // re-arrange layer-surfaces (commits may change size, positioning, or exclusive_zone)
-+        let is_layer = {
++        let layer_changed = {
 +            let layer_output = shell
 +                .outputs()
 +                .find(|o| {
@@ -161,13 +161,13 @@ index 995ca0f..08663ad 100644
 +                if changed {
 +                    shell.workspaces.recalculate();
 +                }
-+                true
++                changed
 +            } else {
 +                false
              }
 +        };
 +        drop(shell);
-+        if is_layer {
++        if layer_changed {
 +            self.common.update_xwayland_workarea();
          }
      }

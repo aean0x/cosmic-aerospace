@@ -1,21 +1,8 @@
-From 0f0bbc2a491e6fe11391b54a9c7071fb04eeb93c Mon Sep 17 00:00:00 2001
-From: aean0x <3682177+aean0x@users.noreply.github.com>
-Date: Tue, 22 Dec 2026 15:03:51 +0100
-Subject: [PATCH] aero: fix SSD minimize order and layer-shell fractional-scale
- namespace
-
----
- src/shell/mod.rs                    |  2 +-
- src/shell/workspace.rs              |  2 +-
- src/state.rs                        | 12 +++++++++---
- src/wayland/handlers/layer_shell.rs | 38 ++++++++++++++++++++++++++++---------
- 4 files changed, 40 insertions(+), 14 deletions(-)
-
 diff --git a/src/shell/mod.rs b/src/shell/mod.rs
-index 07c4f8a..38a1cf3 100644
+index be53df4..c22313e 100644
 --- a/src/shell/mod.rs
 +++ b/src/shell/mod.rs
-@@ -3252,8 +3252,8 @@ impl Shell {
+@@ -3232,8 +3232,8 @@ impl Shell {
          }
          for workspace in self.workspaces.spaces_mut() {
              workspace.tiling_layer.recalculate();

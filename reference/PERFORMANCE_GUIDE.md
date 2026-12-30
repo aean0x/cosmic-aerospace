@@ -8,7 +8,7 @@ Durable engineering rules distilled from the Start menu rendering overhaul (PR #
 - Exception: `aero-tasks` explicitly selects `tiny_skia`/softbuffer (`main.rs`, unless `ICED_BACKEND` is set). Its shallow 40px strip changes only one button-sized region for a hover glow animation. Static hover radiance animated through image opacity on the partial-damage path measured about 1.9-2.1% pinned warm/cool CPU and 3.6-4.9% with four labeled apps, versus 16-22% for full-surface `wgpu` redraws. Keep the partial-damage patch and re-measure before changing this.
 - Why: on the RTX 3060 Ti, `aero-start` binds the discrete NVIDIA Vulkan adapter. Resize client draw p95 fell from 10–30 ms to about 0.3 ms, drawer p95 from 45.02 ms to 2.08 ms, and Start menu CPU from 34–62% to 4–11%. Medium and snap resizes went from 0–4 visual FPS to about 28–29.
 - `wgpu` also helped on the software path (`llvmpipe` Vulkan CPU adapter): drawer p95 49.32 ms to 4.59 ms. Do not assume software GL makes GPU rendering pointless; measure both.
-- Panel applets only see the right GPU when `cosmic-panel` advertises dmabuf v4 default feedback with its render node (`patches/cosmic-panel/0005-dmabuf-v4-default-feedback.patch`). Without it the client can pick the wrong adapter. Keep that patch when adding GPU-rendered applets hosted by the panel.
+- Panel applets only see the right GPU when `cosmic-panel` advertises dmabuf v4 default feedback with its render node (`patches/cosmic-panel/0001-upstream-panel-popup-and-dmabuf-fixes.patch`). Without it the client can pick the wrong adapter. Keep that patch when adding GPU-rendered applets hosted by the panel.
 - Vendored `iced` patches for `aero-applets` are applied in `nix/pkgs/aero-applets.nix` `postConfigure`. Cargo compiles iced from the per-crate vendor directories (`iced_tiny_skia-*`, `iced_wgpu-*`, `iced_winit-*`), not only the `iced-0.14.0` workspace. After patching the workspace, copy each patched subcrate `src/` into its per-crate directory and reset every `iced*-0.14.0/.cargo-checksum.json`. A patch that applies but is not copied silently does nothing.
 - New GPU-heavy components (Alt-Tab, workspace applet, previews) start on `wgpu` and reuse `aero-common` rather than introducing a second CPU raster path.
 
@@ -27,16 +27,16 @@ Durable engineering rules distilled from the Start menu rendering overhaul (PR #
 
 ## 3. Panel popup pipeline
 
-- Keep popup dirtiness separate from the bar. `dirty_popup` must not set the Superbar `is_dirty` or `needs_layout`; otherwise every popup commit relayouts and repaints the whole bar (`patches/cosmic-panel/0004-decouple-popup-dirty-and-render-order.patch`).
+- Keep popup dirtiness separate from the bar. `dirty_popup` must not set the Superbar `is_dirty` or `needs_layout`; otherwise every popup commit relayouts and repaints the whole bar (`patches/cosmic-panel/0001-upstream-panel-popup-and-dmabuf-fixes.patch`).
 - Render dirty popups before the bar so popup buffer swaps and embedded-client frame callbacks are not queued behind a bar repaint.
 - Never commit an empty popup frame. If the embedded client has not committed content yet, forward frame callbacks and wait; committing a blank frame shows the blur backdrop alone and starts the fade before content (frame-0 dark flash).
-- Keep `blur_hook` live. It is a pre-commit hook, so a changed region means `current == pending` is false; the inverted comparison dropped changed blur regions until two identical commits arrived, adding about 150 ms to open. `unset_blur_region` must hook commits too (`patches/cosmic-panel/0003-fix-inverted-blur-hook-and-unset.patch`). Open-to-first-popup-stage latency fell from about 260 ms to about 120 ms.
+- Keep `blur_hook` live. It is a pre-commit hook, so a changed region means `current == pending` is false; the inverted comparison dropped changed blur regions until two identical commits arrived, adding about 150 ms to open. `unset_blur_region` must hook commits too (`patches/cosmic-panel/0001-upstream-panel-popup-and-dmabuf-fixes.patch`). Open-to-first-popup-stage latency fell from about 260 ms to about 120 ms.
 
 ## 4. Compositor blur, shadows, and GL/EGL state
 
 - Blur scratch buffers are grow-only. Keep fixed-capacity main and scratch FBOs sized to the largest rect seen, and render only the active subrect through a viewport/UV correction (`input_to_geo` scaled by capacity over active size). Resizing per frame caused reallocation churn; after the change, blur FBO reallocations during drags and drawer sweeps were 0 on GPU and `llvmpipe`.
 - Cap blur on software GL. When `GL_RENDERER` is llvmpipe, softpipe, or swrast, use at most 2 passes and an extended radius of at most 20.
-- Any offscreen pass must restore the outer target. `render_blur` renders through temporary frames that bind texture targets with `EGL_NO_SURFACE` and leave blend and scissor disabled. Save the outer framebuffer, viewport, and scissor box, rebind the outer EGL draw/read surface and framebuffer afterwards, and restore viewport, scissor, scissor test, blend, and blend func (`patches/cosmic-comp/0011-restore-blur-capture-gl-target.patch`). Missing this made popup content vanish whenever the blur rect changed every frame.
+- Any offscreen pass must restore the outer target. `render_blur` renders through temporary frames that bind texture targets with `EGL_NO_SURFACE` and leave blend and scissor disabled. Save the outer framebuffer, viewport, and scissor box, rebind the outer EGL draw/read surface and framebuffer afterwards, and restore viewport, scissor, scissor test, blend, and blend func (`patches/cosmic-comp/0007-aero-glass-blur-and-shaders.patch`). Missing this made popup content vanish whenever the blur rect changed every frame.
 - Never draw a full-surface shadow before the inset blur rect arrives. Suppress the oversized shadow only during the bounded initial blur wait, and only for large xdg popups on the top or overlay layer, so legitimate large popups keep their shadows. Reuse cached shadow element `Id`s and update geometry and uniforms in place so damage tracking stays stable.
 - Keep fade bookkeeping bounded: prune dead weak surface references from `seen_blur`.
 
@@ -44,7 +44,7 @@ Durable engineering rules distilled from the Start menu rendering overhaul (PR #
 
 - Measure on the GPU and on the `llvmpipe` fallback, before and after, in an isolated nested session. Report visual FPS (frames whose pixels changed), client draw p50/p95, CPU, dropped frames, and open latency. Client commit rate alone hides frozen output.
 - Record the environment, scenarios, and which runs were skipped, as in [BENCHMARKS.md](BENCHMARKS.md).
-- Capture rapid frame strips (open, close, slow and fast resize, every width transition, typing and refocus) and inspect every frame. The GL/EGL restore bug (`0011`) was caught by frame strips, not by counters.
+- Capture rapid frame strips (open, close, slow and fast resize, every width transition, typing and refocus) and inspect every frame. The GL/EGL restore bug (now in `cosmic-comp/0007`) was caught by frame strips, not by counters.
 - Treat intermittent artifacts as real until a strip rules them out. Check compositor logs for `EGL_BAD_SURFACE` and separate capture artifacts from runtime bugs.
 - A change is done only when tests pass and neither renderer nor any inspected strip regresses.
 

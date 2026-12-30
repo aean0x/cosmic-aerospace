@@ -1,52 +1,42 @@
-diff --git a/src/main.rs b/src/main.rs
-index 8f187e7..b08f927 100644
---- a/src/main.rs
-+++ b/src/main.rs
-@@ -484,21 +484,20 @@ impl App {
-                         return None;
-                     }
- 
--                    let rad = if id.toplevel_id.is_none() {
--                        CornerRadius {
--                            top_left: rad[0] as u32,
--                            top_right: rad[1] as u32,
--                            bottom_left: rad[3] as u32,
--                            bottom_right: rad[2] as u32,
--                        }
-+                    // Sidebar and window glass cards are both rounded (7 px outer bevel).
-+                    let card_rad = if id.toplevel_id.is_none() {
-+                        rad[0].max(7.0)
-                     } else {
--                        rects.push(*rect);
--                        return None;
-+                        7.0
-+                    };
-+                    let rad = CornerRadius {
-+                        top_left: card_rad as u32,
-+                        top_right: card_rad as u32,
-+                        bottom_left: card_rad as u32,
-+                        bottom_right: card_rad as u32,
-                     };
- 
--                    Some(cosmic::surface::corner_radius::rounded_rect_strips(
--                        *rect, rad,
--                    ))
-+                    Some(aero_blur_strips(*rect, rad.top_left))
-                 })
-                 .flatten()
-                 .collect();
-@@ -516,6 +515,60 @@ impl App {
-     }
- }
- 
+diff --git a/src/aero.rs b/src/aero.rs
+new file mode 100644
+index 0000000..dd87f20
+--- /dev/null
++++ b/src/aero.rs
+@@ -0,0 +1,515 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// Windows 7 Aero glass overview styling isolated from upstream cosmic-workspaces files.
++
++use cosmic::cctk::cosmic_protocols::workspace::v2::client::zcosmic_workspace_handle_v2;
++use cosmic::iced::core::Shadow;
++use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit};
++use cosmic::iced::runtime::platform_specific::wayland::CornerRadius;
++use cosmic::iced::{self, Alignment, Border, Length};
++use cosmic::widget;
++
++use crate::{Msg, Workspace};
++
++pub(crate) const HEADER_H: f32 = 20.0;
++pub(crate) const CARD_PAD: f32 = 6.0;
++const CLOSE_BTN: f32 = 13.0;
++
++pub(crate) fn card_blur_radius(is_sidebar: bool, theme_radius: f32) -> CornerRadius {
++    // Sidebar and window glass cards are both rounded (7 px outer bevel).
++    let r = if is_sidebar {
++        theme_radius.max(7.0)
++    } else {
++        7.0
++    } as u32;
++    CornerRadius {
++        top_left: r,
++        top_right: r,
++        bottom_left: r,
++        bottom_right: r,
++    }
++}
 +
 +/// Rounded-rect blur strips that tile the card without overlapping.
-+///
-+/// libcosmic rounded_rect_strips emits 2 px tall corner strips shifted by 1 px,
-+/// so adjacent strips overlap. The compositor draws each blur rect separately,
-+/// and the overlap double-blends the Aero glass. That shows up as a lighter
-+/// horizontal band just above the bottom rounded border.
-+fn aero_blur_strips(rect: Rectangle, radius: u32) -> Vec<Rectangle> {
++pub(crate) fn blur_strips(rect: iced::Rectangle, radius: u32) -> Vec<iced::Rectangle> {
 +    let w = rect.width.max(0.0);
 +    let h = rect.height.max(0.0);
 +    if w <= 0.0 || h <= 0.0 {
@@ -65,7 +55,7 @@ index 8f187e7..b08f927 100644
 +    let mut out = Vec::with_capacity(1 + (rad as usize) * 2);
 +    let center_h = (h - (rad * 2) as f32).max(0.0);
 +    if center_h > 0.0 {
-+        out.push(Rectangle {
++        out.push(iced::Rectangle {
 +            x: rect.x,
 +            y: rect.y + rad as f32,
 +            width: w,
@@ -76,13 +66,13 @@ index 8f187e7..b08f927 100644
 +        let x_in = inset(y);
 +        let strip_w = (w as i32 - x_in * 2).max(0) as f32;
 +        if strip_w > 0.0 {
-+            out.push(Rectangle {
++            out.push(iced::Rectangle {
 +                x: rect.x + x_in as f32,
 +                y: rect.y + y as f32,
 +                width: strip_w,
 +                height: 1.0,
 +            });
-+            out.push(Rectangle {
++            out.push(iced::Rectangle {
 +                x: rect.x + x_in as f32,
 +                y: rect.y + h - 1.0 - y as f32,
 +                width: strip_w,
@@ -93,28 +83,7 @@ index 8f187e7..b08f927 100644
 +    out
 +}
 +
- impl Application for App {
-     type Message = Msg;
-     type Executor = cosmic::SingleThreadExecutor;
-diff --git a/src/view/mod.rs b/src/view/mod.rs
-index ae2b727..828297c 100644
---- a/src/view/mod.rs
-+++ b/src/view/mod.rs
-@@ -160,53 +160,343 @@ pub(crate) fn layer_surface<'a>(
-         .into()
- }
- 
--fn close_button(on_press: Msg) -> cosmic::Element<'static, Msg> {
--    widget::button::custom(widget::icon::from_name("window-close-symbolic").size(16))
--        .class(cosmic::theme::Button::Destructive)
--        .on_press(on_press)
-+
-+// --- Aero glass styling (matches aero-tasks preview_glass_frame / card headers) ---
-+const AERO_HEADER_H: f32 = 20.0;
-+const AERO_CARD_PAD: f32 = 6.0;
-+const AERO_CLOSE_BTN: f32 = 13.0;
-+
-+fn aero_vgrad(stops: &[(f32, iced::Color)]) -> iced::Background {
++fn vgrad(stops: &[(f32, iced::Color)]) -> iced::Background {
 +    use cosmic::iced::gradient::{ColorStop, Linear};
 +    iced::Background::Gradient(iced::Gradient::Linear(
 +        Linear::new(cosmic::iced::Radians(std::f32::consts::PI)).add_stops(
@@ -127,13 +96,12 @@ index ae2b727..828297c 100644
 +
 +/// Glass tint derived from the live COSMIC theme accent, using the same
 +/// stop curve as the Start menu and taskbar previews (aero-common dwm.rs).
-+/// Never a hardcoded hue.
-+fn aero_theme_accent_rgb() -> [f32; 3] {
++fn theme_accent_rgb() -> [f32; 3] {
 +    let c = cosmic::theme::active().cosmic().accent_color();
 +    [c.red, c.green, c.blue]
 +}
 +
-+fn aero_rgb_to_hsv([r, g, b]: [f32; 3]) -> (f32, f32, f32) {
++fn rgb_to_hsv([r, g, b]: [f32; 3]) -> (f32, f32, f32) {
 +    let (r, g, b) = (r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0));
 +    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
 +    let d = max - min;
@@ -154,7 +122,7 @@ index ae2b727..828297c 100644
 +    )
 +}
 +
-+fn aero_hsv_to_rgb(h_deg: f32, s_pct: f32, v_pct: f32) -> [f32; 3] {
++fn hsv_to_rgb(h_deg: f32, s_pct: f32, v_pct: f32) -> [f32; 3] {
 +    let (sat, v) = ((s_pct / 100.0).clamp(0.0, 1.0), (v_pct / 100.0).clamp(0.0, 1.0));
 +    let (c, hp) = (v * sat, h_deg.rem_euclid(360.0) / 60.0);
 +    let (x, m) = (c * (1.0 - ((hp % 2.0) - 1.0).abs()), v - c);
@@ -170,17 +138,17 @@ index ae2b727..828297c 100644
 +}
 +
 +/// Same stops and translucent alphas as glass_overlay_stops(Some(accent)).
-+fn aero_glass_stops(accent: [f32; 3]) -> [(f32, [f32; 4]); 3] {
-+    let (h, sat, v) = aero_rgb_to_hsv(accent);
++fn glass_stops(accent: [f32; 3]) -> [(f32, [f32; 4]); 3] {
++    let (h, sat, v) = rgb_to_hsv(accent);
 +    let sat = if sat < 8.0 {
 +        sat.clamp(0.0, 12.0)
 +    } else {
 +        sat.clamp(22.0, 58.0)
 +    };
 +    let v = v.clamp(62.0, 90.0);
-+    let top = aero_hsv_to_rgb(h, (sat * 0.45).clamp(0.0, 32.0), 96.0);
-+    let mid = aero_hsv_to_rgb(h, (sat * 1.15).clamp(10.0, 68.0), (v * 0.68).clamp(32.0, 68.0));
-+    let bot = aero_hsv_to_rgb(h, (sat * 1.25).clamp(10.0, 74.0), (v * 0.56).clamp(24.0, 58.0));
++    let top = hsv_to_rgb(h, (sat * 0.45).clamp(0.0, 32.0), 96.0);
++    let mid = hsv_to_rgb(h, (sat * 1.15).clamp(10.0, 68.0), (v * 0.68).clamp(32.0, 68.0));
++    let bot = hsv_to_rgb(h, (sat * 1.25).clamp(10.0, 74.0), (v * 0.56).clamp(24.0, 58.0));
 +    [
 +        (0.00, [top[0], top[1], top[2], 0.24]),
 +        (0.12, [mid[0], mid[1], mid[2], 0.30]),
@@ -188,14 +156,40 @@ index ae2b727..828297c 100644
 +    ]
 +}
 +
-+fn aero_glass_background() -> iced::Background {
-+    aero_vgrad(
-+        &aero_glass_stops(aero_theme_accent_rgb())
++fn glass_background() -> iced::Background {
++    vgrad(
++        &glass_stops(theme_accent_rgb())
 +            .map(|(o, c)| (o, iced::Color::from_rgba(c[0], c[1], c[2], c[3]))),
 +    )
 +}
 +
-+fn aero_glass_style(background: iced::Background, border: iced::Color, radius: f32) -> cosmic::iced::widget::container::Style {
++fn lifted_background(lift: f32, alpha_add: f32, alpha_cap: f32) -> iced::Background {
++    let stops = glass_stops(theme_accent_rgb());
++    vgrad(&stops.map(|(o, c)| {
++        (
++            o,
++            iced::Color::from_rgba(
++                c[0] + (1.0 - c[0]) * lift,
++                c[1] + (1.0 - c[1]) * lift,
++                c[2] + (1.0 - c[2]) * lift,
++                (c[3] + alpha_add).min(alpha_cap),
++            ),
++        )
++    }))
++}
++
++pub(crate) fn card_background(active: bool) -> iced::Background {
++    if !active {
++        return glass_background();
++    }
++    lifted_background(0.35, 0.06, 0.42)
++}
++
++fn glass_style(
++    background: iced::Background,
++    border: iced::Color,
++    radius: f32,
++) -> cosmic::iced::widget::container::Style {
 +    cosmic::iced::widget::container::Style {
 +        background: Some(background),
 +        border: Border {
@@ -209,7 +203,7 @@ index ae2b727..828297c 100644
 +}
 +
 +/// 1 px white inner highlight inside a 1 px dark outer hairline bevel.
-+fn aero_glass_frame<'a>(
++pub(crate) fn glass_frame<'a>(
 +    content: impl Into<cosmic::Element<'a, Msg>>,
 +    background: iced::Background,
 +    padding: f32,
@@ -217,7 +211,7 @@ index ae2b727..828297c 100644
 +    let inner = widget::container(content)
 +        .padding(padding)
 +        .class(cosmic::theme::Container::custom(move |_| {
-+            aero_glass_style(background, iced::Color::from_rgba(1.0, 1.0, 1.0, 0.58), 6.0)
++            glass_style(background, iced::Color::from_rgba(1.0, 1.0, 1.0, 0.58), 6.0)
 +        }));
 +    widget::container(inner)
 +        .padding(1)
@@ -232,13 +226,45 @@ index ae2b727..828297c 100644
 +                ..Default::default()
 +            }
 +        }))
-         .into()
- }
- 
--fn pin_button_style(theme: &cosmic::Theme, is_pinned: bool) -> cosmic::widget::button::Style {
--    let bg_color = if is_pinned {
--        theme.cosmic().accent.base.into()
-+fn aero_shadow_text(
++        .into()
++}
++
++pub(crate) fn sidebar_frame<'a>(
++    content: impl Into<cosmic::Element<'a, Msg>>,
++    width: Length,
++    height: Length,
++) -> cosmic::Element<'a, Msg> {
++    widget::container(
++        widget::container(content)
++            .width(width)
++            .height(height)
++            .class(cosmic::theme::Container::custom(|_| {
++                let mut style = glass_style(
++                    glass_background(),
++                    iced::Color::from_rgba(1.0, 1.0, 1.0, 0.58),
++                    6.0,
++                );
++                style.text_color = Some(iced::Color::WHITE);
++                style.icon_color = Some(iced::Color::WHITE);
++                style
++            })),
++    )
++    .padding(1)
++    .class(cosmic::theme::Container::custom(|_| {
++        cosmic::iced::widget::container::Style {
++            border: Border {
++                color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.62),
++                width: 1.0,
++                radius: 7.0.into(),
++            },
++            shadow: Shadow::default(),
++            ..Default::default()
++        }
++    }))
++    .into()
++}
++
++fn shadow_text(
 +    text: String,
 +    size: f32,
 +    ellipsize: Ellipsize,
@@ -257,25 +283,68 @@ index ae2b727..828297c 100644
 +            .class(cosmic::theme::Text::Color(color));
 +        if fill { t.width(Length::Fill) } else { t }
 +    };
-+    let shadow =
-+        widget::container(mk(iced::Color::from_rgba(0.0, 0.0, 0.0, shadow_alpha))).padding([1, 0, 0, 1]);
++    let shadow = widget::container(mk(iced::Color::from_rgba(0.0, 0.0, 0.0, shadow_alpha)))
++        .padding([1, 0, 0, 1]);
 +    let shadow = if fill { shadow.width(Length::Fill) } else { shadow };
 +    let stack = cosmic::iced::widget::stack![shadow, mk(iced::Color::WHITE)];
 +    if fill { stack.width(Length::Fill).into() } else { stack.into() }
 +}
 +
-+fn aero_shadow_title(title: String) -> cosmic::Element<'static, Msg> {
-+    aero_shadow_text(title, 11.5, Ellipsize::End(EllipsizeHeightLimit::Lines(1)), 0.65, true)
++pub(crate) fn shadow_title(title: String) -> cosmic::Element<'static, Msg> {
++    shadow_text(title, 11.5, Ellipsize::End(EllipsizeHeightLimit::Lines(1)), 0.65, true)
 +}
 +
-+fn aero_shadow_label(label: String) -> cosmic::Element<'static, Msg> {
-+    aero_shadow_text(label, 14.0, Ellipsize::Middle(EllipsizeHeightLimit::Lines(1)), 0.70, false)
++pub(crate) fn shadow_label(label: String) -> cosmic::Element<'static, Msg> {
++    shadow_text(label, 14.0, Ellipsize::Middle(EllipsizeHeightLimit::Lines(1)), 0.70, false)
 +}
 +
-+fn aero_close_style(hover: bool, pressed: bool) -> cosmic::widget::button::Style {
++pub(crate) fn segoe_font() -> cosmic::iced::Font {
++    cosmic::iced::Font {
++        family: cosmic::iced::font::Family::Name("Segoe UI"),
++        ..cosmic::iced::Font::DEFAULT
++    }
++}
++
++/// Aero glass inline rename field: dark translucent glass, 1 px light rim, crisp white text.
++pub(crate) fn rename_input_style() -> cosmic::theme::TextInput {
++    let appearance = |theme: &cosmic::Theme| {
++        let c = theme.cosmic().accent_color();
++        cosmic::widget::text_input::Appearance {
++            background: iced::Background::Color(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.45)),
++            border_radius: 3.0.into(),
++            border_offset: None,
++            border_width: 1.0,
++            border_color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.65),
++            label_color: iced::Color::WHITE,
++            placeholder_color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.6),
++            selected_text_color: iced::Color::WHITE,
++            icon_color: Some(iced::Color::WHITE),
++            text_color: Some(iced::Color::WHITE),
++            selected_fill: iced::Color::from_rgba(c.red, c.green, c.blue, 0.65),
++        }
++    };
++    cosmic::theme::TextInput::Custom {
++        active: Box::new(appearance),
++        error: Box::new(appearance),
++        hovered: Box::new(appearance),
++        focused: Box::new(appearance),
++        disabled: Box::new(appearance),
++    }
++}
++
++pub(crate) fn plain_button_class() -> cosmic::theme::Button {
++    cosmic::theme::Button::Custom {
++        active: Box::new(|_, _| cosmic::widget::button::Style::new()),
++        disabled: Box::new(|_| cosmic::widget::button::Style::new()),
++        hovered: Box::new(|_, _| cosmic::widget::button::Style::new()),
++        pressed: Box::new(|_, _| cosmic::widget::button::Style::new()),
++    }
++}
++
++fn close_style(hover: bool, pressed: bool) -> cosmic::widget::button::Style {
 +    let (bg, border) = if pressed {
 +        (
-+            aero_vgrad(&[
++            vgrad(&[
 +                (0.0, iced::Color::from_rgb8(204, 72, 46)),
 +                (0.48, iced::Color::from_rgb8(168, 36, 18)),
 +                (1.0, iced::Color::from_rgb8(186, 48, 24)),
@@ -284,7 +353,7 @@ index ae2b727..828297c 100644
 +        )
 +    } else if hover {
 +        (
-+            aero_vgrad(&[
++            vgrad(&[
 +                (0.0, iced::Color::from_rgb8(251, 157, 139)),
 +                (0.46, iced::Color::from_rgb8(238, 109, 86)),
 +                (0.50, iced::Color::from_rgb8(212, 40, 9)),
@@ -292,19 +361,16 @@ index ae2b727..828297c 100644
 +            ]),
 +            iced::Color::from_rgba(1.0, 0.86, 0.78, 0.92),
 +        )
-     } else {
--        theme.cosmic().primary(theme.transparent).base.into()
++    } else {
 +        (
-+            aero_vgrad(&[
++            vgrad(&[
 +                (0.0, iced::Color::from_rgba(0.88, 0.54, 0.48, 0.82)),
 +                (0.48, iced::Color::from_rgba(0.81, 0.34, 0.25, 0.86)),
 +                (1.0, iced::Color::from_rgba(0.76, 0.24, 0.16, 0.84)),
 +            ]),
 +            iced::Color::from_rgba(0.32, 0.06, 0.04, 0.72),
 +        )
-     };
--    let icon_color = if is_pinned {
--        theme.cosmic().accent.on.into()
++    };
 +    cosmic::widget::button::Style {
 +        background: Some(bg),
 +        border_color: border,
@@ -316,30 +382,7 @@ index ae2b727..828297c 100644
 +    }
 +}
 +
-+fn aero_lifted_background(lift: f32, alpha_add: f32, alpha_cap: f32) -> iced::Background {
-+    let stops = aero_glass_stops(aero_theme_accent_rgb());
-+    aero_vgrad(&stops.map(|(o, c)| {
-+        (
-+            o,
-+            iced::Color::from_rgba(
-+                c[0] + (1.0 - c[0]) * lift,
-+                c[1] + (1.0 - c[1]) * lift,
-+                c[2] + (1.0 - c[2]) * lift,
-+                (c[3] + alpha_add).min(alpha_cap),
-+            ),
-+        )
-+    }))
-+}
-+
-+fn aero_card_background(active: bool) -> iced::Background {
-+    if !active {
-+        return aero_glass_background();
-+    }
-+    // Active card: same accent-derived tint, lifted toward white so it reads as selected.
-+    aero_lifted_background(0.35, 0.06, 0.42)
-+}
-+
-+fn close_button(on_press: Msg) -> cosmic::Element<'static, Msg> {
++pub(crate) fn close_button(on_press: Msg) -> cosmic::Element<'static, Msg> {
 +    widget::button::custom(
 +        widget::container(widget::icon::from_name("window-close-symbolic").size(7))
 +            .width(Length::Fill)
@@ -347,27 +390,22 @@ index ae2b727..828297c 100644
 +            .align_x(Alignment::Center)
 +            .align_y(Alignment::Center),
 +    )
-+    .width(Length::Fixed(AERO_CLOSE_BTN))
-+    .height(Length::Fixed(AERO_CLOSE_BTN))
++    .width(Length::Fixed(CLOSE_BTN))
++    .height(Length::Fixed(CLOSE_BTN))
 +    .padding(0)
 +    .class(cosmic::theme::Button::Custom {
-+        active: Box::new(|_, _| aero_close_style(false, false)),
-+        disabled: Box::new(|_| aero_close_style(false, false)),
-+        hovered: Box::new(|_, _| aero_close_style(true, false)),
-+        pressed: Box::new(|_, _| aero_close_style(false, true)),
++        active: Box::new(|_, _| close_style(false, false)),
++        disabled: Box::new(|_| close_style(false, false)),
++        hovered: Box::new(|_, _| close_style(true, false)),
++        pressed: Box::new(|_, _| close_style(false, true)),
 +    })
 +    .on_press(on_press)
 +    .into()
 +}
 +
-+
-+fn aero_pin_glass_style(
-+    is_pinned: bool,
-+    hover: bool,
-+    pressed: bool,
-+) -> cosmic::widget::button::Style {
-+    let accent = aero_theme_accent_rgb();
-+    let stops = aero_glass_stops(accent);
++fn pin_glass_style(is_pinned: bool, hover: bool, pressed: bool) -> cosmic::widget::button::Style {
++    let accent = theme_accent_rgb();
++    let stops = glass_stops(accent);
 +    let tint = |c: [f32; 4], lift: f32, alpha: f32| {
 +        iced::Color::from_rgba(
 +            c[0] + (1.0 - c[0]) * lift,
@@ -376,8 +414,6 @@ index ae2b727..828297c 100644
 +            alpha,
 +        )
 +    };
-+    // Translucent accent glass with a glossy top-half specular sheen.
-+    // Pinned reads stronger; hover brightens the sheen; pressed darkens and drops the sheen.
 +    let (top_lift, mid_lift, bot_lift, alpha, rim) = if pressed {
 +        if is_pinned {
 +            (0.10, 0.0, 0.0, 0.62, 0.55)
@@ -396,35 +432,31 @@ index ae2b727..828297c 100644
 +        (0.62, 0.22, 0.06, 0.38, 0.62)
 +    };
 +    let bg = if pressed {
-+        aero_vgrad(&[
++        vgrad(&[
 +            (0.0, tint(stops[1].1, top_lift, alpha)),
 +            (1.0, tint(stops[2].1, bot_lift, (alpha + 0.06).min(0.78))),
 +        ])
-     } else {
--        theme.cosmic().primary(theme.transparent).on.into()
-+        aero_vgrad(&[
++    } else {
++        vgrad(&[
 +            (0.0, tint(stops[0].1, top_lift, (alpha + 0.10).min(0.82))),
 +            (0.46, tint(stops[0].1, top_lift * 0.55, alpha)),
 +            (0.50, tint(stops[1].1, mid_lift, alpha)),
 +            (1.0, tint(stops[2].1, bot_lift, (alpha + 0.08).min(0.80))),
 +        ])
-     };
-     cosmic::widget::button::Style {
--        icon_color: Some(icon_color),
--        background: Some(iced::Background::Color(bg_color)),
--        border_radius: theme.cosmic().corner_radii.radius_m.into(),
++    };
++    cosmic::widget::button::Style {
 +        background: Some(bg),
 +        border_color: iced::Color::from_rgba(1.0, 1.0, 1.0, rim),
 +        border_width: 1.0,
 +        border_radius: 4.0.into(),
 +        icon_color: Some(iced::Color::WHITE),
 +        text_color: Some(iced::Color::WHITE),
-         ..cosmic::widget::button::Style::new()
-     }
- }
- 
- fn pin_button(workspace: &Workspace) -> cosmic::Element<'static, Msg> {
-     let is_pinned = workspace.is_pinned();
++        ..cosmic::widget::button::Style::new()
++    }
++}
++
++pub(crate) fn pin_button(workspace: &Workspace) -> cosmic::Element<'static, Msg> {
++    let is_pinned = workspace.is_pinned();
 +    let button = widget::button::custom(
 +        widget::icon::from_name("pin-symbolic")
 +            .symbolic(true)
@@ -432,14 +464,13 @@ index ae2b727..828297c 100644
 +    )
 +    .padding([3, 7])
 +    .class(cosmic::theme::Button::Custom {
-+        active: Box::new(move |_, _| aero_pin_glass_style(is_pinned, false, false)),
-+        disabled: Box::new(move |_| aero_pin_glass_style(is_pinned, false, false)),
-+        hovered: Box::new(move |_, _| aero_pin_glass_style(is_pinned, true, false)),
-+        pressed: Box::new(move |_, _| aero_pin_glass_style(is_pinned, false, true)),
++        active: Box::new(move |_, _| pin_glass_style(is_pinned, false, false)),
++        disabled: Box::new(move |_| pin_glass_style(is_pinned, false, false)),
++        hovered: Box::new(move |_, _| pin_glass_style(is_pinned, true, false)),
++        pressed: Box::new(move |_, _| pin_glass_style(is_pinned, false, true)),
 +    })
 +    .selected(workspace.is_pinned())
 +    .on_press(Msg::TogglePinned(workspace.handle().clone()));
-+    // 1 px dark outer hairline around the inner light rim.
 +    let framed = widget::container(button)
 +        .padding(1)
 +        .class(cosmic::theme::Container::custom(|_| {
@@ -453,7 +484,131 @@ index ae2b727..828297c 100644
 +                ..Default::default()
 +            }
 +        }));
-     crate::widgets::visibility_wrapper(
++    crate::widgets::visibility_wrapper(
++        framed,
++        (workspace.has_cursor || workspace.is_pinned())
++            && workspace
++                .info
++                .cosmic_capabilities
++                .contains(zcosmic_workspace_handle_v2::WorkspaceCapabilities::Pin),
++    )
++    .into()
++}
++
++pub(crate) fn workspace_item_appearance(
++    is_active: bool,
++    hovered: bool,
++) -> cosmic::widget::button::Style {
++    let mut appearance = cosmic::widget::button::Style::new();
++    appearance.border_radius = 6.0.into();
++    appearance.border_width = 1.0;
++    appearance.border_color = if hovered {
++        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.88)
++    } else if is_active {
++        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.70)
++    } else {
++        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)
++    };
++    appearance.background = Some(if is_active {
++        card_background(true)
++    } else if hovered {
++        lifted_background(0.18, 0.04, 0.40)
++    } else {
++        glass_background()
++    });
++    appearance.text_color = Some(iced::Color::WHITE);
++    appearance
++}
+diff --git a/src/main.rs b/src/main.rs
+index c954a98..34186cd 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -41,6 +41,7 @@ use std::process::Command;
+ use std::time::Duration;
+ use std::{mem, str};
+ 
++mod aero;
+ mod dbus;
+ mod desktop_info;
+ #[macro_use]
+@@ -519,21 +520,9 @@ impl App {
+                         return None;
+                     }
+ 
+-                    let rad = if id.toplevel_id.is_none() {
+-                        CornerRadius {
+-                            top_left: rad[0] as u32,
+-                            top_right: rad[1] as u32,
+-                            bottom_left: rad[3] as u32,
+-                            bottom_right: rad[2] as u32,
+-                        }
+-                    } else {
+-                        rects.push(*rect);
+-                        return None;
+-                    };
++                    let rad = aero::card_blur_radius(id.toplevel_id.is_none(), rad[0]);
+ 
+-                    Some(cosmic::surface::corner_radius::rounded_rect_strips(
+-                        *rect, rad,
+-                    ))
++                    Some(aero::blur_strips(*rect, rad.top_left))
+                 })
+                 .flatten()
+                 .collect();
+diff --git a/src/view/mod.rs b/src/view/mod.rs
+index e260ab9..d057325 100644
+--- a/src/view/mod.rs
++++ b/src/view/mod.rs
+@@ -5,13 +5,12 @@ use cosmic::cctk::wayland_client::protocol::wl_output;
+ use cosmic::cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1;
+ use cosmic::iced::advanced::layout::flex::Axis;
+ use cosmic::iced::clipboard::mime::{AllowedMimeTypes, AsMimeTypes};
+-use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit};
+-use cosmic::iced::core::{Shadow, window};
++use cosmic::iced::core::window;
+ use cosmic::iced::platform_specific::shell::subsurface_widget::Subsurface;
+ use cosmic::iced::widget::{column, row};
+-use cosmic::iced::{self, Alignment, Border, Length};
++use cosmic::iced::{self, Alignment, Length};
+ use cosmic::widget::{self, Widget, rectangle_tracker};
+-use cosmic::{Apply, Element};
++use cosmic::Apply;
+ use cosmic_comp_config::workspace::WorkspaceLayout;
+ use std::collections::HashSet;
+ 
+@@ -163,81 +162,19 @@ pub(crate) fn layer_surface<'a>(
+ }
+ 
+ fn close_button(on_press: Msg) -> cosmic::Element<'static, Msg> {
+-    widget::button::custom(widget::icon::from_name("window-close-symbolic").size(16))
+-        .class(cosmic::theme::Button::Destructive)
+-        .on_press(on_press)
+-        .into()
+-}
+-
+-fn pin_button_style(theme: &cosmic::Theme, is_pinned: bool) -> cosmic::widget::button::Style {
+-    let bg_color = if is_pinned {
+-        theme.cosmic().accent.base.into()
+-    } else {
+-        theme.cosmic().primary(theme.transparent).base.into()
+-    };
+-    let icon_color = if is_pinned {
+-        theme.cosmic().accent.on.into()
+-    } else {
+-        theme.cosmic().primary(theme.transparent).on.into()
+-    };
+-    cosmic::widget::button::Style {
+-        icon_color: Some(icon_color),
+-        background: Some(iced::Background::Color(bg_color)),
+-        border_radius: theme.cosmic().corner_radii.radius_m.into(),
+-        ..cosmic::widget::button::Style::new()
+-    }
++    crate::aero::close_button(on_press)
+ }
+ 
+ fn pin_button(workspace: &Workspace) -> cosmic::Element<'static, Msg> {
+-    let is_pinned = workspace.is_pinned();
+-    crate::widgets::visibility_wrapper(
 -        widget::button::custom(
 -            widget::icon::from_name("pin-symbolic")
 -                .symbolic(true)
@@ -472,20 +627,24 @@ index ae2b727..828297c 100644
 -        .on_press(Msg::TogglePinned(workspace.handle().clone())),
 -        // Show pin button only if hovered or pinned; but allocate space the same way
 -        // regardless
-+        framed,
-         (workspace.has_cursor || workspace.is_pinned())
-             && workspace
-                 .info
-@@ -221,23 +511,36 @@ fn workspace_item_appearance(
+-        (workspace.has_cursor || workspace.is_pinned())
+-            && workspace
+-                .info
+-                .cosmic_capabilities
+-                .contains(zcosmic_workspace_handle_v2::WorkspaceCapabilities::Pin),
+-    )
+-    .into()
++    crate::aero::pin_button(workspace)
+ }
+ 
+ fn workspace_item_appearance(
+-    theme: &cosmic::Theme,
++    _theme: &cosmic::Theme,
      is_active: bool,
      hovered: bool,
  ) -> cosmic::widget::button::Style {
 -    let cosmic = theme.cosmic();
-+    let _ = theme;
-+    // Aero glass task-preview card: accent-derived glass, 1 px white specular rim inside the
-+    // glass bevel. No accent outline for the active workspace; hover / drop target lifts the
-+    // glass toward white and brightens the rim instead of painting an opaque button fill.
-     let mut appearance = cosmic::widget::button::Style::new();
+-    let mut appearance = cosmic::widget::button::Style::new();
 -    appearance.border_radius = cosmic
 -        .corner_radii
 -        .radius_s
@@ -498,52 +657,37 @@ index ae2b727..828297c 100644
 -    if hovered {
 -        appearance.background = Some(iced::Background::Color(cosmic.button.base.into()));
 -    }
-+    appearance.border_radius = 6.0.into();
-+    appearance.border_width = 1.0;
-+    appearance.border_color = if hovered {
-+        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.88)
-+    } else if is_active {
-+        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.70)
-+    } else {
-+        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)
-+    };
-+    appearance.background = Some(if is_active {
-+        aero_card_background(true)
-+    } else if hovered {
-+        aero_hover_background()
-+    } else {
-+        aero_glass_background()
-+    });
-+    appearance.text_color = Some(iced::Color::WHITE);
-     appearance
+-    appearance
++    crate::aero::workspace_item_appearance(is_active, hovered)
  }
  
-+/// Hovered inactive workspace card: glass lifted slightly toward white (soft highlight).
-+fn aero_hover_background() -> iced::Background {
-+    aero_lifted_background(0.18, 0.04, 0.40)
-+}
-+
- fn workspace_item(
-     workspace: &Workspace,
-     _output: &wl_output::WlOutput,
-@@ -287,8 +590,7 @@ fn workspace_item(
- 
-     let workspace_footer = row![
-         widget::space::horizontal().width(Length::Fixed(32.0)),
--        widget::text::body(fl!("workspace", number = workspace.info.name.as_str()))
--            .ellipsize(Ellipsize::Middle(EllipsizeHeightLimit::Lines(1)))
-+        aero_shadow_label(fl!("workspace", number = workspace.info.name.as_str()))
-             .apply(widget::container)
-             .center_x(Length::Fill),
-         pin_button(workspace),
-@@ -499,29 +801,32 @@ fn workspaces_sidebar<'a>(
+ /// Numbered workspaces are named by their index ("1", "2", ...) and shown as "Workspace N";
+@@ -259,15 +196,16 @@ fn workspace_label<'a>(
+         return widget::text_input("", text)
+             .id(crate::RENAME_INPUT_ID.clone())
+             .size(14.0)
++            .font(crate::aero::segoe_font())
+             .padding([1, 4])
+             .width(Length::Fill)
++            .style(crate::aero::rename_input_style())
+             .on_input(Msg::RenameWorkspaceInput)
+             .on_submit(|_| Msg::CommitRenameWorkspace)
+             .on_unfocus(Msg::RenameWorkspaceBlurred(rename_generation))
+             .into();
+     }
+-    let label = widget::text::body(workspace_label_text(&workspace.info.name))
+-        .ellipsize(Ellipsize::Middle(EllipsizeHeightLimit::Lines(1)));
++    let label = crate::aero::shadow_label(workspace_label_text(&workspace.info.name));
+     let can_rename = workspace
+         .info
+         .cosmic_capabilities
+@@ -574,29 +512,7 @@ fn workspaces_sidebar<'a>(
                  widget_id: None,
                  workspaces_id: None,
              },
 -            widget::container(sidebar_entries_container)
-+            widget::container(widget::container(sidebar_entries_container)
-                 .width(width)
-                 .height(height)
+-                .width(width)
+-                .height(height)
 -                .class(cosmic::theme::Container::custom(|theme| {
 -                    cosmic::iced::widget::container::Style {
 -                        text_color: Some(theme.cosmic().on_bg_color().into()),
@@ -563,33 +707,12 @@ index ae2b727..828297c 100644
 -                        shadow: Shadow::default(),
 -                        snap: true,
 -                    }
-+                .class(cosmic::theme::Container::custom(|_| {
-+                    let mut style = aero_glass_style(
-+                        aero_glass_background(),
-+                        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.58),
-+                        6.0,
-+                    );
-+                    style.text_color = Some(iced::Color::WHITE);
-+                    style.icon_color = Some(iced::Color::WHITE);
-+                    style
-                 })),
-+            )
-+            .padding(1)
-+            .class(cosmic::theme::Container::custom(|_| {
-+                cosmic::iced::widget::container::Style {
-+                    border: Border {
-+                        color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.62),
-+                        width: 1.0,
-+                        radius: 7.0.into(),
-+                    },
-+                    shadow: Shadow::default(),
-+                    ..Default::default()
-+                }
-+            })),
+-                })),
++            crate::aero::sidebar_frame(sidebar_entries_container, width, height),
          ),
      )
      .padding(8)
-@@ -534,83 +839,89 @@ fn toplevel_preview(
+@@ -609,83 +525,77 @@ fn toplevel_preview(
      window_id: window::Id,
      rectangle_track: &rectangle_tracker::RectangleTracker<RectId>,
  ) -> cosmic::Element<'static, Msg> {
@@ -612,7 +735,7 @@ index ae2b727..828297c 100644
 +        label_items.push(widget::icon(widget::icon::from_path(icon.clone())).size(16).into());
      }
 -    .align_y(Alignment::Center);
-+    label_items.push(aero_shadow_title(toplevel.info.title.clone()));
++    label_items.push(crate::aero::shadow_title(toplevel.info.title.clone()));
 +    let label = row(label_items)
 +        .spacing(5)
 +        .align_y(Alignment::Center)
@@ -640,12 +763,7 @@ index ae2b727..828297c 100644
 -                }
 -            }))
 +            .padding(0)
-+            .class(cosmic::theme::Button::Custom {
-+                active: Box::new(|_, _| cosmic::widget::button::Style::new()),
-+                disabled: Box::new(|_| cosmic::widget::button::Style::new()),
-+                hovered: Box::new(|_, _| cosmic::widget::button::Style::new()),
-+                pressed: Box::new(|_, _| cosmic::widget::button::Style::new()),
-+            })
++            .class(crate::aero::plain_button_class())
 +            .width(Length::Fill)
              .apply(widget::container)
 -            .width(Length::Fill),
@@ -658,7 +776,7 @@ index ae2b727..828297c 100644
 +    .spacing(6)
 +    .align_y(Alignment::Center)
 +    .apply(widget::container)
-+    .height(Length::Fixed(AERO_HEADER_H))
++    .height(Length::Fixed(crate::aero::HEADER_H))
      .align_y(Alignment::Center);
      let alpha = if is_being_dragged { 0.5 } else { 1.0 };
      let content = capture_image(toplevel.img.as_ref(), alpha);
@@ -684,17 +802,7 @@ index ae2b727..828297c 100644
 -    )
 -    .class(cosmic::theme::Button::Image)
 -    .on_press(Msg::ActivateToplevel(toplevel.handle.clone()));
-+    // Plain button: `Button::Image` draws a 2 px accent border whenever the preview is hovered
-+    // (hover counts as focused for image buttons) or the toplevel is activated.
-+    let preview = widget::button::custom(content)
-+        .class(cosmic::theme::Button::Custom {
-+            active: Box::new(|_, _| cosmic::widget::button::Style::new()),
-+            disabled: Box::new(|_| cosmic::widget::button::Style::new()),
-+            hovered: Box::new(|_, _| cosmic::widget::button::Style::new()),
-+            pressed: Box::new(|_, _| cosmic::widget::button::Style::new()),
-+        })
-+        .on_press(Msg::ActivateToplevel(toplevel.handle.clone()));
- 
+-
 -    widget::mouse_area(crate::widgets::size_cross_nth(
 -        vec![title.into(), preview.into()],
 -        Axis::Vertical,
@@ -702,18 +810,22 @@ index ae2b727..828297c 100644
 -    ))
 -    .on_middle_press(Msg::CloseToplevel(toplevel.handle.clone()))
 -    .into()
++    let preview = widget::button::custom(content)
++        .class(crate::aero::plain_button_class())
++        .on_press(Msg::ActivateToplevel(toplevel.handle.clone()));
++
 +    let active = toplevel
 +        .info
 +        .state
 +        .contains(&zcosmic_toplevel_handle_v1::State::Activated);
-+    let card = aero_glass_frame(
++    let card = crate::aero::glass_frame(
 +        crate::widgets::size_cross_nth(
 +            vec![title.into(), preview.into()],
 +            Axis::Vertical,
 +            1, // Allocate width to match capture image
 +        ),
-+        aero_card_background(active),
-+        AERO_CARD_PAD,
++        crate::aero::card_background(active),
++        crate::aero::CARD_PAD,
 +    );
 +
 +    // Track the outer glass card (not the opaque capture subsurface) so the

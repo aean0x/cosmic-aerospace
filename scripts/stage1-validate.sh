@@ -30,17 +30,20 @@ apply_patches "$TMP_WORK/panel" "$ROOT_DIR/patches/cosmic-panel/"*.patch
 echo "Gate 2a PASS: all patches applied cleanly without touching Cargo.toml/Cargo.lock."
 
 echo "=== GATE 1 - GLSL Static Validation & Uniform Contract Check ==="
-SHADERS=$(find "$TMP_WORK/comp" -name "aero_*.frag" -o -name "aero_*.vert" | sort)
-[ -z "$SHADERS" ] && { echo "FAIL: No Aero shaders found in patched cosmic-comp"; exit 1; }
+SHADERS=$(find "$ROOT_DIR/assets/shaders" "$TMP_WORK/comp" -name "aero_*.frag" -o -name "aero_*.vert" | sort)
+[ -z "$SHADERS" ] && { echo "FAIL: No Aero shaders found in assets/shaders or patched cosmic-comp"; exit 1; }
 for sh in $SHADERS; do
   stage="frag"; [[ "$sh" == *.vert ]] && stage="vert"
   glslangValidator -S "$stage" "$sh" >/dev/null
 done
-python3 - "$TMP_WORK/comp" <<'PYEOF'
+python3 - "$ROOT_DIR/assets/shaders" "$TMP_WORK/comp" <<'PYEOF'
 import pathlib, re, sys
-root = pathlib.Path(sys.argv[1])
-frag = "\n".join(p.read_text() for p in root.rglob("aero_*.frag"))
-rs = "\n".join(p.read_text() for p in root.rglob("*.rs"))
+shaders_dir, comp_root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+frag = "\n".join(
+    p.read_text()
+    for p in (*shaders_dir.rglob("aero_*.frag"), *comp_root.rglob("aero_*.frag"))
+)
+rs = "\n".join(p.read_text() for p in comp_root.rglob("*.rs"))
 uniforms = set(re.findall(r"uniform\s+\w+\s+(\w+)\s*;", frag))
 skip = {"tex", "size", "alpha", "tint", "tex_matrix", "matrix", "input_to_geo", "tex_size", "output_size"}
 missing = sorted(u for u in uniforms - skip if f'"{u}"' not in rs and f"'{u}'" not in rs)

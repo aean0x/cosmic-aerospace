@@ -834,19 +834,19 @@ index 0000000..02bdaee
 +    }
 +}
 diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
-index 38447f0..c097b46 100644
+index 442442a..9423bf9 100644
 --- a/src/backend/render/wayland/mod.rs
 +++ b/src/backend/render/wayland/mod.rs
-@@ -17,6 +17,7 @@ use crate::backend::render::{
- };
- 
+@@ -19,6 +19,7 @@ use crate::backend::render::{
  pub mod aero_config;
+ pub mod aero_layer_glass;
+ pub mod aero_minimize;
 +pub mod aero_peek;
+ pub mod aero_popup_fade;
+ pub mod aero_shaders;
  pub mod blur_effect;
- pub mod clipped_surface;
- 
 diff --git a/src/shell/element/mod.rs b/src/shell/element/mod.rs
-index 93dfece..87f0e80 100644
+index b7c31f4..a864f0b 100644
 --- a/src/shell/element/mod.rs
 +++ b/src/shell/element/mod.rs
 @@ -1,5 +1,15 @@
@@ -866,7 +866,7 @@ index 93dfece..87f0e80 100644
      state::State,
      utils::{
          iced::{IcedElementInternal, IcedRenderElement},
-@@ -667,6 +677,10 @@ impl CosmicMapped {
+@@ -668,6 +678,10 @@ impl CosmicMapped {
          if !self.element.alive() {
              return None;
          }
@@ -877,7 +877,7 @@ index 93dfece..87f0e80 100644
  
          match &self.element {
              CosmicMappedInternal::Stack(s) => s
-@@ -676,7 +690,7 @@ impl CosmicMapped {
+@@ -677,7 +691,7 @@ impl CosmicMapped {
                      max_size,
                      output_scale,
                      scale,
@@ -886,7 +886,7 @@ index 93dfece..87f0e80 100644
                  )
                  .map(Into::into),
              CosmicMappedInternal::Window(w) => w
-@@ -686,7 +700,7 @@ impl CosmicMapped {
+@@ -687,7 +701,7 @@ impl CosmicMapped {
                      max_size,
                      output_scale,
                      scale,
@@ -895,7 +895,7 @@ index 93dfece..87f0e80 100644
                  )
                  .map(Into::into),
              _ => unreachable!(),
-@@ -878,30 +892,73 @@ impl CosmicMapped {
+@@ -879,30 +893,73 @@ impl CosmicMapped {
              }
          };
  
@@ -994,20 +994,18 @@ index 93dfece..87f0e80 100644
      }
  
 diff --git a/src/shell/mod.rs b/src/shell/mod.rs
-index 38a1cf3..3cd22b2 100644
+index 69c960d..8c7bf43 100644
 --- a/src/shell/mod.rs
 +++ b/src/shell/mod.rs
-@@ -2459,8 +2459,8 @@ impl Shell {
+@@ -2490,6 +2490,7 @@ impl Shell {
                                  .is_some_and(|grab| grab.is_animating())
                          })
              })
 +            || crate::backend::render::wayland::aero_peek::is_peek_animating()
+             || crate::backend::render::wayland::aero_popup_fade::is_popup_fade_animating()
+             || crate::shell::element::aero_decorations::caption_glow_animating()
      }
--
-     pub fn update_animations(&mut self) -> HashMap<ClientId, Client> {
-         let mut clients = HashMap::new();
-         for set in self.workspaces.sets.values_mut() {
-@@ -2479,6 +2479,7 @@ impl Shell {
+@@ -2512,6 +2513,7 @@ impl Shell {
                  }
              }
          }
@@ -1016,37 +1014,14 @@ index 38a1cf3..3cd22b2 100644
      }
  
 diff --git a/src/theme.rs b/src/theme.rs
-index 7332300..e15347a 100644
+index 5c84d30..41cb282 100644
 --- a/src/theme.rs
 +++ b/src/theme.rs
-@@ -101,5 +101,7 @@ pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::E
+@@ -101,6 +101,7 @@ pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::E
          }
      }
  
 +    crate::backend::render::wayland::aero_peek::watch_aero_peek(&handle);
-+
-     Ok(())
- }
-diff --git a/src/wayland/protocols/toplevel_info.rs b/src/wayland/protocols/toplevel_info.rs
-index 5445e90..8dcf6c3 100644
---- a/src/wayland/protocols/toplevel_info.rs
-+++ b/src/wayland/protocols/toplevel_info.rs
-@@ -94,6 +94,18 @@ impl ToplevelStateInner {
-     }
- }
+     crate::backend::render::wayland::aero_minimize::watch_aero_minimize(&handle);
  
-+/// Returns the `ext-foreign-toplevel-list-v1` identifier string for `window` if registered.
-+pub fn toplevel_identifier(window: &impl Window) -> Option<String> {
-+    window.user_data().get::<ToplevelState>().and_then(|inner| {
-+        inner
-+            .lock()
-+            .unwrap()
-+            .foreign_handle
-+            .as_ref()
-+            .map(|handle| handle.identifier())
-+    })
-+}
-+
- pub struct ToplevelHandleStateInner<W: Window> {
-     outputs: Vec<Output>,
-     geometry: Option<Rectangle<i32, Global>>,
+     Ok(())
