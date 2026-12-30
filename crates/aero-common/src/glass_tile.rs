@@ -118,36 +118,46 @@ fn cov(d: f32, scale: f32) -> f32 { (0.5 - d * scale).clamp(0.0, 1.0) }
 fn band_in(d: f32, scale: f32) -> f32 { cov(d, scale) * cov(-1.0 - d, scale) }
 fn inset(b: [f32; 4], d: f32) -> [f32; 4] { [b[0] + d, b[1] + d, b[2] - d, b[3] - d] }
 
-/// Re-hue a mockup colour (authored against the Win7 sky glass preset) onto the live glass tint.
-fn retint(rgb: [u8; 3], tint: [f32; 3]) -> [u8; 3] {
-    let (h, s, v) = rgb_to_hsv(rgb.map(|c| c as f32 / 255.0));
-    if s < 4.0 { return rgb; }
-    let (th, ts, _) = rgb_to_hsv(tint);
-    let (sh, ss, _) = rgb_to_hsv(SKY_GLASS_PRESET.rgb_f32());
-    let s2 = if ss > 1.0 { (s * (ts / ss)).clamp(0.0, 100.0) } else { s };
-    hsv_to_rgb(h + (th - sh), s2, v).map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8)
+#[derive(Clone, Copy)]
+struct TintHsv { th: f32, ts: f32, sh: f32, ss: f32 }
+
+impl TintHsv {
+    fn new(tint: [f32; 3]) -> Self {
+        let (th, ts, _) = rgb_to_hsv(tint);
+        let (sh, ss, _) = rgb_to_hsv(SKY_GLASS_PRESET.rgb_f32());
+        Self { th, ts, sh, ss }
+    }
 }
 
-fn tc(rgb: [u8; 3], a: f32, tint: [f32; 3]) -> Rgba { c8(retint(rgb, tint), a) }
+/// Re-hue a mockup colour (authored against the Win7 sky glass preset) onto the live glass tint.
+fn retint(rgb: [u8; 3], tint: TintHsv) -> [u8; 3] {
+    let (h, s, v) = rgb_to_hsv(rgb.map(|c| c as f32 / 255.0));
+    if s < 4.0 { return rgb; }
+    let s2 = if tint.ss > 1.0 { (s * (tint.ts / tint.ss)).clamp(0.0, 100.0) } else { s };
+    hsv_to_rgb(h + (tint.th - tint.sh), s2, v).map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8)
+}
 
-struct Sheet { fill: Vec<(f32, Rgba)>, sheen: f32, hairline: Rgba, bevel_top: f32, bevel_side: f32, bloom: Rgba }
+fn tc(rgb: [u8; 3], a: f32, tint: TintHsv) -> Rgba { c8(retint(rgb, tint), a) }
 
-fn sheet_style(state: GlassTileState, tint: [f32; 3]) -> Sheet {
+#[derive(Clone, Copy)]
+struct Sheet { fill: [(f32, Rgba); 4], sheen: f32, hairline: Rgba, bevel_top: f32, bevel_side: f32, bloom: Rgba }
+
+fn sheet_style(state: GlassTileState, tint: TintHsv) -> Sheet {
     match state {
         // Subtle flat glass lying on the taskbar.
         GlassTileState::Inactive => Sheet {
-            fill: vec![(0.0, c8(WHITE, a8(62.0))), (0.48, c8(WHITE, a8(30.0))), (0.52, tc([210, 232, 252], a8(26.0), tint)), (1.0, tc([200, 228, 252], a8(44.0), tint))],
+            fill: [(0.0, c8(WHITE, a8(62.0))), (0.48, c8(WHITE, a8(30.0))), (0.52, tc([210, 232, 252], a8(26.0), tint)), (1.0, tc([200, 228, 252], a8(44.0), tint))],
             sheen: a8(34.0), hairline: c8([0, 8, 20], a8(120.0)), bevel_top: a8(120.0), bevel_side: a8(70.0),
             bloom: c8(WHITE, 0.0),
         },
         // Active idle: calm accent-tinted glow, brighter than inactive but calmer than hover.
         GlassTileState::Active => Sheet {
-            fill: vec![(0.0, tc([236, 248, 255], a8(225.0), tint)), (0.48, tc([190, 228, 253], a8(190.0), tint)), (0.52, tc([120, 196, 244], a8(195.0), tint)), (1.0, tc([160, 220, 253], a8(220.0), tint))],
+            fill: [(0.0, tc([236, 248, 255], a8(225.0), tint)), (0.48, tc([190, 228, 253], a8(190.0), tint)), (0.52, tc([120, 196, 244], a8(195.0), tint)), (1.0, tc([160, 220, 253], a8(220.0), tint))],
             sheen: a8(80.0), hairline: c8([0, 10, 26], a8(150.0)), bevel_top: a8(225.0), bevel_side: a8(160.0),
             bloom: lerp(c8(WHITE, 0.92), tc([200, 236, 255], 0.92, tint), 0.35),
         },
         GlassTileState::Urgent => { let p = aero_palette::ATTENTION_PUMPKIN_RGB; Sheet {
-            fill: vec![(0.0, c8([255, 236, 190], a8(200.0))), (0.48, c8(p, a8(180.0))), (0.52, c8(p, a8(190.0))), (1.0, c8([255, 206, 110], a8(210.0)))],
+            fill: [(0.0, c8([255, 236, 190], a8(200.0))), (0.48, c8(p, a8(180.0))), (0.52, c8(p, a8(190.0))), (1.0, c8([255, 206, 110], a8(210.0)))],
             sheen: a8(80.0), hairline: c8([90, 44, 0], a8(170.0)), bevel_top: a8(220.0), bevel_side: a8(160.0),
             bloom: c8([255, 236, 190], 0.9),
         } },
@@ -173,9 +183,16 @@ pub fn render_glass_tile_rgba_ex(tile: u32, pad: u32, scale: f32, state: GlassTi
     let g = [p, p, p + t, p + t];
     let r = 1.5;
     let urgent = state == GlassTileState::Urgent;
-    let st = sheet_style(state, tint);
-    let dim = sheet_style(GlassTileState::Inactive, tint);
-    let jewel = sheet_style(GlassTileState::Active, tint);
+    let thsv = TintHsv::new(tint);
+    let (st, dim, jewel) = if urgent {
+        let u = sheet_style(GlassTileState::Urgent, thsv);
+        (u, u, u)
+    } else {
+        let dim = sheet_style(GlassTileState::Inactive, thsv);
+        let jewel = sheet_style(GlassTileState::Active, thsv);
+        let st = if state == GlassTileState::Active { jewel } else { dim };
+        (st, dim, jewel)
+    };
     let lift = g_out;
     let (cx, cy) = (p + t * 0.5, p + t * 0.5);
     let corner = (t * 0.5) * std::f32::consts::SQRT_2;
@@ -317,22 +334,23 @@ pub fn render_workspaces_icon_active_rgba(size: u32, scale: f32, tint: [f32; 3],
     let gap = (s * 0.09).max(1.5);
     let pane = (s * 0.86 - gap) * 0.5;
     let o0 = s * 0.07;
-    let jewel = sheet_style(GlassTileState::Active, tint);
-    let dim = sheet_style(GlassTileState::Inactive, tint);
+    let thsv = TintHsv::new(tint);
+    let jewel = sheet_style(GlassTileState::Active, thsv);
+    let dim = sheet_style(GlassTileState::Inactive, thsv);
+    // Pane slots in 2x2 order: upper-left, upper-right, lower-left, lower-right.
+    let slots: [(f32, f32); 4] = match panes {
+        1 => [((s - pane) * 0.5, (s - pane) * 0.5); 4],
+        2 => {
+            let x0 = (s - 2.0 * pane - gap) * 0.5;
+            let y0 = (s - pane) * 0.5;
+            [(x0, y0), (x0 + pane + gap, y0), (x0, y0), (x0, y0)]
+        }
+        _ => [(o0, o0), (o0 + pane + gap, o0), (o0, o0 + pane + gap), (o0 + pane + gap, o0 + pane + gap)],
+    };
     for y in 0..side {
         for x in 0..side {
             let (px, py) = ((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
             let mut o: Rgba = [0.0; 4];
-            // Pane slots in 2x2 order: upper-left, upper-right, lower-left, lower-right.
-            let slots: [(f32, f32); 4] = match panes {
-                1 => [((s - pane) * 0.5, (s - pane) * 0.5); 4],
-                2 => {
-                    let x0 = (s - 2.0 * pane - gap) * 0.5;
-                    let y0 = (s - pane) * 0.5;
-                    [(x0, y0), (x0 + pane + gap, y0), (x0, y0), (x0, y0)]
-                }
-                _ => [(o0, o0), (o0 + pane + gap, o0), (o0, o0 + pane + gap), (o0 + pane + gap, o0 + pane + gap)],
-            };
             for (k, (_ci, _cj)) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().enumerate() {
                 if k >= panes || (overflow && k == 3) { continue; }
                 let (x0, y0) = slots[k];
