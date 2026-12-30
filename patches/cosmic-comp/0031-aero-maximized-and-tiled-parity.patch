@@ -1,0 +1,1268 @@
+From: aean <3682177+aean0x@users.noreply.github.com>
+Subject: [PATCH] aero: unify maximized and tiled frame/blur/bevel parity and tiler extents
+
+1. Share outer_frame_extents and aero_outer_radii on SsdMargins/CosmicWindow/CosmicMapped
+   across floating, tiled, and maximized states.
+2. Keep compositor Aero glass blur and Win7 top/client bevel calculation active on
+   maximized SSD and CSD windows (L/R/B borders pushed off-screen, no plain-transparency
+   fallback, zero bleed below workarea).
+3. Wire outer_frame_extents into TilingLayout geometry, gaps, hit-testing, popups,
+   active-hint alignment, and FloatingLayout focus indicator; stop cropping FrameBlur
+   through constrain_render_elements when not scaling/animating.
+4. Clamp exclusive-zone panel blur capture in blur_effect.rs to the panel rect with edge
+   replication so adjacent maximized/tiled windows never bleed into the Superbar.
+---
+diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
+index 17fc4ec..dbf21a0 100644
+--- a/src/backend/render/wayland/blur_effect.rs
++++ b/src/backend/render/wayland/blur_effect.rs
+@@ -427,6 +427,7 @@ pub struct BlurElement {
+     window_geometry: Rectangle<f64, Logical>,
+     full_window_geometry: Rectangle<f64, Logical>,
+     window_phys_geo: Rectangle<f64, Physical>,
++    capture_clip: Option<Rectangle<i32, Physical>>,
+     radii: [u8; 4],
+     input_to_geo: Mat3,
+     scaling_shaders: BlurShaders,
+@@ -760,6 +761,8 @@ impl BlurElement {
+             window_geometry,
+             full_window_geometry,
+             window_phys_geo: full_window_phys_geo,
++            capture_clip: (aero_ctx.is_panel_or_popup && aero_ctx.glass_gradient)
++                .then(|| geo.to_i32_round()),
+             radii,
+             input_to_geo,
+             extended_offset,
+@@ -950,6 +953,7 @@ where
+             &mut texture,
+             active_size,
+             guard_pad,
++            self.capture_clip,
+         )
+         .map_err(R::from_gles_error)?;
+ 
+@@ -1314,6 +1318,7 @@ fn blit_from_active_fb(
+     to_texture: &mut GlesTexture,
+     active_size: Size<i32, Buffer>,
+     guard_pad: i32,
++    capture_clip: Option<Rectangle<i32, Physical>>,
+ ) -> Result<SyncPoint, GlesError> {
+     let cap_size = to_texture.size();
+     let cap_phys = cap_size.to_logical(1, Transform::Normal).to_physical(1);
+@@ -1382,10 +1387,18 @@ fn blit_from_active_fb(
+         std::mem::drop(tmp_texture);
+         frame.finish()
+     } else {
+-        // Clamp source rect to the active framebuffer bounds so glBlitFramebuffer never
+-        // reads undefined/transparent out-of-bounds pixels at screen edges (e.g. Superbar).
++        // Clamp source rect to the active framebuffer bounds (and for exclusive-zone panels,
++        // to the panel's own rect so adjacent maximized/tiled windows never bleed into the
++        // Superbar's Kawase blur halo).
+         let fb_rect = Rectangle::from_size(fb_size);
+-        let Some(clamped_dst) = dst.intersection(fb_rect) else {
++        let capture_bounds = match capture_clip {
++            Some(clip) => match clip.intersection(fb_rect) {
++                Some(b) => b,
++                None => return Ok(SyncPoint::default()),
++            },
++            None => fb_rect,
++        };
++        let Some(clamped_dst) = dst.intersection(capture_bounds) else {
+             return Ok(SyncPoint::default());
+         };
+         let full_target = src
+@@ -1444,7 +1457,70 @@ fn blit_from_active_fb(
+         } else {
+             TextureFilter::Linear
+         };
+-        frame.blit_to(&mut fb, clamped_dst, clamped_target, filter)
++        let sync = frame.blit_to(&mut fb, clamped_dst, clamped_target, filter)?;
++        if capture_clip.is_some()
++            && clamped_target != full_target
++            && clamped_dst.size.w > 0
++            && clamped_dst.size.h > 0
++        {
++            // Replicate clamped edge rows/columns into the Kawase halo padding so the panel's
++            // blur stays opaque and uniform at its boundary with maximized/tiled windows.
++            let full_right = full_target.loc.x + full_target.size.w;
++            let full_bottom = full_target.loc.y + full_target.size.h;
++            let clamp_right = clamped_target.loc.x + clamped_target.size.w;
++            let clamp_bottom = clamped_target.loc.y + clamped_target.size.h;
++            if clamped_target.loc.y > full_target.loc.y {
++                let _ = frame.blit_to(
++                    &mut fb,
++                    Rectangle::new(clamped_dst.loc, Size::from((clamped_dst.size.w, 1))),
++                    Rectangle::new(
++                        Point::from((clamped_target.loc.x, full_target.loc.y)),
++                        Size::from((clamped_target.size.w, clamped_target.loc.y - full_target.loc.y)),
++                    ),
++                    TextureFilter::Nearest,
++                );
++            }
++            if clamp_bottom < full_bottom {
++                let _ = frame.blit_to(
++                    &mut fb,
++                    Rectangle::new(
++                        Point::from((clamped_dst.loc.x, clamped_dst.loc.y + clamped_dst.size.h - 1)),
++                        Size::from((clamped_dst.size.w, 1)),
++                    ),
++                    Rectangle::new(
++                        Point::from((clamped_target.loc.x, clamp_bottom)),
++                        Size::from((clamped_target.size.w, full_bottom - clamp_bottom)),
++                    ),
++                    TextureFilter::Nearest,
++                );
++            }
++            if clamped_target.loc.x > full_target.loc.x {
++                let _ = frame.blit_to(
++                    &mut fb,
++                    Rectangle::new(clamped_dst.loc, Size::from((1, clamped_dst.size.h))),
++                    Rectangle::new(
++                        Point::from((full_target.loc.x, clamped_target.loc.y)),
++                        Size::from((clamped_target.loc.x - full_target.loc.x, clamped_target.size.h)),
++                    ),
++                    TextureFilter::Nearest,
++                );
++            }
++            if clamp_right < full_right {
++                let _ = frame.blit_to(
++                    &mut fb,
++                    Rectangle::new(
++                        Point::from((clamped_dst.loc.x + clamped_dst.size.w - 1, clamped_dst.loc.y)),
++                        Size::from((1, clamped_dst.size.h)),
++                    ),
++                    Rectangle::new(
++                        Point::from((clamp_right, clamped_target.loc.y)),
++                        Size::from((full_right - clamp_right, clamped_target.size.h)),
++                    ),
++                    TextureFilter::Nearest,
++                );
++            }
++        }
++        Ok(sync)
+     }
+ }
+ 
+diff --git a/src/shell/element/mod.rs b/src/shell/element/mod.rs
+index 69f95ba..c7b1c2e 100644
+--- a/src/shell/element/mod.rs
++++ b/src/shell/element/mod.rs
+@@ -1028,6 +1028,15 @@ impl CosmicMapped {
+         }
+     }
+ 
++    /// Extra compositor-drawn Aero frame extents outside `SpaceElement::geometry()`.
++    pub fn outer_frame_extents(&self, pending: bool) -> window::SsdMargins {
++        match &self.element {
++            CosmicMappedInternal::Window(w) => w.outer_frame_extents(pending),
++            CosmicMappedInternal::Stack(_) => window::SsdMargins::ZERO,
++            _ => unreachable!(),
++        }
++    }
++
+     pub fn corner_radius(&self, geometry_size: Size<i32, Logical>, default_radius: u8) -> [u8; 4] {
+         match &self.element {
+             CosmicMappedInternal::Window(w) => w.corner_radius(geometry_size, default_radius),
+diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
+index 81a60f8..06001c2 100644
+--- a/src/shell/element/window.rs
++++ b/src/shell/element/window.rs
+@@ -92,6 +92,8 @@ pub const SSD_HEIGHT_MAXIMIZED: i32 = 22;
+ pub const FRAME_BORDER: i32 = 8;
+ pub const RESIZE_BORDER: i32 = 10;
+ pub const TOP_RESIZE_EDGE: i32 = 4;
++pub const AERO_SSD_RADII: [u8; 4] = [6; 4];
++pub const AERO_CSD_RADII: [u8; 4] = [7, 7, 6, 6];
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub struct SsdMargins {
+@@ -130,6 +132,44 @@ impl SsdMargins {
+     pub const fn vertical(self) -> i32 {
+         self.top + self.bottom
+     }
++
++    pub const fn is_zero(self) -> bool {
++        self.left == 0 && self.top == 0 && self.right == 0 && self.bottom == 0
++    }
++
++    /// Insets an outer visual frame rectangle by these margins to yield the inner geometry.
++    pub fn inset_rect<N>(
++        self,
++        rect: Rectangle<i32, N>,
++    ) -> Rectangle<i32, N> {
++        if self.is_zero() {
++            return rect;
++        }
++        Rectangle::new(
++            Point::from((rect.loc.x + self.left, rect.loc.y + self.top)),
++            Size::from((
++                (rect.size.w - self.horizontal()).max(1),
++                (rect.size.h - self.vertical()).max(1),
++            )),
++        )
++    }
++
++    /// Expands an inner geometry rectangle outward by these margins to yield the outer visual frame.
++    pub fn expand_rect<N>(
++        self,
++        rect: Rectangle<i32, N>,
++    ) -> Rectangle<i32, N> {
++        if self.is_zero() {
++            return rect;
++        }
++        Rectangle::new(
++            Point::from((rect.loc.x - self.left, rect.loc.y - self.top)),
++            Size::from((
++                rect.size.w + self.horizontal(),
++                rect.size.h + self.vertical(),
++            )),
++        )
++    }
+     /// Aero CSD glass rim margins outside client xdg geometry: 8 px on L/R/B for main
+     /// windows with glass titlebars, or 8 px on all four sides for parented dialogs.
+     pub const fn csd_frame(has_parent: bool) -> Self {
+@@ -321,13 +361,15 @@ impl CosmicWindowInternal {
+         }
+     }
+ 
+-    /// Margins occupied by the compositor-drawn Aero CSD glass frame outside the
+-    /// client xdg geometry. Keeps snapped/tiled window placement aligned with the
+-    /// snap preview outline instead of letting the 8 px rim overflow the target.
+-    pub fn csd_frame_margins(&self) -> SsdMargins {
+-        if self.has_ssd(false)
+-            || self.window.is_maximized(true)
+-            || self.window.is_fullscreen(true)
++    /// Extra compositor-drawn Aero frame extents OUTSIDE `SpaceElement::geometry()`.
++    /// SSD windows already embed `ssd_margins` inside `SpaceElement::geometry()` (`ZERO` extra).
++    /// Exempted CSD glass windows (browsers, OpenXplorer) draw an 8 px L/R/B (or 4-sided dialog)
++    /// glass rim outside `SpaceElement::geometry()` when floating or tiled; when maximized Win7
++    /// pushes side and bottom borders off-screen (`ZERO`).
++    pub fn outer_frame_extents(&self, pending: bool) -> SsdMargins {
++        if self.has_ssd(pending)
++            || self.window.is_maximized(pending)
++            || self.window.is_fullscreen(pending)
+             || !crate::backend::render::wayland::aero_config::is_aero_enabled()
+             || !super::aero_decorations::is_aero_csd_browser_surface(&self.window)
+         {
+@@ -336,6 +378,33 @@ impl CosmicWindowInternal {
+         SsdMargins::csd_frame(self.window.has_parent())
+     }
+ 
++    /// Shared Aero outer corner radii for shadows, blur strips, bevel rings, and active-hint
++    /// focus indicators across floating, tiled, and maximized states.
++    pub fn aero_outer_radii(&self) -> Option<[u8; 4]> {
++        if !crate::backend::render::wayland::aero_config::is_aero_enabled()
++            || self.window.is_fullscreen(false)
++        {
++            return None;
++        }
++        let has_ssd = self.has_ssd(false);
++        let is_csd_glass =
++            !has_ssd && super::aero_decorations::is_aero_csd_browser_surface(&self.window);
++        if !has_ssd && !is_csd_glass {
++            return None;
++        }
++        if self.window.is_maximized(false) {
++            Some([0; 4])
++        } else if has_ssd {
++            Some(AERO_SSD_RADII)
++        } else {
++            Some(AERO_CSD_RADII)
++        }
++    }
++
++    pub fn csd_frame_margins(&self) -> SsdMargins {
++        self.outer_frame_extents(true)
++    }
++
+     pub fn title_text(&self) -> &str {
+         &self.last_title
+     }
+@@ -440,6 +509,10 @@ impl CosmicWindow {
+         self.0.with_program(|p| p.csd_frame_margins())
+     }
+ 
++    pub fn outer_frame_extents(&self, pending: bool) -> SsdMargins {
++        self.0.with_program(|p| p.outer_frame_extents(pending))
++    }
++
+     pub fn ssd_top_height(&self, pending: bool) -> Option<i32> {
+         self.0
+             .with_program(|p| p.has_ssd(pending).then(|| p.ssd_margins(pending).top))
+@@ -677,14 +750,18 @@ impl CosmicWindow {
+                 return None;
+             }
+             let is_fullscreen = p.window.is_fullscreen(false);
++            let aero_enabled = crate::backend::render::wayland::aero_config::is_aero_enabled();
+             let is_aero_csd_browser = !has_ssd
+-                && crate::backend::render::wayland::aero_config::is_aero_enabled()
++                && aero_enabled
+                 && !is_fullscreen
+                 && super::aero_decorations::is_aero_csd_browser_surface(&p.window);
+ 
+             let clip = (!is_tiled && p.appearance_conf.clip_floating_windows)
+                 || (is_tiled && p.appearance_conf.clip_tiled_windows);
+-            let should_draw_shadow = if is_tiled {
++            let aero_framed = aero_enabled && !is_fullscreen && (has_ssd || is_aero_csd_browser);
++            let should_draw_shadow = if aero_framed {
++                true
++            } else if is_tiled {
+                 p.appearance_conf.shadow_tiled_windows
+             } else {
+                 p.appearance_conf.clip_floating_windows || has_ssd || is_aero_csd_browser
+@@ -694,10 +771,10 @@ impl CosmicWindow {
+                 return None;
+             }
+             let m = p.ssd_margins(false);
+-            let mut radii = if has_ssd {
+-                [(6.0 * scale as f32).round() as u8; 4]
+-            } else if is_aero_csd_browser {
+-                [7.0_f32, 7.0, 6.0, 6.0].map(|x| (x * scale as f32).round() as u8)
++            let mut radii = if let Some(aero_radii) = p.aero_outer_radii() {
++                aero_radii.map(|x| (x as f32 * scale as f32).round() as u8)
++            } else if has_ssd {
++                AERO_SSD_RADII.map(|x| (x as f32 * scale as f32).round() as u8)
+             } else {
+                 p.theme
+                     .cosmic()
+@@ -705,16 +782,16 @@ impl CosmicWindow {
+                     .map(|x| if x < 4.0 { x } else { x + 4.0 })
+                     .map(|x| (x * scale as f32).round() as u8)
+             };
+-            if has_ssd && !clip && is_tiled {
++            if !aero_framed && has_ssd && !clip && is_tiled {
+                 radii = [0; 4];
+             }
+ 
+             let mut geo = SpaceElement::geometry(&p.window).to_f64();
+             geo.size.w += m.horizontal() as f64;
+             geo.size.h += m.vertical() as f64;
+-            if is_aero_csd_browser && geo.size.w > 0.0 && geo.size.h > 0.0 {
+-                // Exempted CSD browser/OpenXplorer: match `csd_frame_geo`.
+-                geo = SsdMargins::csd_frame(p.window.has_parent()).expand_f64(geo);
++            let outer_ext = p.outer_frame_extents(false);
++            if !outer_ext.is_zero() && geo.size.w > 0.0 && geo.size.h > 0.0 {
++                geo = outer_ext.expand_f64(geo);
+             }
+             geo = geo.upscale(scale);
+             geo.loc += location.to_f64().to_logical(output_scale);
+@@ -763,9 +840,11 @@ impl CosmicWindow {
+             has_ssd,
+             is_tiled,
+             is_maximized,
++            aero_enabled,
+             is_aero_csd_browser,
+             is_csd_dialog,
+             is_csd_glow,
++            csd_ext,
+             csd_top_h,
+             activated,
+             m,
+@@ -777,8 +856,18 @@ impl CosmicWindow {
+             let is_maximized = p.window.is_maximized(false);
+             let is_fullscreen = p.window.is_fullscreen(false);
+             let m = p.ssd_margins(false);
+-            let radii = if has_ssd {
+-                if is_maximized { [0; 4] } else { [6; 4] }
++            let aero_enabled = crate::backend::render::wayland::aero_config::is_aero_enabled();
++            let app_is_csd = !has_ssd
++                && !is_fullscreen
++                && super::aero_decorations::is_aero_csd_browser_surface(&p.window);
++            let is_csd_glow = app_is_csd && !p.window.has_parent();
++            let is_aero_csd_browser = app_is_csd && aero_enabled;
++            let is_csd_dialog = is_aero_csd_browser && p.window.has_parent();
++            let csd_ext = p.outer_frame_extents(false);
++            let radii = if let Some(aero_radii) = p.aero_outer_radii() {
++                aero_radii
++            } else if has_ssd {
++                if is_maximized { [0; 4] } else { AERO_SSD_RADII }
+             } else {
+                 p.theme
+                     .cosmic()
+@@ -786,13 +875,6 @@ impl CosmicWindow {
+                     .map(|x| if x < 4.0 { x } else { x + 4.0 })
+                     .map(|x| x.round() as u8)
+             };
+-            let aero_enabled = crate::backend::render::wayland::aero_config::is_aero_enabled();
+-            let app_is_csd = !has_ssd
+-                && !is_fullscreen
+-                && super::aero_decorations::is_aero_csd_browser_surface(&p.window);
+-            let is_csd_glow = app_is_csd && !p.window.has_parent();
+-            let is_aero_csd_browser = app_is_csd && aero_enabled && !is_maximized;
+-            let is_csd_dialog = is_aero_csd_browser && p.window.has_parent();
+             let csd_top_h = if is_aero_csd_browser && !is_csd_dialog {
+                 Self::csd_browser_titlebar_height(&p.window, SpaceElement::geometry(&p.window))
+             } else {
+@@ -809,9 +891,11 @@ impl CosmicWindow {
+                 has_ssd,
+                 p.is_tiled(),
+                 is_maximized,
++                aero_enabled,
+                 is_aero_csd_browser,
+                 is_csd_dialog,
+                 is_csd_glow,
++                csd_ext,
+                 csd_top_h,
+                 p.is_activated(),
+                 m,
+@@ -823,7 +907,7 @@ impl CosmicWindow {
+         let clip = ((!is_tiled && appearance.clip_floating_windows)
+             || (is_tiled && appearance.clip_tiled_windows))
+             && !is_maximized;
+-        if has_ssd && !clip && is_tiled {
++        if !aero_enabled && has_ssd && !clip && is_tiled {
+             radii = [0; 4];
+         }
+         let window_loc = location
+@@ -851,7 +935,7 @@ impl CosmicWindow {
+         //    OutputDamageTracker.
+         let mut blur_full_geo = geo;
+         let csd_frame_geo = (is_aero_csd_browser && geo.size.w > 0.0 && geo.size.h > 0.0)
+-            .then(|| SsdMargins::csd_frame(is_csd_dialog).expand_f64(geo));
++            .then(|| csd_ext.expand_f64(geo));
+         let mut browser_tab_frost_height = 0.0_f32;
+         let frame_strips: Option<[(Option<Rectangle<f64, Logical>>, [u8; 4], bool); 4]> =
+             if has_ssd && frosted > 0 {
+@@ -859,13 +943,13 @@ impl CosmicWindow {
+                 let total_h = geo.size.h.round() as i32;
+                 let client_w = (total_w - m.horizontal()).max(0);
+                 let client_h = (total_h - m.vertical()).max(0);
+-                // Tuck mutually-disjoint glass strips 3px behind client perimeter so any 1-2px
+-                // transparent client-edge seam or corner rounding (e.g. cosmic-term) never leaks
+-                // unblurred wallpaper while opaque client interiors remain unblurred.
+-                let seam_ov_x = if is_maximized {
+-                    0.0
+-                } else {
++                // Tuck mutually-disjoint glass strips behind the client perimeter so any 1-2 px
++                // transparent client-edge seam never leaks unblurred wallpaper while opaque
++                // client interiors stay unblurred.
++                let seam_ov_x = if m.left > 0 || m.right > 0 {
+                     3.0_f64.min((client_w as f64) * 0.5)
++                } else {
++                    0.0
+                 };
+                 let seam_ov_y = if is_maximized {
+                     2.0_f64.min(client_h as f64)
+@@ -877,15 +961,12 @@ impl CosmicWindow {
+                 } else {
+                     0.0
+                 };
+-                let (left_w, right_w, bottom_h, strip_radii) = if is_maximized {
+-                    (0.0, 0.0, 0.0, [0; 4])
++                let left_w = if m.left > 0 { (m.left as f64) + seam_ov_x } else { 0.0 };
++                let right_w = if m.right > 0 { (m.right as f64) + seam_ov_x } else { 0.0 };
++                let bottom_h = if m.bottom > 0 && total_w > 0 {
++                    (m.bottom as f64) + seam_ov_y
+                 } else {
+-                    (
+-                        if m.left > 0 { (m.left as f64) + seam_ov_x } else { 0.0 },
+-                        if m.right > 0 { (m.right as f64) + seam_ov_x } else { 0.0 },
+-                        if m.bottom > 0 && total_w > 0 { (m.bottom as f64) + seam_ov_y } else { 0.0 },
+-                        radii,
+-                    )
++                    0.0
+                 };
+                 Some(aero_frame_strips_aligned(
+                     geo,
+@@ -893,35 +974,48 @@ impl CosmicWindow {
+                     left_w,
+                     right_w,
+                     bottom_h,
+-                    strip_radii,
+-                    !is_maximized,
++                    radii,
++                    true,
+                     scale,
+                 ))
+             } else if let Some(frame_geo) = csd_frame_geo.filter(|_| frosted > 0) {
+-                // Exempted Chromium-family CSD browser: Chromium's WindowFrameProviderGtk draws
+-                // the 8px L/R/B decoration border OUTSIDE xdg_surface.set_window_geometry (`geo`)
+-                // while the opaque web viewport fills `geo` edge-to-edge below the tabstrip.
+-                // Extend the 4 disjoint Aero glass blur strips across `frame_geo` (8px L/R/B
+-                // around `geo`, tucked 1px behind the client perimeter) so live blurred glass +
+-                // reflection + corner glow fill the entire tabstrip and 8px L/R/B glass rim.
++                // Exempted CSD glass windows (Chromium-family, Firefox, OpenXplorer):
++                // floating & tiled windows draw the 8 px L/R/B rim around client geometry;
++                // maximized windows push L/R/B borders off-screen (`csd_ext == ZERO`) while
++                // keeping live blurred Aero glass behind the top titlebar/tabstrip.
+                 blur_full_geo = frame_geo;
+-                let border = FRAME_BORDER as f64;
+                 let top_h = if is_csd_dialog {
+-                    (border + 1.0).min(frame_geo.size.h * 0.5)
++                    if csd_ext.top > 0 {
++                        (csd_ext.top as f64 + 1.0).min(frame_geo.size.h * 0.5)
++                    } else {
++                        0.0
++                    }
+                 } else {
+                     csd_top_h.min(frame_geo.size.h)
+                 };
+                 browser_tab_frost_height = if is_csd_dialog { 0.0 } else { top_h as f32 };
+-                let side_w = (border + 1.0).min(frame_geo.size.w * 0.5);
+-                let bot_h = (border + 1.0).min((frame_geo.size.h - top_h).max(0.0));
+-                let csd_radii = [7u8, 7u8, 6u8, 6u8];
++                let left_w = if csd_ext.left > 0 {
++                    (csd_ext.left as f64 + 1.0).min(frame_geo.size.w * 0.5)
++                } else {
++                    0.0
++                };
++                let right_w = if csd_ext.right > 0 {
++                    (csd_ext.right as f64 + 1.0).min(frame_geo.size.w * 0.5)
++                } else {
++                    0.0
++                };
++                let bot_h = if csd_ext.bottom > 0 {
++                    (csd_ext.bottom as f64 + 1.0).min((frame_geo.size.h - top_h).max(0.0))
++                } else {
++                    0.0
++                };
+                 Some(aero_frame_strips_aligned(
+                     frame_geo,
+                     top_h,
+-                    side_w,
+-                    side_w,
++                    left_w,
++                    right_w,
+                     bot_h,
+-                    csd_radii,
++                    radii,
+                     true,
+                     scale,
+                 ))
+@@ -1099,80 +1193,146 @@ impl CosmicWindow {
+             }
+         }
+ 
+-        // 2. Win7 1px bevel rings (4 distinct IndicatorShader Usage keys -> zero cache collisions)
+-        if has_ssd && !is_maximized {
++        // 2. Win7 1 px bevel rings (4 distinct IndicatorShader Usage keys -> zero cache collisions).
++        //    Floating and tiled windows get the full 4-sided bevel; maximized windows push L/R/B
++        //    borders off-screen while keeping the top specular highlight and inner caption/client
++        //    separator without bleeding below the workarea onto the taskbar.
++        if has_ssd {
+             let window_key =
+                 CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
+             let outer_geo = geo.to_i32_round().as_local();
+             let dark_a = if activated { 0.62 } else { 0.38 } * alpha;
+             let white_a = if activated { 0.55 } else { 0.35 } * alpha;
++            let client_dark_a = if activated { 0.48 } else { 0.30 } * alpha;
+ 
+-            push_above(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
+-                IndicatorShader::element(
+-                    renderer,
+-                    Key::Window(Usage::Border, window_key.clone()),
++            if !is_maximized {
++                push_above(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
++                    IndicatorShader::element(
++                        renderer,
++                        Key::Window(Usage::Border, window_key.clone()),
++                        outer_geo,
++                        1,
++                        radii,
++                        dark_a,
++                        scale.x,
++                        [0.0, 0.0, 0.0],
++                    ),
+                     outer_geo,
+-                    1,
+                     radii,
+-                    dark_a,
+-                    scale.x,
+-                    [0.0, 0.0, 0.0],
+-                ),
+-                outer_geo,
+-                radii,
+-                1,
+-            )));
++                    1,
++                )));
+ 
+-            if outer_geo.size.w > 2 && outer_geo.size.h > 2 {
+-                let inner_geo = Rectangle::new(
+-                    outer_geo.loc + Point::from((1, 1)),
+-                    outer_geo.size - Size::from((2, 2)),
+-                );
+-                let inner_radii = radii.map(|r| r.saturating_sub(1));
++                if outer_geo.size.w > 2 && outer_geo.size.h > 2 {
++                    let inner_geo = Rectangle::new(
++                        outer_geo.loc + Point::from((1, 1)),
++                        outer_geo.size - Size::from((2, 2)),
++                    );
++                    let inner_radii = radii.map(|r| r.saturating_sub(1));
++                    push_above(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
++                        IndicatorShader::element(
++                            renderer,
++                            Key::Window(Usage::AeroInnerHighlight, window_key.clone()),
++                            inner_geo,
++                            1,
++                            inner_radii,
++                            white_a,
++                            scale.x,
++                            [1.0, 1.0, 1.0],
++                        ),
++                        inner_geo,
++                        inner_radii,
++                        1,
++                    )));
++                }
++
++                let cw = client_geo.size.w.round() as i32;
++                let ch = client_geo.size.h.round() as i32;
++                if cw > 0 && ch > 0 {
++                    let client_border_geo = Rectangle::new(
++                        outer_geo.loc + Point::from((m.left - 1, m.top - 1)),
++                        Size::from((cw + 2, ch + 2)),
++                    );
++                    push_above(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
++                        IndicatorShader::element(
++                            renderer,
++                            Key::Window(Usage::AeroClientBorder, window_key.clone()),
++                            client_border_geo,
++                            1,
++                            [0; 4],
++                            client_dark_a,
++                            scale.x,
++                            [0.0, 0.0, 0.0],
++                        ),
++                        client_border_geo,
++                        [0; 4],
++                        1,
++                    )));
++
++                    if m.left >= 2 && m.top >= 2 {
++                        let lip_geo = Rectangle::new(
++                            outer_geo.loc + Point::from((m.left - 2, m.top - 2)),
++                            Size::from((cw + 4, ch + 4)),
++                        );
++                        push_above(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
++                            IndicatorShader::element(
++                                renderer,
++                                Key::Window(Usage::AeroClientLip, window_key),
++                                lip_geo,
++                                1,
++                                [0; 4],
++                                0.42 * alpha,
++                                scale.x,
++                                [1.0, 1.0, 1.0],
++                            ),
++                            lip_geo,
++                            [0; 4],
++                            1,
++                        )));
++                    }
++                }
++            } else if outer_geo.size.w > 0 && m.top > 0 {
++                // Maximized SSD (Win7 pushes L/R/B borders off-screen): keep the 1 px top specular
++                // highlight and the 1 px caption-to-client separator + lip, staying strictly inside
++                // the caption band so nothing ever bleeds onto the taskbar.
++                let top_spec_geo = Rectangle::new(outer_geo.loc, Size::from((outer_geo.size.w, 1)));
+                 push_above(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
+                     IndicatorShader::element(
+                         renderer,
+                         Key::Window(Usage::AeroInnerHighlight, window_key.clone()),
+-                        inner_geo,
++                        top_spec_geo,
+                         1,
+-                        inner_radii,
++                        [0; 4],
+                         white_a,
+                         scale.x,
+                         [1.0, 1.0, 1.0],
+                     ),
+-                    inner_geo,
+-                    inner_radii,
++                    top_spec_geo,
++                    [0; 4],
+                     1,
+                 )));
+-            }
+-
+-            let cw = client_geo.size.w.round() as i32;
+-            let ch = client_geo.size.h.round() as i32;
+-            if cw > 0 && ch > 0 {
+-                let client_border_geo = Rectangle::new(
+-                    outer_geo.loc + Point::from((m.left - 1, m.top - 1)),
+-                    Size::from((cw + 2, ch + 2)),
++                let sep_geo = Rectangle::new(
++                    outer_geo.loc + Point::from((0, m.top - 1)),
++                    Size::from((outer_geo.size.w, 1)),
+                 );
+                 push_above(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
+                     IndicatorShader::element(
+                         renderer,
+                         Key::Window(Usage::AeroClientBorder, window_key.clone()),
+-                        client_border_geo,
++                        sep_geo,
+                         1,
+                         [0; 4],
+-                        if activated { 0.48 } else { 0.30 } * alpha,
++                        client_dark_a,
+                         scale.x,
+                         [0.0, 0.0, 0.0],
+                     ),
+-                    client_border_geo,
++                    sep_geo,
+                     [0; 4],
+                     1,
+                 )));
+-
+-                if m.left >= 2 && m.top >= 2 {
++                if m.top >= 2 {
+                     let lip_geo = Rectangle::new(
+-                        outer_geo.loc + Point::from((m.left - 2, m.top - 2)),
+-                        Size::from((cw + 4, ch + 4)),
++                        outer_geo.loc + Point::from((0, m.top - 2)),
++                        Size::from((outer_geo.size.w, 1)),
+                     );
+                     push_above(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
+                         IndicatorShader::element(
+@@ -1191,52 +1351,70 @@ impl CosmicWindow {
+                     )));
+                 }
+             }
+-        } else if let Some(frame_geo) = csd_frame_geo.filter(|_| !is_maximized) {
+-            // Win7 1px dark outer hairline + 1px white inner bevel around the 8px CSD browser
+-            // glass rim (skipping the inner client top border so the active browser tab flows
+-            // seamlessly into the toolbar).
++        } else if let Some(frame_geo) = csd_frame_geo {
++            // Win7 1 px dark outer hairline + 1 px white inner bevel around the 8 px CSD glass
++            // rim when floating/tiled; when maximized L/R/B borders are pushed off-screen while
++            // keeping the 1 px top specular highlight over the maximized glass tabstrip.
+             let window_key =
+                 CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
+             let outer_geo = frame_geo.to_i32_round().as_local();
+-            let csd_radii = [7u8, 7u8, 6u8, 6u8];
+             let dark_a = if activated { 0.62 } else { 0.38 } * alpha;
+             let white_a = if activated { 0.55 } else { 0.35 } * alpha;
+ 
+-            push_above(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
+-                IndicatorShader::element(
+-                    renderer,
+-                    Key::Window(Usage::Border, window_key.clone()),
++            if !is_maximized {
++                push_above(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
++                    IndicatorShader::element(
++                        renderer,
++                        Key::Window(Usage::Border, window_key.clone()),
++                        outer_geo,
++                        1,
++                        radii,
++                        dark_a,
++                        scale.x,
++                        [0.0, 0.0, 0.0],
++                    ),
+                     outer_geo,
++                    radii,
+                     1,
+-                    csd_radii,
+-                    dark_a,
+-                    scale.x,
+-                    [0.0, 0.0, 0.0],
+-                ),
+-                outer_geo,
+-                csd_radii,
+-                1,
+-            )));
++                )));
+ 
+-            if outer_geo.size.w > 2 && outer_geo.size.h > 2 {
+-                let inner_geo = Rectangle::new(
+-                    outer_geo.loc + Point::from((1, 1)),
+-                    outer_geo.size - Size::from((2, 2)),
+-                );
+-                let inner_radii = csd_radii.map(|r| r.saturating_sub(1));
++                if outer_geo.size.w > 2 && outer_geo.size.h > 2 {
++                    let inner_geo = Rectangle::new(
++                        outer_geo.loc + Point::from((1, 1)),
++                        outer_geo.size - Size::from((2, 2)),
++                    );
++                    let inner_radii = radii.map(|r| r.saturating_sub(1));
++                    push_above(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
++                        IndicatorShader::element(
++                            renderer,
++                            Key::Window(Usage::AeroInnerHighlight, window_key),
++                            inner_geo,
++                            1,
++                            inner_radii,
++                            white_a,
++                            scale.x,
++                            [1.0, 1.0, 1.0],
++                        ),
++                        inner_geo,
++                        inner_radii,
++                        1,
++                    )));
++                }
++            } else if outer_geo.size.w > 0 && outer_geo.size.h > 0 {
++                let top_spec_geo = Rectangle::new(outer_geo.loc, Size::from((outer_geo.size.w, 1)));
+                 push_above(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
+                     IndicatorShader::element(
+                         renderer,
+                         Key::Window(Usage::AeroInnerHighlight, window_key),
+-                        inner_geo,
++                        top_spec_geo,
+                         1,
+-                        inner_radii,
++                        [0; 4],
+                         white_a,
+                         scale.x,
+                         [1.0, 1.0, 1.0],
+                     ),
+-                    inner_geo,
+-                    inner_radii,
++                    top_spec_geo,
++                    [0; 4],
+                     1,
+                 )));
+             }
+@@ -1413,6 +1591,9 @@ fn csd_browser_titlebar_height(
+ 
+     pub fn corner_radius(&self, geometry_size: Size<i32, Logical>, default_radius: u8) -> [u8; 4] {
+         self.0.with_program(|p| {
++            if let Some(aero_radii) = p.aero_outer_radii() {
++                return aero_radii;
++            }
+             let has_ssd = p.has_ssd(false);
+             let is_tiled = p.is_tiled();
+ 
+@@ -2813,6 +2994,24 @@ mod aero_window_tests {
+         assert_eq!(SsdMargins::MAXIMIZED.bottom, 0);
+     }
+ 
++    #[test]
++    fn ssd_margins_inset_and_expand_round_trip() {
++        let outer = Rectangle::<i32, Logical>::new(Point::from((100, 20)), Size::from((800, 600)));
++        for m in [
++            SsdMargins::ZERO,
++            SsdMargins::csd_frame(false),
++            SsdMargins::csd_frame(true),
++            SsdMargins::NORMAL,
++        ] {
++            let inner = m.inset_rect(outer);
++            assert_eq!(m.expand_rect(inner), outer);
++        }
++        assert!(SsdMargins::ZERO.is_zero());
++        assert!(!SsdMargins::MAXIMIZED.is_zero());
++        assert_eq!(AERO_SSD_RADII, [6; 4]);
++        assert_eq!(AERO_CSD_RADII, [7, 7, 6, 6]);
++    }
++
+     #[test]
+     fn aero_csd_browser_app_id_matches_browsers_and_owas_only() {
+         use super::super::aero_decorations::is_aero_csd_browser_app_id;
+diff --git a/src/shell/layout/floating/mod.rs b/src/shell/layout/floating/mod.rs
+index 5f90b22..5ad86da 100644
+--- a/src/shell/layout/floating/mod.rs
++++ b/src/shell/layout/floating/mod.rs
+@@ -118,16 +118,7 @@ pub fn inset_csd_frame(
+     geo: Rectangle<i32, Local>,
+     margins: SsdMargins,
+ ) -> Rectangle<i32, Local> {
+-    if margins == SsdMargins::ZERO {
+-        return geo;
+-    }
+-    Rectangle::new(
+-        Point::from((geo.loc.x + margins.left, geo.loc.y + margins.top)),
+-        Size::from((
+-            (geo.size.w - margins.horizontal()).max(1),
+-            (geo.size.h - margins.vertical()).max(1),
+-        )),
+-    )
++    margins.inset_rect(geo)
+ }
+ 
+ #[inline]
+@@ -2094,10 +2085,11 @@ impl FloatingLayout {
+ 
+             if focused == Some(elem) && !elem.is_maximized(false) {
+                 let active_window_hint = crate::theme::active_window_hint(theme);
+-                let radius = elem.corner_radius(geometry.size.as_logical(), indicator_thickness);
++                let hint_geo = elem.outer_frame_extents(false).expand_rect(geometry);
++                let radius = elem.corner_radius(hint_geo.size.as_logical(), indicator_thickness);
+ 
+                 if let Some((mode, resize)) = resize_indicator.as_mut() {
+-                    let mut resize_geometry = geometry;
++                    let mut resize_geometry = hint_geo;
+                     resize_geometry.loc -= (18, 18).into();
+                     resize_geometry.size += (36, 36).into();
+ 
+@@ -2120,7 +2112,7 @@ impl FloatingLayout {
+                     let element = IndicatorShader::focus_element(
+                         renderer,
+                         Key::Window(Usage::FocusIndicator, elem.key()),
+-                        geometry,
++                        hint_geo,
+                         indicator_thickness,
+                         radius,
+                         alpha,
+diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
+index 93c5910..625cc82 100644
+--- a/src/shell/layout/tiling/mod.rs
++++ b/src/shell/layout/tiling/mod.rs
+@@ -3134,7 +3134,8 @@ impl TilingLayout {
+                         Data::Mapped { mapped, .. } => {
+                             if !(mapped.is_fullscreen(true) || mapped.is_maximized(true)) {
+                                 mapped.set_tiled(true);
+-                                let internal_geometry = geo.to_global(output);
++                                let client_geo = mapped.outer_frame_extents(true).inset_rect(geo);
++                                let internal_geometry = client_geo.to_global(output);
+                                 mapped.set_geometry(internal_geometry);
+                                 if let Some(serial) = mapped.configure() {
+                                     configures.push((mapped.active_window(), serial));
+@@ -3168,13 +3169,15 @@ impl TilingLayout {
+         let location = location_f64.to_i32_floor();
+ 
+         for (mapped, geo) in self.mapped() {
+-            if !mapped.bbox().contains((location - geo.loc).as_logical()) {
++            let client_loc = mapped.outer_frame_extents(false).inset_rect(geo).loc;
++            if !mapped.bbox().contains((location - client_loc).as_logical()) {
+                 continue;
+             }
+ 
+             if mapped
+                 .focus_under(
+-                    (location_f64 - geo.loc.to_f64()).as_logical() + mapped.geometry().loc.to_f64(),
++                    (location_f64 - client_loc.to_f64()).as_logical()
++                        + mapped.geometry().loc.to_f64(),
+                     WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE,
+                     seat,
+                 )
+@@ -3195,17 +3198,20 @@ impl TilingLayout {
+         let location = location_f64.to_i32_floor();
+ 
+         for (mapped, geo) in self.mapped() {
+-            // Tiled windows are rendered cropped to their tile (`geo`), so input must be bound to the tile as well
++            // Tiled windows are bound to their outer tile (`geo`); client coordinates are inset
++            // by `outer_frame_extents` when the compositor draws an outer Aero CSD glass rim.
+             if !geo.contains(location) {
+                 continue;
+             }
+-            if !mapped.bbox().contains((location - geo.loc).as_logical()) {
++            let client_loc = mapped.outer_frame_extents(false).inset_rect(geo).loc;
++            if !mapped.bbox().contains((location - client_loc).as_logical()) {
+                 continue;
+             }
+ 
+             if mapped
+                 .focus_under(
+-                    (location_f64 - geo.loc.to_f64()).as_logical() + mapped.geometry().loc.to_f64(),
++                    (location_f64 - client_loc.to_f64()).as_logical()
++                        + mapped.geometry().loc.to_f64(),
+                     WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE,
+                     seat,
+                 )
+@@ -3228,20 +3234,22 @@ impl TilingLayout {
+ 
+         if matches!(overview, OverviewMode::None) {
+             for (mapped, geo) in self.mapped() {
+-                if !mapped.bbox().contains((location - geo.loc).as_logical()) {
++                let client_loc = mapped.outer_frame_extents(false).inset_rect(geo).loc;
++                if !mapped.bbox().contains((location - client_loc).as_logical()) {
+                     continue;
+                 }
+                 if mapped.is_maximized(false) {
+                     continue;
+                 }
+                 if let Some((target, surface_offset)) = mapped.focus_under(
+-                    (location_f64 - geo.loc.to_f64()).as_logical() + mapped.geometry().loc.to_f64(),
++                    (location_f64 - client_loc.to_f64()).as_logical()
++                        + mapped.geometry().loc.to_f64(),
+                     WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE,
+                     seat,
+                 ) {
+                     return Some((
+                         target,
+-                        geo.loc.to_f64() - mapped.geometry().loc.as_local().to_f64()
++                        client_loc.to_f64() - mapped.geometry().loc.as_local().to_f64()
+                             + surface_offset.as_local(),
+                     ));
+                 }
+@@ -3263,24 +3271,27 @@ impl TilingLayout {
+ 
+         if matches!(overview, OverviewMode::None) {
+             for (mapped, geo) in self.mapped() {
+-                // Tiled windows are rendered cropped to their tile (`geo`), so input must be bound to the tile as well
++                // Tiled windows are bound to their outer tile (`geo`); client coordinates are inset
++                // by `outer_frame_extents` when the compositor draws an outer Aero CSD glass rim.
+                 if !geo.contains(location) {
+                     continue;
+                 }
+-                if !mapped.bbox().contains((location - geo.loc).as_logical()) {
++                let client_loc = mapped.outer_frame_extents(false).inset_rect(geo).loc;
++                if !mapped.bbox().contains((location - client_loc).as_logical()) {
+                     continue;
+                 }
+                 if mapped.is_maximized(false) {
+                     continue;
+                 }
+                 if let Some((target, surface_offset)) = mapped.focus_under(
+-                    (location_f64 - geo.loc.to_f64()).as_logical() + mapped.geometry().loc.to_f64(),
++                    (location_f64 - client_loc.to_f64()).as_logical()
++                        + mapped.geometry().loc.to_f64(),
+                     WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE,
+                     seat,
+                 ) {
+                     return Some((
+                         target,
+-                        geo.loc.to_f64() - mapped.geometry().loc.as_local().to_f64()
++                        client_loc.to_f64() - mapped.geometry().loc.as_local().to_f64()
+                             + surface_offset.as_local(),
+                     ));
+                 }
+@@ -4913,9 +4924,10 @@ fn render_old_tree_popups<R>(
+         percentage,
+         is_swap_mode,
+         |mapped, elem_geometry, geo, alpha, _| {
++            let client_loc = mapped.outer_frame_extents(false).inset_rect(geo).loc;
+             mapped.push_popup_render_elements(
+                 renderer,
+-                geo.loc.as_logical().to_physical_precise_round(output_scale) - elem_geometry.loc,
++                client_loc.as_logical().to_physical_precise_round(output_scale) - elem_geometry.loc,
+                 Scale::from(output_scale),
+                 alpha,
+                 scanout_node,
+@@ -4948,32 +4960,34 @@ fn render_old_tree_windows<R>(
+     let mut lower_elements = Vec::default();
+     let mut shadow_elements = SmallVec::<[_; 4]>::new_const();
+ 
+-    let window_map =
+-        |elem, geo: Rectangle<i32, Local>, elem_geometry: Rectangle<i32, Physical>| match elem {
+-            CosmicMappedRenderElement::Stack(elem) => constrain_render_elements(
+-                std::iter::once(elem),
+-                geo.loc.as_logical().to_physical_precise_round(output_scale) - elem_geometry.loc,
+-                geo.as_logical().to_physical_precise_round(output_scale),
+-                elem_geometry,
+-                ConstrainScaleBehavior::Stretch,
+-                ConstrainAlign::CENTER,
+-                output_scale,
+-            )
+-            .next()
+-            .map(CosmicMappedRenderElement::TiledStack),
+-            CosmicMappedRenderElement::Window(elem) => constrain_render_elements(
+-                std::iter::once(elem),
+-                geo.loc.as_logical().to_physical_precise_round(output_scale) - elem_geometry.loc,
+-                geo.as_logical().to_physical_precise_round(output_scale),
+-                elem_geometry,
+-                ConstrainScaleBehavior::Stretch,
+-                ConstrainAlign::CENTER,
+-                output_scale,
+-            )
+-            .next()
+-            .map(CosmicMappedRenderElement::TiledWindow),
+-            x => Some(x),
+-        };
++    let window_map = |elem,
++                      render_loc: Point<i32, Physical>,
++                      geo: Rectangle<i32, Local>,
++                      outer_elem_geometry: Rectangle<i32, Physical>| match elem {
++        CosmicMappedRenderElement::Stack(elem) => constrain_render_elements(
++            std::iter::once(elem),
++            render_loc,
++            geo.as_logical().to_physical_precise_round(output_scale),
++            outer_elem_geometry,
++            ConstrainScaleBehavior::Stretch,
++            ConstrainAlign::CENTER,
++            output_scale,
++        )
++        .next()
++        .map(CosmicMappedRenderElement::TiledStack),
++        CosmicMappedRenderElement::Window(elem) => constrain_render_elements(
++            std::iter::once(elem),
++            render_loc,
++            geo.as_logical().to_physical_precise_round(output_scale),
++            outer_elem_geometry,
++            ConstrainScaleBehavior::Stretch,
++            ConstrainAlign::CENTER,
++            output_scale,
++        )
++        .next()
++        .map(CosmicMappedRenderElement::TiledWindow),
++        x => Some(x),
++    };
+ 
+     render_old_tree(
+         reference_tree,
+@@ -4983,6 +4997,16 @@ fn render_old_tree_windows<R>(
+         percentage,
+         is_swap_mode,
+         |mapped, elem_geometry, geo, alpha, is_minimizing| {
++            let outer_ext = mapped.outer_frame_extents(false);
++            let client_slot = outer_ext.inset_rect(geo);
++            let render_loc = client_slot
++                .loc
++                .as_logical()
++                .to_physical_precise_round(output_scale)
++                - elem_geometry.loc;
++            let outer_elem_geometry = outer_ext
++                .expand_rect(mapped.geometry())
++                .to_physical_precise_round(output_scale);
+             let radius = mapped.corner_radius(geo.size.as_logical(), indicator_thickness);
+             if is_minimizing && indicator_thickness > 0 {
+                 push(CosmicMappedRenderElement::FocusIndicator(
+@@ -5001,19 +5025,19 @@ fn render_old_tree_windows<R>(
+ 
+             mapped.push_render_elements(
+                 renderer,
+-                geo.loc.as_logical().to_physical_precise_round(output_scale) - elem_geometry.loc,
+-                Some(geo.size.as_logical()),
++                render_loc,
++                Some(client_slot.size.as_logical()),
+                 Scale::from(output_scale),
+                 alpha,
+                 None,
+                 scanout_node,
+                 &mut |elem| {
+-                    if let Some(elem) = window_map(elem, geo, elem_geometry) {
++                    if let Some(elem) = window_map(elem, render_loc, geo, outer_elem_geometry) {
+                         push(elem);
+                     }
+                 },
+                 &mut |elem| {
+-                    if let Some(elem) = window_map(elem, geo, elem_geometry) {
++                    if let Some(elem) = window_map(elem, render_loc, geo, outer_elem_geometry) {
+                         lower_elements.push(elem);
+                     }
+                 },
+@@ -5021,7 +5045,7 @@ fn render_old_tree_windows<R>(
+ 
+             shadow_elements.extend(mapped.shadow_render_element(
+                 renderer,
+-                geo.loc.as_logical().to_physical_precise_round(output_scale) - elem_geometry.loc,
++                render_loc,
+                 Some(geo.size.as_logical()),
+                 Scale::from(output_scale),
+                 1.,
+@@ -5168,10 +5192,13 @@ fn render_new_tree_popups<R>(
+         |_node_id, data, geo, _original_geo, alpha, _| {
+             if let Data::Mapped { mapped, .. } = data {
+                 let elem_geometry = mapped.geometry().to_physical_precise_round(output_scale);
++                let client_loc = mapped.outer_frame_extents(false).inset_rect(geo).loc;
+ 
+                 mapped.push_popup_render_elements(
+                     renderer,
+-                    geo.loc.as_logical().to_physical_precise_round(output_scale)
++                    client_loc
++                        .as_logical()
++                        .to_physical_precise_round(output_scale)
+                         - elem_geometry.loc,
+                     Scale::from(output_scale),
+                     alpha,
+@@ -5507,20 +5534,34 @@ fn render_new_tree_windows<R>(
+ 
+             if let Data::Mapped { mapped, .. } = data {
+                 let elem_geometry = mapped.geometry().to_physical_precise_round(output_scale);
++                let outer_ext = mapped.outer_frame_extents(false);
++                let client_slot = outer_ext.inset_rect(geo);
++                let render_loc = client_slot
++                    .loc
++                    .as_logical()
++                    .to_physical_precise_round(output_scale)
++                    - elem_geometry.loc;
++                let outer_elem_geometry = outer_ext
++                    .expand_rect(mapped.geometry())
++                    .to_physical_precise_round(output_scale);
+ 
+                 let scale = geo.size.to_f64() / original_geo.size.to_f64();
+                 // In overview mode, don't pass max_size to avoid pre-clipping.
+                 // Let constrain_render_elements handle scaling instead.
+-                let max_size = if is_overview {
++                let client_max_size = if is_overview {
++                    None
++                } else {
++                    Some(client_slot.size.as_logical())
++                };
++                let outer_max_size = if is_overview {
+                     None
+                 } else {
+                     Some(geo.size.as_logical())
+                 };
+                 let shadow_element = mapped.shadow_render_element(
+                     renderer,
+-                    geo.loc.as_logical().to_physical_precise_round(output_scale)
+-                        - elem_geometry.loc,
+-                    max_size,
++                    render_loc,
++                    outer_max_size,
+                     Scale::from(output_scale),
+                     scale.x.min(scale.y),
+                     alpha,
+@@ -5537,10 +5578,9 @@ fn render_new_tree_windows<R>(
+                 let map_elem = |element| match element {
+                     CosmicMappedRenderElement::Stack(elem) => constrain_render_elements(
+                         std::iter::once(elem),
+-                        geo.loc.as_logical().to_physical_precise_round(output_scale)
+-                            - elem_geometry.loc,
++                        render_loc,
+                         geo.as_logical().to_physical_precise_round(output_scale),
+-                        elem_geometry,
++                        outer_elem_geometry,
+                         behavior,
+                         align,
+                         output_scale,
+@@ -5549,10 +5589,9 @@ fn render_new_tree_windows<R>(
+                     .map(CosmicMappedRenderElement::TiledStack),
+                     CosmicMappedRenderElement::Window(elem) => constrain_render_elements(
+                         std::iter::once(elem),
+-                        geo.loc.as_logical().to_physical_precise_round(output_scale)
+-                            - elem_geometry.loc,
++                        render_loc,
+                         geo.as_logical().to_physical_precise_round(output_scale),
+-                        elem_geometry,
++                        outer_elem_geometry,
+                         behavior,
+                         align,
+                         output_scale,
+@@ -5561,10 +5600,9 @@ fn render_new_tree_windows<R>(
+                     .map(CosmicMappedRenderElement::TiledWindow),
+                     CosmicMappedRenderElement::Overlay(elem) => constrain_render_elements(
+                         std::iter::once(elem),
+-                        geo.loc.as_logical().to_physical_precise_round(output_scale)
+-                            - elem_geometry.loc,
++                        render_loc,
+                         geo.as_logical().to_physical_precise_round(output_scale),
+-                        elem_geometry,
++                        outer_elem_geometry,
+                         behavior,
+                         align,
+                         output_scale,
+@@ -5578,10 +5616,8 @@ fn render_new_tree_windows<R>(
+                 let mut lower_elements = SmallVec::<[CosmicMappedRenderElement<R>; 4]>::new_const();
+                 mapped.push_render_elements(
+                     renderer,
+-                    //original_location,
+-                    geo.loc.as_logical().to_physical_precise_round(output_scale)
+-                        - elem_geometry.loc,
+-                    max_size,
++                    render_loc,
++                    client_max_size,
+                     Scale::from(output_scale),
+                     alpha,
+                     None,
+@@ -5592,12 +5628,24 @@ fn render_new_tree_windows<R>(
+                         }
+                     },
+                     &mut |elem| {
+-                        if let Some(elem) = map_elem(elem) {
+-                            lower_elements.push(elem)
++                        // FrameBlur (BlurElement) requires its uncropped extended_geo to sample
++                        // the real backdrop without transparent edge bleed; its fragment shader
++                        // already clips exact strip bounds. Only constrain when scaling/animating.
++                        if !is_overview
++                            && !animating
++                            && matches!(
++                                elem,
++                                CosmicMappedRenderElement::Window(
++                                    CosmicWindowRenderElement::FrameBlur(_)
++                                )
++                            )
++                        {
++                            lower_elements.push(elem);
++                        } else if let Some(elem) = map_elem(elem) {
++                            lower_elements.push(elem);
+                         }
+                     },
+                 );
+-
+                 if swap_desc
+                     .as_ref()
+                     .filter(|swap_desc| swap_desc.node == node_id)

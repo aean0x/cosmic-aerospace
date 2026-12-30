@@ -85,3 +85,30 @@ index 683a900..ef0e41c 100644
                      border: cosmic::iced::Border {
                          radius: radius_arr.into(),
                          width: border_width,
+diff --git a/cosmic-panel-bin/src/space_container/space_container.rs b/cosmic-panel-bin/src/space_container/space_container.rs
+index 29565ba..f4a972c 100644
+--- a/cosmic-panel-bin/src/space_container/space_container.rs
++++ b/cosmic-panel-bin/src/space_container/space_container.rs
+@@ -479,7 +479,7 @@ impl SpaceContainer {
+                         || s.output.as_ref().is_some_and(|(_, o, _)| o.name() != output_name)
+                 });
+                 let mut new_config = (*c).clone();
+-                if maximized_output {
++                if maximized_output && !new_config.is_horizontal() {
+                     new_config.maximize();
+                 }
+                 new_config.output = CosmicPanelOuput::Name(output_name.clone());
+diff --git a/cosmic-panel-bin/src/space_container/toplevel.rs b/cosmic-panel-bin/src/space_container/toplevel.rs
+index f52f5c9..4f725c1 100644
+--- a/cosmic-panel-bin/src/space_container/toplevel.rs
++++ b/cosmic-panel-bin/src/space_container/toplevel.rs
+@@ -144,7 +144,8 @@ impl SpaceContainer {
+             let c = self.config.config_list.iter().find(|c| c.name == s.config.name);
+             let mut config = c.cloned().unwrap_or_else(|| s.config.clone());
+ 
+-            let effective_maximized = maximized && !config.keep_style_on_maximize;
++            let effective_maximized =
++                maximized && !config.keep_style_on_maximize && !config.is_horizontal();
+ 
+             let opacity = if effective_maximized {
+                 config.maximize();
