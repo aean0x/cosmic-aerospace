@@ -235,7 +235,7 @@ fn view_task_button_inner<'a>(icon_handle: widget::icon::Handle, dominant_rgb: [
     mouse_area(button)
         .on_press(Message::ButtonPress { group_idx: gi, win_idx: wi, anchor_x: ax, btn_w: bw_i })
         .on_middle_press(Message::LaunchNewInstance(gi))
-        .on_right_press(Message::OpenJumpList { group_idx: gi, win_idx: wi, anchor_x: ax, btn_w: bw_i })
+        .on_right_press(Message::OpenTaskMenu { group_idx: gi, win_idx: wi, anchor_x: ax, btn_w: bw_i })
         .on_scroll(move |delta| Message::ScrollGroup { group_idx: gi, delta }).into()
 }
 
