@@ -79,7 +79,7 @@ new file mode 100644
 index 0000000..21c00bf
 --- /dev/null
 +++ b/cosmic-panel-bin/src/space/aero_tray.rs
-@@ -0,0 +1,452 @@
+@@ -0,0 +1,453 @@
 +// SPDX-License-Identifier: MPL-2.0
 +// Windows 7 Aero Superbar tray cell trimming, unified hover framing, and
 +// compositor-delegated popup framing helpers isolated from upstream panel files.
@@ -106,6 +106,7 @@ index 0000000..21c00bf
 +use smithay::wayland::seat::WaylandFocus;
 +
 +use crate::iced::elements::CosmicMappedInternal;
++use crate::iced::elements::PanelSpaceElement;
 +
 +use super::PanelSpace;
 +use super::layout::OverflowSection;
