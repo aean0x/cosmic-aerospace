@@ -130,6 +130,45 @@ pub fn reset_pointer() {
     if let Ok(mut track) = HOVER_POINTER.lock() { track.reset_pointer(); }
 }
 
+/// Coalesces raw pointer motion during taskbar drag-to-reorder so high-polling-rate mice
+/// update drag position at the 60 Hz animation cadence instead of firing per raw event.
+#[derive(Debug, Default)]
+pub struct DragPointerTrack {
+    latest: Option<(window::Id, f32)>,
+    armed: bool,
+}
+
+impl DragPointerTrack {
+    pub fn record(&mut self, id: window::Id, x: f32) -> bool {
+        if !x.is_finite() { return false; }
+        self.latest = Some((id, x));
+        if !self.armed {
+            self.armed = true;
+            true
+        } else {
+            false
+        }
+    }
+    pub fn take(&mut self) -> Option<(window::Id, f32)> { self.latest.take() }
+    pub fn disarm(&mut self) { self.armed = false; }
+    pub fn reset(&mut self) { self.latest = None; self.armed = false; }
+}
+
+static DRAG_POINTER: LazyLock<Mutex<DragPointerTrack>> = LazyLock::new(Default::default);
+
+pub fn record_drag_motion(id: window::Id, x: f32) -> bool {
+    DRAG_POINTER.lock().map_or(false, |mut t| t.record(id, x))
+}
+pub fn take_drag_motion() -> Option<(window::Id, f32)> {
+    DRAG_POINTER.lock().ok()?.take()
+}
+pub fn disarm_drag_motion() {
+    if let Ok(mut t) = DRAG_POINTER.lock() { t.disarm(); }
+}
+pub fn reset_drag_motion() {
+    if let Ok(mut t) = DRAG_POINTER.lock() { t.reset(); }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HoverHit {
     pub slot_idx: usize,
@@ -411,5 +450,23 @@ mod tests {
         state.tick(t1 + Duration::from_millis(HOVER_GLOW_MS));
         assert_eq!(state.sample(0, t1 + Duration::from_millis(HOVER_GLOW_MS)), None);
         assert_eq!(state.sample(1, t1 + Duration::from_millis(HOVER_GLOW_MS)), Some((0.0, 1.0)));
+    }
+
+    #[test]
+    fn drag_pointer_track_coalesces_until_consumed_or_disarmed() {
+        let id = window::Id::unique();
+        let mut drag = DragPointerTrack::default();
+        assert!(drag.record(id, 10.0));
+        assert!(!drag.record(id, 15.0));
+        assert!(!drag.record(id, 22.0));
+        assert_eq!(drag.take(), Some((id, 22.0)));
+        assert_eq!(drag.take(), None);
+        // Still armed while dragging: subsequent moves coalesce for the 60 Hz tick.
+        assert!(!drag.record(id, 30.0));
+        assert_eq!(drag.take(), Some((id, 30.0)));
+        drag.disarm();
+        assert!(drag.record(id, 35.0));
+        drag.reset();
+        assert_eq!(drag.take(), None);
     }
 }

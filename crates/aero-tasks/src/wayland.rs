@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::collections::HashSet;
-use std::io::{BufRead, BufReader};
-
+use std::io::Read;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::Arc;
-use std::time::Duration;
-
 use aero_common::peek::aero_tasks_slot_socket_path;
 use cctk::screencopy::{CaptureFrame, CaptureSession, FailureReason, Formats, Frame, ScreencopyHandler, ScreencopyState};
 use cctk::sctk::output::{OutputHandler, OutputState};
@@ -37,7 +33,7 @@ pub enum WaylandRequest {
 pub enum WaylandUpdate {
     Ready(calloop::channel::Sender<WaylandRequest>),
     Add(ToplevelInfo), Update(ToplevelInfo), Remove(ExtForeignToplevelHandleV1),
-    Thumbnail { handle: ExtForeignToplevelHandleV1, width: u32, height: u32, rgba: Arc<[u8]> },
+    Thumbnail { handle: ExtForeignToplevelHandleV1, width: u32, height: u32, rgba: Vec<u8> },
     OutputWidth(u32),
     Workspaces { active: HashSet<ExtWorkspaceHandleV1>, urgent: HashSet<ExtWorkspaceHandleV1> },
     ActivateSlot(usize),
@@ -47,7 +43,7 @@ struct AppData {
     exit: bool, tx: mpsc::Sender<WaylandUpdate>, qh: QueueHandle<Self>, conn: Connection,
     screencopy: ScreencopyState, shm: Shm, output: OutputState, workspace: WorkspaceState,
     registry: RegistryState, toplevel_info: ToplevelInfoState, toplevel_mgr: ToplevelManagerState,
-    seat: SeatState, last_width: Option<u32>,
+    seat: SeatState, last_width: Option<u32>, pending_slot_clients: Vec<UnixStream>,
 }
 impl AppData {
     fn emit(&mut self, u: WaylandUpdate) { let _ = futures::executor::block_on(self.tx.send(u)); }
@@ -119,15 +115,67 @@ pub fn subscription() -> cosmic::iced::Subscription<WaylandUpdate> {
     aero_common::spawn_wayland_subscription::<AppData, _, _>(64, WaylandUpdate::Ready, run_wayland_loop)
 }
 
-fn handle_slot_client(stream: UnixStream, st: &mut AppData) {
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
-    let (mut r, mut line) = (BufReader::new(stream), String::new());
-    while r.read_line(&mut line).unwrap_or(0) > 0 {
-        if let Some(rest) = line.trim().strip_prefix("slot ") && let Ok(s) = rest.trim().parse::<usize>() && (1..=9).contains(&s) {
+const MAX_SLOT_BUF: usize = 512;
+
+fn parse_slot_line(line: &str) -> Option<usize> {
+    let rest = line.trim().strip_prefix("slot ")?;
+    let s = rest.trim().parse::<usize>().ok()?;
+    (1..=9).contains(&s).then_some(s)
+}
+
+fn process_slot_lines(buf: &mut Vec<u8>, eof: bool, st: &mut AppData) {
+    while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+        let slot = {
+            let line = String::from_utf8_lossy(&buf[..pos]);
+            parse_slot_line(&line)
+        };
+        if let Some(s) = slot {
             st.emit(WaylandUpdate::ActivateSlot(s));
         }
-        line.clear();
+        buf.drain(..=pos);
     }
+    if eof && !buf.is_empty() {
+        let slot = {
+            let line = String::from_utf8_lossy(buf);
+            parse_slot_line(&line)
+        };
+        if let Some(s) = slot {
+            st.emit(WaylandUpdate::ActivateSlot(s));
+        }
+        buf.clear();
+    }
+}
+
+fn register_slot_client<'l>(h: &calloop::LoopHandle<'l, AppData>, stream: UnixStream) {
+    if stream.set_nonblocking(true).is_err() { return; }
+    let mut buf: Vec<u8> = Vec::with_capacity(64);
+    let mut tmp = [0u8; 64];
+    let _ = h.insert_source(
+        Generic::new(stream, calloop::Interest::READ, calloop::Mode::Level),
+        move |_, s, st| {
+            let s = unsafe { s.get_mut() };
+            loop {
+                match s.read(&mut tmp) {
+                    Ok(0) => {
+                        process_slot_lines(&mut buf, true, st);
+                        return Ok(calloop::PostAction::Remove);
+                    }
+                    Ok(n) => {
+                        if buf.len() + n > MAX_SLOT_BUF {
+                            return Ok(calloop::PostAction::Remove);
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        process_slot_lines(&mut buf, false, st);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        return Ok(calloop::PostAction::Continue);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => return Ok(calloop::PostAction::Remove),
+                }
+            }
+        },
+    );
 }
 
 fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Channel<WaylandRequest>) {
@@ -139,10 +187,30 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
         exit: false, tx, conn: conn.clone(), shm, output: OutputState::new(&globals, &qh),
         workspace: WorkspaceState::new(&reg, &qh), screencopy: ScreencopyState::new(&globals, &qh),
         seat: SeatState::new(&globals, &qh), toplevel_info: ToplevelInfoState::new(&reg, &qh),
-        toplevel_mgr: ToplevelManagerState::new(&reg, &qh), qh, registry: reg, last_width: None,
+        toplevel_mgr: ToplevelManagerState::new(&reg, &qh), qh, registry: reg, last_width: None, pending_slot_clients: Vec::new(),
     };
     let _ = eq.roundtrip(&mut app_data); let _ = eq.roundtrip(&mut app_data); let _ = eq.roundtrip(&mut app_data);
     app_data.emit_output_width(); app_data.emit_workspaces(); app_data.emit(WaylandUpdate::InitialSyncDone); let _ = conn.flush();
+
+    let (cap_tx, cap_rx) = std::sync::mpsc::sync_channel::<Vec<ExtForeignToplevelHandleV1>>(1);
+    {
+        let mut cap_out = app_data.tx.clone();
+        let cap = ThumbnailCapturer {
+            qh: app_data.qh.clone(),
+            conn: app_data.conn.clone(),
+            wl_shm: app_data.shm.wl_shm().clone(),
+            capturer: app_data.screencopy.capturer().clone(),
+        };
+        let _ = std::thread::Builder::new().name("aero-tasks-thumb".into()).spawn(move || {
+            while let Ok(hs) = cap_rx.recv() {
+                for handle in hs {
+                    if let Some((width, height, rgba)) = cap.capture_thumbnail(handle.clone()) {
+                        let _ = futures::executor::block_on(cap_out.send(WaylandUpdate::Thumbnail { handle, width, height, rgba }));
+                    }
+                }
+            }
+        });
+    }
 
     let Ok(mut el) = calloop::EventLoop::<AppData>::try_new() else { return };
     let h = el.handle();
@@ -153,20 +221,15 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
             let _ = l.set_nonblocking(true);
             let _ = h.insert_source(Generic::new(l, calloop::Interest::READ, calloop::Mode::Level), |_, l, st| {
                 let l = unsafe { l.get_mut() };
-                while let Ok((s, _)) = l.accept() { handle_slot_client(s, st); }
+                while let Ok((s, _)) = l.accept() { st.pending_slot_clients.push(s); }
                 Ok(calloop::PostAction::Continue)
             });
         }
     }
-    if h.insert_source(rx, |ev, (), st| match ev {
+    if h.insert_source(rx, move |ev, (), st| match ev {
         calloop::channel::Event::Closed => st.exit = true,
         calloop::channel::Event::Msg(req) => match req {
-            WaylandRequest::CaptureOnce(hs) => for handle in hs {
-                let (mut tx, cap) = (st.tx.clone(), ThumbnailCapturer { qh: st.qh.clone(), conn: st.conn.clone(), wl_shm: st.shm.wl_shm().clone(), capturer: st.screencopy.capturer().clone() });
-                std::thread::spawn(move || if let Some((width, height, rgba)) = cap.capture_thumbnail(handle.clone()) {
-                    let _ = futures::executor::block_on(tx.send(WaylandUpdate::Thumbnail { handle, width, height, rgba: Arc::from(rgba) }));
-                });
-            },
+            WaylandRequest::CaptureOnce(hs) => { let _ = cap_tx.try_send(hs); }
             WaylandRequest::Activate(h) => if let (Some(seat), Some(ct)) = (st.seat.seats().next(), st.cosmic_tl(&h)) { st.toplevel_mgr.manager.activate(&ct, &seat); }
             WaylandRequest::Restore(h) => if let Some(ct) = st.cosmic_tl(&h) {
                 st.toplevel_mgr.manager.unset_minimized(&ct); st.toplevel_mgr.manager.unset_maximized(&ct);
@@ -180,5 +243,9 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
             WaylandRequest::Close(h) => if let Some(ct) = st.cosmic_tl(&h) { st.toplevel_mgr.manager.close(&ct); }
         },
     }).is_err() { return; }
-    while !app_data.exit && el.dispatch(None, &mut app_data).is_ok() {}
+    while !app_data.exit && el.dispatch(None, &mut app_data).is_ok() {
+        for s in app_data.pending_slot_clients.drain(..) {
+            register_slot_client(&h, s);
+        }
+    }
 }
