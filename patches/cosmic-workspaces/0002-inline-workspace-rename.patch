@@ -1,7 +1,8 @@
-diff -ruN main/src/backend/mock.rs edit/src/backend/mock.rs
---- main/src/backend/mock.rs
+diff --git a/src/backend/mock.rs b/src/backend/mock.rs
+index 084e0e5..eea5c66 100644
+--- a/src/backend/mock.rs
 +++ b/src/backend/mock.rs
-@@ -189,7 +189,8 @@
+@@ -189,7 +189,8 @@ impl AppData {
              // TODO
              Cmd::MoveWorkspaceBefore(_, _)
              | Cmd::MoveWorkspaceAfter(_, _)
@@ -11,19 +12,21 @@ diff -ruN main/src/backend/mock.rs edit/src/backend/mock.rs
          }
      }
  }
-diff -ruN main/src/backend/mod.rs edit/src/backend/mod.rs
---- main/src/backend/mod.rs
+diff --git a/src/backend/mod.rs b/src/backend/mod.rs
+index df83810..54a23e9 100644
+--- a/src/backend/mod.rs
 +++ b/src/backend/mod.rs
-@@ -97,4 +97,5 @@
+@@ -97,4 +97,5 @@ pub enum Cmd {
      MoveWorkspaceAfter(ExtWorkspaceHandleV1, ExtWorkspaceHandleV1),
      ActivateWorkspace(ExtWorkspaceHandleV1),
      SetWorkspacePinned(ExtWorkspaceHandleV1, bool),
 +    RenameWorkspace(ExtWorkspaceHandleV1, String),
  }
-diff -ruN main/src/backend/wayland/mod.rs edit/src/backend/wayland/mod.rs
---- main/src/backend/wayland/mod.rs
+diff --git a/src/backend/wayland/mod.rs b/src/backend/wayland/mod.rs
+index 937622d..f82a61d 100644
+--- a/src/backend/wayland/mod.rs
 +++ b/src/backend/wayland/mod.rs
-@@ -173,6 +173,20 @@
+@@ -173,6 +173,20 @@ impl AppData {
                      workspace_manager.commit();
                  }
              }
@@ -44,10 +47,11 @@ diff -ruN main/src/backend/wayland/mod.rs edit/src/backend/wayland/mod.rs
          }
      }
  
-diff -ruN main/src/main.rs edit/src/main.rs
---- main/src/main.rs
+diff --git a/src/main.rs b/src/main.rs
+index 2a56107..b2589f8 100644
+--- a/src/main.rs
 +++ b/src/main.rs
-@@ -113,6 +113,11 @@
+@@ -113,6 +113,11 @@ enum Msg {
      OnScroll(wl_output::WlOutput, ScrollDelta),
      TogglePinned(ExtWorkspaceHandleV1),
      EnteredWorkspaceSidebarEntry(ExtWorkspaceHandleV1, bool),
@@ -59,7 +63,7 @@ diff -ruN main/src/main.rs edit/src/main.rs
      DbusInterface(zbus::Result<dbus::Interface>),
      DBus(dbus::Event),
      PanelContainerEntries(Vec<String>),
-@@ -209,6 +214,11 @@
+@@ -209,6 +214,11 @@ struct App {
      dbus_interface: Option<dbus::Interface>,
      panel_configs: HashMap<String, Option<CosmicPanelConfig>>,
      action_on_typing_activated: bool,
@@ -71,7 +75,7 @@ diff -ruN main/src/main.rs edit/src/main.rs
      rectangle_tracker: Option<RectangleTracker<RectId>>,
      rects: HashMap<RectId, Rectangle>,
      sub_ctr: u128,
-@@ -243,7 +253,30 @@
+@@ -243,7 +253,30 @@ impl Toplevels {
      }
  }
  
@@ -102,7 +106,7 @@ diff -ruN main/src/main.rs edit/src/main.rs
      fn create_surface(&mut self, output: wl_output::WlOutput) -> Task<cosmic::Action<Msg>> {
          let id = SurfaceId::unique();
          self.layer_surfaces.insert(
-@@ -353,6 +386,8 @@
+@@ -353,6 +386,8 @@ impl App {
          self.action_on_typing_activated = false;
  
          self.visible = false;
@@ -111,7 +115,7 @@ diff -ruN main/src/main.rs edit/src/main.rs
          self.update_capture_filter();
          self.drag_surface = None;
          Task::batch(
-@@ -784,6 +819,11 @@
+@@ -847,6 +882,11 @@ impl Application for App {
                  }
              }
              Msg::Close => {
@@ -123,7 +127,7 @@ diff -ruN main/src/main.rs edit/src/main.rs
                  return self.hide();
              }
              Msg::ActivateWorkspace(workspace_handle) => {
-@@ -1000,6 +1040,61 @@
+@@ -1063,6 +1103,61 @@ impl Application for App {
                      ));
                  }
              }
@@ -185,7 +189,7 @@ diff -ruN main/src/main.rs edit/src/main.rs
              Msg::EnteredWorkspaceSidebarEntry(workspace_handle, entered) => {
                  if let Some(workspace) = self.workspaces.for_handle_mut(&workspace_handle) {
                      workspace.has_cursor = entered;
-@@ -1026,6 +1121,10 @@
+@@ -1089,6 +1184,10 @@ impl Application for App {
                  self.panel_configs.insert(config.name.clone(), Some(config));
              }
              Msg::ActionOnTyping(input) => {
@@ -196,7 +200,7 @@ diff -ruN main/src/main.rs edit/src/main.rs
                  let cmd = match self.conf.workspace_config.action_on_typing {
                      cosmic_comp_config::workspace::Action::None => return Task::none(),
                      cosmic_comp_config::workspace::Action::OpenLauncher => {
-@@ -1084,7 +1183,10 @@
+@@ -1147,7 +1246,10 @@ impl Application for App {
                  key: Key::Character(key),
                  modifiers,
                  ..
@@ -208,10 +212,11 @@ diff -ruN main/src/main.rs edit/src/main.rs
                  Some(Msg::ActionOnTyping(key.to_string()))
              }
              // XXX Workaround for `on_finish`/`on_cancel` not being called, seemingly
-diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
---- main/src/view/mod.rs
+diff --git a/src/view/mod.rs b/src/view/mod.rs
+index 1838286..bc371e6 100644
+--- a/src/view/mod.rs
 +++ b/src/view/mod.rs
-@@ -102,6 +102,8 @@
+@@ -102,6 +102,8 @@ pub(crate) fn layer_surface<'a>(
          drag_workspace,
          window_id,
          rectangle_track,
@@ -220,7 +225,7 @@ diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
      );
      let toplevels = toplevel_previews(
          app.toplevels.0.iter().filter(|i| {
-@@ -506,6 +508,93 @@
+@@ -557,6 +559,101 @@ fn workspace_item(
      is_drop_target: bool,
      has_workspace_drag: bool,
  ) -> cosmic::Element<'static, Msg> {
@@ -247,25 +252,28 @@ diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
 +
 +/// Aero glass inline rename field: dark translucent glass, 1 px light rim, crisp white text.
 +fn aero_rename_input_style() -> cosmic::theme::TextInput {
-+    let appearance = || cosmic::widget::text_input::Appearance {
-+        background: iced::Background::Color(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.45)),
-+        border_radius: 3.0.into(),
-+        border_offset: None,
-+        border_width: 1.0,
-+        border_color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.65),
-+        label_color: iced::Color::WHITE,
-+        placeholder_color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.6),
-+        selected_text_color: iced::Color::WHITE,
-+        icon_color: Some(iced::Color::WHITE),
-+        text_color: Some(iced::Color::WHITE),
-+        selected_fill: iced::Color::from_rgba(0.25, 0.55, 0.95, 0.65),
++    let appearance = |theme: &cosmic::Theme| {
++        let c = theme.cosmic().accent_color();
++        cosmic::widget::text_input::Appearance {
++            background: iced::Background::Color(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.45)),
++            border_radius: 3.0.into(),
++            border_offset: None,
++            border_width: 1.0,
++            border_color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.65),
++            label_color: iced::Color::WHITE,
++            placeholder_color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.6),
++            selected_text_color: iced::Color::WHITE,
++            icon_color: Some(iced::Color::WHITE),
++            text_color: Some(iced::Color::WHITE),
++            selected_fill: iced::Color::from_rgba(c.red, c.green, c.blue, 0.65),
++        }
 +    };
 +    cosmic::theme::TextInput::Custom {
-+        active: Box::new(move |_| appearance()),
-+        error: Box::new(move |_| appearance()),
-+        hovered: Box::new(move |_| appearance()),
-+        focused: Box::new(move |_| appearance()),
-+        disabled: Box::new(move |_| appearance()),
++        active: Box::new(appearance),
++        error: Box::new(appearance),
++        hovered: Box::new(appearance),
++        focused: Box::new(appearance),
++        disabled: Box::new(appearance),
 +    }
 +}
 +
@@ -274,11 +282,15 @@ diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
 +    rename: Option<&'a str>,
 +    rename_generation: u64,
 +) -> cosmic::Element<'a, Msg> {
-+    let label = aero_shadow_label(workspace_label_text(&workspace.info.name));
 +    if let Some(text) = rename {
++        let font = cosmic::iced::Font {
++            family: cosmic::iced::font::Family::Name("Segoe UI"),
++            ..cosmic::iced::Font::DEFAULT
++        };
 +        return widget::text_input("", text)
 +            .id(crate::RENAME_INPUT_ID.clone())
 +            .size(14.0)
++            .font(font)
 +            .padding([1, 4])
 +            .width(Length::Fill)
 +            .style(aero_rename_input_style())
@@ -287,6 +299,7 @@ diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
 +            .on_unfocus(Msg::RenameWorkspaceBlurred(rename_generation))
 +            .into();
 +    }
++    let label = aero_shadow_label(workspace_label_text(&workspace.info.name));
 +    let can_rename = workspace
 +        .info
 +        .cosmic_capabilities
@@ -314,7 +327,7 @@ diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
      let (mut image, image_height, image_width) = if let Some(img) = workspace.img.as_ref() {
          let is_rotated = matches!(
              img.transform,
-@@ -548,9 +637,7 @@
+@@ -599,9 +696,7 @@ fn workspace_item(
  
      let workspace_footer = row![
          widget::space::horizontal().width(Length::Fixed(32.0)),
@@ -325,7 +338,7 @@ diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
          pin_button(workspace),
      ];
  
-@@ -566,7 +653,6 @@
+@@ -617,7 +712,6 @@ fn workspace_item(
          .max_width(image_width);
  
      let is_active = workspace.is_active() && !has_workspace_drag;
@@ -333,7 +346,7 @@ diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
      let mut button = widget::button::custom(content)
          .selected(is_active)
          .class(cosmic::theme::Button::Custom {
-@@ -584,7 +670,10 @@
+@@ -635,7 +729,10 @@ fn workspace_item(
              }),
          })
          .padding(8);
@@ -345,7 +358,7 @@ diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
          .info
          .capabilities
          .contains(ext_workspace_handle_v1::WorkspaceCapabilities::Activate)
-@@ -630,6 +719,8 @@
+@@ -681,6 +778,8 @@ fn workspace_sidebar_entry<'a>(
      is_drop_target: bool,
      has_toplevels: bool,
      has_workspace_drag: bool,
@@ -354,7 +367,7 @@ diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
  ) -> cosmic::Element<'a, Msg> {
      /* XXX
      let mouse_interaction = if is_drop_target {
-@@ -638,12 +729,14 @@
+@@ -689,12 +788,14 @@ fn workspace_sidebar_entry<'a>(
          iced::mouse::Interaction::Idle
      };
      */
@@ -370,7 +383,7 @@ diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
      );
      let item = iced::widget::mouse_area(item)
          .on_enter(Msg::EnteredWorkspaceSidebarEntry(
-@@ -692,6 +785,8 @@
+@@ -743,6 +844,8 @@ fn workspaces_sidebar<'a>(
      drag_workspace: Option<&'a backend::ExtWorkspaceHandleV1>,
      window_id: window::Id,
      rectangle_track: &rectangle_tracker::RectangleTracker<RectId>,
@@ -379,7 +392,7 @@ diff -ruN main/src/view/mod.rs edit/src/view/mod.rs
  ) -> cosmic::Element<'a, Msg> {
      let mut sidebar_entries = Vec::new();
      for workspace in workspaces {
-@@ -742,6 +837,10 @@
+@@ -793,6 +896,10 @@ fn workspaces_sidebar<'a>(
              drop_target_is_workspace && drag_workspace.is_none(),
              workspaces_with_toplevels.contains(workspace.handle()),
              drag_workspace.is_some(),

@@ -29,22 +29,42 @@ pub mod aero_palette {
     pub const CARD_TITLE_RGB: [u8; 3] = [0x13, 0x28, 0x3D];
 }
 
-const FILES_IDS: &[&str] = &["cosmicfiles", "files", "dolphin", "nautilus"];
-const TERM_IDS: &[&str] = &["foot", "cosmicterm", "term", "konsole", "alacritty", "kitty", "wezterm"];
-const COOL_MONO_IDS: &[&str] = &["ghostty", "cosmicedit", "cosmicsettings", "settings"];
-fn has_any(s: &str, pats: &[&str]) -> bool { pats.iter().any(|p| s.contains(p)) }
+struct AppClassSpec {
+    patterns: &'static [&'static str],
+    icon_override: Option<&'static str>,
+    fallback_rgb: [u8; 3],
+}
+
+const APP_CLASS_SPECS: &[AppClassSpec] = &[
+    AppClassSpec {
+        patterns: &["cosmicfiles", "files", "dolphin", "nautilus"],
+        icon_override: Some("system-file-manager"),
+        fallback_rgb: [0xF5, 0xBA, 0x3A],
+    },
+    AppClassSpec {
+        patterns: &["foot", "cosmicterm", "term", "konsole", "alacritty", "kitty", "wezterm"],
+        icon_override: Some("utilities-terminal"),
+        fallback_rgb: DEFAULT_HOT_TRACK_RGB,
+    },
+    AppClassSpec {
+        patterns: &["ghostty", "cosmicedit", "cosmicsettings", "settings"],
+        icon_override: None,
+        fallback_rgb: DEFAULT_HOT_TRACK_RGB,
+    },
+];
+
+fn app_class_for_lower(lower: &str) -> Option<&'static AppClassSpec> {
+    APP_CLASS_SPECS.iter().find(|spec| spec.patterns.iter().any(|p| lower.contains(p)))
+}
 
 pub fn win7_icon_override(app_id: &str) -> Option<&'static str> {
-    let l = app_id.to_lowercase();
-    if has_any(&l, FILES_IDS) { Some("system-file-manager") } else if has_any(&l, TERM_IDS) { Some("utilities-terminal") } else { None }
+    app_class_for_lower(&app_id.to_lowercase()).and_then(|spec| spec.icon_override)
 }
 
 pub fn fallback_rgb_for_app_id(app_id: &str) -> [u8; 3] {
     if app_id.is_empty() { return DEFAULT_HOT_TRACK_RGB; }
     let l = app_id.to_lowercase();
-    if l.contains("firefox") { return [0xFF, 0x8A, 0x24]; }
-    if has_any(&l, FILES_IDS) { return [0xF5, 0xBA, 0x3A]; }
-    if has_any(&l, TERM_IDS) || has_any(&l, COOL_MONO_IDS) { return DEFAULT_HOT_TRACK_RGB; }
+    if let Some(spec) = app_class_for_lower(&l) { return spec.fallback_rgb; }
     let hash = l.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
     crate::dwm::hsv_to_rgb(190.0 + (hash % 31) as f32, 58.0, 96.0).map(|c| (c * 255.0).round() as u8)
 }
@@ -58,6 +78,11 @@ mod tests {
         assert_eq!(fallback_rgb_for_app_id("com.system76.CosmicTerm"), DEFAULT_HOT_TRACK_RGB);
         let o = fallback_rgb_for_app_id("unknown-monochrome-app");
         assert!(o[2] >= o[0]);
+        let ff = fallback_rgb_for_app_id("firefox");
+        assert!(ff[2] >= ff[0], "firefox fallback uses generic cool hash without brand special case");
+        assert_eq!(win7_icon_override("com.system76.CosmicFiles"), Some("system-file-manager"));
+        assert_eq!(win7_icon_override("foot"), Some("utilities-terminal"));
+        assert_eq!(win7_icon_override("firefox"), None);
     }
     #[test]
     fn sky_glass_preset_matches_win7_sky_rgb() {

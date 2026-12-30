@@ -112,7 +112,7 @@ index ae2b727..828297c 100644
 +// --- Aero glass styling (matches aero-tasks preview_glass_frame / card headers) ---
 +const AERO_HEADER_H: f32 = 20.0;
 +const AERO_CARD_PAD: f32 = 6.0;
-+const AERO_CLOSE_BTN: f32 = 16.0;
++const AERO_CLOSE_BTN: f32 = 13.0;
 +
 +fn aero_vgrad(stops: &[(f32, iced::Color)]) -> iced::Background {
 +    use cosmic::iced::gradient::{ColorStop, Linear};
@@ -341,7 +341,7 @@ index ae2b727..828297c 100644
 +
 +fn close_button(on_press: Msg) -> cosmic::Element<'static, Msg> {
 +    widget::button::custom(
-+        widget::container(widget::icon::from_name("window-close-symbolic").size(9))
++        widget::container(widget::icon::from_name("window-close-symbolic").size(7))
 +            .width(Length::Fill)
 +            .height(Length::Fill)
 +            .align_x(Alignment::Center)

@@ -1,7 +1,19 @@
 diff --git a/src/shell/focus/order.rs b/src/shell/focus/order.rs
-index 937fa31..aa17463 100644
+index 937fa31..c632f7a 100644
 --- a/src/shell/focus/order.rs
 +++ b/src/shell/focus/order.rs
+@@ -5,9 +5,9 @@ use keyframe::{ease, functions::EaseInOutCubic};
+ use smithay::{
+     desktop::{LayerSurface, PopupKind, PopupManager, layer_map_for_output},
+     output::{Output, OutputNoMode},
+-    utils::{Logical, Point},
++    utils::{Logical, Point, Rectangle},
+     wayland::{session_lock::LockSurface, shell::wlr_layer::Layer},
+-    xwayland::X11Surface,
++    xwayland::{X11Surface, xwm::WmWindowType},
+ };
+ 
+ use crate::{
 @@ -309,6 +309,12 @@ fn render_input_order_internal<R: 'static>(
          // overlay redirect windows
          // they need to be over sticky windows, because they could be popups of sticky windows,
@@ -15,7 +27,7 @@ index 937fa31..aa17463 100644
          for (surface, location) in shell
              .override_redirect_windows
              .iter()
-@@ -317,10 +323,22 @@ fn render_input_order_internal<R: 'static>(
+@@ -317,10 +323,20 @@ fn render_input_order_internal<R: 'static>(
                  (*or)
                      .last_configure()
                      .as_global()
@@ -27,12 +39,10 @@ index 937fa31..aa17463 100644
 +            .map(|or| {
 +                let rect = or.last_configure().as_global();
 +                let mut loc = rect.loc;
-+                // Clamp small bottom-edge X11 override-redirect toasts (e.g. Steam notifications)
-+                // cleanly above the bottom taskbar exclusive zone without moving fullscreen windows.
-+                let is_non_fullscreen_toast =
-+                    rect.size.w < output_geo.size.w && rect.size.h < output_geo.size.h / 2;
-+                let bottom = loc.y + rect.size.h;
-+                if is_non_fullscreen_toast && loc.y >= workarea.loc.y && bottom > workarea_bottom {
++                // Clamp X11 override-redirect toasts (explicit Notification or compact untyped
++                // bottom-band toasts such as Steam notifications) above the bottom taskbar
++                // exclusive zone without disturbing menus, tooltips, or fullscreen surfaces.
++                if should_clamp_or_toast(or.window_type(), rect, output_geo, workarea) {
 +                    loc.y = (workarea_bottom - rect.size.h).max(workarea.loc.y);
 +                }
 +                (or, loc)
@@ -40,6 +50,46 @@ index 937fa31..aa17463 100644
          {
              callback(Stage::OverrideRedirect { surface, location })?;
          }
+@@ -533,3 +549,39 @@ fn layer_surfaces(
+         })
+         .map(|(surface, geometry)| (surface, geometry.loc.as_local().to_global(output)))
+ }
++
++/// Maximum logical dimensions for an untyped / generic X11 override-redirect toast
++/// (e.g. Steam notifications) eligible for bottom-exclusive-zone clamping.
++const OR_TOAST_MAX_WIDTH: i32 = 640;
++const OR_TOAST_MAX_HEIGHT: i32 = 240;
++
++fn should_clamp_or_toast(
++    window_type: Option<WmWindowType>,
++    rect: Rectangle<i32, Global>,
++    output_geo: Rectangle<i32, Global>,
++    workarea: Rectangle<i32, Global>,
++) -> bool {
++    let output_bottom = output_geo.loc.y + output_geo.size.h;
++    let workarea_bottom = workarea.loc.y + workarea.size.h;
++    if workarea_bottom >= output_bottom {
++        return false;
++    }
++    if rect.size.w <= 0
++        || rect.size.h <= 0
++        || rect.size.w >= output_geo.size.w
++        || rect.size.h >= workarea.size.h
++    {
++        return false;
++    }
++    let bottom = rect.loc.y + rect.size.h;
++    if rect.loc.y < workarea.loc.y || bottom <= workarea_bottom || bottom > output_bottom {
++        return false;
++    }
++    match window_type {
++        Some(WmWindowType::Notification) => true,
++        None | Some(WmWindowType::Normal) | Some(WmWindowType::Utility) => {
++            rect.size.w <= OR_TOAST_MAX_WIDTH && rect.size.h <= OR_TOAST_MAX_HEIGHT
++        }
++        Some(_) => false,
++    }
++}
 diff --git a/src/wayland/handlers/compositor.rs b/src/wayland/handlers/compositor.rs
 index 995ca0f..08663ad 100644
 --- a/src/wayland/handlers/compositor.rs
