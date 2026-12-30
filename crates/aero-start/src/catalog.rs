@@ -26,8 +26,27 @@ impl CategoryId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct CategoryEntry { pub id: CategoryId, pub separator_before: bool }
 #[derive(Debug, Clone)]
-pub struct AppItem { pub id: String, pub name: String, pub generic_name: String, pub comment: String, pub keywords: String, pub categories: Vec<CategoryId>, pub is_new: bool, pub icon_handle: icon::Handle, pub entry: DesktopEntryData }
-impl AppItem { pub fn description(&self) -> &str { if !self.comment.is_empty() { &self.comment } else { &self.generic_name } } }
+pub struct AppItem {
+    pub id: String, pub name: String, pub generic_name: String, pub comment: String, pub keywords: String,
+    pub categories: Vec<CategoryId>, pub is_new: bool, pub icon_handle: icon::Handle, pub entry: DesktopEntryData,
+    name_lower: String, name_alnum: String, generic_lower: String, comment_lower: String, keywords_lower: String, id_lower: String,
+}
+impl AppItem {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        id: String, name: String, generic_name: String, comment: String, keywords: String,
+        categories: Vec<CategoryId>, is_new: bool, icon_handle: icon::Handle, entry: DesktopEntryData,
+    ) -> Self {
+        let name_lower = name.to_lowercase();
+        let name_alnum = name_lower.chars().filter(|c| c.is_alphanumeric()).collect();
+        let generic_lower = generic_name.to_lowercase();
+        let comment_lower = comment.to_lowercase();
+        let keywords_lower = keywords.to_lowercase();
+        let id_lower = id.to_lowercase();
+        Self { id, name, generic_name, comment, keywords, categories, is_new, icon_handle, entry, name_lower, name_alnum, generic_lower, comment_lower, keywords_lower, id_lower }
+    }
+    pub fn description(&self) -> &str { if !self.comment.is_empty() { &self.comment } else { &self.generic_name } }
+}
 
 pub fn classify_xdg_categories(cats: &[String]) -> Vec<CategoryId> {
     let mut out = Vec::new();
@@ -79,10 +98,10 @@ impl Catalog {
                 _ => entry.icon.as_cosmic_icon(),
             };
             let is_new = if mark_new { !known.contains(&id) } else { known.insert(id.clone()); false };
-            by_key.insert(key, AppItem { id, name, generic_name: gn, comment: cm, keywords: kw, categories: cats, is_new, icon_handle: ih, entry });
+            by_key.insert(key, AppItem::new(id, name, gn, cm, kw, cats, is_new, ih, entry));
         }
         let mut apps: Vec<_> = by_key.into_values().collect();
-        apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+        apps.sort_by(|a, b| a.name_lower.cmp(&b.name_lower).then_with(|| a.id.cmp(&b.id)));
         Self { apps }
     }
     pub fn categories(&self, recent_files: bool) -> Vec<CategoryEntry> {
@@ -112,11 +131,11 @@ impl Catalog {
         if q.is_empty() { return Vec::new(); }
         let qs: String = q.chars().filter(|c| c.is_alphanumeric()).collect();
         let mut sc: Vec<_> = self.apps.iter().enumerate().filter_map(|(idx, a)| {
-            let nl = a.name.to_lowercase();
+            let nl = a.name_lower.as_str();
             let s = if nl == q { Some((0, 0)) }
                 else if let Some(p) = nl.find(&q) { Some((if p == 0 { 10 } else { 50 }, p)) }
-                else if !qs.is_empty() && let Some(p) = nl.chars().filter(|c| c.is_alphanumeric()).collect::<String>().find(&qs) { Some((if p == 0 { 20 } else { 80 }, p)) }
-                else { [(&a.generic_name, 1000), (&a.keywords, 1000), (&a.comment, 2000), (&a.id, 3000)].into_iter().find_map(|(f, b)| f.to_lowercase().find(&q).map(|p| (b, p))) };
+                else if !qs.is_empty() && let Some(p) = a.name_alnum.find(&qs) { Some((if p == 0 { 20 } else { 80 }, p)) }
+                else { [(&a.generic_lower, 1000), (&a.keywords_lower, 1000), (&a.comment_lower, 2000), (&a.id_lower, 3000)].into_iter().find_map(|(f, b)| f.find(&q).map(|p| (b, p))) };
             s.map(|(b, i)| (b, i, idx, nl))
         }).collect();
         sc.sort_by(|(ba, ia, _, na), (bb, ib, _, nb)| ba.cmp(bb).then(ia.cmp(ib)).then_with(|| na.cmp(nb)));
@@ -132,7 +151,7 @@ impl Catalog {
 mod tests {
     use super::*;
     fn dummy(id: &str, name: &str, cm: &str, kw: &str, cats: Vec<CategoryId>) -> AppItem {
-        AppItem { id: id.into(), name: name.into(), generic_name: String::new(), comment: cm.into(), keywords: kw.into(), categories: cats, is_new: false, icon_handle: icon::from_name("application-default").handle(), entry: DesktopEntryData::default() }
+        AppItem::new(id.into(), name.into(), String::new(), cm.into(), kw.into(), cats, false, icon::from_name("application-default").handle(), DesktopEntryData::default())
     }
     #[test] fn classify_xdg_categories_supports_multi_category_and_other_fallback() {
         assert_eq!(classify_xdg_categories(&["Graphics".into(), "Development".into(), "Graphics".into(), "GTK".into()]), vec![CategoryId::Graphics, CategoryId::Development]);
