@@ -1,5 +1,5 @@
 diff --git a/src/shell/mod.rs b/src/shell/mod.rs
-index e33083a..6507827 100644
+index c22313e..1aaea1c 100644
 --- a/src/shell/mod.rs
 +++ b/src/shell/mod.rs
 @@ -425,7 +425,8 @@ fn create_workspace(

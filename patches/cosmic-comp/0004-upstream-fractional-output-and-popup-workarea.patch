@@ -1,0 +1,51 @@
+diff --git a/src/utils/prelude.rs b/src/utils/prelude.rs
+index fbf5653..8313f08 100644
+--- a/src/utils/prelude.rs
++++ b/src/utils/prelude.rs
+@@ -58,7 +58,7 @@ impl OutputExt for Output {
+                 )
+                 .to_f64()
+                 .to_logical(self.current_scale().fractional_scale())
+-                .to_i32_round()
++                .to_i32_ceil()
+         })
+         .as_global()
+     }
+diff --git a/src/wayland/handlers/xdg_shell/popup.rs b/src/wayland/handlers/xdg_shell/popup.rs
+index 84591b1..99de648 100644
+--- a/src/wayland/handlers/xdg_shell/popup.rs
++++ b/src/wayland/handlers/xdg_shell/popup.rs
+@@ -149,10 +149,31 @@ fn unconstrain_xdg_popup(
+ fn unconstrain_layer_popup(surface: &PopupKind, output: &Output, layer_surface: &LayerSurface) {
+     let map = layer_map_for_output(output);
+     let layer_geo = map.layer_geometry(layer_surface).unwrap();
++    let work_area = map.non_exclusive_zone();
+ 
+-    // the output_rect represented relative to the parents coordinate system
+-    let mut relative = Rectangle::from_size(output.geometry().size).as_logical();
++    // Constrain to the usable output work area (output minus exclusive zones), represented
++    // relative to the parent layer surface, so a panel popup never slides over its own bar.
++    // Popups of a bottom/top-anchored bar may extend past the opposite screen edge (the bar
++    // side stays clamped to the work area); oversized popup canvases clip offscreen instead
++    // of being shrunk and cut short at fractional scale.
++    let mut relative = work_area;
+     relative.loc -= layer_geo.loc;
++    let anchor = layer_surface.cached_state().anchor;
++    const UNBOUNDED: i32 = 1_000_000;
++    let has_bottom = anchor.contains(smithay::wayland::shell::wlr_layer::Anchor::BOTTOM);
++    let has_top = anchor.contains(smithay::wayland::shell::wlr_layer::Anchor::TOP);
++    let parent_reserves_exclusive_zone = matches!(
++        layer_surface.cached_state().exclusive_zone,
++        smithay::wayland::shell::wlr_layer::ExclusiveZone::Exclusive(n) if n > 0
++    );
++    if parent_reserves_exclusive_zone {
++        if has_bottom && !has_top {
++            relative.loc.y -= UNBOUNDED;
++            relative.size.h += UNBOUNDED;
++        } else if has_top && !has_bottom {
++            relative.size.h += UNBOUNDED;
++        }
++    }
+     relative.loc -= get_popup_toplevel_coords(surface);
+     position_popup_within_rect(surface, relative.as_global(), false);
+ }

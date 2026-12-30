@@ -1,0 +1,4059 @@
+diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+index 7e42083..a884adc 100644
+--- a/src/backend/render/mod.rs
++++ b/src/backend/render/mod.rs
+@@ -38,6 +38,7 @@ use crate::{
+     utils::{prelude::*, quirks::workspace_overview_is_open},
+     wayland::{
+         handlers::{
++            background_effect::ComputedBlurRegionCachedState,
+             compositor::FRAME_TIME_FILTER,
+             corner_radius::{pad_rect, surface_corners, surface_padding},
+             data_device::get_dnd_icon,
+@@ -75,13 +76,16 @@ use smithay::{
+             sync::SyncPoint,
+         },
+     },
+-    desktop::utils::bbox_from_surface_tree,
++    desktop::{PopupKind, utils::bbox_from_surface_tree},
+     input::Seat,
+     output::{Output, OutputModeSource, OutputNoMode},
+     utils::{
+         IsAlive, Logical, Monotonic, Physical, Point, Rectangle, Scale, Size, Time, Transform,
+     },
+-    wayland::{compositor::with_states, dmabuf::get_dmabuf, session_lock::LockSurface},
++    wayland::{
++        compositor::with_states, dmabuf::get_dmabuf, session_lock::LockSurface,
++        shell::wlr_layer::Layer,
++    },
+ };
+ 
+ #[cfg(feature = "debug")]
+@@ -131,6 +135,9 @@ pub static RECTANGLE_SHADER: &str = include_str!("./shaders/rounded_rectangle.fr
+ pub static POSTPROCESS_SHADER: &str = include_str!("./shaders/offscreen.frag");
+ pub static GROUP_COLOR: [f32; 3] = [0.788, 0.788, 0.788];
+ pub static ACTIVE_GROUP_COLOR: [f32; 3] = [0.58, 0.922, 0.922];
++pub use wayland::aero_shaders::{
++    AeroPeekSheetShader, AeroPeekWireframePalette, aero_peek_wireframe_palette,
++};
+ 
+ pub struct IndicatorShader(pub GlesPixelProgram);
+ 
+@@ -143,6 +150,11 @@ pub enum Usage {
+     PotentialGroupIndicator,
+     SnappingIndicator,
+     Border,
++    AeroInnerHighlight,
++    AeroClientBorder,
++    AeroClientLip,
++    AeroSnapSheet,
++    AeroPeekSheet,
+ }
+ 
+ #[derive(Clone)]
+@@ -185,7 +197,7 @@ impl From<Id> for Key {
+     }
+ }
+ 
+-#[derive(PartialEq)]
++#[derive(Clone, Copy, PartialEq)]
+ struct IndicatorSettings {
+     thickness: u8,
+     outer_radius: [u8; 4],
+@@ -257,59 +269,60 @@ impl IndicatorShader {
+ 
+         user_data.insert_if_missing(|| IndicatorCache::new(HashMap::new()));
+         let mut cache = user_data.get::<IndicatorCache>().unwrap().borrow_mut();
++
++        let key = key.into();
++        let thickness_f: f32 = ((thickness as f64 * scale) / scale) as f32;
++        let make_uniforms = || {
++            vec![
++                Uniform::new(
++                    "color",
++                    [color[0] * alpha, color[1] * alpha, color[2] * alpha],
++                ),
++                Uniform::new("thickness", thickness_f),
++                Uniform::new(
++                    "radius",
++                    [
++                        outer_radius[0] as f32,
++                        outer_radius[1] as f32,
++                        outer_radius[2] as f32,
++                        outer_radius[3] as f32,
++                    ],
++                ),
++                Uniform::new("scale", scale as f32),
++                Uniform::new("opacity", alpha),
++            ]
++        };
++        if let Some((old_settings, elem)) = cache.get_mut(&key) {
++            if *old_settings != settings {
++                elem.update_uniforms(make_uniforms());
++                *old_settings = settings;
++            }
++            if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
++                elem.resize(geo.as_logical(), None);
++            }
++            return elem.clone();
++        }
+         cache.retain(|k, _| match k {
+             Key::Static(w) => w.upgrade().is_some(),
+             Key::Group(w) => w.upgrade().is_some(),
+             Key::Window(_, w) => w.alive(),
+         });
+-
+-        let key = key.into();
+-        if cache
+-            .get(&key)
+-            .filter(|(old_settings, _)| &settings == old_settings)
+-            .is_none()
+-        {
+-            let thickness: f32 = ((thickness as f64 * scale) / scale) as f32;
+-            let shader = Self::get(renderer);
+-
+-            let elem = PixelShaderElement::new(
+-                shader,
+-                geo.as_logical(),
+-                None, //TODO
+-                alpha,
+-                vec![
+-                    Uniform::new(
+-                        "color",
+-                        [color[0] * alpha, color[1] * alpha, color[2] * alpha],
+-                    ),
+-                    Uniform::new("thickness", thickness),
+-                    Uniform::new(
+-                        "radius",
+-                        [
+-                            outer_radius[0] as f32,
+-                            outer_radius[1] as f32,
+-                            outer_radius[2] as f32,
+-                            outer_radius[3] as f32,
+-                        ],
+-                    ),
+-                    Uniform::new("scale", scale as f32),
+-                ],
+-                Kind::Unspecified,
+-            );
+-            cache.insert(key.clone(), (settings, elem));
+-        }
+-
+-        let elem = &mut cache.get_mut(&key).unwrap().1;
+-        if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
+-            elem.resize(geo.as_logical(), None);
+-        }
+-        elem.clone()
++        let elem = PixelShaderElement::new(
++            Self::get(renderer),
++            geo.as_logical(),
++            None, //TODO
++            1.0,
++            make_uniforms(),
++            Kind::Unspecified,
++        );
++        cache.insert(key, (settings, elem.clone()));
++        elem
+     }
+ }
+ 
+ pub struct BackdropShader(pub GlesPixelProgram);
+ 
+-#[derive(PartialEq)]
++#[derive(Clone, Copy, PartialEq)]
+ struct BackdropSettings {
+     radius: f32,
+     alpha: f32,
+@@ -348,42 +361,43 @@ impl BackdropShader {
+ 
+         user_data.insert_if_missing(|| BackdropCache::new(HashMap::new()));
+         let mut cache = user_data.get::<BackdropCache>().unwrap().borrow_mut();
++
++        let key = key.into();
++        let make_uniforms = || {
++            vec![
++                Uniform::new(
++                    "color",
++                    [color[0] * alpha, color[1] * alpha, color[2] * alpha],
++                ),
++                Uniform::new("radius", radius),
++                Uniform::new("opacity", alpha),
++            ]
++        };
++        if let Some((old_settings, elem)) = cache.get_mut(&key) {
++            if *old_settings != settings {
++                elem.update_uniforms(make_uniforms());
++                *old_settings = settings;
++            }
++            if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
++                elem.resize(geo.as_logical(), None);
++            }
++            return elem.clone();
++        }
+         cache.retain(|k, _| match k {
+             Key::Static(w) => w.upgrade().is_some(),
+             Key::Group(a) => a.upgrade().is_some(),
+             Key::Window(_, w) => w.alive(),
+         });
+-
+-        let key = key.into();
+-        if cache
+-            .get(&key)
+-            .filter(|(old_settings, _)| &settings == old_settings)
+-            .is_none()
+-        {
+-            let shader = Self::get(renderer);
+-
+-            let elem = PixelShaderElement::new(
+-                shader,
+-                geo.as_logical(),
+-                None, // TODO
+-                alpha,
+-                vec![
+-                    Uniform::new(
+-                        "color",
+-                        [color[0] * alpha, color[1] * alpha, color[2] * alpha],
+-                    ),
+-                    Uniform::new("radius", radius),
+-                ],
+-                Kind::Unspecified,
+-            );
+-            cache.insert(key.clone(), (settings, elem));
+-        }
+-
+-        let elem = &mut cache.get_mut(&key).unwrap().1;
+-        if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
+-            elem.resize(geo.as_logical(), None);
+-        }
+-        elem.clone()
++        let elem = PixelShaderElement::new(
++            Self::get(renderer),
++            geo.as_logical(),
++            None, // TODO
++            1.0,
++            make_uniforms(),
++            Kind::Unspecified,
++        );
++        cache.insert(key, (settings, elem.clone()));
++        elem
+     }
+ }
+ 
+@@ -395,6 +409,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+         if egl_context.user_data().get::<IndicatorShader>().is_some()
+             && egl_context.user_data().get::<BackdropShader>().is_some()
+             && egl_context.user_data().get::<PostprocessShader>().is_some()
++            && wayland::aero_shaders::aero_shaders_initialized(egl_context)
+         {
+             return Ok(());
+         }
+@@ -407,6 +422,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+             UniformName::new("thickness", UniformType::_1f),
+             UniformName::new("scale", UniformType::_1f),
+             UniformName::new("radius", UniformType::_4f),
++            UniformName::new("opacity", UniformType::_1f),
+         ],
+     )?;
+     let rectangle_shader = renderer.compile_custom_pixel_shader(
+@@ -414,6 +430,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+         &[
+             UniformName::new("color", UniformType::_3f),
+             UniformName::new("radius", UniformType::_1f),
++            UniformName::new("opacity", UniformType::_1f),
+         ],
+     )?;
+     let postprocess_shader = renderer.compile_custom_texture_shader(
+@@ -464,6 +481,7 @@ pub fn init_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
+         .user_data()
+         .insert_if_missing(|| ShadowShader(shadow_shader));
+     egl_context.user_data().insert_if_missing(|| blur_shaders);
++    wayland::aero_shaders::init_aero_shaders(renderer)?;
+ 
+     Ok(())
+ }
+@@ -814,7 +832,9 @@ where
+         .find(|w| w.handle == current.0)
+         .ok_or(OutputNoMode)?;
+     let is_active_space = workspace.output == focused_output;
+-    let active_hint = if shell.active_hint {
++    let active_hint = if shell.active_hint
++        && !crate::backend::render::wayland::aero_config::is_aero_enabled()
++    {
+         theme.cosmic().active_hint as u8
+     } else {
+         0
+@@ -862,18 +882,65 @@ where
+                 })
+             }
+             Stage::LayerPopup {
++                layer,
+                 popup,
+                 location,
+                 workspace_idx,
+-                ..
+             } => {
+                 let mut geometry = popup.geometry().as_global();
+                 geometry.loc += location;
+-
+-                let radii = with_states(popup.wl_surface(), |states| {
+-                    surface_corners(states, geometry.size.as_logical())
+-                })
+-                .unwrap_or([0; 4]);
++                let local_geo = geometry.to_local(output);
++                let surface_loc = location.to_local(output);
++
++                let (radii, inset_blur_rect, has_buffer) =
++                    with_states(popup.wl_surface(), |states| {
++                        let radii = surface_corners(states, geometry.size.as_logical());
++                        let mut blur_state =
++                            states.cached_state.get::<ComputedBlurRegionCachedState>();
++                        let inset_blur = blur_state
++                            .current()
++                            .blur_region
++                            .as_ref()
++                            .filter(|rects| rects.len() == 1)
++                            .map(|rects| rects[0]);
++                        let has_buf = states
++                            .data_map
++                            .get::<smithay::backend::renderer::utils::RendererSurfaceStateUserData>()
++                            .and_then(|d| d.lock().unwrap().view())
++                            .is_some();
++                        (radii, inset_blur, has_buf)
++                    });
++                let aero_enabled =
++                    crate::backend::render::wayland::aero_config::is_aero_enabled();
++                let large_inset_popup = aero_enabled
++                    && matches!(popup, PopupKind::Xdg(_))
++                    && matches!(layer.layer(), Layer::Top | Layer::Overlay)
++                    && local_geo.size.w >= 700
++                    && local_geo.size.h >= 700;
++                let _shadow_blur_rect = if let Some(br) = inset_blur_rect {
++                    if large_inset_popup {
++                        crate::backend::render::wayland::aero_popup_fade::note_popup_blur_rect(
++                            popup.wl_surface(),
++                            br,
++                        );
++                    }
++                    Some(br)
++                } else if large_inset_popup {
++                    crate::backend::render::wayland::aero_popup_fade::last_popup_blur_rect(
++                        popup.wl_surface(),
++                    )
++                } else {
++                    None
++                };
++                let radii = match radii.unwrap_or([0; 4]) {
++                    r if r.iter().any(|&v| v > 0) => r,
++                    _ if aero_enabled => match inset_blur_rect {
++                        Some(br) if br.loc.y > 0 => [8, 8, 0, 0],
++                        Some(_) => [7, 7, 7, 7],
++                        None => [0; 4],
++                    },
++                    _ => [0; 4],
++                };
+ 
+                 let namespace = output
+                     .user_data()
+@@ -881,29 +948,48 @@ where
+                     .map(|id| id.namespace_for_workspace(workspace_idx))
+                     .unwrap_or(workspace_idx);
+ 
++                if large_inset_popup
++                    && inset_blur_rect.is_none()
++                    && crate::backend::render::wayland::aero_popup_fade::popup_awaiting_blur(
++                        popup.wl_surface(),
++                    )
++                {
++                    return std::ops::ControlFlow::Continue(());
++                }
++                let (popup_alpha, fade_settled) =
++                    crate::backend::render::wayland::aero_popup_fade::popup_fade_alpha(
++                        popup.wl_surface(),
++                        has_buffer
++                            && inset_blur_rect.is_some()
++                            && crate::backend::render::wayland::aero_config::aero_animations_enabled(),
++                    );
+                 push_render_elements_from_surface_tree(
+                     renderer,
+                     popup.wl_surface(),
+-                    location
+-                        .to_local(output)
++                    surface_loc
+                         .as_logical()
+                         .to_physical_precise_round(scale),
+-                    geometry.to_local(output).as_logical().to_f64(),
++                    local_geo.as_logical().to_f64(),
+                     Scale::from(scale),
+-                    1.0,
++                    popup_alpha,
+                     false,
+                     radii,
+                     None,
+                     blur_strength,
+                     FRAME_TIME_FILTER,
+-                    &mut |elem| {
++                    &mut |mut elem| {
++                        if (popup_alpha < 1.0 || fade_settled)
++                            && let wayland::SurfaceRenderElement::Blur(blur) = &mut elem
++                        {
++                            blur.set_window_alpha(popup_alpha, fade_settled);
++                        }
+                         elements.extend(
+                             crop_to_output(NamespacedElement::new(elem, namespace).into())
+                                 .map(Into::into),
+                         )
+                     },
+                     None,
+-                )
++                );
+             }
+             Stage::LayerSurface {
+                 layer,
+diff --git a/src/backend/render/shaders/rounded_outline.frag b/src/backend/render/shaders/rounded_outline.frag
+index d3266e6..c613ef4 100644
+--- a/src/backend/render/shaders/rounded_outline.frag
++++ b/src/backend/render/shaders/rounded_outline.frag
+@@ -1,5 +1,6 @@
+ precision highp float;
+ uniform float alpha;
++uniform float opacity;
+ #if defined(DEBUG_FLAGS)
+ uniform float tint;
+ #endif
+@@ -53,11 +54,19 @@ void main() {
+         }
+     }
+ 
+-    vec4 mix_color = mix(vec4(0.0, 0.0, 0.0, 0.0), vec4(color, alpha), outer_alpha * inner_alpha);
++    float coverage = outer_alpha * inner_alpha;
++    vec4 mix_color = mix(vec4(0.0, 0.0, 0.0, 0.0), vec4(color, alpha * opacity), coverage);
+ 
+     #if defined(DEBUG_FLAGS)
+-    if (tint == 1.0)
++    if (tint == 1.0) {
+         mix_color = vec4(0.0, 0.3, 0.0, 0.2) + mix_color * 0.8;
++    } else if (coverage <= 0.0) {
++        discard;
++    }
++    #else
++    if (coverage <= 0.0) {
++        discard;
++    }
+     #endif
+ 
+     gl_FragColor = mix_color;
+diff --git a/src/backend/render/shaders/rounded_rectangle.frag b/src/backend/render/shaders/rounded_rectangle.frag
+index e743f51..554eaee 100644
+--- a/src/backend/render/shaders/rounded_rectangle.frag
++++ b/src/backend/render/shaders/rounded_rectangle.frag
+@@ -1,5 +1,6 @@
+ precision highp float;
+ uniform float alpha;
++uniform float opacity;
+ #if defined(DEBUG_FLAGS)
+ uniform float tint;
+ #endif
+@@ -26,7 +27,7 @@ void main() {
+     float distance = rounded_box(location - center, size / 2.0, corners);
+     float smoothedAlpha = 1.0 - smoothstep(0.0, 1.0, distance);
+ 
+-    mix_color = mix(vec4(0.0, 0.0, 0.0, 0.0), vec4(color, alpha), smoothedAlpha);
++    mix_color = mix(vec4(0.0, 0.0, 0.0, 0.0), vec4(color, alpha * opacity), smoothedAlpha);
+ 
+     #if defined(DEBUG_FLAGS)
+     if (tint == 1.0)
+diff --git a/src/backend/render/shaders/shadow.frag b/src/backend/render/shaders/shadow.frag
+index fb72349..399593b 100644
+--- a/src/backend/render/shaders/shadow.frag
++++ b/src/backend/render/shaders/shadow.frag
+@@ -98,6 +98,24 @@ void main() {
+     vec3 coords_geo = input_to_geo * vec3(v_coords, 1.0);
+     vec3 coords_window_geo = window_input_to_geo * vec3(v_coords, 1.0);
+ 
++    // Cut out the inside of the window geometry if requested. Evaluate the cutout before
++    // the expensive rounded-box shadow and discard fully occluded interior fragments.
++    float cutout_alpha = 0.0;
++    if (window_geo_size != vec2(0.0, 0.0)) {
++        if (0.0 <= coords_window_geo.x && coords_window_geo.x <= window_geo_size.x
++                && 0.0 <= coords_window_geo.y && coords_window_geo.y <= window_geo_size.y) {
++            cutout_alpha = rounding_alpha(coords_window_geo.xy, window_geo_size, window_corner_radius);
++            if (cutout_alpha >= 1.0) {
++                #if defined(DEBUG_FLAGS)
++                if (tint != 1.0)
++                #endif
++                {
++                    discard;
++                }
++            }
++        }
++    }
++
+     vec4 color = shadow_color;
+ 
+     float shadow_value;
+@@ -119,13 +137,8 @@ void main() {
+     }
+     color = color * shadow_value;
+ 
+-    // Cut out the inside of the window geometry if requested.
+-    if (window_geo_size != vec2(0.0, 0.0)) {
+-        if (0.0 <= coords_window_geo.x && coords_window_geo.x <= window_geo_size.x
+-                && 0.0 <= coords_window_geo.y && coords_window_geo.y <= window_geo_size.y) {
+-            float alpha = rounding_alpha(coords_window_geo.xy, window_geo_size, window_corner_radius);
+-            color = color * (1.0 - alpha);
+-        }
++    if (cutout_alpha > 0.0) {
++        color = color * (1.0 - cutout_alpha);
+     }
+ 
+     color = color * alpha;
+diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
+index 87fdd2e..d34c0ed 100644
+--- a/src/backend/render/shadow.rs
++++ b/src/backend/render/shadow.rs
+@@ -8,15 +8,22 @@ use smithay::{
+             GlesPixelProgram, GlesRenderer, Uniform, UniformValue, element::PixelShaderElement,
+         },
+     },
+-    utils::{Coordinate, IsAlive, Point, Rectangle, Size},
++    reexports::wayland_server::{
++        Resource, Weak, backend::ObjectId, protocol::wl_surface::WlSurface,
++    },
++    utils::{Coordinate, IsAlive, Logical, Point, Rectangle, Size},
+ };
+ 
+ use crate::{
+     backend::render::element::AsGlowRenderer,
+     shell::element::CosmicMappedKey,
+-    utils::prelude::{Local, RectLocalExt},
++    utils::prelude::{Local, PointExt, RectLocalExt, SizeExt},
+ };
+ 
++pub use crate::backend::render::wayland::aero_shaders::{
++    AERO_POPUP_DEFAULT_RADIUS, POPUP_TOOLTIP_MAX_HEIGHT, POPUP_TOOLTIP_MAX_WIDTH,
++    is_tooltip_popup_size, resolve_layer_popup_shadow,
++};
+ pub static SHADOW_SHADER: &str = include_str!("./shaders/shadow.frag");
+ pub struct ShadowShader(pub GlesPixelProgram);
+ 
+@@ -28,7 +35,49 @@ pub struct ShadowParameters {
+     radius: [u8; 4],
+     dark_mode: bool,
+ }
+-type ShadowCache = RefCell<HashMap<CosmicMappedKey, (ShadowParameters, PixelShaderElement)>>;
++type ShadowCache = RefCell<
++    HashMap<
++        CosmicMappedKey,
++        (
++            ShadowParameters,
++            PixelShaderElement,
++            Option<Rectangle<f64, Logical>>,
++        ),
++    >,
++>;
++
++#[derive(Clone)]
++struct PopupShadowKey {
++    id: ObjectId,
++    weak: Weak<WlSurface>,
++    namespace: usize,
++}
++
++impl PartialEq for PopupShadowKey {
++    fn eq(&self, other: &Self) -> bool {
++        self.id == other.id && self.namespace == other.namespace
++    }
++}
++
++impl Eq for PopupShadowKey {}
++
++impl std::hash::Hash for PopupShadowKey {
++    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
++        self.id.hash(state);
++        self.namespace.hash(state);
++    }
++}
++
++type PopupShadowCache = RefCell<
++    HashMap<
++        PopupShadowKey,
++        (
++            ShadowParameters,
++            PixelShaderElement,
++            Option<Rectangle<f64, Logical>>,
++        ),
++    >,
++>;
+ 
+ impl ShadowShader {
+     pub fn get<R: AsGlowRenderer>(renderer: &R) -> GlesPixelProgram {
+@@ -41,6 +90,183 @@ impl ShadowShader {
+             .clone()
+     }
+ 
++    fn compute_area_and_uniforms(
++        params: &ShadowParameters,
++    ) -> (
++        Rectangle<i32, Logical>,
++        Vec<Uniform<'static>>,
++        Option<Rectangle<f64, Logical>>,
++    ) {
++        let scale = params.scale;
++        let ceil = |logical: f64| (logical * scale).ceil() / scale;
++
++        let mut geo = params.geo.to_f64();
++        let fractional_pixel = scale.ceil() / scale;
++        geo.loc.x += fractional_pixel;
++        geo.loc.y += fractional_pixel;
++        geo.size.w -= fractional_pixel * 2.;
++        geo.size.h -= fractional_pixel * 2.;
++
++        let softness = 22.;
++        let spread = 3.;
++        let offset = [0., 3.];
++        let base_alpha = if params.dark_mode { 0.52 } else { 0.48 };
++        // Bake `params.alpha` into `shadow_color.a` so the cached PixelShaderElement can update
++        // geometry, fade alpha, and uniforms in place while preserving a stable element Id.
++        let color = [0., 0., 0., base_alpha * params.alpha];
++        let radius = params.radius.map(|r| ceil(r as f64));
++
++        let width = softness;
++        let sigma = width / 2.;
++        let width = ceil(sigma * 3.);
++
++        let offset = Point::new(ceil(offset[0]), ceil(offset[1]));
++        let spread = ceil(spread.abs()).copysign(spread);
++        let offset = offset - Point::new(spread, spread);
++
++        let box_size = if spread >= 0. {
++            geo.size + Size::new(spread, spread).upscale(2.)
++        } else {
++            geo.size - Size::new(-spread, -spread).upscale(2.)
++        };
++
++        let win_radius = radius;
++        let radius = radius.map(|r| if r > 0. { r.saturating_add(spread) } else { 0. });
++        let shader_size = box_size + Size::from((width, width)).upscale(2.);
++        let mut shader_geo = Rectangle::new(Point::from((-width, -width)), shader_size);
++        shader_geo.loc += offset + geo.loc;
++
++        // Round the render element area to integer logical coordinates FIRST, then derive
++        // both shadow and cutout transforms relative to that exact integer area. Previously
++        // to_i32_up() was applied after building input_to_geo/window_input_to_geo, shifting
++        // and stretching the shadow & cutout by 1-2 px during drag/resize at fractional
++        // scales and opening a transparent seam against the window/applet border.
++        let area = shader_geo.to_i32_up().as_logical();
++        let area_loc = area.loc.to_f64();
++        let area_size = Vec2::new(area.size.w as f32, area.size.h as f32);
++
++        let geo_loc = Vec2::new(
++            ((geo.loc.x + offset.x) - area_loc.x) as f32,
++            ((geo.loc.y + offset.y) - area_loc.y) as f32,
++        );
++
++        // Inset the hollow cutout by 1 logical px inside params.geo so the drop shadow
++        // always tucks cleanly under the 1 px outer window/applet border (zero transparent
++        // gap at any size, position, or fractional scale) while keeping the translucent
++        // glass interior 100% shadow-free.
++        let raw_geo = params.geo.to_f64();
++        let cutout_inset = 1.0_f64.max(fractional_pixel);
++        let cutout_w = (raw_geo.size.w - cutout_inset * 2.0).max(0.0);
++        let cutout_h = (raw_geo.size.h - cutout_inset * 2.0).max(0.0);
++        let window_geo: Rectangle<f64, Logical> = Rectangle::new(
++            Point::new(
++                raw_geo.loc.x + cutout_inset - area_loc.x,
++                raw_geo.loc.y + cutout_inset - area_loc.y,
++            ),
++            Size::from((cutout_w, cutout_h)),
++        );
++        let win_radius = win_radius.map(|r| (r - cutout_inset).max(0.0));
++        // Conservative strictly-interior hollow rect (area-local logical px): fully inside the
++        // rounded cutout so its shadow alpha is 0 and drawing there can be skipped.
++        let hole_inset = win_radius.iter().copied().fold(0.0_f64, f64::max) + 2.0;
++        let hollow: Option<Rectangle<f64, Logical>> =
++            if window_geo.size.w > hole_inset * 2.0 && window_geo.size.h > hole_inset * 2.0 {
++            Some(Rectangle::new(
++                Point::new(
++                    window_geo.loc.x + hole_inset,
++                    window_geo.loc.y + hole_inset,
++                ),
++                Size::from((
++                    window_geo.size.w - hole_inset * 2.0,
++                    window_geo.size.h - hole_inset * 2.0,
++                )),
++            ))
++        } else {
++            None
++        };
++
++        let input_to_geo = Mat3::from(
++            Affine2::from_scale(area_size)
++                * Affine2::from_translation(Vec2::new(
++                    -geo_loc.x / area_size.x,
++                    -geo_loc.y / area_size.y,
++                )),
++        );
++
++        let window_geo_loc = Vec2::new(window_geo.loc.x as f32, window_geo.loc.y as f32);
++        let window_input_to_geo = Mat3::from(
++            Affine2::from_scale(area_size)
++                * Affine2::from_translation(Vec2::new(
++                    -window_geo_loc.x / area_size.x,
++                    -window_geo_loc.y / area_size.y,
++                )),
++        );
++
++        (
++            area,
++            vec![
++                Uniform::new("shadow_color", color),
++                Uniform::new("sigma", sigma as f32),
++                Uniform::new(
++                    "input_to_geo",
++                    UniformValue::Matrix3x3 {
++                        matrices: vec![*AsRef::<[f32; 9]>::as_ref(&input_to_geo)],
++                        transpose: false,
++                    },
++                ),
++                Uniform::new("geo_size", [box_size.w as f32, box_size.h as f32]),
++                Uniform::new(
++                    "corner_radius",
++                    [
++                        radius[0] as f32,
++                        radius[1] as f32,
++                        radius[2] as f32,
++                        radius[3] as f32,
++                    ],
++                ),
++                Uniform::new(
++                    "window_input_to_geo",
++                    UniformValue::Matrix3x3 {
++                        matrices: vec![*AsRef::<[f32; 9]>::as_ref(&window_input_to_geo)],
++                        transpose: false,
++                    },
++                ),
++                Uniform::new(
++                    "window_geo_size",
++                    [window_geo.size.w as f32, window_geo.size.h as f32],
++                ),
++                Uniform::new(
++                    "window_corner_radius",
++                    [
++                        win_radius[0] as f32,
++                        win_radius[1] as f32,
++                        win_radius[2] as f32,
++                        win_radius[3] as f32,
++                    ],
++                ),
++            ],
++            hollow,
++        )
++    }
++
++    fn build_element<R: AsGlowRenderer>(
++        renderer: &R,
++        params: &ShadowParameters,
++    ) -> (PixelShaderElement, Option<Rectangle<f64, Logical>>) {
++        let (area, uniforms, hollow) = Self::compute_area_and_uniforms(params);
++        (
++            PixelShaderElement::new(
++                Self::get(renderer),
++                area,
++                None,
++                1.0,
++                uniforms,
++                Kind::Unspecified,
++            ),
++            hollow,
++        )
++    }
++
+     pub fn element<R: AsGlowRenderer>(
+         renderer: &R,
+         key: CosmicMappedKey,
+@@ -50,6 +276,18 @@ impl ShadowShader {
+         scale: f64,
+         dark_mode: bool,
+     ) -> PixelShaderElement {
++        Self::element_with_hollow(renderer, key, geo, radius, alpha, scale, dark_mode).0
++    }
++
++    pub fn element_with_hollow<R: AsGlowRenderer>(
++        renderer: &R,
++        key: CosmicMappedKey,
++        geo: Rectangle<i32, Local>,
++        radius: [u8; 4],
++        alpha: f32,
++        scale: f64,
++        dark_mode: bool,
++    ) -> (PixelShaderElement, Option<Rectangle<f64, Logical>>) {
+         let params = ShadowParameters {
+             geo,
+             scale,
+@@ -57,14 +295,6 @@ impl ShadowShader {
+             radius,
+             dark_mode,
+         };
+-        let ceil = |logical: f64| (logical * scale).ceil() / scale;
+-
+-        let mut geo = geo.to_f64();
+-        let fractional_pixel = scale.ceil() / scale;
+-        geo.loc.x += fractional_pixel;
+-        geo.loc.y += fractional_pixel;
+-        geo.size.w -= fractional_pixel * 2.;
+-        geo.size.h -= fractional_pixel * 2.;
+ 
+         let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
+             .egl_context()
+@@ -74,112 +304,66 @@ impl ShadowShader {
+         let mut cache = user_data.get::<ShadowCache>().unwrap().borrow_mut();
+         cache.retain(|k, _| k.alive());
+ 
+-        if cache
+-            .get(&key)
+-            .filter(|(old_params, _)| &params == old_params)
+-            .is_none()
+-        {
+-            let shader = Self::get(renderer);
+-
+-            let softness = 25.;
+-            let spread = 5.;
+-            let offset = [0., 5.];
+-            let color = [0., 0., 0., if dark_mode { 0.45 } else { 0.35 }];
+-            let radius = radius.map(|r| ceil(r as f64));
+-
+-            let width = softness;
+-            let sigma = width / 2.;
+-            let width = ceil(sigma * 3.);
+-
+-            let offset = Point::new(ceil(offset[0]), ceil(offset[1]));
+-            let spread = ceil(spread.abs()).copysign(spread);
+-            let offset = offset - Point::new(spread, spread);
+-
+-            let box_size = if spread >= 0. {
+-                geo.size + Size::new(spread, spread).upscale(2.)
+-            } else {
+-                geo.size - Size::new(-spread, -spread).upscale(2.)
+-            };
+-
+-            let win_radius = radius;
+-            let radius = radius.map(|r| if r > 0. { r.saturating_add(spread) } else { 0. });
+-            let shader_size = box_size + Size::from((width, width)).upscale(2.);
+-            let mut shader_geo = Rectangle::new(Point::from((-width, -width)), shader_size);
+-
+-            let window_geo = Rectangle::new(Point::new(0., 0.) - offset - shader_geo.loc, geo.size);
+-            let area_size = Vec2::new(shader_geo.size.w as f32, shader_geo.size.h as f32);
+-            let geo_loc = Vec2::new(-shader_geo.loc.x as f32, -shader_geo.loc.y as f32);
+-            shader_geo.loc += offset + geo.loc;
+-
+-            let input_to_geo = Mat3::from(
+-                Affine2::from_scale(area_size)
+-                    * Affine2::from_translation(Vec2::new(
+-                        -geo_loc.x / area_size.x,
+-                        -geo_loc.y / area_size.y,
+-                    )),
+-            );
+-
+-            let window_geo_loc = Vec2::new(window_geo.loc.x as f32, window_geo.loc.y as f32);
+-            let window_input_to_geo = Mat3::from(
+-                Affine2::from_scale(area_size)
+-                    * Affine2::from_translation(Vec2::new(
+-                        -window_geo_loc.x / area_size.x,
+-                        -window_geo_loc.y / area_size.y,
+-                    )),
+-            );
+-
+-            let element = PixelShaderElement::new(
+-                shader,
+-                shader_geo.to_i32_up().as_logical(),
+-                None,
+-                alpha,
+-                vec![
+-                    Uniform::new("shadow_color", color),
+-                    Uniform::new("sigma", sigma as f32),
+-                    Uniform::new(
+-                        "input_to_geo",
+-                        UniformValue::Matrix3x3 {
+-                            matrices: vec![*AsRef::<[f32; 9]>::as_ref(&input_to_geo)],
+-                            transpose: false,
+-                        },
+-                    ),
+-                    Uniform::new("geo_size", [box_size.w as f32, box_size.h as f32]),
+-                    Uniform::new(
+-                        "corner_radius",
+-                        [
+-                            radius[0] as f32,
+-                            radius[1] as f32,
+-                            radius[2] as f32,
+-                            radius[3] as f32,
+-                        ],
+-                    ),
+-                    Uniform::new(
+-                        "window_input_to_geo",
+-                        UniformValue::Matrix3x3 {
+-                            matrices: vec![*AsRef::<[f32; 9]>::as_ref(&window_input_to_geo)],
+-                            transpose: false,
+-                        },
+-                    ),
+-                    Uniform::new(
+-                        "window_geo_size",
+-                        [window_geo.size.w as f32, window_geo.size.h as f32],
+-                    ),
+-                    Uniform::new(
+-                        "window_corner_radius",
+-                        [
+-                            win_radius[0] as f32,
+-                            win_radius[1] as f32,
+-                            win_radius[2] as f32,
+-                            win_radius[3] as f32,
+-                        ],
+-                    ),
+-                ],
+-                Kind::Unspecified,
+-            );
++        if let Some((old_params, element, hollow)) = cache.get_mut(&key) {
++            if *old_params != params {
++                let (area, uniforms, new_hollow) = Self::compute_area_and_uniforms(&params);
++                element.resize(area, None);
++                element.update_uniforms(uniforms);
++                *old_params = params;
++                *hollow = new_hollow;
++            }
++            return (element.clone(), *hollow);
++        }
++
++        let (element, hollow) = Self::build_element(renderer, &params);
++        cache.insert(key.clone(), (params, element.clone(), hollow));
++        (element, hollow)
++    }
++
++    pub fn popup_element_with_hollow<R: AsGlowRenderer>(
++        renderer: &R,
++        surface: &WlSurface,
++        namespace: usize,
++        geo: Rectangle<i32, Local>,
++        radius: [u8; 4],
++        alpha: f32,
++        scale: f64,
++        dark_mode: bool,
++    ) -> (PixelShaderElement, Option<Rectangle<f64, Logical>>) {
++        let params = ShadowParameters {
++            geo,
++            scale,
++            alpha,
++            radius,
++            dark_mode,
++        };
++        let key = PopupShadowKey {
++            id: surface.id(),
++            weak: surface.downgrade(),
++            namespace,
++        };
++
++        let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
++            .egl_context()
++            .user_data();
++
++        user_data.insert_if_missing(|| PopupShadowCache::new(HashMap::new()));
++        let mut cache = user_data.get::<PopupShadowCache>().unwrap().borrow_mut();
++        cache.retain(|k, _| k.weak.upgrade().is_ok());
+ 
+-            cache.insert(key.clone(), (params, element));
++        if let Some((old_params, element, hollow)) = cache.get_mut(&key) {
++            if *old_params != params {
++                let (area, uniforms, new_hollow) = Self::compute_area_and_uniforms(&params);
++                element.resize(area, None);
++                element.update_uniforms(uniforms);
++                *old_params = params;
++                *hollow = new_hollow;
++            }
++            return (element.clone(), *hollow);
+         }
+ 
+-        cache.get(&key).unwrap().1.clone()
++        let (element, hollow) = Self::build_element(renderer, &params);
++        cache.insert(key.clone(), (params, element.clone(), hollow));
++        (element, hollow)
+     }
+ }
+diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
+new file mode 100644
+index 0000000..b5fae00
+--- /dev/null
++++ b/src/backend/render/wayland/aero_config.rs
+@@ -0,0 +1,644 @@
++// SPDX-License-Identifier: GPL-3.0-only
++
++use std::path::{Path, PathBuf};
++use std::sync::{
++    Arc, LazyLock,
++    atomic::{AtomicBool, Ordering},
++};
++
++use cosmic_config::{Config, CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry};
++use parking_lot::RwLock;
++use serde::{Deserialize, Serialize};
++
++pub const AERO_GLASS_CONFIG_ID: &str = "com.aerospace.AeroGlass";
++pub const AERO_GLASS_CONFIG_VERSION: u64 = 1;
++
++fn default_follow_cosmic_accent() -> bool {
++    true
++}
++
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, CosmicConfigEntry)]
++#[version = 1]
++pub struct AeroGlassConfig {
++    pub enabled: bool,
++    #[serde(default = "default_follow_cosmic_accent")]
++    pub follow_cosmic_accent: bool,
++    pub hue: f32,
++    pub saturation: f32,
++    pub brightness: f32,
++    pub intensity: u8,
++    pub reflection_intensity: u8,
++    pub translate_reflection: bool,
++    pub enable_corner_glow: bool,
++    pub opaque_maximized: bool,
++    pub enable_transparency: bool,
++    pub basic_colorization: bool,
++    pub noise: f32,
++    pub reflection_path: String,
++    pub corner_glow_active_path: String,
++    pub corner_glow_inactive_path: String,
++    /// App ids (case-insensitive, optional .desktop suffix) that keep client-side
++    /// decorations and get the compositor 8 px Aero glass rim with tabs in the titlebar.
++    #[serde(default = "default_csd_glass_app_ids")]
++    pub csd_glass_app_ids: Vec<String>,
++}
++
++impl Default for AeroGlassConfig {
++    fn default() -> Self {
++        let base_dir = std::env::var("AERO_GLASS_ASSETS_DIR")
++            .unwrap_or_else(|_| "/run/current-system/sw/share/aerospace".to_string());
++        Self {
++            enabled: true,
++            follow_cosmic_accent: true,
++            hue: 210.0,
++            saturation: 54.0,
++            brightness: 98.8,
++            intensity: 107,
++            reflection_intensity: 50,
++            translate_reflection: true,
++            enable_corner_glow: true,
++            opaque_maximized: false,
++            enable_transparency: true,
++            basic_colorization: false,
++            noise: 0.015,
++            reflection_path: format!("{base_dir}/reflection.png"),
++            corner_glow_active_path: format!("{base_dir}/framecornereffect.png"),
++            corner_glow_inactive_path: format!("{base_dir}/framecornereffect-unfocus.png"),
++            csd_glass_app_ids: default_csd_glass_app_ids(),
++        }
++    }
++}
++
++/// Default CSD glass app ids: Chromium-family browsers, Firefox-family browsers, OpenXplorer.
++pub fn default_csd_glass_app_ids() -> Vec<String> {
++    [
++        "brave-browser",
++        "brave-browser-beta",
++        "brave-browser-nightly",
++        "com.brave.browser",
++        "io.github.ungoogled_software.ungoogled_chromium",
++        "org.chromium.chromium",
++        "com.google.chrome",
++        "com.vivaldi.vivaldi",
++        "com.microsoft.edge",
++        "vivaldi",
++        "vivaldi-stable",
++        "microsoft-edge",
++        "microsoft-edge-beta",
++        "microsoft-edge-dev",
++        "chromium",
++        "chromium-browser",
++        "google-chrome",
++        "google-chrome-beta",
++        "google-chrome-unstable",
++        "firefox",
++        "firefox-esr",
++        "firefox-beta",
++        "firefox-nightly",
++        "firefox-devedition",
++        "org.mozilla.firefox",
++        "librewolf",
++        "floorp",
++        "zen",
++        "zen-browser",
++        "io.winspace.development",
++        "io.winspace.development.native",
++    ]
++    .into_iter()
++    .map(str::to_string)
++    .collect()
++}
++
++/// Shared Aero glass accent gradient, derived from the resolved glass hue/saturation/brightness
++/// so it follows the live accent. Returns [(rgb, alpha); 3] for stops at 0.00, 0.12 and 1.00
++/// of the surface height.
++pub fn aero_glass_gradient_stops(cfg: &AeroGlassConfig) -> [([f32; 3], f32); 3] {
++    let (h, s, v) = (cfg.hue, cfg.saturation, cfg.brightness);
++    [
++        (hsv_to_rgb(h, (s * 0.45).clamp(0.0, 32.0), 96.0), 0.24),
++        (
++            hsv_to_rgb(
++                h,
++                (s * 1.15).clamp(10.0, 68.0),
++                (v * 0.68).clamp(32.0, 68.0),
++            ),
++            0.30,
++        ),
++        (
++            hsv_to_rgb(
++                h,
++                (s * 1.25).clamp(10.0, 74.0),
++                (v * 0.56).clamp(24.0, 58.0),
++            ),
++            0.36,
++        ),
++    ]
++}
++
++/// Right-edge Superbar tray vignette RGB, derived from the resolved glass hue/saturation
++/// so it matches the live COSMIC accent when `follow_cosmic_accent` is true and tracks
++/// the configured Aero glass preset when `follow_cosmic_accent` is false.
++pub fn aero_panel_vignette_rgb(cfg: &AeroGlassConfig) -> [f32; 3] {
++    hsv_to_rgb(cfg.hue, (cfg.saturation * 1.35).clamp(12.0, 82.0), 22.0)
++}
++
++impl AeroGlassConfig {
++    pub fn config() -> Result<Config, cosmic_config::Error> {
++        Config::new(AERO_GLASS_CONFIG_ID, AERO_GLASS_CONFIG_VERSION)
++    }
++
++    pub fn load() -> Self {
++        if let Ok(helper) = Self::config() {
++            match Self::get_entry(&helper) {
++                Ok(cfg) => return cfg,
++                Err((errs, cfg)) => {
++                    if !errs.is_empty() {
++                        tracing::debug!(?errs, "Partially loaded AeroGlassConfig; filling defaults");
++                    }
++                    return cfg;
++                }
++            }
++        }
++        let etc_path = Path::new("/etc/xdg/aerospace/aero-glass.ron");
++        if let Ok(raw) = std::fs::read_to_string(etc_path)
++            && let Ok(cfg) = ron::from_str::<Self>(&raw)
++        {
++            return cfg;
++        }
++        Self::default()
++    }
++}
++
++#[derive(Clone, Debug)]
++pub struct LiveAeroConfig {
++    pub raw: AeroGlassConfig,
++    pub resolved: Arc<AeroGlassConfig>,
++    pub cosmic_accent: Option<[f32; 3]>,
++    pub generation: u64,
++}
++
++fn resolve_live_cfg(raw: &AeroGlassConfig, accent: Option<[f32; 3]>) -> AeroGlassConfig {
++    let mut cfg = raw.clone();
++    if cfg.follow_cosmic_accent
++        && let Some(accent) = accent
++    {
++        let (h, s, v) = glass_hsv_from_accent(accent);
++        cfg.hue = h;
++        cfg.saturation = s;
++        cfg.brightness = v;
++    }
++    cfg
++}
++
++static AERO_ENABLED: AtomicBool = AtomicBool::new(true);
++
++pub static AERO_CONFIG: LazyLock<RwLock<LiveAeroConfig>> = LazyLock::new(|| {
++    let raw = AeroGlassConfig::load();
++    let resolved = Arc::new(resolve_live_cfg(&raw, None));
++    AERO_ENABLED.store(raw.enabled, Ordering::Release);
++    RwLock::new(LiveAeroConfig {
++        raw,
++        resolved,
++        cosmic_accent: None,
++        generation: 1,
++    })
++});
++
++/// Lock-free `AeroGlassConfig::enabled` for hot paths.
++pub fn is_aero_enabled() -> bool {
++    let _ = &*AERO_CONFIG;
++    AERO_ENABLED.load(Ordering::Relaxed)
++}
++
++pub fn reload_aero_config() -> u64 {
++    let new_cfg = AeroGlassConfig::load();
++    let mut guard = AERO_CONFIG.write();
++    if guard.raw != new_cfg {
++        AERO_ENABLED.store(new_cfg.enabled, Ordering::Release);
++        guard.raw = new_cfg;
++        guard.resolved = Arc::new(resolve_live_cfg(&guard.raw, guard.cosmic_accent));
++        guard.generation = guard.generation.wrapping_add(1);
++    }
++    guard.generation
++}
++
++/// Updates the cached live COSMIC Appearance accent RGB (`[0.0..=1.0]`).
++/// Returns `true` when the effective glass accent changed and a compositor redraw is needed.
++pub fn update_cosmic_accent(rgb: [f32; 3]) -> bool {
++    let clamped = [
++        rgb[0].clamp(0.0, 1.0),
++        rgb[1].clamp(0.0, 1.0),
++        rgb[2].clamp(0.0, 1.0),
++    ];
++    let mut guard = AERO_CONFIG.write();
++    let unchanged = guard.cosmic_accent.is_some_and(|prev| {
++        (prev[0] - clamped[0]).abs() < 1e-4
++            && (prev[1] - clamped[1]).abs() < 1e-4
++            && (prev[2] - clamped[2]).abs() < 1e-4
++    });
++    if unchanged {
++        return false;
++    }
++    guard.cosmic_accent = Some(clamped);
++    if guard.raw.follow_cosmic_accent {
++        guard.resolved = Arc::new(resolve_live_cfg(&guard.raw, Some(clamped)));
++        guard.generation = guard.generation.wrapping_add(1);
++        true
++    } else {
++        false
++    }
++}
++
++pub fn current_aero_config() -> (Arc<AeroGlassConfig>, u64) {
++    let guard = AERO_CONFIG.read();
++    (Arc::clone(&guard.resolved), guard.generation)
++}
++#[derive(Clone, Copy, Debug, PartialEq, Default)]
++pub struct ResolvedAeroBalances {
++    pub rgb: [f32; 3],
++    pub color_alpha: f32,
++    pub primary_balance: f32,
++    pub afterglow_balance: f32,
++    pub blur_balance: f32,
++    pub mode: f32,
++    pub reflection_opacity: f32,
++    pub corner_glow_opacity: f32,
++}
++
++/// Exact port of ATP `hsvrgb.h::HSVtoRGB` (hue in [0, 360], s & v in [0, 100]).
++pub fn hsv_to_rgb(h_deg: f32, s_pct: f32, v_pct: f32) -> [f32; 3] {
++    let s = (s_pct / 100.0).clamp(0.0, 1.0);
++    let v = (v_pct / 100.0).clamp(0.0, 1.0);
++    let c = v * s;
++    let h_prime = h_deg.rem_euclid(360.0) / 60.0;
++    let x = c * (1.0 - ((h_prime % 2.0) - 1.0).abs());
++    let m = v - c;
++    let (r, g, b) = if h_prime < 1.0 {
++        (c, x, 0.0)
++    } else if h_prime < 2.0 {
++        (x, c, 0.0)
++    } else if h_prime < 3.0 {
++        (0.0, c, x)
++    } else if h_prime < 4.0 {
++        (0.0, x, c)
++    } else if h_prime < 5.0 {
++        (x, 0.0, c)
++    } else {
++        (c, 0.0, x)
++    };
++    [r + m, g + m, b + m]
++}
++
++/// Converts `[0.0..=1.0]` RGB into HSV `(hue_deg [0..360), sat_pct [0..100], val_pct [0..100])`.
++pub fn rgb_to_hsv(rgb: [f32; 3]) -> (f32, f32, f32) {
++    let r = rgb[0].clamp(0.0, 1.0);
++    let g = rgb[1].clamp(0.0, 1.0);
++    let b = rgb[2].clamp(0.0, 1.0);
++    let max = r.max(g).max(b);
++    let min = r.min(g).min(b);
++    let delta = max - min;
++
++    let h = if delta <= 1e-6 {
++        0.0
++    } else if (max - r).abs() <= 1e-6 {
++        60.0 * (((g - b) / delta).rem_euclid(6.0))
++    } else if (max - g).abs() <= 1e-6 {
++        60.0 * (((b - r) / delta) + 2.0)
++    } else {
++        60.0 * (((r - g) / delta) + 4.0)
++    };
++    let s = if max <= 1e-6 { 0.0 } else { (delta / max) * 100.0 };
++    let v = max * 100.0;
++    (h.rem_euclid(360.0), s.clamp(0.0, 100.0), v.clamp(0.0, 100.0))
++}
++
++/// Maps a COSMIC theme accent RGB into a Windows 7 Aero Glass-safe `(hue, sat, brightness)`
++/// range so extreme neon or dark accents remain translucent, luminous Aero glass.
++pub fn glass_hsv_from_accent(accent_rgb: [f32; 3]) -> (f32, f32, f32) {
++    let (h, s, v) = rgb_to_hsv(accent_rgb);
++    let clamped_s = if s < 8.0 {
++        s.clamp(0.0, 12.0)
++    } else {
++        s.clamp(22.0, 58.0)
++    };
++    let clamped_v = v.clamp(62.0, 90.0);
++    (h, clamped_s, clamped_v)
++}
++
++/// Windows 7 `uDWM!CGlassColorizationParameters::AdjustWindowColorization` inactive opacity.
++pub const WIN7_INACTIVE_COLORIZATION_OPACITY: f32 = 0.40;
++/// Windows 7 `SQUEEGEREFLECTIONMAP` base reflection opacities (active / inactive).
++pub const WIN7_REFLECTION_OPACITY_ACTIVE: f32 = 0.90;
++pub const WIN7_REFLECTION_OPACITY_INACTIVE: f32 = 0.75;
++
++/// Exact Windows 7 `themecpl.dll` piecewise colorization balance curve (`color + afterglow + blur == 100`).
++pub fn dwm_color_balances(slider_position: u8) -> (i32, i32, i32) {
++    let balance = ((240 * (slider_position as i32) - 1530) / 459).clamp(5, 125);
++    if balance < 50 {
++        let pb = 5;
++        let bb = 100 - balance;
++        let sb = (100 - pb) - bb;
++        (pb, sb, bb)
++    } else if balance < 95 {
++        let sb = 95 - balance;
++        let bb = 50 - ((balance - 50) >> 1);
++        let pb = 100 - sb - bb;
++        (pb, sb, bb)
++    } else {
++        let sb = 0;
++        let pb = balance - 25;
++        let bb = 100 - pb;
++        (pb, sb, bb)
++    }
++}
++
++/// Exact port of ATP `wackyfunc.h::getMaximizedColorization`.
++pub fn maximized_opaque_rgb(intensity: u8, rgb: [f32; 3]) -> [f32; 3] {
++    if intensity <= 26 || intensity > 217 {
++        return [0.0, 0.0, 0.0];
++    }
++    let p = ((0.746032 * (intensity as f64) + 0.111104) / 255.0) as f32;
++    [p * rgb[0], p * rgb[1], p * rgb[2]]
++}
++
++/// Windows 7 DWM 3-term colorization + reflection balance resolution.
++pub fn resolve_balances(
++    cfg: &AeroGlassConfig,
++    active: bool,
++    maximized: bool,
++    is_panel_or_popup: bool,
++    window_alpha: f32,
++) -> ResolvedAeroBalances {
++    let base_rgb = hsv_to_rgb(cfg.hue, cfg.saturation, cfg.brightness);
++    let (pb_i, sb_i, bb_i) = dwm_color_balances(cfg.intensity);
++
++    let mut pb = pb_i as f32;
++    let sb = sb_i as f32;
++    let mut bb = bb_i as f32;
++    let mut al = if cfg.intensity < 26 {
++        cfg.intensity as f32 / 255.0
++    } else {
++        ((cfg.intensity as f32 - 26.0) / 191.0).clamp(0.0, 1.0)
++    };
++    let mut basic_alpha = cfg.intensity as f32 / 255.0;
++
++    // Windows 7 `uDWM!CGlassColorizationParameters::AdjustWindowColorization`:
++    // inactive windows scale colorizationOpacity to 0.40, boosting blurBalance to
++    // `1 - (1 - blurBalance) * 0.40` (0.49 -> 0.796 for Sky) for airy glassiness.
++    if !active {
++        pb *= WIN7_INACTIVE_COLORIZATION_OPACITY;
++        bb = 100.0 - (100.0 - bb) * WIN7_INACTIVE_COLORIZATION_OPACITY;
++        if !cfg.enable_transparency {
++            al *= WIN7_INACTIVE_COLORIZATION_OPACITY;
++        }
++        basic_alpha *= 0.5;
++    }
++
++    let opaque_max = cfg.opaque_maximized && maximized;
++    let mut rgb = base_rgb;
++    let mut basic_col = cfg.basic_colorization;
++    let mut use_trans = cfg.enable_transparency;
++    if opaque_max {
++        basic_alpha = 1.0;
++        basic_col = true;
++        use_trans = true;
++        rgb = maximized_opaque_rgb(cfg.intensity, base_rgb);
++    }
++
++    let mode = if !use_trans {
++        2.0
++    } else if basic_col {
++        1.0
++    } else {
++        0.0
++    };
++
++    // Windows 7 `GetAdjustedReflectionIntensity`: clamp(baseOpacity * intensity / 0.50, 0, 1)
++    // where active = 0.90 and inactive = 0.75 (both floating and maximized).
++    let refl_base = if active {
++        WIN7_REFLECTION_OPACITY_ACTIVE
++    } else {
++        WIN7_REFLECTION_OPACITY_INACTIVE
++    };
++    let mut refl_opacity =
++        window_alpha * (refl_base * (cfg.reflection_intensity as f32 / 50.0)).clamp(0.0, 1.0);
++    if opaque_max {
++        refl_opacity *= 0.6;
++        if !active {
++            refl_opacity *= 0.5;
++        }
++    }
++    let corner_glow_opacity = if cfg.enable_corner_glow && !opaque_max && !is_panel_or_popup {
++        window_alpha * 0.8
++    } else {
++        0.0
++    };
++
++    ResolvedAeroBalances {
++        rgb,
++        color_alpha: al,
++        primary_balance: if basic_col { basic_alpha } else { pb / 100.0 },
++        afterglow_balance: sb / 100.0,
++        blur_balance: bb / 100.0,
++        mode,
++        reflection_opacity: refl_opacity,
++        corner_glow_opacity,
++    }
++}
++
++/// White Gaussian halo peak alpha behind CSD browser tab labels on focused windows.
++pub const BROWSER_TAB_HALO_PEAK_FOCUSED: f32 = 0.30;
++/// White Gaussian halo peak alpha behind CSD browser tab labels on unfocused windows.
++pub const BROWSER_TAB_HALO_PEAK_UNFOCUSED: f32 = 0.18;
++
++/// Peak alpha of the browser tab-label halo (`0.0` when the window is not a CSD browser).
++pub fn browser_tab_halo_peak(chrome_height: f32, active: bool) -> f32 {
++    if !chrome_height.is_finite() || chrome_height <= 0.0 {
++        0.0
++    } else if active {
++        BROWSER_TAB_HALO_PEAK_FOCUSED
++    } else {
++        BROWSER_TAB_HALO_PEAK_UNFOCUSED
++    }
++}
++
++/// Sanitizes CSD browser top-chrome height (`0.0` when non-positive or non-finite).
++pub fn sanitize_browser_chrome_height(chrome_height: f32) -> f32 {
++    if chrome_height.is_finite() && chrome_height > 0.0 {
++        chrome_height
++    } else {
++        0.0
++    }
++}
++
++/// Loads an externalized Aero GLSL shader from disk (`$AERO_GLASS_ASSETS_DIR/shaders`,
++/// `reflection_path.parent()/shaders`, `/run/current-system/sw/share/aerospace/shaders`,
++/// or `/usr/share/aerospace/shaders`).
++pub fn load_shader(
++    name: &str,
++    cfg: &AeroGlassConfig,
++) -> Result<String, smithay::backend::renderer::gles::GlesError> {
++    let mut dirs = Vec::with_capacity(4);
++    if let Ok(env_dir) = std::env::var("AERO_GLASS_ASSETS_DIR") {
++        dirs.push(PathBuf::from(env_dir).join("shaders"));
++    }
++    if let Some(parent) = Path::new(&cfg.reflection_path).parent() {
++        dirs.push(parent.join("shaders"));
++    }
++    dirs.push(PathBuf::from("/run/current-system/sw/share/aerospace/shaders"));
++    dirs.push(PathBuf::from("/usr/share/aerospace/shaders"));
++    for dir in &dirs {
++        let p = dir.join(name);
++        if let Ok(src) = std::fs::read_to_string(&p) {
++            tracing::info!(shader = name, path = %p.display(), "Loaded Aero shader");
++            return Ok(src);
++        }
++    }
++    tracing::error!(shader = name, searched = ?dirs, "Aero shader file not found");
++    Err(smithay::backend::renderer::gles::GlesError::ShaderCompileError)
++}
++
++static AERO_ANIMATIONS_ENV: LazyLock<bool> = LazyLock::new(|| {
++    parse_aero_animations_env(std::env::var("AERO_ANIMATIONS").ok().as_deref())
++});
++
++/// Parses `AERO_ANIMATIONS` (`0`, `false`, `off`, `no` disable animations cleanly).
++#[inline]
++pub fn parse_aero_animations_env(val: Option<&str>) -> bool {
++    match val.map(str::trim) {
++        Some(s)
++            if s.eq_ignore_ascii_case("0")
++                || s.eq_ignore_ascii_case("false")
++                || s.eq_ignore_ascii_case("off")
++                || s.eq_ignore_ascii_case("no") =>
++        {
++            false
++        }
++        _ => true,
++    }
++}
++
++#[inline]
++pub fn aero_animations_env_enabled() -> bool {
++    *AERO_ANIMATIONS_ENV
++}
++
++#[inline]
++pub fn aero_animations_enabled() -> bool {
++    aero_animations_env_enabled() && is_aero_enabled()
++}
++
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn dwm_balances_match_win7_themecpl() {
++        assert_eq!(dwm_color_balances(0), (5, 0, 95));
++        assert_eq!(dwm_color_balances(10), (5, 0, 95));
++        assert_eq!(dwm_color_balances(26), (5, 5, 90));
++        assert_eq!(dwm_color_balances(48), (5, 16, 79));
++        assert_eq!(dwm_color_balances(50), (5, 17, 78));
++        assert_eq!(dwm_color_balances(103), (5, 45, 50));
++        // Stock Win7 Sky (0x6B = 107): color=8, afterglow=43, blur=49
++        assert_eq!(dwm_color_balances(107), (8, 43, 49));
++        assert_eq!(dwm_color_balances(188), (71, 1, 28));
++        assert_eq!(dwm_color_balances(217), (85, 0, 15));
++        assert_eq!(dwm_color_balances(255), (100, 0, 0));
++        for slider in 0..=255u8 {
++            let (pb, sb, bb) = dwm_color_balances(slider);
++            assert_eq!(pb + sb + bb, 100, "sum != 100 for slider {slider}");
++            assert!(pb >= 0 && sb >= 0 && bb >= 0, "negative balance for slider {slider}");
++        }
++    }
++
++    #[test]
++    fn win7_sky_inactive_scaling_and_reflection() {
++        let cfg = AeroGlassConfig::default();
++        assert_eq!(cfg.intensity, 107);
++        assert_eq!(cfg.reflection_intensity, 50);
++        let active = resolve_balances(&cfg, true, false, false, 1.0);
++        let inactive = resolve_balances(&cfg, false, false, false, 1.0);
++        // Sky (8, 43, 49) -> active (0.08, 0.43, 0.49), sum == 1.0
++        assert!((active.primary_balance - 0.08).abs() < 1e-5);
++        assert!((active.afterglow_balance - 0.43).abs() < 1e-5);
++        assert!((active.blur_balance - 0.49).abs() < 1e-5);
++        assert!(
++            ((active.primary_balance + active.afterglow_balance + active.blur_balance) - 1.0).abs()
++                < 1e-5
++        );
++        // Inactive 0.40 colorizationOpacity -> color=0.032, blur=1-(1-0.49)*0.40=0.796
++        assert!((inactive.primary_balance - 0.032).abs() < 1e-5);
++        assert!((inactive.afterglow_balance - 0.43).abs() < 1e-5);
++        assert!((inactive.blur_balance - 0.796).abs() < 1e-5);
++        // Reflection opacity: 90% active / 75% inactive at Win7 default intensity=50
++        assert!((active.reflection_opacity - 0.90).abs() < 1e-5);
++        assert!((inactive.reflection_opacity - 0.75).abs() < 1e-5);
++        assert!((active.corner_glow_opacity - 0.8).abs() < 1e-5);
++
++        // Legacy intensity=48 keeps raw Win7 balances (5, 16, 79)
++        let mut low_cfg = cfg.clone();
++        low_cfg.intensity = 48;
++        let low_active = resolve_balances(&low_cfg, true, false, false, 1.0);
++        let low_inactive = resolve_balances(&low_cfg, false, false, false, 1.0);
++        assert!((low_active.primary_balance - 0.05).abs() < 1e-5);
++        assert!((low_active.afterglow_balance - 0.16).abs() < 1e-5);
++        assert!((low_active.blur_balance - 0.79).abs() < 1e-5);
++        assert!((low_inactive.primary_balance - 0.02).abs() < 1e-5);
++        assert!((low_inactive.blur_balance - 0.916).abs() < 1e-5);
++
++        // High intensity remains untouched
++        let mut hi_cfg = cfg.clone();
++        hi_cfg.intensity = 188;
++        let hi_active = resolve_balances(&hi_cfg, true, false, false, 1.0);
++        assert!((hi_active.primary_balance - 0.71).abs() < 1e-5);
++        assert!((hi_active.afterglow_balance - 0.01).abs() < 1e-5);
++        assert!((hi_active.blur_balance - 0.28).abs() < 1e-5);
++
++        let panel = resolve_balances(&cfg, true, false, true, 1.0);
++        assert_eq!(panel.corner_glow_opacity, 0.0);
++
++        let mut max_cfg = cfg.clone();
++        max_cfg.opaque_maximized = true;
++        let max_b = resolve_balances(&max_cfg, true, true, false, 1.0);
++        assert_eq!(max_b.mode, 1.0);
++        assert!((max_b.reflection_opacity - 0.54).abs() < 1e-5);
++        assert_eq!(max_b.corner_glow_opacity, 0.0);
++        assert_eq!(maximized_opaque_rgb(26, [1.0, 1.0, 1.0]), [0.0, 0.0, 0.0]);
++        assert_eq!(maximized_opaque_rgb(218, [1.0, 1.0, 1.0]), [0.0, 0.0, 0.0]);
++    }
++
++    #[test]
++    fn browser_tab_halo_peak_and_chrome_height_guard() {
++        for &h in &[0.0_f32, -1.0, -44.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
++            assert_eq!(sanitize_browser_chrome_height(h), 0.0);
++            assert_eq!(browser_tab_halo_peak(h, true), 0.0);
++            assert_eq!(browser_tab_halo_peak(h, false), 0.0);
++        }
++        assert_eq!(sanitize_browser_chrome_height(44.0), 44.0);
++        assert_eq!(browser_tab_halo_peak(44.0, true), BROWSER_TAB_HALO_PEAK_FOCUSED);
++        assert_eq!(browser_tab_halo_peak(44.0, false), BROWSER_TAB_HALO_PEAK_UNFOCUSED);
++    }
++
++    #[test]
++    fn panel_vignette_tracks_accent_and_preset() {
++        let accent = [0.23529412_f32, 0.49803922, 0.69411765];
++        let raw = AeroGlassConfig::default();
++        let resolved = resolve_live_cfg(&raw, Some(accent));
++        let (h, s, _) = glass_hsv_from_accent(accent);
++        let expected = hsv_to_rgb(h, (s * 1.35).clamp(12.0, 82.0), 22.0);
++        let got = aero_panel_vignette_rgb(&resolved);
++        for i in 0..3 {
++            assert!((got[i] - expected[i]).abs() < 1e-6);
++        }
++
++        let mut ruby = AeroGlassConfig::default();
++        ruby.follow_cosmic_accent = false;
++        ruby.hue = 0.0;
++        ruby.saturation = 92.7;
++        let ruby_vig = aero_panel_vignette_rgb(&ruby);
++        assert!(ruby_vig[0] > ruby_vig[2], "non-blue preset vignette must follow preset hue");
++    }
++
++}
+diff --git a/src/backend/render/wayland/aero_popup_fade.rs b/src/backend/render/wayland/aero_popup_fade.rs
+new file mode 100644
+index 0000000..b612825
+--- /dev/null
++++ b/src/backend/render/wayland/aero_popup_fade.rs
+@@ -0,0 +1,175 @@
++//! Fast fade-in for Aero glass layer-shell popups (Start menu).
++//!
++//! The popup glass, its outline, the compositor blur and the popup drop shadow are
++//! separate render elements. Fading only the client pixels would leave blur and shadow
++//! at full strength, so the fade alpha is computed once per popup on the first frame its
++//! rendered buffer arrives and applied to all of them together on the same compositor frame.
++
++use std::{
++    collections::HashMap,
++    sync::{
++        LazyLock, Mutex,
++        atomic::{AtomicBool, Ordering},
++    },
++    time::{Duration, Instant},
++};
++
++use smithay::utils::{Logical, Rectangle};
++
++use smithay::reexports::wayland_server::{
++    Resource, Weak, backend::ObjectId, protocol::wl_surface::WlSurface,
++};
++
++pub const AERO_POPUP_FADE_IN_DURATION: Duration = Duration::from_millis(140);
++pub const AERO_POPUP_BLUR_WAIT_TIMEOUT: Duration = Duration::from_millis(150);
++
++struct FadeEntry {
++    weak: smithay::reexports::wayland_server::Weak<
++        smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
++    >,
++    started: Instant,
++    settled: bool,
++}
++
++struct FadeState {
++    entries: HashMap<ObjectId, FadeEntry>,
++    awaiting: HashMap<ObjectId, (Weak<WlSurface>, Instant)>,
++    seen_blur: HashMap<ObjectId, Weak<WlSurface>>,
++    /// Last inset blur rect committed by each large popup, kept so a frame whose blur region
++    /// is momentarily absent (e.g. the close commit that drops the effect) still shadows the
++    /// real glass rect instead of the full max-size surface.
++    last_blur: HashMap<ObjectId, (Weak<WlSurface>, Rectangle<i32, Logical>)>,
++    animating: bool,
++    final_frame_pending: bool,
++}
++
++static STATE: LazyLock<Mutex<FadeState>> = LazyLock::new(|| {
++    Mutex::new(FadeState {
++        entries: HashMap::new(),
++        awaiting: HashMap::new(),
++        seen_blur: HashMap::new(),
++        last_blur: HashMap::new(),
++        animating: false,
++        final_frame_pending: false,
++    })
++});
++static ANY: AtomicBool = AtomicBool::new(false);
++
++/// Suppresses frame-0 max-size shadow flash for large Aero Start popups until their initial
++/// inset blur rect arrives (bounded by AERO_POPUP_BLUR_WAIT_TIMEOUT so non-blurred popups never stick).
++pub fn popup_awaiting_blur(
++    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
++) -> bool {
++    let now = Instant::now();
++    let mut st = STATE.lock().unwrap();
++    st.awaiting.retain(|_, (w, t)| {
++        w.upgrade().is_ok() && now.saturating_duration_since(*t) < Duration::from_secs(5)
++    });
++    st.seen_blur.retain(|_, w| w.upgrade().is_ok());
++    let id = surface.id();
++    if st.seen_blur.contains_key(&id) {
++        return false;
++    }
++    let started = st
++        .awaiting
++        .entry(id)
++        .or_insert_with(|| (surface.downgrade(), now))
++        .1;
++    if now.saturating_duration_since(started) < AERO_POPUP_BLUR_WAIT_TIMEOUT {
++        st.animating = true;
++        ANY.store(true, Ordering::Release);
++        return true;
++    }
++    false
++}
++
++/// Records the inset blur rect a popup currently declares.
++pub fn note_popup_blur_rect(
++    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
++    rect: Rectangle<i32, Logical>,
++) {
++    if rect.size.w <= 0 || rect.size.h <= 0 {
++        return;
++    }
++    let mut st = STATE.lock().unwrap();
++    st.last_blur.retain(|_, (w, _)| w.upgrade().is_ok());
++    st.last_blur.insert(surface.id(), (surface.downgrade(), rect));
++}
++
++/// Last inset blur rect recorded for a popup, if its surface is still alive.
++pub fn last_popup_blur_rect(
++    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
++) -> Option<Rectangle<i32, Logical>> {
++    let mut st = STATE.lock().unwrap();
++    st.last_blur.retain(|_, (w, _)| w.upgrade().is_ok());
++    st.last_blur.get(&surface.id()).map(|(_, r)| *r)
++}
++
++/// Returns (alpha, just_settled) for a glass popup on this frame.
++/// Only starts the fade clock once the popup surface has an attached buffer (enabled),
++/// so client CPU rasterization latency never consumes the fade window or flashes glass first.
++pub fn popup_fade_alpha(
++    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
++    enabled: bool,
++) -> (f32, bool) {
++    if !enabled {
++        return (1.0, false);
++    }
++    let now = Instant::now();
++    let mut st = STATE.lock().unwrap();
++    st.entries.retain(|_, e| e.weak.upgrade().is_ok());
++    st.seen_blur.retain(|_, w| w.upgrade().is_ok());
++    let id = surface.id();
++    st.awaiting.remove(&id);
++    st.seen_blur.insert(id.clone(), surface.downgrade());
++    let entry = st.entries.entry(id).or_insert_with(|| FadeEntry {
++        weak: surface.downgrade(),
++        started: now,
++        settled: false,
++    });
++    let elapsed = now.saturating_duration_since(entry.started);
++    if elapsed >= AERO_POPUP_FADE_IN_DURATION {
++        let just_settled = !entry.settled;
++        entry.settled = true;
++        if st.animating {
++            st.animating = false;
++            st.final_frame_pending = true;
++        }
++        return (1.0, just_settled);
++    }
++    st.animating = true;
++    ANY.store(true, Ordering::Release);
++    let t = elapsed.as_secs_f64() / AERO_POPUP_FADE_IN_DURATION.as_secs_f64();
++    let alpha = (crate::shell::layout::floating::aero_ease_out_cubic(t) as f32).clamp(0.0, 1.0);
++    (alpha, false)
++}
++
++/// True while a popup fade is running, plus one settled frame afterwards.
++pub fn is_popup_fade_animating() -> bool {
++    if !ANY.load(Ordering::Acquire) {
++        return false;
++    }
++    let mut st = STATE.lock().unwrap();
++    if st.animating {
++        let now = Instant::now();
++        let still = st
++            .entries
++            .values()
++            .any(|e| now.saturating_duration_since(e.started) < AERO_POPUP_FADE_IN_DURATION)
++            || st
++                .awaiting
++                .values()
++                .any(|(_, t)| now.saturating_duration_since(*t) < AERO_POPUP_BLUR_WAIT_TIMEOUT);
++        if still {
++            return true;
++        }
++        st.animating = false;
++        st.final_frame_pending = true;
++    }
++    if st.final_frame_pending {
++        st.final_frame_pending = false;
++        return true;
++    }
++    ANY.store(false, Ordering::Release);
++    false
++}
+diff --git a/src/backend/render/wayland/aero_shaders.rs b/src/backend/render/wayland/aero_shaders.rs
+new file mode 100644
+index 0000000..61ac837
+--- /dev/null
++++ b/src/backend/render/wayland/aero_shaders.rs
+@@ -0,0 +1,798 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// Aero Glass custom shader assets, peek/snap wireframe sheet shader, hollow
++// pixel-shader & caption-glow render elements, blur strip helpers, and popup
++// shadow geometry resolution isolated from upstream cosmic-comp render files.
++
++use std::{
++    borrow::{Borrow, BorrowMut},
++    cell::RefCell,
++    collections::HashMap,
++    sync::Arc,
++};
++
++use smithay::{
++    backend::{
++        allocator::Fourcc,
++        egl::EGLContext,
++        renderer::{
++            Frame, ImportMem,
++            element::{
++                Element, Id as RendererId, Kind, RenderElement,
++                texture::TextureRenderElement,
++            },
++            gles::{
++                GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture,
++                Uniform, UniformName, UniformType, element::PixelShaderElement,
++            },
++            glow::{GlowFrame, GlowRenderer},
++            utils::{CommitCounter, DamageSet, OpaqueRegions},
++        },
++    },
++    utils::{
++        Buffer, IsAlive, Logical, Physical, Point, Rectangle, Scale, Size, Transform,
++        user_data::UserDataMap,
++    },
++};
++
++use crate::{
++    backend::render::{
++        Key,
++        element::AsGlowRenderer,
++        wayland::aero_config::{AeroGlassConfig, current_aero_config, hsv_to_rgb, load_shader},
++    },
++    utils::prelude::*,
++};
++
++/// Maximum logical dimensions of a compact hover tooltip popup (caption and tray tooltips),
++/// shared by popup drop-shadow filtering and CSD caption tooltip suppression.
++pub const POPUP_TOOLTIP_MAX_WIDTH: i32 = 240;
++pub const POPUP_TOOLTIP_MAX_HEIGHT: i32 = 48;
++
++/// Returns `true` when `(w, h)` represents a compact hover tooltip (`<= 240 x 48` logical px)
++/// or a degenerate (`<= 0`) popup surface.
++pub const fn is_tooltip_popup_size(w: i32, h: i32) -> bool {
++    w <= 0 || h <= 0 || (w <= POPUP_TOOLTIP_MAX_WIDTH && h <= POPUP_TOOLTIP_MAX_HEIGHT)
++}
++
++/// Default outer corner radius (logical px) for Aero glass popups that do not declare a custom
++/// `cosmic_corner_radius_v1` radius (matches the 7 px outer bevel used by Aero popups).
++pub const AERO_POPUP_DEFAULT_RADIUS: [u8; 4] = [7; 4];
++
++/// Computes the effective logical geometry and corner radii for a layer-shell popup drop shadow,
++/// returning `None` when the popup is too small (e.g. a hover tooltip) or empty.
++pub fn resolve_layer_popup_shadow(
++    local_geo: Rectangle<i32, Local>,
++    surface_loc: Point<i32, Local>,
++    inset_blur_rect: Option<Rectangle<i32, Logical>>,
++    surface_radii: [u8; 4],
++) -> Option<(Rectangle<i32, Local>, [u8; 4])> {
++    let shadow_geo = if let Some(blur_rect) = inset_blur_rect {
++        if blur_rect.size.w > 0 && blur_rect.size.h > 0 {
++            let candidate = Rectangle::new(
++                surface_loc + blur_rect.loc.as_local(),
++                blur_rect.size.as_local(),
++            );
++            candidate.intersection(local_geo).unwrap_or(local_geo)
++        } else {
++            local_geo
++        }
++    } else {
++        local_geo
++    };
++
++    if is_tooltip_popup_size(shadow_geo.size.w, shadow_geo.size.h) {
++        return None;
++    }
++
++    let radii = if surface_radii.iter().any(|&r| r > 0) {
++        surface_radii
++    } else {
++        AERO_POPUP_DEFAULT_RADIUS
++    };
++
++    Some((shadow_geo, radii))
++}
++
++#[derive(Debug, Clone)]
++pub struct AeroAssets {
++    pub aero_glass: GlesTexProgram,
++    pub aero_reflect: GlesTexProgram,
++    pub aero_corner_glow: GlesTexProgram,
++    pub reflection_tex: Option<GlesTexture>,
++    pub corner_glow_active: Option<GlesTexture>,
++    pub corner_glow_inactive: Option<GlesTexture>,
++    /// AeroThemePlasma smodglow nine-slice caption hover glow shader.
++    pub aero_caption_glow: GlesTexProgram,
++    /// smodglow textures: minimize, maximize, close (from Aero.smod.rcc).
++    pub caption_glow_textures: [Option<GlesTexture>; 3],
++}
++
++fn load_png_premultiplied_rgba(path: &str) -> Option<(Vec<u8>, i32, i32)> {
++    let file = std::fs::File::open(path).ok()?;
++    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
++    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
++    let mut reader = decoder.read_info().ok()?;
++    let mut buf = vec![0u8; reader.output_buffer_size()?];
++    let info = reader.next_frame(&mut buf).ok()?;
++    let src = &buf[..info.buffer_size()];
++    let w = info.width as i32;
++    let h = info.height as i32;
++    let mut out = Vec::with_capacity((w as usize) * (h as usize) * 4);
++
++    match info.color_type {
++        png::ColorType::Rgba => {
++            for px in src.chunks_exact(4) {
++                let a = px[3] as u16;
++                out.push(((px[0] as u16 * a + 127) / 255) as u8);
++                out.push(((px[1] as u16 * a + 127) / 255) as u8);
++                out.push(((px[2] as u16 * a + 127) / 255) as u8);
++                out.push(px[3]);
++            }
++        }
++        png::ColorType::Rgb => {
++            for px in src.chunks_exact(3) {
++                out.extend_from_slice(&[px[0], px[1], px[2], 255]);
++            }
++        }
++        png::ColorType::GrayscaleAlpha => {
++            for px in src.chunks_exact(2) {
++                let a = px[1] as u16;
++                let g = ((px[0] as u16 * a + 127) / 255) as u8;
++                out.extend_from_slice(&[g, g, g, px[1]]);
++            }
++        }
++        png::ColorType::Grayscale => {
++            for &g in src {
++                out.extend_from_slice(&[g, g, g, 255]);
++            }
++        }
++        png::ColorType::Indexed => return None,
++    }
++    Some((out, w, h))
++}
++
++fn import_optional_png(renderer: &mut GlesRenderer, path: &str) -> Option<GlesTexture> {
++    let (rgba, w, h) = match load_png_premultiplied_rgba(path) {
++        Some(data) => data,
++        None => {
++            tracing::warn!(path, "Aero Glass PNG asset unavailable; skipping overlay texture");
++            return None;
++        }
++    };
++    match renderer.import_memory(&rgba, Fourcc::Abgr8888, Size::from((w, h)), false) {
++        Ok(tex) => {
++            tracing::info!(path, width = w, height = h, "Loaded Aero Glass texture");
++            Some(tex)
++        }
++        Err(err) => {
++            tracing::warn!(path, ?err, "Failed to upload Aero Glass texture");
++            None
++        }
++    }
++}
++
++impl AeroAssets {
++    pub fn compile(renderer: &mut GlesRenderer) -> Result<AeroAssets, GlesError> {
++        let (cfg, _) = current_aero_config();
++        let glass_src = load_shader("aero_glass.frag", &cfg)?;
++        let reflect_src = load_shader("aero_reflect.frag", &cfg)?;
++        let corner_glow_src = load_shader("aero_corner_glow.frag", &cfg)?;
++        let caption_glow_src = load_shader("aero_caption_glow.frag", &cfg)?;
++
++        let aero_glass = renderer.compile_custom_texture_shader(
++            &glass_src,
++            &[
++                UniformName::new("geo_size", UniformType::_2f),
++                UniformName::new("corner_radius", UniformType::_4f),
++                UniformName::new("input_to_geo", UniformType::Matrix3x3),
++                UniformName::new("noise", UniformType::_1f),
++                UniformName::new("aero_color", UniformType::_4f),
++                UniformName::new("aero_balances", UniformType::_4f),
++                UniformName::new("strip_to_win", UniformType::_4f),
++                UniformName::new("browser_tab_frost_height", UniformType::_1f),
++                UniformName::new("browser_tab_halo_peak", UniformType::_1f),
++                UniformName::new("glass_gradient", UniformType::_1f),
++                UniformName::new("glass_grad_top", UniformType::_4f),
++                UniformName::new("glass_grad_mid", UniformType::_4f),
++                UniformName::new("glass_grad_bot", UniformType::_4f),
++                UniformName::new("panel_vignette", UniformType::_4f),
++            ],
++        )?;
++        let aero_reflect = renderer.compile_custom_texture_shader(
++            &reflect_src,
++            &[
++                UniformName::new("geo_size", UniformType::_2f),
++                UniformName::new("corner_radius", UniformType::_4f),
++                UniformName::new("input_to_geo", UniformType::Matrix3x3),
++                UniformName::new("screen_res", UniformType::_2f),
++                UniformName::new("window_pos", UniformType::_2f),
++                UniformName::new("window_phys_size", UniformType::_2f),
++                UniformName::new("translate", UniformType::_1f),
++            ],
++        )?;
++        let aero_corner_glow = renderer.compile_custom_texture_shader(
++            &corner_glow_src,
++            &[
++                UniformName::new("geo_size", UniformType::_2f),
++                UniformName::new("corner_radius", UniformType::_4f),
++                UniformName::new("input_to_geo", UniformType::Matrix3x3),
++                UniformName::new("glow_scale", UniformType::_2f),
++                UniformName::new("strip_to_win", UniformType::_4f),
++            ],
++        )?;
++
++        let reflection_tex = import_optional_png(renderer, &cfg.reflection_path);
++        let corner_glow_active = import_optional_png(renderer, &cfg.corner_glow_active_path);
++        let corner_glow_inactive = import_optional_png(renderer, &cfg.corner_glow_inactive_path);
++
++        let aero_caption_glow = renderer.compile_custom_texture_shader(
++            &caption_glow_src,
++            &[
++                UniformName::new("bordertop", UniformType::_1f),
++                UniformName::new("borderleft", UniformType::_1f),
++                UniformName::new("targetrect", UniformType::_2f),
++                UniformName::new("texturerect", UniformType::_2f),
++            ],
++        )?;
++        let glow_dir = std::path::Path::new(&cfg.reflection_path)
++            .parent()
++            .map(|p| p.to_path_buf())
++            .unwrap_or_else(|| std::path::PathBuf::from("/run/current-system/sw/share/aerospace"));
++        let caption_glow_textures = [
++            "caption-glow-minimize.png",
++            "caption-glow-maximize.png",
++            "caption-glow-close.png",
++        ]
++        .map(|name| import_optional_png(renderer, &glow_dir.join(name).to_string_lossy()));
++
++        Ok(AeroAssets {
++            aero_glass,
++            aero_reflect,
++            aero_corner_glow,
++            reflection_tex,
++            corner_glow_active,
++            corner_glow_inactive,
++            aero_caption_glow,
++            caption_glow_textures,
++        })
++    }
++
++    pub fn get<R: AsGlowRenderer>(renderer: &R) -> Arc<Self> {
++        Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
++            .egl_context()
++            .user_data()
++            .get::<Arc<AeroAssets>>()
++            .expect("AeroAssets not initialized")
++            .clone()
++    }
++}
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct AeroPeekWireframePalette {
++    pub outer_hairline: [f32; 3],
++    pub inner_bevel: [f32; 3],
++    pub top_highlight: [f32; 3],
++    pub glass_pane: [f32; 3],
++}
++
++#[inline]
++fn mix_aero_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
++    let k = t.clamp(0.0, 1.0);
++    [
++        a[0] + (b[0] - a[0]) * k,
++        a[1] + (b[1] - a[1]) * k,
++        a[2] + (b[2] - a[2]) * k,
++    ]
++}
++
++/// Harmonizes translucent Aero glass outline colors (shared by Aero Peek and Aero Snap preview)
++/// with the live `AeroGlassConfig` tint.
++pub fn aero_peek_wireframe_palette(cfg: &AeroGlassConfig) -> AeroPeekWireframePalette {
++    let base = hsv_to_rgb(cfg.hue, cfg.saturation, cfg.brightness);
++    let glass_pane = mix_aero_rgb(base, [0.82, 0.93, 1.0], 0.65);
++    AeroPeekWireframePalette {
++        outer_hairline: [0.05, 0.12, 0.22],
++        inner_bevel: mix_aero_rgb(glass_pane, [1.0, 1.0, 1.0], 0.72),
++        top_highlight: [0.94, 0.98, 1.0],
++        glass_pane,
++    }
++}
++
++pub struct AeroPeekSheetShader(pub GlesPixelProgram);
++
++#[derive(Clone, Copy, PartialEq)]
++struct AeroPeekSheetSettings {
++    outer_radius: [u8; 4],
++    alpha: f32,
++    glass_color: [f32; 3],
++    bevel_color: [f32; 3],
++    outer_color: [f32; 3],
++    scale: f64,
++}
++type AeroPeekSheetCache = RefCell<HashMap<Key, (AeroPeekSheetSettings, PixelShaderElement)>>;
++
++impl AeroPeekSheetShader {
++    pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
++        let (cfg, _) = current_aero_config();
++        let src = load_shader("aero_peek_sheet.frag", &cfg)?;
++        let prog = renderer.compile_custom_pixel_shader(
++            &src,
++            &[
++                UniformName::new("glass_color", UniformType::_3f),
++                UniformName::new("bevel_color", UniformType::_3f),
++                UniformName::new("outer_color", UniformType::_3f),
++                UniformName::new("radius", UniformType::_4f),
++                UniformName::new("scale", UniformType::_1f),
++                UniformName::new("opacity", UniformType::_1f),
++            ],
++        )?;
++        Ok(Self(prog))
++    }
++
++    pub fn get<R: AsGlowRenderer>(renderer: &R) -> GlesPixelProgram {
++        Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
++            .egl_context()
++            .user_data()
++            .get::<AeroPeekSheetShader>()
++            .expect("Custom Shaders not initialized")
++            .0
++            .clone()
++    }
++
++    pub fn element<R: AsGlowRenderer>(
++        renderer: &R,
++        key: impl Into<Key>,
++        geo: Rectangle<i32, Local>,
++        outer_radius: [u8; 4],
++        alpha: f32,
++        scale: f64,
++        glass_color: [f32; 3],
++        bevel_color: [f32; 3],
++        outer_color: [f32; 3],
++    ) -> PixelShaderElement {
++        let settings = AeroPeekSheetSettings {
++            outer_radius,
++            alpha,
++            glass_color,
++            bevel_color,
++            outer_color,
++            scale,
++        };
++
++        let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
++            .egl_context()
++            .user_data();
++
++        user_data.insert_if_missing(|| AeroPeekSheetCache::new(HashMap::new()));
++        let mut cache = user_data.get::<AeroPeekSheetCache>().unwrap().borrow_mut();
++
++        let key = key.into();
++        let make_uniforms = || {
++            vec![
++                Uniform::new("glass_color", glass_color),
++                Uniform::new("bevel_color", bevel_color),
++                Uniform::new("outer_color", outer_color),
++                Uniform::new(
++                    "radius",
++                    [
++                        outer_radius[0] as f32,
++                        outer_radius[1] as f32,
++                        outer_radius[2] as f32,
++                        outer_radius[3] as f32,
++                    ],
++                ),
++                Uniform::new("scale", scale as f32),
++                Uniform::new("opacity", alpha),
++            ]
++        };
++        if let Some((old_settings, elem)) = cache.get_mut(&key) {
++            if *old_settings != settings {
++                elem.update_uniforms(make_uniforms());
++                *old_settings = settings;
++            }
++            if elem.geometry(1.0.into()).to_logical(1) != geo.as_logical() {
++                elem.resize(geo.as_logical(), None);
++            }
++            return elem.clone();
++        }
++        cache.retain(|k, _| match k {
++            Key::Static(w) => w.upgrade().is_some(),
++            Key::Group(w) => w.upgrade().is_some(),
++            Key::Window(_, w) => w.alive(),
++        });
++        let elem = PixelShaderElement::new(
++            Self::get(renderer),
++            geo.as_logical(),
++            None,
++            1.0,
++            make_uniforms(),
++            Kind::Unspecified,
++        );
++        cache.insert(key, (settings, elem.clone()));
++        elem
++    }
++}
++
++pub fn aero_shaders_initialized(egl_context: &EGLContext) -> bool {
++    egl_context.user_data().get::<AeroPeekSheetShader>().is_some()
++        && egl_context.user_data().get::<Arc<AeroAssets>>().is_some()
++}
++
++pub fn init_aero_shaders(renderer: &mut GlesRenderer) -> Result<(), GlesError> {
++    let aero_assets = Arc::new(AeroAssets::compile(renderer)?);
++    let peek_sheet = AeroPeekSheetShader::compile(renderer)?;
++    let user_data = renderer.egl_context().user_data();
++    user_data.insert_if_missing(|| aero_assets);
++    user_data.insert_if_missing(|| peek_sheet);
++    Ok(())
++}
++
++/// Caption hover-glow texture element with the stable per-button `Id` from
++/// `TextureRenderElement::from_static_texture`.
++pub struct AeroCaptionGlowElement {
++    inner: TextureRenderElement<GlesTexture>,
++    texture: GlesTexture,
++    program: GlesTexProgram,
++    uniforms: Vec<Uniform<'static>>,
++}
++
++impl AeroCaptionGlowElement {
++    pub fn new(
++        inner: TextureRenderElement<GlesTexture>,
++        texture: GlesTexture,
++        program: GlesTexProgram,
++        uniforms: Vec<Uniform<'static>>,
++    ) -> Self {
++        Self {
++            inner,
++            texture,
++            program,
++            uniforms,
++        }
++    }
++}
++
++impl Element for AeroCaptionGlowElement {
++    fn id(&self) -> &RendererId {
++        self.inner.id()
++    }
++
++    fn current_commit(&self) -> CommitCounter {
++        self.inner.current_commit()
++    }
++
++    fn src(&self) -> Rectangle<f64, Buffer> {
++        self.inner.src()
++    }
++
++    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
++        self.inner.geometry(scale)
++    }
++
++    fn transform(&self) -> Transform {
++        self.inner.transform()
++    }
++
++    fn damage_since(
++        &self,
++        scale: Scale<f64>,
++        commit: Option<CommitCounter>,
++    ) -> DamageSet<i32, Physical> {
++        self.inner.damage_since(scale, commit)
++    }
++
++    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
++        self.inner.opaque_regions(scale)
++    }
++
++    fn alpha(&self) -> f32 {
++        self.inner.alpha()
++    }
++
++    fn kind(&self) -> Kind {
++        self.inner.kind()
++    }
++}
++
++impl RenderElement<GlowRenderer> for AeroCaptionGlowElement {
++    fn draw(
++        &self,
++        frame: &mut GlowFrame<'_, '_>,
++        src: Rectangle<f64, Buffer>,
++        dst: Rectangle<i32, Physical>,
++        damage: &[Rectangle<i32, Physical>],
++        opaque_regions: &[Rectangle<i32, Physical>],
++        _cache: Option<&UserDataMap>,
++    ) -> Result<(), GlesError> {
++        let gles_frame = BorrowMut::<GlesFrame<'_, '_>>::borrow_mut(frame);
++        gles_frame.render_texture_from_to(
++            &self.texture,
++            src,
++            dst,
++            damage,
++            opaque_regions,
++            self.inner.transform(),
++            self.inner.alpha(),
++            Some(&self.program),
++            &self.uniforms,
++        )
++    }
++}
++
++/// Pixel-shader element whose guaranteed-empty interior (area-local logical px) is removed
++/// from draw damage so interior updates skip the pass.
++pub struct HollowPixelShaderElement {
++    inner: PixelShaderElement,
++    hollow: Option<Rectangle<f64, Logical>>,
++}
++
++impl HollowPixelShaderElement {
++    pub fn ring(
++        inner: PixelShaderElement,
++        geo: Rectangle<i32, Local>,
++        radii: [u8; 4],
++        thickness: u8,
++    ) -> Self {
++        let max_radius = radii.into_iter().max().unwrap_or(0) as i32;
++        let inset = max_radius + thickness as i32 + 2;
++        let area = geo.size.as_logical();
++        let w = area.w - inset * 2;
++        let h = area.h - inset * 2;
++        let hollow = (w > 0 && h > 0).then(|| {
++            Rectangle::new(
++                Point::from((inset as f64, inset as f64)),
++                Size::from((w as f64, h as f64)),
++            )
++        });
++        Self { inner, hollow }
++    }
++
++    pub fn with_hollow(
++        inner: PixelShaderElement,
++        hollow: Option<Rectangle<f64, Logical>>,
++    ) -> Self {
++        Self { inner, hollow }
++    }
++
++    fn interior_physical(
++        &self,
++        src: Rectangle<f64, Buffer>,
++        dst: Rectangle<i32, Physical>,
++        transform: Transform,
++    ) -> Option<Rectangle<i32, Physical>> {
++        if transform != Transform::Normal {
++            return None;
++        }
++        let hollow = self.hollow?;
++        if src.size.w <= 0.0 || src.size.h <= 0.0 || dst.size.w <= 0 || dst.size.h <= 0 {
++            return None;
++        }
++        let sx = dst.size.w as f64 / src.size.w;
++        let sy = dst.size.h as f64 / src.size.h;
++        let x0 = (((hollow.loc.x - src.loc.x) * sx).ceil() as i32).max(0);
++        let y0 = (((hollow.loc.y - src.loc.y) * sy).ceil() as i32).max(0);
++        let x1 = ((((hollow.loc.x + hollow.size.w) - src.loc.x) * sx).floor() as i32)
++            .min(dst.size.w);
++        let y1 = ((((hollow.loc.y + hollow.size.h) - src.loc.y) * sy).floor() as i32)
++            .min(dst.size.h);
++        (x1 > x0 && y1 > y0).then(|| {
++            Rectangle::new(
++                Point::from((x0, y0)),
++                Size::from((x1 - x0, y1 - y0)),
++            )
++        })
++    }
++}
++
++impl Element for HollowPixelShaderElement {
++    fn id(&self) -> &RendererId {
++        self.inner.id()
++    }
++
++    fn current_commit(&self) -> CommitCounter {
++        self.inner.current_commit()
++    }
++
++    fn src(&self) -> Rectangle<f64, Buffer> {
++        self.inner.src()
++    }
++
++    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
++        self.inner.geometry(scale)
++    }
++
++    fn damage_since(
++        &self,
++        scale: Scale<f64>,
++        commit: Option<CommitCounter>,
++    ) -> DamageSet<i32, Physical> {
++        self.inner.damage_since(scale, commit)
++    }
++
++    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
++        self.inner.opaque_regions(scale)
++    }
++
++    fn alpha(&self) -> f32 {
++        self.inner.alpha()
++    }
++
++    fn kind(&self) -> Kind {
++        self.inner.kind()
++    }
++}
++
++impl RenderElement<GlowRenderer> for HollowPixelShaderElement {
++    fn draw(
++        &self,
++        frame: &mut GlowFrame<'_, '_>,
++        src: Rectangle<f64, Buffer>,
++        dst: Rectangle<i32, Physical>,
++        damage: &[Rectangle<i32, Physical>],
++        opaque_regions: &[Rectangle<i32, Physical>],
++        cache: Option<&UserDataMap>,
++    ) -> Result<(), GlesError> {
++        if let Some(hole) = self.interior_physical(src, dst, frame.transformation()) {
++            if damage
++                .iter()
++                .all(|d| d.intersection(hole).is_some_and(|i| i == *d))
++            {
++                return Ok(());
++            }
++            let mut clipped = Vec::with_capacity(damage.len());
++            for d in damage {
++                clipped.extend(d.subtract_rect(hole));
++            }
++            if clipped.is_empty() {
++                return Ok(());
++            }
++            return RenderElement::<GlowRenderer>::draw(
++                &self.inner,
++                frame,
++                src,
++                dst,
++                &clipped,
++                opaque_regions,
++                cache,
++            );
++        }
++        RenderElement::<GlowRenderer>::draw(
++            &self.inner,
++            frame,
++            src,
++            dst,
++            damage,
++            opaque_regions,
++            cache,
++        )
++    }
++}
++
++/// Damage restricted to the two top-corner regions where `aero_corner_glow.frag` can be
++/// non-transparent.
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn corner_glow_damage(
++    damage: &[Rectangle<i32, Physical>],
++    src_log: Rectangle<f64, Logical>,
++    scale: Scale<f64>,
++    extended_offset: Point<f64, Logical>,
++    strip_size: Size<f64, Logical>,
++    strip_to_win: [f32; 4],
++    glow: Size<i32, Buffer>,
++    transform: Transform,
++) -> Vec<Rectangle<i32, Physical>> {
++    if transform != Transform::Normal {
++        return damage.to_vec();
++    }
++    const PAD: f64 = 2.0;
++    let (gw, gh) = (glow.w as f64, glow.h as f64);
++    let (sx, sy, full_w) = (
++        strip_to_win[0] as f64,
++        strip_to_win[1] as f64,
++        strip_to_win[2] as f64,
++    );
++    if gw <= 0.0
++        || gh <= 0.0
++        || full_w <= 0.0
++        || strip_size.w <= 0.0
++        || strip_size.h <= 0.0
++        || !(scale.x.is_finite() && scale.y.is_finite())
++        || scale.x <= 0.0
++        || scale.y <= 0.0
++    {
++        return damage.to_vec();
++    }
++    let y0 = (0.0 - sy - PAD).max(0.0);
++    let y1 = (gh - sy + PAD).min(strip_size.h);
++    if y1 <= y0 {
++        return Vec::new();
++    }
++    let left_x1 = (gw - sx + PAD).min(strip_size.w);
++    let right_x0 = (full_w - gw - sx - PAD).max(0.0);
++    let spans: Vec<(f64, f64)> = if left_x1 >= right_x0 {
++        vec![(0.0, strip_size.w)]
++    } else {
++        vec![(0.0, left_x1), (right_x0, strip_size.w)]
++    };
++    let mut out = Vec::new();
++    for (x0, x1) in spans {
++        if x1 <= x0 {
++            continue;
++        }
++        let lx0 = ((extended_offset.x + x0 - PAD.max(0.0) - src_log.loc.x) * scale.x).floor() as i32 - 1;
++        let lx1 = ((extended_offset.x + x1 + PAD - src_log.loc.x) * scale.x).ceil() as i32 + 1;
++        let ly0 = ((extended_offset.y + y0 - src_log.loc.y) * scale.y).floor() as i32 - 1;
++        let ly1 = ((extended_offset.y + y1 - src_log.loc.y) * scale.y).ceil() as i32 + 1;
++        let clip = Rectangle::<i32, Physical>::new(
++            Point::from((lx0, ly0)),
++            Size::from(((lx1 - lx0).max(0), (ly1 - ly0).max(0))),
++        );
++        out.extend(damage.iter().filter_map(|d| d.intersection(clip)));
++    }
++    out
++}
++
++pub(crate) fn subrect_guard_rects(
++    active: Size<i32, Physical>,
++    cap: Size<i32, Physical>,
++    pad: i32,
++) -> [Option<Rectangle<i32, Physical>>; 2] {
++    let right = (active.w < cap.w).then(|| {
++        Rectangle::new(
++            Point::from((active.w, 0)),
++            Size::from(((cap.w - active.w).min(pad), (active.h + pad).min(cap.h))),
++        )
++    });
++    let bottom = (active.h < cap.h).then(|| {
++        Rectangle::new(
++            Point::from((0, active.h)),
++            Size::from(((active.w + pad).min(cap.w), (cap.h - active.h).min(pad))),
++        )
++    });
++    [right, bottom]
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn layer_popup_shadow_uses_default_aero_radius_and_filters_tooltips() {
++        let tooltip = Rectangle::new(Point::from((100, 1000)), Size::from((84, 28)));
++        assert_eq!(
++            resolve_layer_popup_shadow(tooltip, Point::from((100, 1000)), None, [0; 4]),
++            None
++        );
++        let wide_caption_tooltip = Rectangle::new(Point::from((100, 40)), Size::from((200, 46)));
++        assert!(is_tooltip_popup_size(200, 46));
++        assert_eq!(
++            resolve_layer_popup_shadow(wide_caption_tooltip, Point::from((100, 40)), None, [0; 4]),
++            None
++        );
++        assert!(!is_tooltip_popup_size(140, 64));
++
++        let preview = Rectangle::new(Point::from((200, 838)), Size::from((698, 195)));
++        let (geo, radii) =
++            resolve_layer_popup_shadow(preview, Point::from((200, 838)), None, [0; 4]).unwrap();
++        assert_eq!(geo, preview);
++        assert_eq!(radii, AERO_POPUP_DEFAULT_RADIUS);
++    }
++
++    #[test]
++    fn layer_popup_shadow_hugs_inset_blur_rect_and_preserves_explicit_radii() {
++        let local_geo = Rectangle::new(Point::from((0, 500)), Size::from((420, 540)));
++        let blur_rect = Rectangle::new(Point::from((0, 30)), Size::from((420, 510)));
++        let (geo, radii) = resolve_layer_popup_shadow(
++            local_geo,
++            Point::from((0, 500)),
++            Some(blur_rect),
++            [8, 8, 0, 0],
++        )
++        .unwrap();
++        assert_eq!(
++            geo,
++            Rectangle::new(Point::from((0, 530)), Size::from((420, 510)))
++        );
++        assert_eq!(radii, [8, 8, 0, 0]);
++    }
++}
+diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
+index b8a7935..44f825e 100644
+--- a/src/backend/render/wayland/blur_effect.rs
++++ b/src/backend/render/wayland/blur_effect.rs
+@@ -1,6 +1,6 @@
+ use std::{
+     borrow::{Borrow, BorrowMut},
+-    sync::{LazyLock, Mutex},
++    sync::{Arc, LazyLock, Mutex},
+ };
+ 
+ use glam::{Affine2, Mat3, Vec2};
+@@ -8,8 +8,8 @@ use smithay::{
+     backend::{
+         allocator::Fourcc,
+         renderer::{
+-            Bind, BlitFrame, Color32F, ContextId, Frame, FrameContext, ImportAll, Offscreen,
+-            Renderer, Texture, TextureFilter,
++            Bind, BlitFrame, Color32F, ContextId, Frame, FrameContext, ImportAll, ImportMem,
++            Offscreen, Renderer, Texture, TextureFilter,
+             element::{Element, Id, Kind, RenderElement},
+             gles::{
+                 GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
+@@ -27,10 +27,24 @@ use smithay::{
+ use tracing::trace;
+ 
+ use crate::{
+-    backend::render::{element::AsGlowRenderer, wayland::clipped_surface::ClippingShader},
++    backend::render::{
++        element::AsGlowRenderer,
++        wayland::{
++            aero_config::{
++                AeroGlassConfig, ResolvedAeroBalances, current_aero_config, resolve_balances,
++                aero_glass_gradient_stops, browser_tab_halo_peak, sanitize_browser_chrome_height,
++            },
++            aero_shaders::{corner_glow_damage, subrect_guard_rects},
++            clipped_surface::ClippingShader,
++        },
++    },
+     wayland::handlers::background_effect::ComputedBlurRegionCachedState,
+ };
+ 
++fn grad_uniform(stop: ([f32; 3], f32)) -> [f32; 4] {
++    [stop.0[0], stop.0[1], stop.0[2], stop.1]
++}
++
+ pub static BLUR_DOWNSAMPLE_SHADER: &str = include_str!("../shaders/blur_downsample.frag");
+ pub static BLUR_UPSAMPLE_SHADER: &str = include_str!("../shaders/blur_upsample.frag");
+ 
+@@ -83,6 +97,7 @@ static BLUR_PARAMS: LazyLock<Vec<BlurParameters>> = LazyLock::new(|| {
+ pub struct BlurShaders {
+     down: GlesTexProgram,
+     up: GlesTexProgram,
++    pub is_software_gl: bool,
+ }
+ 
+ impl BlurShaders {
+@@ -101,8 +116,33 @@ impl BlurShaders {
+                 UniformName::new("offset", UniformType::_1f),
+             ],
+         )?;
++        let (gl_renderer, is_software_gl) = renderer
++            .with_context(|gl| unsafe {
++                let ptr = gl.GetString(ffi::RENDERER) as *const std::ffi::c_char;
++                if ptr.is_null() {
++                    (String::new(), false)
++                } else {
++                    let raw = std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
++                    let lower = raw.to_ascii_lowercase();
++                    let sw = lower.contains("llvmpipe")
++                        || lower.contains("softpipe")
++                        || lower.contains("swrast");
++                    (raw, sw)
++                }
++            })
++            .unwrap_or_else(|_| (String::new(), false));
++        if is_software_gl {
++            tracing::info!(
++                renderer = %gl_renderer,
++                "Software GL detected; capping Aero blur to passes=2, extended_radius=20"
++            );
++        }
+ 
+-        Ok(BlurShaders { up, down })
++        Ok(BlurShaders {
++            up,
++            down,
++            is_software_gl,
++        })
+     }
+ 
+     pub fn get<R: AsGlowRenderer>(renderer: &R) -> Self {
+@@ -115,8 +155,63 @@ impl BlurShaders {
+     }
+ }
+ 
+-type BlurTexture<T> = Mutex<Option<T>>;
++pub use super::aero_shaders::AeroAssets;
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct AeroContext {
++    pub active: bool,
++    pub maximized: bool,
++    pub is_panel_or_popup: bool,
++    pub enable_corner_glow: bool,
++    pub window_alpha: f32,
++    pub browser_tab_frost_height: f32,
++    /// Apply the shared Aero glass accent gradient (window frames and the Superbar).
++    pub glass_gradient: bool,
++    /// Use the panel-popup glass gradient strength and full-height mapping for compositor layer frames.
++    pub popup_frame_glass: bool,
++    /// Scale applied to the resolved corner glow opacity (light/dark theme parity).
++    pub corner_glow_scale: f32,
++    /// Full frame size used to map the corner glow sprite across a compositor-drawn popup frame.
++    pub glow_frame_size: Option<(f32, f32)>,
++}
++
++impl Default for AeroContext {
++    fn default() -> Self {
++        Self {
++            active: true,
++            maximized: false,
++            is_panel_or_popup: true,
++            enable_corner_glow: false,
++            window_alpha: 1.0,
++            browser_tab_frost_height: 0.0,
++            glass_gradient: false,
++            popup_frame_glass: false,
++            corner_glow_scale: 1.0,
++            glow_frame_size: None,
++        }
++    }
++}
++
++/// Marker inserted on the Superbar layer surface so its blur uses the shared glass gradient.
++#[derive(Debug, Default)]
++pub struct AeroPanelSurface;
++
++#[derive(Debug)]
++struct BlurTexturePair<T> {
++    main: Option<T>,
++    scratch: Option<T>,
++}
++
++impl<T> Default for BlurTexturePair<T> {
++    fn default() -> Self {
++        Self {
++            main: None,
++            scratch: None,
++        }
++    }
++}
+ 
++type BlurTexture<T> = Mutex<BlurTexturePair<T>>;
+ #[derive(Debug)]
+ pub struct BlurState {
+     pub id: Id,
+@@ -126,6 +221,10 @@ pub struct BlurState {
+     pub passes: usize,
+     pub region: Vec<Rectangle<i32, Logical>>,
+     pub commit: CommitCounter,
++    pub aero_generation: u64,
++    pub aero_active: bool,
++    pub aero_maximized: bool,
++    pub aero_browser_frost_height: f32,
+ }
+ 
+ unsafe impl Send for BlurState {}
+@@ -141,6 +240,10 @@ impl Default for BlurState {
+             passes: 0,
+             region: Vec::new(),
+             commit: CommitCounter::default(),
++            aero_generation: 0,
++            aero_active: true,
++            aero_maximized: false,
++            aero_browser_frost_height: 0.0,
+         }
+     }
+ }
+@@ -151,8 +254,18 @@ pub struct BlurElement {
+     src: Size<f64, Buffer>,
+     extended_offset: Point<f64, Logical>,
+     geometry: Rectangle<f64, Logical>,
++    window_geometry: Rectangle<f64, Logical>,
++    full_window_geometry: Rectangle<f64, Logical>,
++    window_phys_geo: Rectangle<f64, Physical>,
++    capture_clip: Option<Rectangle<i32, Physical>>,
++    radii: [u8; 4],
++    input_to_geo: Mat3,
+     scaling_shaders: BlurShaders,
+     render_shader: GlesTexProgram,
++    aero_assets: Arc<AeroAssets>,
++    aero_cfg: Arc<AeroGlassConfig>,
++    aero_ctx: AeroContext,
++    balances: ResolvedAeroBalances,
+     region: Vec<Rectangle<i32, Logical>>,
+     offset: f64,
+     passes: usize,
+@@ -160,6 +273,13 @@ pub struct BlurElement {
+ }
+ 
+ impl BlurElement {
++    pub fn set_window_alpha(&mut self, alpha: f32, force_damage: bool) {
++        self.aero_ctx.window_alpha = alpha.clamp(0.0, 1.0);
++        if force_damage || self.aero_ctx.window_alpha < 1.0 {
++            self.commit.increment();
++        }
++    }
++
+     pub fn from_state<R: ImportAll + AsGlowRenderer>(
+         renderer: &mut R,
+         state: &mut BlurState,
+@@ -174,13 +294,39 @@ impl BlurElement {
+             renderer,
+             state,
+             geometry,
++            geometry,
+             &region,
+             output_scale,
+             radii,
+             strength,
++            AeroContext::default(),
+         )
+     }
+ 
++    #[allow(clippy::too_many_arguments)]
++    pub fn from_aero_frame<R: ImportAll + AsGlowRenderer>(
++        renderer: &mut R,
++        state: &mut BlurState,
++        geometry: Rectangle<f64, Logical>,
++        full_window_geometry: Rectangle<f64, Logical>,
++        region: &[Rectangle<i32, Logical>],
++        output_scale: f64,
++        radii: [u8; 4],
++        strength: usize,
++        ctx: AeroContext,
++    ) -> Result<Option<Self>, R::Error> {
++        Self::internal(
++            renderer,
++            state,
++            geometry,
++            full_window_geometry,
++            region,
++            output_scale,
++            radii,
++            strength,
++            ctx,
++        )
++    }
+     pub fn from_surface<R: ImportAll + AsGlowRenderer>(
+         renderer: &mut R,
+         states: &SurfaceData,
+@@ -197,38 +343,78 @@ impl BlurElement {
+         let state = states
+             .data_map
+             .get_or_insert_threadsafe::<Mutex<BlurState>, _>(Default::default);
++        let is_panel = states.data_map.get::<AeroPanelSurface>().is_some();
++
++        // Honor inset `ext-background-effect-v1` blur regions (e.g. Start Menu popups with an
++        // overhanging top avatar): shift blur geometry and rounded corners onto the exact inset
++        // sub-rect so zero blur ghosting bleeds into the transparent overhang band.
++        let mut blur_geometry = geometry;
++        let mut inset_region: Option<[Rectangle<i32, Logical>; 1]> = None;
++        if region.len() == 1 {
++            let local_bounds = Rectangle::from_size(geometry.size.to_i32_round());
++            if let Some(clamped) = region[0].intersection(local_bounds)
++                && clamped != local_bounds
++                && clamped.size.w > 0
++                && clamped.size.h > 0
++            {
++                blur_geometry = Rectangle::new(
++                    geometry.loc + clamped.loc.to_f64(),
++                    clamped.size.to_f64(),
++                );
++                inset_region = Some([Rectangle::from_size(clamped.size)]);
++            }
++        }
++        let effective_region: &[Rectangle<i32, Logical>] = inset_region
++            .as_ref()
++            .map_or(region.as_slice(), |r| r.as_slice());
+ 
+         Self::internal(
+             renderer,
+             &mut state.lock().unwrap(),
+-            geometry,
+-            region,
++            blur_geometry,
++            blur_geometry,
++            effective_region,
+             output_scale,
+             radii,
+             strength,
++            AeroContext {
++                glass_gradient: is_panel,
++                ..AeroContext::default()
++            },
+         )
+     }
+ 
++    #[allow(clippy::too_many_arguments)]
+     pub fn internal<R: ImportAll + AsGlowRenderer>(
+         renderer: &mut R,
+         state: &mut BlurState,
+-        geometry: Rectangle<f64, Logical>,
+-        region: &Vec<Rectangle<i32, Logical>>,
++        window_geometry: Rectangle<f64, Logical>,
++        full_window_geometry: Rectangle<f64, Logical>,
++        region: &[Rectangle<i32, Logical>],
+         output_scale: f64,
+         radii: [u8; 4],
+         strength: usize,
++        aero_ctx: AeroContext,
+     ) -> Result<Option<Self>, R::Error> {
+-        if strength == 0 || geometry.size.w == 0. || geometry.size.h == 0. {
++        if strength == 0 || window_geometry.size.w <= 0. || window_geometry.size.h <= 0. {
+             return Ok(None);
+         }
+ 
+-        let geo = geometry.to_physical_precise_round(output_scale);
++        let (aero_cfg, aero_generation) = current_aero_config();
++        let aero_assets = AeroAssets::get(renderer);
++        let scaling_shaders = BlurShaders::get(renderer);
++
++        let geo = window_geometry.to_physical_precise_round(output_scale);
++        let full_window_phys_geo = full_window_geometry.to_physical_precise_round(output_scale);
+         let mut extended_geo = geo;
+-        let radius = BLUR_PARAMS[(strength + 2).min(MAX_STEPS - 1)].extended_radius as f64;
++        let raw_radius = BLUR_PARAMS[(strength + 2).min(MAX_STEPS - 1)].extended_radius;
++        let radius = if scaling_shaders.is_software_gl {
++            raw_radius.min(20)
++        } else {
++            raw_radius
++        } as f64;
+         extended_geo.loc -= Point::<f64, Physical>::new(radius, radius);
+         extended_geo.size += Size::<f64, Physical>::new(radius, radius).upscale(2.);
+-
+-        // compute input_to_geo so that it crops the extended capture radius
+         let geo_scale = {
+             let Scale { x, y } = geo.size / extended_geo.size;
+             Affine2::from_scale(Vec2::new(x as f32, y as f32)).inverse()
+@@ -242,48 +428,157 @@ impl BlurElement {
+         };
+         let input_to_geo = Mat3::from(geo_scale * geo_translation);
+ 
+-        let uniforms = vec![
+-            Uniform::new("geo_size", (geometry.size.w as f32, geometry.size.h as f32)),
+-            Uniform::new(
+-                "corner_radius",
+-                [
+-                    radii[0] as f32,
+-                    radii[1] as f32,
+-                    radii[2] as f32,
+-                    radii[3] as f32,
+-                ],
+-            ),
+-            Uniform::new(
+-                "input_to_geo",
+-                UniformValue::Matrix3x3 {
+-                    matrices: vec![*AsRef::<[f32; 9]>::as_ref(&input_to_geo)],
+-                    transpose: false,
+-                },
+-            ),
+-            Uniform::new("noise", UniformValue::_1f(NOISE)),
++        let browser_chrome_h = sanitize_browser_chrome_height(aero_ctx.browser_tab_frost_height);
++        let grad_stops = aero_glass_gradient_stops(&aero_cfg);
++        let strip_to_win = [
++            (window_geometry.loc.x - full_window_geometry.loc.x) as f32,
++            (window_geometry.loc.y - full_window_geometry.loc.y) as f32,
++            full_window_geometry.size.w as f32,
++            full_window_geometry.size.h as f32,
+         ];
++        let mut resolved_balances = ResolvedAeroBalances::default();
++        let (render_shader, uniforms) = if aero_cfg.enabled {
++            let balances = resolve_balances(
++                &aero_cfg,
++                aero_ctx.active,
++                aero_ctx.maximized,
++                aero_ctx.is_panel_or_popup,
++                1.0,
++            );
++            resolved_balances = balances;
++            (
++                aero_assets.aero_glass.clone(),
++                vec![
++                    Uniform::new(
++                        "geo_size",
++                        (window_geometry.size.w as f32, window_geometry.size.h as f32),
++                    ),
++                    Uniform::new(
++                        "corner_radius",
++                        [
++                            radii[0] as f32,
++                            radii[1] as f32,
++                            radii[2] as f32,
++                            radii[3] as f32,
++                        ],
++                    ),
++                    Uniform::new("noise", UniformValue::_1f(aero_cfg.noise)),
++                    Uniform::new(
++                        "aero_color",
++                        [
++                            balances.rgb[0],
++                            balances.rgb[1],
++                            balances.rgb[2],
++                            balances.color_alpha,
++                        ],
++                    ),
++                    Uniform::new(
++                        "aero_balances",
++                        [
++                            balances.primary_balance,
++                            balances.afterglow_balance,
++                            balances.blur_balance,
++                            balances.mode,
++                        ],
++                    ),
++                    Uniform::new("strip_to_win", strip_to_win),
++                    Uniform::new(
++                        "browser_tab_frost_height",
++                        UniformValue::_1f(browser_chrome_h),
++                    ),
++                    Uniform::new(
++                        "browser_tab_halo_peak",
++                        UniformValue::_1f(browser_tab_halo_peak(
++                            aero_ctx.browser_tab_frost_height,
++                            aero_ctx.active,
++                        )),
++                    ),
++                    Uniform::new(
++                        "glass_gradient",
++                        UniformValue::_1f(if !aero_ctx.glass_gradient && !aero_ctx.popup_frame_glass {
++                            0.0
++                        } else if aero_ctx.popup_frame_glass || aero_ctx.is_panel_or_popup {
++                            1.0
++                        } else {
++                            2.0
++                        }),
++                    ),
++                    Uniform::new("glass_grad_top", grad_uniform(grad_stops[0])),
++                    Uniform::new("glass_grad_mid", grad_uniform(grad_stops[1])),
++                    Uniform::new("glass_grad_bot", grad_uniform(grad_stops[2])),
++                    Uniform::new("panel_vignette", {
++                        let rgb = super::aero_config::aero_panel_vignette_rgb(&aero_cfg);
++                        let enabled = if aero_ctx.is_panel_or_popup
++                            && aero_ctx.glass_gradient
++                            && window_geometry.size.w > window_geometry.size.h
++                        {
++                            1.0_f32
++                        } else {
++                            0.0_f32
++                        };
++                        [rgb[0], rgb[1], rgb[2], enabled]
++                    }),
++                ],
++            )
++        } else {
++            (
++                ClippingShader::get(renderer),
++                vec![
++                    Uniform::new(
++                        "geo_size",
++                        (window_geometry.size.w as f32, window_geometry.size.h as f32),
++                    ),
++                    Uniform::new(
++                        "corner_radius",
++                        [
++                            radii[0] as f32,
++                            radii[1] as f32,
++                            radii[2] as f32,
++                            radii[3] as f32,
++                        ],
++                    ),
++                    Uniform::new("noise", UniformValue::_1f(NOISE)),
++                ],
++            )
++        };
+ 
+         let geometry = extended_geo.to_logical(output_scale);
+         let extended_offset = Point::<f64, Physical>::new(radius, radius).to_logical(output_scale);
+ 
+         let renderer_id = renderer.glow_renderer().context_id();
+         let src = geometry.size.to_buffer(output_scale, Transform::Normal);
+-        let params = &BLUR_PARAMS[strength.min(MAX_STEPS - 1)];
++        let base_params = &BLUR_PARAMS[strength.min(MAX_STEPS - 1)];
++        let (blur_passes, blur_offset) = if scaling_shaders.is_software_gl {
++            (base_params.passes.min(2), base_params.offset.min(3.0))
++        } else {
++            (base_params.passes, base_params.offset)
++        };
+ 
+         let dirty = !(state
+             .renderer_id
+             .as_ref()
+             .is_some_and(|id| id == &renderer_id)
+-            && state.offset == params.offset
+-            && state.passes == params.passes
+-            && &state.region == region
+-            && state.src == src);
++            && state.offset == blur_offset
++            && state.passes == blur_passes
++            && state.region.as_slice() == region
++            && state.src == src
++            && state.aero_generation == aero_generation
++            && state.aero_active == aero_ctx.active
++            && state.aero_maximized == aero_ctx.maximized
++            && state.aero_browser_frost_height.to_bits() == browser_chrome_h.to_bits());
+ 
+         state.renderer_id = Some(renderer_id);
+-        state.offset = params.offset;
+-        state.passes = params.passes;
+-        state.region = region.clone();
++        state.offset = blur_offset;
++        state.passes = blur_passes;
++        if state.region.as_slice() != region {
++            state.region.clear();
++            state.region.extend_from_slice(region);
++        }
+         state.src = src;
++        state.aero_generation = aero_generation;
++        state.aero_active = aero_ctx.active;
++        state.aero_maximized = aero_ctx.maximized;
++        state.aero_browser_frost_height = browser_chrome_h;
+         if dirty {
+             state.commit.increment();
+         }
+@@ -293,9 +588,20 @@ impl BlurElement {
+             commit: state.commit,
+             src,
+             geometry,
++            window_geometry,
++            full_window_geometry,
++            window_phys_geo: full_window_phys_geo,
++            capture_clip: (aero_ctx.is_panel_or_popup && aero_ctx.glass_gradient)
++                .then(|| geo.to_i32_round()),
++            radii,
++            input_to_geo,
+             extended_offset,
+-            scaling_shaders: BlurShaders::get(renderer),
+-            render_shader: ClippingShader::get(renderer),
++            scaling_shaders,
++            render_shader,
++            aero_assets,
++            aero_cfg,
++            aero_ctx,
++            balances: resolved_balances,
+             offset: state.offset,
+             passes: state.passes,
+             region: region
+@@ -353,7 +659,7 @@ impl Element for BlurElement {
+     }
+ 
+     fn alpha(&self) -> f32 {
+-        1.0
++        self.aero_ctx.window_alpha
+     }
+ 
+     fn kind(&self) -> Kind {
+@@ -377,55 +683,147 @@ where
+         cache: &UserDataMap,
+     ) -> Result<(), <R>::Error> {
+         let transform = frame.transformation();
+-        let tex_size = self.src.to_i32_round();
++        let raw_active: Size<i32, Buffer> = self.src.to_i32_round();
++        let active_size = Size::<i32, Buffer>::from((raw_active.w.max(1), raw_active.h.max(1)));
+         let glow_frame = <R as AsGlowRenderer>::glow_frame_mut(frame);
+         let gles_frame = BorrowMut::<GlesFrame<'_, '_>>::borrow_mut(glow_frame);
++        // `render_blur` renders into its own FBOs and leaves that target bound (with blend and
++        // scissor-test disabled by the temporary frame's `finish`). Save the outer target state
++        // so the blur element and the content drawn after it still render to the output target.
++        let saved_gl = gles_frame
++            .with_context(|gl| unsafe {
++                let mut fbo = 0i32;
++                gl.GetIntegerv(ffi::FRAMEBUFFER_BINDING, &mut fbo);
++                let mut viewport = [0i32; 4];
++                gl.GetIntegerv(ffi::VIEWPORT, viewport.as_mut_ptr());
++                let mut scissor = [0i32; 4];
++                gl.GetIntegerv(ffi::SCISSOR_BOX, scissor.as_mut_ptr());
++                (fbo, viewport, scissor)
++            })
++            .map_err(R::from_gles_error)?;
+         let mut renderer = gles_frame.renderer();
+ 
+         let texture_ref = cache.get_or_insert_threadsafe(BlurTexture::<R::TextureId>::default);
+-        let mut texture_entry = texture_ref.lock().unwrap();
+-        if texture_entry.as_ref().is_some_and(|tex| {
+-            tex.size() != tex_size
+-                || R::tex_to_gl(
+-                    &renderer.as_ref().context_id(),
+-                    texture_entry.as_ref().unwrap(),
+-                )
+-                .is_none()
+-        }) {
+-            texture_entry.take();
++        let mut pair = texture_ref.lock().unwrap();
++        let ctx_id = renderer.as_ref().context_id();
++        // Grow-only capacity: never shrink FBO textures during vertical resize or drawer sweeps,
++        // eliminating per-frame GL texture reallocation churn while rendering only `active_size`.
++        let mut cap_size = active_size;
++        let existing_main = pair
++            .main
++            .as_ref()
++            .filter(|tex| R::tex_to_gl(&ctx_id, tex).is_some())
++            .map(|tex| tex.size());
++        let existing_scratch = pair
++            .scratch
++            .as_ref()
++            .filter(|tex| R::tex_to_gl(&ctx_id, tex).is_some())
++            .map(|tex| tex.size());
++        if let Some(sz) = existing_main {
++            cap_size.w = cap_size.w.max(sz.w);
++            cap_size.h = cap_size.h.max(sz.h);
++        }
++        if let Some(sz) = existing_scratch {
++            cap_size.w = cap_size.w.max(sz.w);
++            cap_size.h = cap_size.h.max(sz.h);
+         }
+-        if texture_entry.is_none() {
++        let needs_alloc = |existing: Option<Size<i32, Buffer>>| {
++            existing.is_none_or(|sz| sz != cap_size)
++        };
++        let mut reallocated = false;
++        if needs_alloc(existing_main) {
++            pair.main.take();
+             let gl_texture = renderer
+                 .as_mut()
+-                .create_buffer(Fourcc::Abgr8888, tex_size)
++                .create_buffer(Fourcc::Abgr8888, cap_size)
+                 .map_err(R::from_gles_error)?;
+-            *texture_entry = Some(R::tex_from_gl(&renderer.as_ref().context_id(), gl_texture));
++            pair.main = Some(R::tex_from_gl(&ctx_id, gl_texture));
++            reallocated = true;
++        }
++        if needs_alloc(existing_scratch) {
++            pair.scratch.take();
++            let gl_texture = renderer
++                .as_mut()
++                .create_buffer(Fourcc::Abgr8888, cap_size)
++                .map_err(R::from_gles_error)?;
++            pair.scratch = Some(R::tex_from_gl(&ctx_id, gl_texture));
++            reallocated = true;
+         }
+ 
+-        let mut texture = R::tex_to_gl(
+-            &renderer.as_ref().context_id(),
+-            texture_entry.as_ref().unwrap(),
+-        )
+-        .unwrap();
+-        let mut off_texture = renderer
+-            .as_mut()
+-            .create_buffer(Fourcc::Abgr8888, tex_size)
+-            .map_err(R::from_gles_error)?;
++        let mut texture = R::tex_to_gl(&ctx_id, pair.main.as_ref().unwrap()).unwrap();
++        let mut off_texture = R::tex_to_gl(&ctx_id, pair.scratch.as_ref().unwrap()).unwrap();
+         std::mem::drop(renderer);
++        if reallocated {
++            gles_frame
++                .with_context(|gl| unsafe {
++                    for id in [texture.tex_id(), off_texture.tex_id()] {
++                        gl.BindTexture(ffi::TEXTURE_2D, id);
++                        gl.TexParameteri(
++                            ffi::TEXTURE_2D,
++                            ffi::TEXTURE_WRAP_S,
++                            ffi::CLAMP_TO_EDGE as i32,
++                        );
++                        gl.TexParameteri(
++                            ffi::TEXTURE_2D,
++                            ffi::TEXTURE_WRAP_T,
++                            ffi::CLAMP_TO_EDGE as i32,
++                        );
++                    }
++                })
++                .map_err(R::from_gles_error)?;
++        }
+ 
+-        let sync = blit_from_active_fb(gles_frame, src, dst, transform, &mut texture)
+-            .map_err(R::from_gles_error)?;
+-        gles_frame.wait(&sync).map_err(R::from_gles_error)?;
++        let guard_pad = (self.offset.ceil() as i32 * 2 + 4).max(8);
++        // Same GL context: commands stay ordered, so no CPU fence wait is required.
++        let _ = blit_from_active_fb(
++            gles_frame,
++            src,
++            dst,
++            transform,
++            &mut texture,
++            active_size,
++            guard_pad,
++            self.capture_clip,
++        )
++        .map_err(R::from_gles_error)?;
+ 
+         let mut textures = [&mut texture, &mut off_texture];
+         render_blur(
+             gles_frame.renderer().as_mut(),
+             &self.scaling_shaders,
+             &mut textures,
++            active_size,
+             self.offset,
+             self.passes,
+         )
+         .map_err(R::from_gles_error)?;
++        // `render_blur` leaves a texture target and EGL_NO_SURFACE current. Use a no-op
++        // one-pixel blit into the scratch texture to rebind the outer target through
++        // Smithay (it restores the real EGL surface and framebuffer binding).
++        let mut restore_target = {
++            let mut renderer = gles_frame.renderer();
++            renderer
++                .as_mut()
++                .bind(&mut off_texture)
++                .map_err(R::from_gles_error)?
++        };
++        let _ = gles_frame.blit_to(
++            &mut restore_target,
++            Rectangle::new(Point::from((0, 0)), Size::from((1, 1))),
++            Rectangle::new(Point::from((0, 0)), Size::from((1, 1))),
++            TextureFilter::Nearest,
++        );
++        drop(restore_target);
++        gles_frame
++            .with_context(|gl| unsafe {
++                gl.BindFramebuffer(ffi::FRAMEBUFFER, saved_gl.0 as u32);
++                gl.Viewport(saved_gl.1[0], saved_gl.1[1], saved_gl.1[2], saved_gl.1[3]);
++                gl.Scissor(saved_gl.2[0], saved_gl.2[1], saved_gl.2[2], saved_gl.2[3]);
++                gl.Enable(ffi::SCISSOR_TEST);
++                gl.Enable(ffi::BLEND);
++                gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
++            })
++            .map_err(R::from_gles_error)?;
+ 
+         Ok(())
+     }
+@@ -460,21 +858,193 @@ where
+             return Err(R::from_gles_error(GlesError::BlitError));
+         };
+         let texture_ref = texture.lock().unwrap();
+-
+-        if let Some(tex) = texture_ref.as_ref() {
+-            BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame))
+-                .override_default_tex_program(self.render_shader.clone(), self.uniforms.clone());
+-            frame.render_texture_from_to(
++        if let Some(tex) = texture_ref.main.as_ref() {
++            let alpha = self.aero_ctx.window_alpha;
++            let mut glass_uniforms = Vec::with_capacity(self.uniforms.len() + 2);
++            glass_uniforms.extend_from_slice(&self.uniforms);
++            let cap_size = tex.size();
++            let active_w = self.src.w.max(1.0) as f32;
++            let active_h = self.src.h.max(1.0) as f32;
++            let eff_input_to_geo = if (cap_size.w as f32 - active_w).abs() > 0.5
++                || (cap_size.h as f32 - active_h).abs() > 0.5
++            {
++                let tex_to_active = Mat3::from(Affine2::from_scale(Vec2::new(
++                    cap_size.w as f32 / active_w,
++                    cap_size.h as f32 / active_h,
++                )));
++                self.input_to_geo * tex_to_active
++            } else {
++                self.input_to_geo
++            };
++            glass_uniforms.push(Uniform::new(
++                "input_to_geo",
++                UniformValue::Matrix3x3 {
++                    matrices: vec![*AsRef::<[f32; 9]>::as_ref(&eff_input_to_geo)],
++                    transpose: false,
++                },
++            ));
++            {
++                let gles_frame =
++                    BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame));
++                gles_frame.override_default_tex_program(self.render_shader.clone(), glass_uniforms);
++            }
++            let draw_res = frame.render_texture_from_to(
+                 tex,
+                 src,
+                 dst,
+                 &damage,
+                 opaque_regions,
+                 Transform::Normal,
+-                1.0,
+-            )?;
++                alpha,
++            );
+             BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame))
+                 .clear_tex_program_override();
++            draw_res?;
++
++            if self.aero_cfg.enabled && !damage.is_empty() {
++                let balances = self.balances;
++                // `balances` is resolved at unit window alpha so `set_window_alpha` fades
++                // reflection and corner glow with the popup alpha.
++                let reflection_opacity = balances.reflection_opacity * alpha;
++                let corner_glow_opacity =
++                    balances.corner_glow_opacity * self.aero_ctx.corner_glow_scale * alpha;
++                let gles_frame =
++                    BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame));
++                let fb_size = gles_frame.output_size();
++                let mat_bytes = *AsRef::<[f32; 9]>::as_ref(&self.input_to_geo);
++                let corner_radii = [
++                    self.radii[0] as f32,
++                    self.radii[1] as f32,
++                    self.radii[2] as f32,
++                    self.radii[3] as f32,
++                ];
++                let geo_size = (
++                    self.window_geometry.size.w as f32,
++                    self.window_geometry.size.h as f32,
++                );
++
++                let scale_src = |tex_size: Size<i32, Buffer>| -> Rectangle<f64, Buffer> {
++                    let rx = (tex_size.w as f64) / self.src.w.max(1.0);
++                    let ry = (tex_size.h as f64) / self.src.h.max(1.0);
++                    Rectangle::new(
++                        Point::from((src.loc.x * rx, src.loc.y * ry)),
++                        Size::from((src.size.w * rx, src.size.h * ry)),
++                    )
++                };
++
++                let strip_to_win = [
++                    (self.window_geometry.loc.x - self.full_window_geometry.loc.x) as f32,
++                    (self.window_geometry.loc.y - self.full_window_geometry.loc.y) as f32,
++                    self.full_window_geometry.size.w as f32,
++                    self.full_window_geometry.size.h as f32,
++                ];
++
++                if reflection_opacity > 0.0
++                    && let Some(refl_tex) = self.aero_assets.reflection_tex.as_ref()
++                {
++                    let refl_uniforms = [
++                        Uniform::new("geo_size", geo_size),
++                        Uniform::new("corner_radius", corner_radii),
++                        Uniform::new(
++                            "input_to_geo",
++                            UniformValue::Matrix3x3 {
++                                matrices: vec![mat_bytes],
++                                transpose: false,
++                            },
++                        ),
++                        Uniform::new("screen_res", (fb_size.w as f32, fb_size.h as f32)),
++                        Uniform::new(
++                            "window_pos",
++                            (
++                                self.window_phys_geo.loc.x as f32,
++                                self.window_phys_geo.loc.y as f32,
++                            ),
++                        ),
++                        Uniform::new(
++                            "window_phys_size",
++                            (
++                                self.window_phys_geo.size.w as f32,
++                                self.window_phys_geo.size.h as f32,
++                            ),
++                        ),
++                        Uniform::new(
++                            "translate",
++                            if self.aero_cfg.translate_reflection {
++                                1.0_f32
++                            } else {
++                                0.0_f32
++                            },
++                        ),
++                    ];
++                    gles_frame
++                        .render_texture_from_to(
++                            refl_tex,
++                            scale_src(refl_tex.size()),
++                            dst,
++                            &damage,
++                            &[],
++                            Transform::Normal,
++                            reflection_opacity,
++                            Some(&self.aero_assets.aero_reflect),
++                            &refl_uniforms,
++                        )
++                        .map_err(R::from_gles_error)?;
++                }
++
++                if self.aero_ctx.enable_corner_glow && corner_glow_opacity > 0.0 {
++                    let glow_tex = if self.aero_ctx.active {
++                        self.aero_assets.corner_glow_active.as_ref()
++                    } else {
++                        self.aero_assets.corner_glow_inactive.as_ref()
++                    };
++                    if let Some(glow_tex) = glow_tex {
++                        let gsize = glow_tex.size();
++                        let glow_scale = match self.aero_ctx.glow_frame_size {
++                            Some((fw, fh)) => (
++                                (fw * 0.48).clamp(64.0, gsize.w as f32),
++                                (fh * 0.45).clamp(48.0, gsize.h as f32),
++                            ),
++                            None => (gsize.w as f32, gsize.h as f32),
++                        };
++                        let glow_uniforms = [
++                            Uniform::new("geo_size", geo_size),
++                            Uniform::new("corner_radius", corner_radii),
++                            Uniform::new(
++                                "input_to_geo",
++                                UniformValue::Matrix3x3 {
++                                    matrices: vec![mat_bytes],
++                                    transpose: false,
++                                },
++                            ),
++                            Uniform::new("glow_scale", glow_scale),
++                            Uniform::new("strip_to_win", strip_to_win),
++                        ];
++                        let glow_damage = corner_glow_damage(
++                            &damage,
++                            src_log,
++                            scale,
++                            self.extended_offset,
++                            self.window_geometry.size,
++                            strip_to_win,
++                            gsize,
++                            gles_frame.transformation(),
++                        );
++                        gles_frame
++                            .render_texture_from_to(
++                                glow_tex,
++                                scale_src(gsize),
++                                dst,
++                                &glow_damage,
++                                &[],
++                                Transform::Normal,
++                                corner_glow_opacity,
++                                Some(&self.aero_assets.aero_corner_glow),
++                                &glow_uniforms,
++                            )
++                            .map_err(R::from_gles_error)?;
++                    }
++                }
++            }
+         }
+         Ok(())
+     }
+@@ -486,25 +1056,29 @@ fn blit_from_active_fb(
+     dst: Rectangle<i32, Physical>,
+     transform: Transform,
+     to_texture: &mut GlesTexture,
++    active_size: Size<i32, Buffer>,
++    guard_pad: i32,
++    capture_clip: Option<Rectangle<i32, Physical>>,
+ ) -> Result<SyncPoint, GlesError> {
+-    let tex_size = to_texture.size();
+-    let tex_size_phys = tex_size.to_logical(1, Transform::Normal).to_physical(1);
++    let cap_size = to_texture.size();
++    let cap_phys = cap_size.to_logical(1, Transform::Normal).to_physical(1);
++    let active_phys = active_size.to_logical(1, Transform::Normal).to_physical(1);
+     let fb_size = frame.output_size();
+ 
+-    let mut renderer = frame.renderer();
+-    let mut fb = renderer.as_mut().bind(to_texture)?;
+-    let sync = {
+-        let mut subframe = renderer
+-            .as_mut()
+-            .render(&mut fb, tex_size_phys, Transform::Normal)?;
+-        subframe.clear(
+-            Color32F::TRANSPARENT,
+-            &[Rectangle::from_size(tex_size_phys)],
+-        )?;
+-        subframe.finish()?
+-    };
+-
+     if transform != Transform::Normal {
++        let clear_size = Size::<i32, Physical>::from((
++            (active_phys.w + guard_pad).min(cap_phys.w),
++            (active_phys.h + guard_pad).min(cap_phys.h),
++        ));
++        let mut renderer = frame.renderer();
++        let mut fb = renderer.as_mut().bind(to_texture)?;
++        let sync = {
++            let mut subframe = renderer
++                .as_mut()
++                .render(&mut fb, cap_phys, Transform::Normal)?;
++            subframe.clear(Color32F::TRANSPARENT, &[Rectangle::from_size(clear_size)])?;
++            subframe.finish()?
++        };
+         // We need to copy to a temporary texture to do an actual
+         // render pass with `render_texture_from_to` to do the rotation.
+         // dst is in screen space, but we just want to do a 1:1 copy in
+@@ -536,7 +1110,7 @@ fn blit_from_active_fb(
+         let mut renderer = frame.renderer();
+         let mut frame = renderer
+             .as_mut()
+-            .render(&mut fb, tex_size_phys, Transform::Normal)?;
++            .render(&mut fb, cap_phys, Transform::Normal)?;
+         frame.wait(&sync)?;
+         Frame::render_texture_from_to(
+             &mut frame,
+@@ -553,16 +1127,140 @@ fn blit_from_active_fb(
+         std::mem::drop(tmp_texture);
+         frame.finish()
+     } else {
++        // Clamp source rect to the active framebuffer bounds (and for exclusive-zone panels,
++        // to the panel's own rect so adjacent maximized/tiled windows never bleed into the
++        // Superbar's Kawase blur halo).
++        let fb_rect = Rectangle::from_size(fb_size);
++        let capture_bounds = match capture_clip {
++            Some(clip) => match clip.intersection(fb_rect) {
++                Some(b) => b,
++                None => return Ok(SyncPoint::default()),
++            },
++            None => fb_rect,
++        };
++        let Some(clamped_dst) = dst.intersection(capture_bounds) else {
++            return Ok(SyncPoint::default());
++        };
++        let full_target = src
++            .to_logical(1., Transform::Normal, &Size::default())
++            .to_physical(1.)
++            .to_i32_round();
++        let clamped_target = if clamped_dst == dst || dst.size.w <= 0 || dst.size.h <= 0 {
++            full_target
++        } else {
++            let sx = full_target.size.w as f64 / dst.size.w as f64;
++            let sy = full_target.size.h as f64 / dst.size.h as f64;
++            let dx = ((clamped_dst.loc.x - dst.loc.x) as f64 * sx).round() as i32;
++            let dy = ((clamped_dst.loc.y - dst.loc.y) as f64 * sy).round() as i32;
++            let dw = ((clamped_dst.size.w as f64 * sx).round() as i32).max(1);
++            let dh = ((clamped_dst.size.h as f64 * sy).round() as i32).max(1);
++            Rectangle::new(
++                Point::from((full_target.loc.x + dx, full_target.loc.y + dy)),
++                Size::from((dw, dh)),
++            )
++        };
++        let covers_active =
++            clamped_dst == dst && full_target == Rectangle::from_size(active_phys);
++        let mut renderer = frame.renderer();
++        let mut fb = renderer.as_mut().bind(to_texture)?;
++        if !covers_active {
++            // Edge-clamped or partial capture: clear only the active+guard subrect so
++            // out-of-bounds regions stay transparent without clearing the whole FBO.
++            let clear_size = Size::<i32, Physical>::from((
++                (active_phys.w + guard_pad).min(cap_phys.w),
++                (active_phys.h + guard_pad).min(cap_phys.h),
++            ));
++            let mut subframe = renderer
++                .as_mut()
++                .render(&mut fb, cap_phys, Transform::Normal)?;
++            subframe.clear(Color32F::TRANSPARENT, &[Rectangle::from_size(clear_size)])?;
++            let _ = subframe.finish()?;
++        } else if active_phys != cap_phys {
++            // Unclamped blit overwrites all of `active_phys`; clear only the narrow right/bottom
++            // guard border outside `active_phys` so Kawase never samples stale pixels.
++            let guard_list: Vec<Rectangle<i32, Physical>> =
++                subrect_guard_rects(active_phys, cap_phys, guard_pad)
++                    .into_iter()
++                    .flatten()
++                    .collect();
++            if !guard_list.is_empty() {
++                let mut subframe = renderer
++                    .as_mut()
++                    .render(&mut fb, cap_phys, Transform::Normal)?;
++                subframe.clear(Color32F::TRANSPARENT, &guard_list)?;
++                let _ = subframe.finish()?;
++            }
++        }
+         std::mem::drop(renderer);
+-        frame.wait(&sync)?;
+-        frame.blit_to(
+-            &mut fb,
+-            dst,
+-            src.to_logical(1., Transform::Normal, &Size::default())
+-                .to_physical(1.)
+-                .to_i32_round(),
+-            TextureFilter::Linear,
+-        )
++        let filter = if clamped_dst.size == clamped_target.size {
++            TextureFilter::Nearest
++        } else {
++            TextureFilter::Linear
++        };
++        let sync = frame.blit_to(&mut fb, clamped_dst, clamped_target, filter)?;
++        if capture_clip.is_some()
++            && clamped_target != full_target
++            && clamped_dst.size.w > 0
++            && clamped_dst.size.h > 0
++        {
++            // Replicate clamped edge rows/columns into the Kawase halo padding so the panel's
++            // blur stays opaque and uniform at its boundary with maximized/tiled windows.
++            let full_right = full_target.loc.x + full_target.size.w;
++            let full_bottom = full_target.loc.y + full_target.size.h;
++            let clamp_right = clamped_target.loc.x + clamped_target.size.w;
++            let clamp_bottom = clamped_target.loc.y + clamped_target.size.h;
++            if clamped_target.loc.y > full_target.loc.y {
++                let _ = frame.blit_to(
++                    &mut fb,
++                    Rectangle::new(clamped_dst.loc, Size::from((clamped_dst.size.w, 1))),
++                    Rectangle::new(
++                        Point::from((clamped_target.loc.x, full_target.loc.y)),
++                        Size::from((clamped_target.size.w, clamped_target.loc.y - full_target.loc.y)),
++                    ),
++                    TextureFilter::Nearest,
++                );
++            }
++            if clamp_bottom < full_bottom {
++                let _ = frame.blit_to(
++                    &mut fb,
++                    Rectangle::new(
++                        Point::from((clamped_dst.loc.x, clamped_dst.loc.y + clamped_dst.size.h - 1)),
++                        Size::from((clamped_dst.size.w, 1)),
++                    ),
++                    Rectangle::new(
++                        Point::from((clamped_target.loc.x, clamp_bottom)),
++                        Size::from((clamped_target.size.w, full_bottom - clamp_bottom)),
++                    ),
++                    TextureFilter::Nearest,
++                );
++            }
++            if clamped_target.loc.x > full_target.loc.x {
++                let _ = frame.blit_to(
++                    &mut fb,
++                    Rectangle::new(clamped_dst.loc, Size::from((1, clamped_dst.size.h))),
++                    Rectangle::new(
++                        Point::from((full_target.loc.x, clamped_target.loc.y)),
++                        Size::from((clamped_target.loc.x - full_target.loc.x, clamped_target.size.h)),
++                    ),
++                    TextureFilter::Nearest,
++                );
++            }
++            if clamp_right < full_right {
++                let _ = frame.blit_to(
++                    &mut fb,
++                    Rectangle::new(
++                        Point::from((clamped_dst.loc.x + clamped_dst.size.w - 1, clamped_dst.loc.y)),
++                        Size::from((1, clamped_dst.size.h)),
++                    ),
++                    Rectangle::new(
++                        Point::from((clamp_right, clamped_target.loc.y)),
++                        Size::from((full_right - clamp_right, clamped_target.size.h)),
++                    ),
++                    TextureFilter::Nearest,
++                );
++            }
++        }
++        Ok(sync)
+     }
+ }
+ 
+@@ -570,47 +1268,43 @@ fn render_blur(
+     renderer: &mut GlesRenderer,
+     shaders: &BlurShaders,
+     textures: &mut [&mut GlesTexture; 2],
++    active_size: Size<i32, Buffer>,
+     offset: f64,
+     passes: usize,
+ ) -> Result<(), GlesError> {
++    let cap_size = textures[0].size();
++    let cap_phys = cap_size.to_logical(1, Transform::Normal).to_physical(1);
++    let guard_pad = (offset.ceil() as i32 * 2 + 4).max(8);
++    let half_pixel = [
++        0.5 / (cap_size.w.max(1) as f32),
++        0.5 / (cap_size.h.max(1) as f32),
++    ];
++    let offset_f = offset as f32;
++
+     for i in 0..passes {
+-        let tex_size = textures[0].size();
+         let [src_tex, target_tex] = textures;
+         let mut fb = renderer.bind(*target_tex)?;
+ 
+-        let adjusted_tex_size = tex_size.downscale(1 << i);
+-        let target_tex_size = tex_size
+-            .downscale(1 << (i + 1))
++        let raw_adj = active_size.downscale(1 << i);
++        let adjusted_tex_size = Size::<i32, Buffer>::from((raw_adj.w.max(1), raw_adj.h.max(1)));
++        let raw_tgt = active_size.downscale(1 << (i + 1));
++        let target_tex_size = Size::<i32, Buffer>::from((raw_tgt.w.max(1), raw_tgt.h.max(1)))
+             .to_logical(1, Transform::Normal)
+             .to_physical(1);
+-        let half_pixel = [
+-            0.5 / (adjusted_tex_size.w as f32),
+-            0.5 / (adjusted_tex_size.h as f32),
+-        ];
+ 
+-        let mut frame = renderer.render(
+-            &mut fb,
+-            tex_size.to_logical(1, Transform::Normal).to_physical(1),
+-            Transform::Normal,
+-        )?;
+-        frame.clear(
+-            Color32F::new(0., 0., 0., 0.),
+-            &[Rectangle::from_size(
+-                tex_size.to_logical(1, Transform::Normal).to_physical(1),
+-            )],
+-        )?;
+-        frame.with_context(|gl| unsafe {
+-            gl.TexParameteri(
+-                ffi::TEXTURE_2D,
+-                ffi::TEXTURE_WRAP_S,
+-                ffi::CLAMP_TO_EDGE as i32,
+-            );
+-            gl.TexParameteri(
+-                ffi::TEXTURE_2D,
+-                ffi::TEXTURE_WRAP_T,
+-                ffi::CLAMP_TO_EDGE as i32,
+-            );
+-        })?;
++        let mut frame = renderer.render(&mut fb, cap_phys, Transform::Normal)?;
++        let mut guards = [Rectangle::<i32, Physical>::default(); 2];
++        let mut guard_len = 0usize;
++        for rect in subrect_guard_rects(target_tex_size, cap_phys, guard_pad)
++            .into_iter()
++            .flatten()
++        {
++            guards[guard_len] = rect;
++            guard_len += 1;
++        }
++        if guard_len > 0 {
++            frame.clear(Color32F::new(0., 0., 0., 0.), &guards[..guard_len])?;
++        }
+         frame.render_texture_from_to(
+             src_tex,
+             Rectangle::from_size(adjusted_tex_size.to_f64()),
+@@ -622,58 +1316,41 @@ fn render_blur(
+             Some(&shaders.down),
+             &[
+                 Uniform::new("half_pixel", half_pixel),
+-                Uniform::new("offset", (offset / (1 << i) as f64) as f32),
++                Uniform::new("offset", offset_f),
+             ],
+         )?;
+-        frame.with_context(|gl| unsafe {
+-            gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_S, ffi::REPEAT as i32);
+-            gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_T, ffi::REPEAT as i32);
+-        })?;
+-        let sync = frame.finish()?;
++        let _ = frame.finish()?;
+         std::mem::drop(fb);
+-        renderer.wait(&sync)?;
+ 
+         textures.swap(0, 1);
+     }
+ 
+     for i in 0..passes {
+-        let tex_size = textures[0].size();
+         let [src_tex, target_tex] = textures;
+         let mut fb = renderer.bind(*target_tex)?;
+ 
+-        let adjusted_tex_size = tex_size.downscale(1 << (passes - i));
+-        let target_tex_size = tex_size
+-            .downscale(1 << (passes - i - 1))
++        let raw_adj = active_size.downscale(1 << (passes - i));
++        let adjusted_tex_size = Size::<i32, Buffer>::from((raw_adj.w.max(1), raw_adj.h.max(1)));
++        let raw_tgt = active_size.downscale(1 << (passes - i - 1));
++        let target_tex_size = Size::<i32, Buffer>::from((raw_tgt.w.max(1), raw_tgt.h.max(1)))
+             .to_logical(1, Transform::Normal)
+             .to_physical(1);
+-        let half_pixel = [
+-            0.5 / (adjusted_tex_size.w as f32),
+-            0.5 / (adjusted_tex_size.h as f32),
+-        ];
+ 
+-        let mut frame = renderer.render(
+-            &mut fb,
+-            tex_size.to_logical(1, Transform::Normal).to_physical(1),
+-            Transform::Normal,
+-        )?;
+-        frame.clear(
+-            Color32F::new(0., 0., 0., 0.),
+-            &[Rectangle::from_size(
+-                tex_size.to_logical(1, Transform::Normal).to_physical(1),
+-            )],
+-        )?;
+-        frame.with_context(|gl| unsafe {
+-            gl.TexParameteri(
+-                ffi::TEXTURE_2D,
+-                ffi::TEXTURE_WRAP_S,
+-                ffi::CLAMP_TO_EDGE as i32,
+-            );
+-            gl.TexParameteri(
+-                ffi::TEXTURE_2D,
+-                ffi::TEXTURE_WRAP_T,
+-                ffi::CLAMP_TO_EDGE as i32,
+-            );
+-        })?;
++        let mut frame = renderer.render(&mut fb, cap_phys, Transform::Normal)?;
++        if i + 1 < passes {
++            let mut guards = [Rectangle::<i32, Physical>::default(); 2];
++            let mut guard_len = 0usize;
++            for rect in subrect_guard_rects(target_tex_size, cap_phys, guard_pad)
++                .into_iter()
++                .flatten()
++            {
++                guards[guard_len] = rect;
++                guard_len += 1;
++            }
++            if guard_len > 0 {
++                frame.clear(Color32F::new(0., 0., 0., 0.), &guards[..guard_len])?;
++            }
++        }
+         frame.render_texture_from_to(
+             src_tex,
+             Rectangle::from_size(adjusted_tex_size.to_f64()),
+@@ -685,16 +1362,11 @@ fn render_blur(
+             Some(&shaders.up),
+             &[
+                 Uniform::new("half_pixel", half_pixel),
+-                Uniform::new("offset", (offset / (1 << (passes - i)) as f64) as f32),
++                Uniform::new("offset", offset_f),
+             ],
+         )?;
+-        frame.with_context(|gl| unsafe {
+-            gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_S, ffi::REPEAT as i32);
+-            gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_T, ffi::REPEAT as i32);
+-        })?;
+-        let sync = frame.finish()?;
++        let _ = frame.finish()?;
+         std::mem::drop(fb);
+-        renderer.wait(&sync)?;
+ 
+         textures.swap(0, 1);
+     }
+diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
+index c2b7d4e..2ba99e2 100644
+--- a/src/backend/render/wayland/mod.rs
++++ b/src/backend/render/wayland/mod.rs
+@@ -16,6 +16,9 @@ use crate::backend::render::{
+     wayland::{blur_effect::BlurElement, clipped_surface::ClippedSurfaceRenderElement},
+ };
+ 
++pub mod aero_config;
++pub mod aero_popup_fade;
++pub mod aero_shaders;
+ pub mod blur_effect;
+ pub mod clipped_surface;
+ 
+@@ -98,8 +101,9 @@ pub fn push_render_elements_from_surface_tree<R>(
+                                 radii,
+                                 blur_strength,
+                             );
+-                            let elem: SurfaceRenderElement<R> = if radii.iter().any(|r| *r != 0)
+-                                && should_clip
++                            let elem: SurfaceRenderElement<R> = if should_clip
++                                && geometry.size.w > 0.0
++                                && geometry.size.h > 0.0
+                                 && ClippedSurfaceRenderElement::will_clip(
+                                     &surface, scale, geometry, radii,
+                                 ) {
+diff --git a/src/shell/mod.rs b/src/shell/mod.rs
+index 1aaea1c..d4c4f5c 100644
+--- a/src/shell/mod.rs
++++ b/src/shell/mod.rs
+@@ -2451,6 +2451,7 @@ impl Shell {
+                     .get::<crate::backend::render::cursor::CursorState>()
+                     .is_some_and(|state| state.lock().unwrap().is_magnifying())
+             })
++            || crate::backend::render::wayland::aero_popup_fade::is_popup_fade_animating()
+     }
+ 
+     pub fn update_animations(&mut self) -> HashMap<ClientId, Client> {
+@@ -4042,7 +4043,9 @@ impl Shell {
+             GrabStartData::Touch(start_data) => Trigger::Touch(start_data.slot),
+             GrabStartData::TabletTool { tool, data } => Trigger::Tool(tool.clone(), data.trigger),
+         };
+-        let active_hint = if config.cosmic_conf.active_hint {
++        let active_hint = if config.cosmic_conf.active_hint
++            && !crate::backend::render::wayland::aero_config::is_aero_enabled()
++        {
+             self.theme.cosmic().active_hint as u8
+         } else {
+             0
+diff --git a/src/theme.rs b/src/theme.rs
+index 813a396..7332300 100644
+--- a/src/theme.rs
++++ b/src/theme.rs
+@@ -23,6 +23,12 @@ pub(crate) fn active_window_hint(theme: &Theme) -> palette::Srgba {
+ pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::Error> {
+     let theme = cosmic::theme::system_preference();
+     cosmic::icon_theme::set_default(theme.cosmic().icon_theme.clone());
++    let initial_accent = theme.cosmic().accent_color();
++    crate::backend::render::wayland::aero_config::update_cosmic_accent([
++        initial_accent.red,
++        initial_accent.green,
++        initial_accent.blue,
++    ]);
+ 
+     let (ping_tx, ping_rx) = calloop::ping::make_ping().unwrap();
+     let config_mode_helper = ThemeMode::config()?;
+@@ -31,6 +37,12 @@ pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::E
+ 
+     if let Err(e) = handle.insert_source(ping_rx, move |_, _, state| {
+         let new_theme = cosmic::theme::system_preference();
++        let new_accent = new_theme.cosmic().accent_color();
++        let accent_changed = crate::backend::render::wayland::aero_config::update_cosmic_accent([
++            new_accent.red,
++            new_accent.green,
++            new_accent.blue,
++        ]);
+ 
+         let icon_theme_changed =
+             state.common.theme.cosmic().icon_theme != new_theme.cosmic().icon_theme;
+@@ -46,6 +58,10 @@ pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::E
+             );
+         }
+ 
++        if accent_changed {
++            state.common.shell.write().workspaces.force_redraw();
++        }
++
+         if icon_theme_changed {
+             cosmic::icon_theme::set_default(state.common.theme.cosmic().icon_theme.clone());
+             state.common.update_xwayland_settings();
+@@ -70,5 +86,20 @@ pub fn watch_theme(handle: LoopHandle<'_, State>) -> Result<(), cosmic_config::E
+     std::mem::forget(theme_watcher_light);
+     std::mem::forget(theme_watcher_mode);
+ 
++    if let Ok(aero_helper) = crate::backend::render::wayland::aero_config::AeroGlassConfig::config() {
++        let (aero_tx, aero_rx) = calloop::ping::make_ping().unwrap();
++        if let Err(e) = handle.insert_source(aero_rx, move |_, _, state| {
++            crate::backend::render::wayland::aero_config::reload_aero_config();
++            state.common.shell.write().workspaces.force_redraw();
++        }) {
++            tracing::error!("Failed to register AeroGlass config watcher source: {e}");
++        }
++        if let Ok(aero_watcher) = aero_helper.watch(move |_, _keys| {
++            aero_tx.ping();
++        }) {
++            std::mem::forget(aero_watcher);
++        }
++    }
++
+     Ok(())
+ }
+diff --git a/src/wayland/handlers/layer_shell.rs b/src/wayland/handlers/layer_shell.rs
+index 0cfd92d..f5d1dfc 100644
+--- a/src/wayland/handlers/layer_shell.rs
++++ b/src/wayland/handlers/layer_shell.rs
+@@ -36,7 +36,19 @@ impl WlrLayerShellHandler for State {
+             .and_then(Output::from_resource)
+             .unwrap_or_else(|| seat.active_output());
+         shell.pending_layers.push(PendingLayer {
+-            surface: LayerSurface::new(surface, namespace),
++            surface: {
++                // Tag the Superbar layer so its blur uses the shared Aero glass gradient.
++                if namespace == "Panel" {
++                    with_states(surface.wl_surface(), |states| {
++                        states
++                            .data_map
++                            .insert_if_missing(|| {
++                                crate::backend::render::wayland::blur_effect::AeroPanelSurface
++                            });
++                    });
++                }
++                LayerSurface::new(surface, namespace)
++            },
+             output,
+             seat,
+         });

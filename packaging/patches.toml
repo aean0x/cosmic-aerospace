@@ -5,36 +5,16 @@ name = "cosmic-comp"
 version = "1.12.0"
 source = "https://github.com/pop-os/cosmic-comp/archive/refs/tags/epoch-1.12.0.tar.gz"
 patches = [
-  "cosmic-comp/0001-aero-glass-blur-and-reflection.patch",
-  "cosmic-comp/0002-win7-ssd-glass-frame-and-captions.patch",
-  "cosmic-comp/0003-win7-enforce-ssd-and-no-active-hint.patch",
-  "cosmic-comp/0004-win7-aero-window-animations.patch",
-  "cosmic-comp/0005-win7-layer-scale-and-minimize-order.patch",
-  "cosmic-comp/0006-win7-aero-peek-hook.patch",
-  "cosmic-comp/0007-win7-x11-workarea-and-toast-clamp.patch",
-  "cosmic-comp/0008-win7-popup-drop-shadows.patch",
-  "cosmic-comp/0009-gtk3-advertise-ssd-default.patch",
-  "cosmic-comp/0010-aero-popup-fade-in.patch",
-  "cosmic-comp/0011-restore-blur-capture-gl-target.patch",
-  "cosmic-comp/0012-browser-tab-strip-halo.patch",
-  "cosmic-comp/0013-keep-popup-shadow-on-last-blur-rect.patch",
-  "cosmic-comp/0014-aero-minimize-button-origin.patch",
-  "cosmic-comp/0015-clip-corner-glow-damage.patch",
-  "cosmic-comp/0016-universal-aero-glass-parity.patch",
-  "cosmic-comp/0017-aero-caption-hover-glow.patch",
-  "cosmic-comp/0018-config-driven-glass-layer-frames.patch",
-  "cosmic-comp/0019-unify-caption-glow-shadow-cutout-browser-halo.patch",
-  "cosmic-comp/0020-honor-workspace-rename.patch",
-  "cosmic-comp/0021-dragged-windows-below-top-layer-panel.patch",
-  "cosmic-comp/0022-aero-perf-hotpaths.patch",
-  "cosmic-comp/0024-aero-firefox-alt-menubar-titlebar-height.patch",
-  "cosmic-comp/0025-aero-layer-popup-glass-frame.patch",
-  "cosmic-comp/0026-aero-fractional-output-and-popup-workarea.patch",
-  "cosmic-comp/0027-aero-window-close-animation.patch",
-  "cosmic-comp/0028-aero-snap-csd-frame-inset.patch",
-  "cosmic-comp/0029-hold-client-buffers-until-vblank.patch",
-  "cosmic-comp/0030-aero-csd-caption-top-pad.patch",
-  "cosmic-comp/0031-aero-maximized-and-tiled-parity.patch",
+  "cosmic-comp/0001-upstream-layer-scale-and-minimize-order.patch",
+  "cosmic-comp/0002-upstream-x11-workarea-and-toast-clamp.patch",
+  "cosmic-comp/0003-upstream-honor-workspace-rename.patch",
+  "cosmic-comp/0004-upstream-fractional-output-and-popup-workarea.patch",
+  "cosmic-comp/0005-upstream-dragged-windows-below-top-layer.patch",
+  "cosmic-comp/0006-upstream-hold-client-buffers-until-vblank.patch",
+  "cosmic-comp/0007-aero-glass-blur-and-shaders.patch",
+  "cosmic-comp/0008-aero-window-and-layer-glass-frames.patch",
+  "cosmic-comp/0009-aero-window-animations-and-minimize.patch",
+  "cosmic-comp/0010-aero-peek.patch",
 ]
 vendored = [
   { project = "smithay", subdir = "", patches = ["smithay/0001-output-logical-size-ceil.patch"] },
@@ -45,13 +25,8 @@ name = "cosmic-panel"
 version = "1.12.0"
 source = "https://github.com/pop-os/cosmic-panel/archive/refs/tags/epoch-1.12.0.tar.gz"
 patches = [
-  "cosmic-panel/0001-win7-superbar-gloss-background.patch",
-  "cosmic-panel/0002-win7-tray-hover-framing.patch",
-  "cosmic-panel/0003-fix-inverted-blur-hook-and-unset.patch",
-  "cosmic-panel/0004-decouple-popup-dirty-and-render-order.patch",
-  "cosmic-panel/0005-dmabuf-v4-default-feedback.patch",
-  "cosmic-panel/0006-focus-start-popup-and-preserve-popup-focus.patch",
-  "cosmic-panel/0007-recreate-popup-egl-surface.patch",
+  "cosmic-panel/0001-upstream-panel-popup-and-dmabuf-fixes.patch",
+  "cosmic-panel/0002-aero-superbar-and-tray-framing.patch",
 ]
 
 [[components]]
@@ -67,8 +42,8 @@ name = "cosmic-workspaces-epoch"
 version = "1.12.0"
 source = "https://github.com/pop-os/cosmic-workspaces-epoch/archive/refs/tags/epoch-1.12.0.tar.gz"
 patches = [
-  "cosmic-workspaces/0001-aero-glass-overview.patch",
-  "cosmic-workspaces/0002-inline-workspace-rename.patch",
+  "cosmic-workspaces/0001-upstream-inline-workspace-rename.patch",
+  "cosmic-workspaces/0002-aero-glass-overview.patch",
 ]
 
 [[components]]

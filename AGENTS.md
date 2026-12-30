@@ -25,7 +25,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | change COSMIC app header-bar behavior (SSD close-button hide) | `patches/cosmic-apps/` |
 | share Nix option tables, session vars, GTK settings, systemd user units, glass config fields, asset sources, patch lists, or iced vendored patches | `nix/lib/common.nix`; `nix/lib/icon-aliases.nix`; `nix/lib/patches.nix`; `nix/lib/iced-patch.nix`; `nix/pkgs/aerospace-src.nix` |
 | wire theme tokens, activation, GTK/Qt/sound themes, or module options | `nix/modules/{nixos,home-manager}.nix`; `nix/lib/cosmic-config-writer.nix`; `nix/overlays.nix`; `nix/pkgs/{aero-applets,aero-glass-assets,atp-assets}.nix` |
-| generate/change GTK/Qt/Firefox CSS, theme RON, caption, orb, or icon assets | `assets/config/render-assets.py`; `assets/config/`; `assets/captions/`; `assets/orbs/`; `assets/icons/` |
+| generate/change GTK/Qt/Firefox CSS, GLSL shaders, theme RON, caption, orb, or icon assets | `assets/config/render-assets.py`; `assets/config/`; `assets/shaders/`; `assets/captions/`; `assets/orbs/`; `assets/icons/` |
 | look up Aero/DWM design constants and guardrails | `.agents/skills/aero-design-reference/SKILL.md` |
 | run nested visual captures and metrics | `scripts/stage1-validate.sh`; `scripts/stage2-visual-loop/` |
 | verify glass borders, GTK/browser titlebar seams, taskbar parity, or caption hover glows, or whether a frame has an Aero glass border at all (mathematical pixel checks, corner-anchored) | `scripts/stage2-visual-loop/glass_seam_verify.py` (`--check seam,taskbar-parity,caption-glow,glass-border,freshness`; tests: `scripts/stage2-visual-loop/test_glass_seam_verify.py`) |
@@ -67,7 +67,7 @@ Read `reference/PERFORMANCE_GUIDE.md` before changing rendering, redraw, animati
 | `patches/` | Narrow numbered overlays for `cosmic-comp`, `cosmic-panel`, `cosmic-workspaces`, and `cosmic-apps`, applied by `nix/overlays.nix` (`cosmic-applets` runs stock from nixpkgs). Guide: `patches/AGENTS.md`. |
 | `assets/` | Theme RON, GTK/Qt/Firefox CSS, caption bitmaps, Start orbs, icons. |
 | `scripts/` | `proofread.sh` (doc gates), `stage1-validate.sh` (eval/build), `stage2-visual-loop/` (nested captures), `demo-video/` (demo filming). |
-| `reference/` | Windows 7 and AeroThemePlasma reference screenshots, `BENCHMARKS.md`, `PERFORMANCE_GUIDE.md`, and `FLUENT_AERO_DESIGN.md`. |
+| `reference/` | Windows 7 and AeroThemePlasma reference screenshots, `BENCHMARKS.md`, `PERFORMANCE_GUIDE.md`, `FLUENT_AERO_DESIGN.md`, and `patch-surface.md`. |
 | `.omp/` | Project-local omp workflow skills for nested captures, perf instrumentation, popup focus, patch series, and taskbar icons. |
 
 ## Hard invariants
@@ -103,7 +103,7 @@ Demo video (`nix-pc`, isolated nested session): copy `scripts/demo-video/film_de
 ## Documentation rules
 
 - No `docs/` or `plans/` directories, and no committed RFCs, decision logs, design memos, changelogs, or runbooks.
-- Allowed `.md` files: `README.md`, `AGENTS.md`, `*/AGENTS.md`, `upstream.md`, `reference/BENCHMARKS.md`, `reference/PERFORMANCE_GUIDE.md`, `reference/FLUENT_AERO_DESIGN.md`, `.agents/skills/*/SKILL.md`, and `.omp/skills/*/SKILL.md`. Anything else fails `scripts/proofread.sh`.
+- Allowed `.md` files: `README.md`, `AGENTS.md`, `*/AGENTS.md`, `upstream.md`, `reference/BENCHMARKS.md`, `reference/PERFORMANCE_GUIDE.md`, `reference/FLUENT_AERO_DESIGN.md`, `reference/patch-surface.md`, `.agents/skills/*/SKILL.md`, and `.omp/skills/*/SKILL.md`. Anything else fails `scripts/proofread.sh`.
 - Line caps: `README.md` and `upstream.md` <= 130; `AGENTS.md` and `*/AGENTS.md` <= 130; `.agents/skills/*/SKILL.md` and `.omp/skills/*/SKILL.md` <= 330.
 - No private coordination IDs, internal machine paths, or private network addresses in docs, commits, or PR bodies.
 - Write only what the code cannot say: a prohibition, a measured number, a primary-source constant, or an operational order. One home per fact.
