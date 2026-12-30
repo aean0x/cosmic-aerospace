@@ -13,6 +13,7 @@ in
   options.programs.aerospace = common.mkOptions { inherit lib cfg; isNixos = false; };
 
   config = lib.mkIf cfg.enable {
+    fonts.fontconfig.enable = lib.mkIf cfg.fonts.enable (lib.mkDefault false);
     home.activation.aerospaceConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''run "${writer.writeCosmicConfigScript}"'';
     home.activation.aerospaceFlatpakTheme = lib.hm.dag.entryAfter [ "writeBoundary" "aerospaceConfig" ] ''run "${writer.writeFlatpakThemeScript}"'';
     dconf.settings = lib.mkIf cfg.clients.gtk.enable {
