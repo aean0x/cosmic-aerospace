@@ -11,7 +11,9 @@ use aero_common::minimize::{ButtonRect, diff_button_rects, send_minimize_lines};
 use aero_common::peek::{send_peek_clear, send_peek_window};
 use aero_common::pins::{load_pinned_tasks, save_pinned_tasks, toggle_pinned_task};
 use aero_common::prelude::*;
+use aero_common::task_menu::{TaskMenu, TaskMenuEntry, TASK_MENU_WIDTH};
 use aero_common::tasks_config::AERO_TASKS_CONFIG_ID;
+use cosmic_launch::gpu;
 use cosmic::cctk::sctk::reexports::calloop;
 use cosmic::cctk::toplevel_info::ToplevelInfo;
 use cosmic::cctk::wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
@@ -35,27 +37,7 @@ use crate::wayland::{WaylandRequest, WaylandUpdate};
 
 static LEFT_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
 
-const JL_PIN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M9.7 2.3l4 4-1.2 1.2-.8-.5-2.5 2.5.4 1.6-1 1-2.5-2.5-3.4 3.4-.7-.7 3.4-3.4L3 6.4l1-1 1.6.4 2.5-2.5-.5-.8 1.2-1.2z" fill="#46729c" stroke="#244463" stroke-width="0.9" stroke-linejoin="round"/></svg>"##;
-const JL_UNPIN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M9.7 2.3l4 4-1.2 1.2-.8-.5-2.5 2.5.4 1.6-1 1-2.5-2.5-3.4 3.4-.7-.7 3.4-3.4L3 6.4l1-1 1.6.4 2.5-2.5-.5-.8 1.2-1.2z" fill="#7a93ad" stroke="#42586e" stroke-width="0.9" stroke-linejoin="round"/><path d="M2.5 2.5l11 11" stroke="#b5332a" stroke-width="1.5" stroke-linecap="round"/></svg>"##;
-const JL_CLOSE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" stroke="#b8342a" stroke-width="1.75" stroke-linecap="round"/></svg>"##;
-const JL_TASK_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M5.5 3.5L11 8l-5.5 4.5V3.5z" fill="#46729c" stroke="#244463" stroke-width="0.85" stroke-linejoin="round"/></svg>"##;
-const WM_RESTORE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="5" y="3" width="8" height="7" rx="0.6" stroke="#2a3f54" stroke-width="1.2"/><rect x="3" y="6" width="8" height="7" rx="0.6" fill="#ffffff" stroke="#2a3f54" stroke-width="1.2"/><line x1="3.5" y1="8" x2="10.5" y2="8" stroke="#2a3f54" stroke-width="1.2"/></svg>"##;
-const WM_MINIMIZE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="3.5" y1="11.5" x2="12.5" y2="11.5" stroke="#2a3f54" stroke-width="1.8" stroke-linecap="round"/></svg>"##;
-const WM_MAXIMIZE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="3" y="3.5" width="10" height="9" rx="0.8" stroke="#2a3f54" stroke-width="1.3"/><line x1="3.5" y1="6" x2="12.5" y2="6" stroke="#2a3f54" stroke-width="1.5"/></svg>"##;
-static JL_PIN_ICON: LazyLock<widget::icon::Handle> = LazyLock::new(|| widget::icon::from_svg_bytes(JL_PIN_SVG).symbolic(false));
-static JL_UNPIN_ICON: LazyLock<widget::icon::Handle> = LazyLock::new(|| widget::icon::from_svg_bytes(JL_UNPIN_SVG).symbolic(false));
-static JL_CLOSE_ICON: LazyLock<widget::icon::Handle> = LazyLock::new(|| widget::icon::from_svg_bytes(JL_CLOSE_SVG).symbolic(false));
-static JL_TASK_ICON: LazyLock<widget::icon::Handle> = LazyLock::new(|| widget::icon::from_svg_bytes(JL_TASK_SVG).symbolic(false));
-static WM_RESTORE_ICON: LazyLock<widget::icon::Handle> = LazyLock::new(|| widget::icon::from_svg_bytes(WM_RESTORE_SVG).symbolic(false));
-static WM_MINIMIZE_ICON: LazyLock<widget::icon::Handle> = LazyLock::new(|| widget::icon::from_svg_bytes(WM_MINIMIZE_SVG).symbolic(false));
-static WM_MAXIMIZE_ICON: LazyLock<widget::icon::Handle> = LazyLock::new(|| widget::icon::from_svg_bytes(WM_MAXIMIZE_SVG).symbolic(false));
-
-fn cached_svg(h: &widget::icon::Handle) -> Element<'static, Message> {
-    widget::icon::icon(h.clone()).size(16).into()
-}
-
-static JL_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("aero-tasks-jump-list-autosize"));
-static WM_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("aero-tasks-window-menu-autosize"));
+static TASK_MENU_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("aero-tasks-task-menu-autosize"));
 const HOVER_DELAY_MS: u64 = 275;
 const CLOSE_GRACE_MS: u64 = 220;
 const DRAG_THRESHOLD_PX: f32 = 6.0;
@@ -143,8 +125,7 @@ impl TaskGroup {
 }
 
 #[derive(Debug, Clone)] struct PreviewPopup { id: window::Id, group_idx: usize, app_id: String, window_count: usize }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)] enum PopupMenuMode { JumpList, WindowMenu }
-#[derive(Debug, Clone)] struct JumpListPopup { id: window::Id, group_idx: usize, win_idx: Option<usize>, mode: PopupMenuMode }
+#[derive(Debug, Clone)] struct TaskMenuPopup { id: window::Id, group_idx: usize, win_idx: Option<usize> }
 #[derive(Debug, Clone)] struct DragState { app_key: String, group_idx: usize, win_idx: Option<usize>, press_x: f32, grab_offset_x: f32, caught_anim: bool, current_x: f32, dragging: bool }
 
 #[derive(Debug, Clone)]
@@ -157,12 +138,12 @@ pub enum Message {
     LeftMouseReleased, ModifiersChanged(keyboard::Modifiers),
     ButtonPress { group_idx: usize, win_idx: Option<usize>, anchor_x: i32, btn_w: i32 },
     ScrollGroup { group_idx: usize, delta: mouse::ScrollDelta },
-    LaunchNewInstance(usize), LaunchDesktopAction(String),
+    LaunchNewInstance(usize), LaunchTask { group_idx: usize, action: Option<String>, gpu: Option<gpu::Preference> },
     ActivateWindow(ExtForeignToplevelHandleV1), WindowAction(WaylandRequest),
     CloseWindow(ExtForeignToplevelHandleV1), CloseGroupWindows(usize, Option<usize>),
     PeekCardEnter { handle: ExtForeignToplevelHandleV1, identifier: String, app_id: String, title: String },
     PeekCardExit(ExtForeignToplevelHandleV1),
-    OpenJumpList { group_idx: usize, win_idx: Option<usize>, anchor_x: i32, btn_w: i32 },
+    OpenTaskMenu { group_idx: usize, win_idx: Option<usize>, anchor_x: i32, btn_w: i32 },
     TogglePinApp(String), TasksConfigUpdated, CaptureTick, FlashTick,
     LaunchTimeout { app_key: String, token: u64 }, ReorderAnimTick, PopupClosed(window::Id),
     PinsUpdated, PanelHeightChanged(u32), PanelPluginsChanged(bool), OpenSettings(&'static str), OpenAeroSettings, Surface(surface::Action<Message>),
@@ -174,8 +155,8 @@ pub struct AeroTasks {
     urgency: UrgencyTracker<ExtWorkspaceHandleV1, ExtForeignToplevelHandleV1>,
     hovered: Option<usize>, hover_glows: HoverGlowState, hover_gen: u64, pending_preview_gen: Option<u64>, preview_popup: Option<PreviewPopup>,
     hover_watch: bool, hover_fast: bool,
-    hovered_preview_win: Option<ExtForeignToplevelHandleV1>, popup_hovered: bool, peek_active: bool, jump_list: Option<JumpListPopup>,
-    launch_flashes: HashMap<String, Instant>, pending_launches: PendingLaunches,
+    hovered_preview_win: Option<ExtForeignToplevelHandleV1>, popup_hovered: bool, peek_active: bool, task_menu: Option<TaskMenuPopup>,
+    launch_flashes: HashMap<String, Instant>, pending_launches: PendingLaunches, gpus: Option<Arc<[gpu::Descriptor]>>,
     thumbnails: HashMap<ExtForeignToplevelHandleV1, image::Handle>, panel_height: u32, output_width: Option<u32>,
     modifiers: keyboard::Modifiers, last_pointer_x: Option<f32>, drag_state: Option<DragState>,
     reorder_anims: HashMap<String, ReorderSnapAnim>, settling_key: Option<String>,
@@ -205,34 +186,27 @@ fn render_closing_group<'a>(gh: &'a ClosingGroupGhost, pm: &PanelMetrics, sx: f3
     Some((w, gap_px, view_task_button_parts(gh.icon_name.as_str(), gh.dominant_rgb, sp)))
 }
 
-fn menu_row<'a>(icon: Element<'a, Message>, label: impl ui::StrArg<'a>, en: bool, msg: Message) -> Element<'a, Message> {
-    let b = cosmic::applet::menu_button(row::with_children(vec![icon, widget::text::body(label.into_cow()).wrapping(cosmic::iced::core::text::Wrapping::None).into()]).spacing(8).align_y(Vertical::Center)).width(Length::Fill);
-    if en { b.on_press(msg).into() } else { b.into() }
+fn desktop_menu_actions(entry: &DesktopEntryData, locales: &[String]) -> Vec<String> {
+    if let Some(path) = &entry.path
+        && let Ok(de) = fde::DesktopEntry::from_path(path.clone(), Some(locales))
+        && let Some(actions) = de.actions()
+    {
+        let mut labels = Vec::new();
+        for action in actions {
+            if action == "new-window" || de.action_entry(action, "Exec").is_none() {
+                continue;
+            }
+            if let Some(name) = de.action_entry_localized(action, "Name", locales) {
+                labels.push(name.into_owned());
+            }
+        }
+        return labels;
+    }
+    entry.desktop_actions.iter().filter(|a| !a.name.eq_ignore_ascii_case("New Window")).map(|a| a.name.clone()).collect()
 }
 
-/// Jump list popup width. Wide enough that "Unpin this program from taskbar" stays on one line
-/// inside the inner card, so the row-count popup height stays exact.
-const JL_POPUP_W: f32 = 304.0;
-const WM_POPUP_W: f32 = 162.0;
-/// Applet menu button: 21 px body line + `space_xxs` (8 px) vertical padding on each side.
-const MENU_ROW_H: f32 = 37.0;
-/// "Tasks" caption: 17 px line + 2 px vertical padding on each side.
-const MENU_HEADER_H: f32 = 21.0;
-const MENU_DIVIDER_H: f32 = 1.0;
-const MENU_CARD_PAD: f32 = 4.0;
-
-/// Exact content height for a menu column: every row, divider and header, the column spacing
-/// and the inner card padding on both sides.
-fn menu_popup_height(items: &[f32], spacing: f32) -> f32 {
-    items.iter().sum::<f32>() + spacing * items.len().saturating_sub(1) as f32 + 2.0 * MENU_CARD_PAD
-}
-
-/// Right-click task menus (jump list and window menu) submit content only on an opaque light
-/// card; the compositor draws the universal Aero glass frame around the popup.
-fn menu_popup<'a>(content: impl Into<Element<'a, Message>>, id: widget::Id, width: f32, height: f32) -> Element<'a, Message> {
-    let card = container(content).width(Length::Fill).padding(MENU_CARD_PAD)
-        .class(ui::box_class(Some(Background::Color(Color::WHITE)), Color::from_rgb8(75, 100, 120), 1.0, 4.0));
-    widget::autosize::autosize(card, id).limits(Limits::NONE.min_width(width).max_width(width).min_height(height).max_height(height)).into()
+fn gpu_preference(entry: &DesktopEntryData) -> gpu::Preference {
+    if entry.prefers_dgpu { gpu::Preference::NonDefault } else { gpu::Preference::Default }
 }
 
 
@@ -427,7 +401,7 @@ impl AeroTasks {
         self.clear_peek(); self.hovered_preview_win = None; self.popup_hovered = false; self.pending_preview_gen = None; self.thumbnails.clear();
     }
     fn close_preview(&mut self) -> app::Task<Message> { self.clear_preview_state(); ui::destroy_popup(self.preview_popup.take().map(|p| p.id)) }
-    fn close_jl(&mut self) -> app::Task<Message> { ui::destroy_popup(self.jump_list.take().map(|j| j.id)) }
+    fn close_task_menu(&mut self) -> app::Task<Message> { ui::destroy_popup(self.task_menu.take().map(|m| m.id)) }
 
     fn is_visible_on_active_ws(&self, w: &ToplevelInfo) -> bool {
         self.active_ws.is_empty()
@@ -643,7 +617,7 @@ impl AeroTasks {
     }
 
     fn schedule_preview(&mut self, gi: usize) -> app::Task<Message> {
-        if self.groups.get(gi).is_none_or(|g| !g.has_visible_windows(&self.active_ws)) || !should_allow_hover_preview(self.drag_state.is_some(), self.jump_list.is_some(), true) { return Task::none(); }
+        if self.groups.get(gi).is_none_or(|g| !g.has_visible_windows(&self.active_ws)) || !should_allow_hover_preview(self.drag_state.is_some(), self.task_menu.is_some(), true) { return Task::none(); }
         if self.preview_popup.is_some() { return self.open_preview(gi); }
         self.hover_gen = self.hover_gen.wrapping_add(1);
         let token = self.hover_gen; self.pending_preview_gen = Some(token);
@@ -657,7 +631,9 @@ impl AeroTasks {
         Task::perform(async { tokio::time::sleep(Duration::from_millis(CLOSE_GRACE_MS)).await }, move |_| cosmic::Action::App(Message::ClosePreviewIfUnhovered(tok)))
     }
 
-    fn spawn_group(&mut self, idx: usize) -> app::Task<Message> {
+    fn spawn_group(&mut self, idx: usize) -> app::Task<Message> { self.spawn_group_action(idx, None, None) }
+
+    fn spawn_group_action(&mut self, idx: usize, action: Option<String>, gpu_override: Option<gpu::Preference>) -> app::Task<Message> {
         let Some((id, pinned, entry)) = self.groups.get(idx).map(|g| (g.app_id.clone(), g.pinned, g.desktop_entry.clone())) else { return Task::none() };
         self.launch_flashes.insert(id.to_lowercase(), Instant::now());
         let to = if pinned {
@@ -665,7 +641,12 @@ impl AeroTasks {
             Task::perform(async { tokio::time::sleep(Duration::from_millis(LAUNCH_PENDING_TIMEOUT_MS)).await }, move |_| cosmic::Action::App(Message::LaunchTimeout { app_key: ak.clone(), token: tok }))
         } else { Task::none() };
         if let Some(e) = entry {
-            tokio::spawn(async move { if let Ok(c) = zbus::Connection::session().await { let _ = cosmic_launch::spawn(&c, &e, None, &[], None, Vec::new(), &[] as &[String]).await; } });
+            let gpus = self.gpus.clone();
+            tokio::spawn(async move {
+                if let Ok(c) = zbus::Connection::session().await {
+                    let _ = cosmic_launch::spawn(&c, &e, action.as_deref(), gpus.as_deref().unwrap_or_default(), gpu_override, Vec::new(), &[] as &[String]).await;
+                }
+            });
         }
         to
     }
@@ -682,7 +663,7 @@ impl AeroTasks {
 
     fn click_slot(&mut self, gi: usize, wi: Option<usize>) -> app::Task<Message> {
         self.hover_gen = self.hover_gen.wrapping_add(1); self.pending_preview_gen = None;
-        let cjl = self.close_jl();
+        let cjl = self.close_task_menu();
         if self.modifiers.shift() { return Task::batch([cjl, self.close_preview(), self.spawn_group(gi)]); }
         let vlen = self.groups.get(gi).map_or(0, |g| g.visible_window_count(&self.active_ws));
         if self.modifiers.control() && vlen > 0 { self.cycle_window(gi, true); return Task::batch([cjl, self.close_preview()]); }
@@ -736,7 +717,7 @@ impl AeroTasks {
             if let Some(d) = self.drag_state.as_mut() { d.group_idx = tgt; }
             self.layout_dirty = true;
         }
-        if started { Task::batch([self.close_preview(), self.close_jl()]) } else { Task::none() }
+        if started { Task::batch([self.close_preview(), self.close_task_menu()]) } else { Task::none() }
     }
 
     fn finish_drag(&mut self, d: DragState) {
@@ -778,37 +759,52 @@ impl AeroTasks {
         row::with_children(cards).spacing(l.card_gap).into()
     }
 
-    fn view_jl(&self, jl: &JumpListPopup) -> Element<'_, Message> {
-        let Some(g) = self.groups.get(jl.group_idx) else { return widget::space::horizontal().into() };
-        if jl.mode == PopupMenuMode::WindowMenu {
-            let Some(w) = jl.win_idx.and_then(|i| g.windows.get(i)).or_else(|| g.foremost(&self.active_ws).map(|(_, w)| w)) else { return widget::space::horizontal().into() };
-            let (min, max, h) = (TaskGroup::window_is_minimized(w), TaskGroup::window_is_maximized(w), &w.foreign_toplevel);
-            let card = container(column::with_children(vec![
-                menu_row(cached_svg(&WM_RESTORE_ICON), "Restore", min || max, Message::WindowAction(WaylandRequest::Restore(h.clone()))),
-                menu_row(cached_svg(&WM_MINIMIZE_ICON), "Minimize", !min, Message::WindowAction(WaylandRequest::Minimize(h.clone()))),
-                menu_row(cached_svg(&WM_MAXIMIZE_ICON), "Maximize", !max, Message::WindowAction(WaylandRequest::Maximize(h.clone()))),
-                widget::divider::horizontal::default().into(), menu_row(cached_svg(&JL_CLOSE_ICON), "Close", true, Message::CloseWindow(h.clone())),
-            ]).spacing(2).width(Length::Fill)).width(Length::Fixed(WM_POPUP_W));
-            let h = menu_popup_height(&[MENU_ROW_H, MENU_ROW_H, MENU_ROW_H, MENU_DIVIDER_H, MENU_ROW_H], 2.0);
-            return menu_popup(card, WM_ID.clone(), WM_POPUP_W, h);
+    fn build_task_menu(&self, group_idx: usize, win_idx: Option<usize>) -> TaskMenu<Message> {
+        let Some(g) = self.groups.get(group_idx) else { return TaskMenu::default(); };
+        let vis = g.visible_windows(&self.active_ws);
+        let vc = vis.len();
+        let mut menu = TaskMenu::default();
+        if let Some(e) = g.desktop_entry.as_ref().filter(|e| e.exec.is_some()) {
+            if vc > 0 {
+                menu.launch.push(TaskMenuEntry::new("New Window", Message::LaunchTask { group_idx, action: None, gpu: None }));
+            } else if let Some(gpus) = self.gpus.as_ref() {
+                let default_idx = gpu_preference(e).preferred(gpus);
+                for (i, desc) in gpus.iter().enumerate() {
+                    let suffix = if Some(i) == default_idx { " (Default)" } else { "" };
+                    let gpu_pref = (Some(i) != default_idx).then_some(gpu::Preference::Id(i));
+                    menu.launch.push(TaskMenuEntry::new(format!("Run on {}{}", desc.name, suffix), Message::LaunchTask { group_idx, action: None, gpu: gpu_pref }));
+                }
+            } else {
+                menu.launch.push(TaskMenuEntry::new("Run", Message::LaunchTask { group_idx, action: None, gpu: None }));
+            }
+            for label in desktop_menu_actions(e, &self.locales) {
+                menu.launch.push(TaskMenuEntry::new(label.clone(), Message::LaunchTask { group_idx, action: Some(label), gpu: None }));
+            }
         }
-        let mut rows = Vec::new();
-        let mut items = Vec::new();
-        if let Some(e) = &g.desktop_entry && !e.desktop_actions.is_empty() {
-            rows.push(container(widget::text::caption("Tasks")).padding([2, 8]).into());
-            items.push(MENU_HEADER_H);
-            for a in e.desktop_actions.iter().take(6) { rows.push(menu_row(cached_svg(&JL_TASK_ICON), &a.name, true, Message::LaunchDesktopAction(a.exec.clone()))); items.push(MENU_ROW_H); }
-            rows.push(widget::divider::horizontal::default().into());
-            items.push(MENU_DIVIDER_H);
+        for (_, w) in &vis {
+            let title = if w.title.is_empty() { g.display_name.clone() } else { w.title.clone() };
+            menu.windows.push(TaskMenuEntry::new(title, Message::ActivateWindow(w.foreign_toplevel.clone())));
         }
-        rows.push(menu_row(widget::icon::icon(g.menu_icon_handle()).size(16).into(), &g.display_name, true, Message::LaunchNewInstance(jl.group_idx)));
-        let (ps, pl) = if g.pinned { (&*JL_UNPIN_ICON, "Unpin this program from taskbar") } else { (&*JL_PIN_ICON, "Pin this program to taskbar") };
-        rows.push(menu_row(cached_svg(ps), pl, true, Message::TogglePinApp(g.app_id.clone())));
-        items.extend([MENU_ROW_H, MENU_ROW_H]);
-        let vc = g.visible_window_count(&self.active_ws);
-        if vc > 0 { rows.push(menu_row(cached_svg(&JL_CLOSE_ICON), if jl.win_idx.is_some() || vc == 1 { "Close window" } else { "Close all windows" }, true, Message::CloseGroupWindows(jl.group_idx, jl.win_idx))); items.push(MENU_ROW_H); }
-        let card = container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill);
-        menu_popup(card, JL_ID.clone(), JL_POPUP_W, menu_popup_height(&items, 3.0))
+        if self.modifiers.shift() && vc > 0 {
+            if let Some(w) = win_idx.and_then(|i| g.windows.get(i)).or_else(|| g.foremost(&self.active_ws).map(|(_, w)| w)) {
+                let (min, max, h) = (TaskGroup::window_is_minimized(w), TaskGroup::window_is_maximized(w), &w.foreign_toplevel);
+                menu.window_actions.push(TaskMenuEntry::new("Restore", Message::WindowAction(WaylandRequest::Restore(h.clone()))).enabled(min || max));
+                menu.window_actions.push(TaskMenuEntry::new("Minimize", Message::WindowAction(WaylandRequest::Minimize(h.clone()))).enabled(!min));
+                menu.window_actions.push(TaskMenuEntry::new("Maximize", Message::WindowAction(WaylandRequest::Maximize(h.clone()))).enabled(!max));
+                menu.window_actions.push(TaskMenuEntry::new("Close", Message::CloseWindow(h.clone())));
+            }
+        } else if vc > 1 && let Some(w) = win_idx.and_then(|i| g.windows.get(i)) {
+            menu.window_actions.push(TaskMenuEntry::new("Close window", Message::CloseWindow(w.foreign_toplevel.clone())));
+        }
+        menu.pin = Some(TaskMenuEntry::new("Pin to app tray", Message::TogglePinApp(g.app_id.clone())).checked(g.pinned));
+        if vc > 0 {
+            menu.quit = Some(TaskMenuEntry::new(if vc == 1 { "Quit" } else { "Quit All" }, Message::CloseGroupWindows(group_idx, None)));
+        }
+        menu
+    }
+
+    fn view_task_menu(&self, tm: &TaskMenuPopup) -> Element<'_, Message> {
+        self.build_task_menu(tm.group_idx, tm.win_idx).view(TASK_MENU_ID.clone(), TASK_MENU_WIDTH)
     }
 
     fn handle_message(&mut self, msg: Message) -> app::Task<Message> {
@@ -909,7 +905,7 @@ impl AeroTasks {
                                 self.hovered = Some(hit.slot_idx);
                                 if entered
                                     || (self.preview_popup.is_none()
-                                        && self.jump_list.is_none()
+                                        && self.task_menu.is_none()
                                         && self.pending_preview_gen.is_none()
                                         && self.groups.get(hit.group_idx).is_some_and(|g| g.has_visible_windows(&self.active_ws)))
                                 {
@@ -933,7 +929,7 @@ impl AeroTasks {
                 }
                 return task;
             }
-            Message::PreviewDelayElapsed { group_idx, token } if self.pending_preview_gen == Some(token) && self.hover_gen == token && should_allow_hover_preview(self.drag_state.is_some(), self.jump_list.is_some(), self.hovered.is_some()) => {
+            Message::PreviewDelayElapsed { group_idx, token } if self.pending_preview_gen == Some(token) && self.hover_gen == token && should_allow_hover_preview(self.drag_state.is_some(), self.task_menu.is_some(), self.hovered.is_some()) => {
                 self.pending_preview_gen = None; return self.open_preview(group_idx);
             }
             Message::PreviewDelayElapsed { .. } => {}
@@ -955,47 +951,39 @@ impl AeroTasks {
             Message::PeekCardEnter { handle, identifier, app_id, title } => { self.hovered_preview_win = Some(handle); self.peek_active = true; send_peek_window(&identifier, &app_id, &title); }
             Message::PeekCardExit(h) if self.hovered_preview_win.as_ref() == Some(&h) => { self.hovered_preview_win = None; self.clear_peek(); }
             Message::PeekCardExit(_) => {}
-            Message::LaunchNewInstance(i) => return Task::batch([self.close_jl(), self.close_preview(), self.spawn_group(i)]),
-            Message::LaunchDesktopAction(exec) => {
-                let c = self.close_jl();
-                let cmd: String = exec.split_whitespace().filter(|t| !matches!(*t, "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%i" | "%c" | "%k" | "%v" | "%m")).collect::<Vec<_>>().join(" ");
-                if !cmd.is_empty() {
-                    let mut command = std::process::Command::new("sh");
-                    command.arg("-c").arg(cmd).env_remove("ICED_BACKEND");
-                    let _ = aero_common::process::spawn_and_reap(&mut command);
-                }
-                return c;
+            Message::LaunchNewInstance(i) => return Task::batch([self.close_task_menu(), self.close_preview(), self.spawn_group(i)]),
+            Message::LaunchTask { group_idx, action, gpu: gpu_pref } => return Task::batch([self.close_task_menu(), self.close_preview(), self.spawn_group_action(group_idx, action, gpu_pref)]),
+            Message::ActivateWindow(h) => {
+                self.hover_gen = self.hover_gen.wrapping_add(1); self.clear_peek(); self.send_req(WaylandRequest::Activate(h));
+                return Task::batch([self.close_task_menu(), self.close_preview()]);
             }
-            Message::ActivateWindow(h) => { self.hover_gen = self.hover_gen.wrapping_add(1); self.clear_peek(); self.send_req(WaylandRequest::Activate(h)); return self.close_preview(); }
-            Message::WindowAction(r) => { let c = self.close_jl(); self.send_req(r); return c; }
-            Message::CloseWindow(h) => { let c = self.close_jl(); if self.hovered_preview_win.as_ref() == Some(&h) { self.hovered_preview_win = None; self.clear_peek(); } self.send_req(WaylandRequest::Close(h)); return c; }
+            Message::WindowAction(r) => { let c = self.close_task_menu(); self.send_req(r); return c; }
+            Message::CloseWindow(h) => { let c = self.close_task_menu(); if self.hovered_preview_win.as_ref() == Some(&h) { self.hovered_preview_win = None; self.clear_peek(); } self.send_req(WaylandRequest::Close(h)); return c; }
             Message::CloseGroupWindows(gi, wi) => {
-                let c = self.close_jl();
+                let c = self.close_task_menu();
                 let hs: Vec<_> = self.groups.get(gi).map(|g| match wi { Some(i) => g.windows.get(i).map(|w| w.foreign_toplevel.clone()).into_iter().collect(), None => g.visible_windows(&self.active_ws).into_iter().map(|(_, w)| w.foreign_toplevel.clone()).collect() }).unwrap_or_default();
                 for h in hs { self.send_req(WaylandRequest::Close(h)); }
                 return c;
             }
-            Message::OpenJumpList { group_idx: gi, win_idx: wi, anchor_x: ax, btn_w: bw } if !self.is_dragging() => {
+            Message::OpenTaskMenu { group_idx: gi, win_idx: wi, anchor_x: ax, btn_w: bw } if !self.is_dragging() => {
                 self.hover_gen = self.hover_gen.wrapping_add(1);
-                let (c1, c2) = (self.close_preview(), self.close_jl());
-                let Some(g) = self.groups.get(gi) else { return Task::batch([c1, c2]) };
-                let vc = g.visible_window_count(&self.active_ws);
-                let mode = if self.modifiers.shift() && vc > 0 { PopupMenuMode::WindowMenu } else { PopupMenuMode::JumpList };
-                let (pw, eh) = match mode { PopupMenuMode::WindowMenu => (178u32, 134u32), PopupMenuMode::JumpList => { let a = g.desktop_entry.as_ref().map_or(0, |e| e.desktop_actions.len().min(6)); (JL_POPUP_W as u32, (116 + a * 29 + usize::from(a > 0) * 22 + usize::from(vc > 0) * 29) as u32) } };
+                let (c1, c2) = (self.close_preview(), self.close_task_menu());
+                if self.groups.get(gi).is_none() { return Task::batch([c1, c2]); }
+                let (pw, eh) = (TASK_MENU_WIDTH as u32, self.build_task_menu(gi, wi).height());
                 let bh = PanelMetrics::for_height(self.panel_height).bar_h.round() as i32;
                 let open = surface::surface_task(surface::action::app_popup(
                     |_| surface::action::LiveSettings { blur: Some(false), ..Default::default() },
                     move |app: &mut Self| {
                         let id = window::Id::unique();
-                        app.jump_list = Some(JumpListPopup { id, group_idx: gi, win_idx: wi, mode });
+                        app.task_menu = Some(TaskMenuPopup { id, group_idx: gi, win_idx: wi });
                         let s = app.core.applet.get_popup_settings(app.core.main_window_id().unwrap(), id, None, None, None);
-                        ui::configure_taskbar_popup(s, Limits::NONE.min_width(pw as f32).max_width(pw as f32).min_height(1.0).max_height((eh + 120) as f32), true, Rectangle { x: ax, y: 0, width: bw.max(30), height: bh }, TASKBAR_POPUP_GAP_PX, (Anchor::Top, Gravity::Top))
+                        ui::configure_taskbar_popup(s, Limits::NONE.min_width(pw as f32).max_width(pw as f32).min_height(1.0).max_height((eh + 120.0) as f32), true, Rectangle { x: ax, y: 0, width: bw.max(30), height: bh }, TASKBAR_POPUP_GAP_PX, (Anchor::Top, Gravity::Top))
                     }, None,
                 ));
                 return Task::batch([c1, c2, open]);
             }
-            Message::OpenJumpList { .. } => {}
-            Message::TogglePinApp(id) => { let c = self.close_jl(); if let Ok((u, _)) = toggle_pinned_task(&id) { self.sync_pins(u); } return c; }
+            Message::OpenTaskMenu { .. } => {}
+            Message::TogglePinApp(id) => { let c = self.close_task_menu(); if let Ok((u, _)) = toggle_pinned_task(&id) { self.sync_pins(u); } return c; }
             Message::TasksConfigUpdated => { self.config = load_tasks_config(); self.has_custom_panel_applets = panel_has_custom_center_or_trailing_left_applets(); self.task_anims.clear(); self.hovered = None; self.hover_glows.clear_all(); self.hover_watch = false; self.hover_fast = false; crate::hover::reset_pointer(); self.layout_dirty = true; }
             Message::PanelHeightChanged(h) => { self.panel_height = h; self.has_custom_panel_applets = panel_has_custom_center_or_trailing_left_applets(); self.task_anims.clear(); self.hovered = None; self.hover_glows.clear_all(); self.hover_watch = false; self.hover_fast = false; crate::hover::reset_pointer(); self.layout_dirty = true; }
             Message::PanelPluginsChanged(v) => { self.has_custom_panel_applets = v; }
@@ -1019,7 +1007,7 @@ impl AeroTasks {
             }
             Message::PopupClosed(id) => {
                 if self.preview_popup.as_ref().is_some_and(|p| p.id == id) { self.preview_popup = None; self.clear_preview_state(); }
-                if self.jump_list.as_ref().is_some_and(|j| j.id == id) { self.jump_list = None; }
+                if self.task_menu.as_ref().is_some_and(|m| m.id == id) { self.task_menu = None; }
             }
             Message::PinsUpdated => if self.drag_state.is_none() { self.sync_pins(load_pinned_tasks()); },
             Message::OpenSettings(p) => ui::spawn_settings_clean_env(Some(p)),
@@ -1042,11 +1030,15 @@ impl cosmic::Application for AeroTasks {
         crate::hover::reset_pointer();
         let loc = fde::get_languages_from_env();
         let groups = load_pinned_tasks().into_iter().map(|p| TaskGroup::from_app(&loc, p.clone(), p, true, Vec::new())).collect();
+        let gpus: Option<Arc<[gpu::Descriptor]>> = futures::executor::block_on(async {
+            let sys = zbus::Connection::system().await.ok()?;
+            cosmic_launch::gpu::enumerate(&sys).await.map(|iter| Arc::from(iter.collect::<Vec<_>>()))
+        });
         (Self {
             core, locales: Arc::from(loc), tx: None, config: load_tasks_config(), groups, active_ws: HashSet::new(),
             initial_sync_done: false, urgency: UrgencyTracker::default(),
             hovered: None, hover_glows: HoverGlowState::default(), hover_watch: false, hover_fast: false, hover_gen: 0, pending_preview_gen: None, preview_popup: None, hovered_preview_win: None, popup_hovered: false,
-            peek_active: false, jump_list: None, launch_flashes: HashMap::new(), pending_launches: PendingLaunches::default(),
+            peek_active: false, task_menu: None, launch_flashes: HashMap::new(), pending_launches: PendingLaunches::default(), gpus,
             thumbnails: HashMap::new(), panel_height: panel_height_px(), output_width: None, modifiers: keyboard::Modifiers::empty(),
             last_pointer_x: None, drag_state: None, reorder_anims: HashMap::new(), settling_key: None,
             task_anims: TaskAnimState::default(), last_scroll_at: None,
@@ -1054,7 +1046,7 @@ impl cosmic::Application for AeroTasks {
         }, Task::none())
     }
     fn on_close_requested(&self, id: window::Id) -> Option<Message> { Some(Message::PopupClosed(id)) }
-    fn on_escape(&mut self) -> app::Task<Message> { Task::batch([self.close_jl(), self.close_preview()]) }
+    fn on_escape(&mut self) -> app::Task<Message> { Task::batch([self.close_task_menu(), self.close_preview()]) }
     fn style(&self) -> Option<cosmic::iced::theme::Style> { Some(cosmic::applet::style()) }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -1307,13 +1299,13 @@ impl cosmic::Application for AeroTasks {
     }
 
     fn view_window(&self, id: window::Id) -> Element<'_, Message> {
-        if let Some(jl) = &self.jump_list && jl.id == id { return self.view_jl(jl); }
+        if let Some(tm) = &self.task_menu && tm.id == id { return self.view_task_menu(tm); }
         if let Some(p) = &self.preview_popup && p.id == id { return self.view_preview(p); }
         widget::space::horizontal().into()
     }
 }
 
-fn should_allow_hover_preview(press_or_drag: bool, jl: bool, hov: bool) -> bool { !press_or_drag && !jl && hov }
+fn should_allow_hover_preview(press_or_drag: bool, task_menu: bool, hov: bool) -> bool { !press_or_drag && !task_menu && hov }
 
 #[cfg(test)]
 mod click_preview_tests {

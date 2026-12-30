@@ -15,6 +15,7 @@ pub mod preview_layout;
 pub mod process;
 pub mod radial_glow;
 pub mod screencopy;
+pub mod task_menu;
 pub mod tasks_config;
 pub mod ui;
 pub mod workspace_preview;
