@@ -5,7 +5,6 @@ use std::sync::LazyLock;
 
 use crate::color::SKY_GLASS_PRESET;
 use crate::dwm::{glass_overlay_stops, hsv_to_rgb};
-use crate::pins::xdg_config_dir;
 use crate::prelude::*;
 use ::image as image_crate;
 use cosmic::iced::ContentFit;
@@ -19,7 +18,7 @@ pub struct CornerGlowSprites { pub top_left: image::Handle, pub top_right: image
 static CORNER_GLOW: LazyLock<CornerGlowSprites> = LazyLock::new(load_corner_glow_sprites);
 
 fn glass_key(key: &str) -> Option<String> {
-    std::fs::read_to_string(xdg_config_dir().join("cosmic/com.aerospace.AeroGlass/v1").join(key)).ok().map(|s| s.trim().to_string())
+    std::fs::read_to_string(crate::config::glass_config_dir().join(key)).ok().map(|s| s.trim().to_string())
 }
 
 fn glass_key_f32(key: &str, default: f32) -> f32 {

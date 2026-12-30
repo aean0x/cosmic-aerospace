@@ -3,15 +3,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use aero_common::screencopy::{CaptureFrameData, CaptureSessionData, ThumbnailCapturer};
-use cctk::screencopy::{CaptureFrame, CaptureSession, FailureReason, Formats, Frame, ScreencopyHandler, ScreencopyState};
+use aero_common::screencopy::ThumbnailCapturer;
+use cctk::screencopy::ScreencopyState;
 use cctk::sctk::output::{OutputHandler, OutputState};
 use cctk::sctk::reexports::{calloop, calloop_wayland_source::WaylandSource};
 use cctk::sctk::registry::{ProvidesRegistryState, RegistryState};
 use cctk::sctk::shm::{Shm, ShmHandler};
 use cctk::toplevel_info::{ToplevelInfoHandler, ToplevelInfoState};
-use cctk::wayland_client::protocol::{wl_buffer, wl_output::WlOutput, wl_shm_pool};
-use cctk::wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, globals::registry_queue_init};
+use cctk::wayland_client::protocol::wl_output::WlOutput;
+use cctk::wayland_client::{Connection, Proxy, QueueHandle, globals::registry_queue_init};
 use cctk::wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
 use cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1};
 use cctk::workspace::{WorkspaceHandler, WorkspaceState};
@@ -104,14 +104,6 @@ impl OutputHandler for AppData {
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {}
 }
 impl ShmHandler for AppData { fn shm_state(&mut self) -> &mut Shm { self.shm.as_mut().expect("wl_shm bound") } }
-impl ScreencopyHandler for AppData {
-    fn screencopy_state(&mut self) -> &mut ScreencopyState { &mut self.screencopy }
-    fn init_done(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &CaptureSession, f: &Formats) { if let Some(d) = s.data::<CaptureSessionData>() { d.note_formats(f); } }
-    fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, frame: Frame) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_ready(frame.transform); } }
-    fn failed(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, r: WEnum<FailureReason>) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_failed(r); } }
-    fn stopped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &CaptureSession) {}
-}
-impl Dispatch<wl_shm_pool::WlShmPool, ()> for AppData { fn event(_: &mut Self, _: &wl_shm_pool::WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {} }
 impl ToplevelInfoHandler for AppData {
     fn toplevel_info_state(&mut self) -> &mut ToplevelInfoState { self.toplevel_info.as_mut().expect("toplevel info bound") }
     fn new_toplevel(&mut self, _: &Connection, _: &QueueHandle<Self>, t: &ExtForeignToplevelHandleV1) {
@@ -146,8 +138,7 @@ cctk::sctk::delegate_registry!(AppData);
 cctk::delegate_workspace!(AppData);
 cctk::sctk::delegate_shm!(AppData);
 cctk::delegate_toplevel_info!(AppData);
-cctk::delegate_screencopy!(AppData);
-delegate_noop!(AppData: ignore wl_buffer::WlBuffer);
+aero_common::impl_screencopy_boilerplate!(AppData);
 
 pub fn subscription() -> cosmic::iced::Subscription<WaylandUpdate> {
     aero_common::spawn_wayland_subscription::<AppData, _, _>(16, WaylandUpdate::Ready, run_wayland_loop)

@@ -3,13 +3,20 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 use crate::save_ron_atomic;
 
-pub fn default_pinned_tasks() -> Vec<String> { ["com.system76.CosmicFiles", "com.system76.CosmicTerm", "firefox"].into_iter().map(String::from).collect() }
+pub const COSMIC_APPLIST_CONFIG_ID: &str = "com.system76.CosmicAppList";
+const APP_FILES: &str = "com.system76.CosmicFiles";
+const APP_TERM: &str = "com.system76.CosmicTerm";
+const APP_FIREFOX: &str = "firefox";
+pub const DEFAULT_TASKBAR_PINS: &[&str] = &[APP_FILES, APP_TERM, APP_FIREFOX];
+pub const DEFAULT_START_FAVORITES: &[&str] = &[APP_FIREFOX, APP_FILES, APP_TERM, "com.system76.CosmicEdit", "com.system76.CosmicSettings"];
+
+pub fn default_pinned_tasks() -> Vec<String> { DEFAULT_TASKBAR_PINS.iter().map(|&s| String::from(s)).collect() }
 pub fn xdg_config_dir() -> PathBuf {
     std::env::var("XDG_CONFIG_HOME").ok().filter(|s| !s.is_empty()).map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".config"))
 }
 pub fn pinned_tasks_path() -> PathBuf { xdg_config_dir().join("aerospace/pinned-tasks.ron") }
-pub fn cosmic_applist_favorites_path() -> PathBuf { xdg_config_dir().join("cosmic/com.system76.CosmicAppList/v1/favorites") }
+pub fn cosmic_applist_favorites_path() -> PathBuf { xdg_config_dir().join("cosmic").join(COSMIC_APPLIST_CONFIG_ID).join("v1/favorites") }
 pub fn dedupe_pins(pins: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(pins.len());
     for id in pins {

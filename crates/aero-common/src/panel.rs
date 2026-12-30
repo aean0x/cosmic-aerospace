@@ -40,7 +40,7 @@ pub fn panel_has_custom_center_or_trailing_left_applets() -> bool {
     if fs::read_to_string(dir.join("plugins_center")).ok().is_some_and(|s| !matches!(s.trim(), "" | "None" | "Some([])")) { return true; }
     fs::read_to_string(dir.join("plugins_wings")).ok()
         .and_then(|s| ron::from_str::<Option<(Vec<String>, Vec<String>)>>(s.trim()).ok()).flatten()
-        .is_some_and(|(left, _)| left.iter().position(|id| id == "com.aerospace.AeroTasks").is_some_and(|p| p + 1 < left.len()))
+        .is_some_and(|(left, _)| left.iter().position(|id| id == crate::tasks_config::AERO_TASKS_CONFIG_ID).is_some_and(|p| p + 1 < left.len()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,6 +73,7 @@ impl PanelMetrics {
     pub fn orb_sprite_w(&self) -> f32 { (self.start_slot_w - 2.0).max(1.0) }
     pub fn orb_overflow_px(&self) -> f32 { (self.orb_size - self.bar_h).max(0.0) }
     pub fn orb_bleed_px(&self) -> f32 { self.orb_overflow_px().round() }
+    #[cfg(test)]
     pub fn orb_screen_edge_clip_px(&self) -> f32 { (self.orb_overflow_px() - self.orb_bleed_px()).max(0.0) }
 }
 

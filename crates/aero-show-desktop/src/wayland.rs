@@ -5,11 +5,10 @@ use std::time::{Duration, Instant};
 use cctk::sctk::reexports::{calloop, calloop_wayland_source::WaylandSource};
 use cctk::sctk::registry::{ProvidesRegistryState, RegistryState};
 use cctk::toplevel_info::{ToplevelInfoHandler, ToplevelInfoState};
-use cctk::toplevel_management::{ToplevelManagerHandler, ToplevelManagerState};
-use cctk::wayland_client::{Connection, QueueHandle, WEnum, globals::registry_queue_init};
+use cctk::toplevel_management::ToplevelManagerState;
+use cctk::wayland_client::{Connection, QueueHandle, globals::registry_queue_init};
 use cctk::wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
 use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1::{self, ZcosmicToplevelHandleV1};
-use cosmic_protocols::toplevel_management::v1::client::zcosmic_toplevel_manager_v1;
 use futures::{SinkExt, channel::mpsc};
 
 const MINIMIZE_SETTLE_GRACE: Duration = Duration::from_millis(350);
@@ -96,13 +95,9 @@ impl ToplevelInfoHandler for AppData {
         if let Some(id) = self.foreign_ids.remove(t) && self.tracker.on_toplevel_closed(&id) { self.emit(false); }
     }
 }
-impl ToplevelManagerHandler for AppData {
-    fn toplevel_manager_state(&mut self) -> &mut ToplevelManagerState { &mut self.toplevel_manager_state }
-    fn capabilities(&mut self, _: &Connection, _: &QueueHandle<Self>, _: Vec<WEnum<zcosmic_toplevel_manager_v1::ZcosmicToplelevelManagementCapabilitiesV1>>) {}
-}
 cctk::sctk::delegate_registry!(AppData);
 cctk::delegate_toplevel_info!(AppData);
-cctk::delegate_toplevel_manager!(AppData);
+aero_common::impl_empty_toplevel_manager_boilerplate!(AppData, toplevel_manager_state);
 
 pub fn subscription() -> cosmic::iced::Subscription<ShowDesktopUpdate> {
     aero_common::spawn_wayland_subscription::<AppData, _, _>(32, ShowDesktopUpdate::Ready, run_event_loop)

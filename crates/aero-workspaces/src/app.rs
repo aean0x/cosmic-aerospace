@@ -7,7 +7,7 @@ use aero_common::glass_tile::{BLOOM_STEPS, CLICK_PEAK_GLOW, GlassTileState, Tile
 use cosmic::iced::platform_specific::shell::commands::blur as wayland_blur;
 use cosmic::iced::{Point, Size};
 use aero_common::prelude::*;
-use aero_common::preview_layout::{preview_close_button, preview_corner_overlay};
+use aero_common::preview_layout::{preview_card_colors, preview_card_visual, preview_close_button, preview_corner_overlay};
 use aero_common::workspace_preview::{POPOVER_CLOSE_GRACE_MS, WorkspacePopoverLayout, hover_open_delay_ms, workspace_popover_layout};
 use aero_common::{define_config_watch, write_atomic};
 use cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::ExtWorkspaceHandleV1;
@@ -132,8 +132,7 @@ pub enum Message {
 
 /// Right-click menu popup owned by the applet.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-struct ContextMenuPopup { id: window::Id, anchor: (i32, i32) }
+struct ContextMenuPopup { id: window::Id }
 
 /// Click sparkle in flight: tile, start time, and the glow level it started from (no dip).
 #[derive(Debug, Clone, Copy)]
@@ -261,7 +260,7 @@ impl AeroWorkspaces {
         let Some(parent) = self.core.main_window_id() else { return Task::none() };
         let close = ui::destroy_popup(self.context_menu.take().map(|m| m.id));
         let (w, h, id) = (MENU_WIDTH, self.menu_height(), window::Id::unique());
-        self.context_menu = Some(ContextMenuPopup { id, anchor });
+        self.context_menu = Some(ContextMenuPopup { id });
         let (ax, ay) = anchor;
         let open = surface::surface_task(surface::action::app_popup(
             |_| surface::action::LiveSettings { blur: Some(false), ..Default::default() },
@@ -430,18 +429,18 @@ impl AeroWorkspaces {
         let num = preview_corner_overlay(ui::shadow_txt1((idx + 1).to_string(), 11.0, true, (1.0, 1.0), 0.9, false), l.thumb_w, l.thumb_h, false);
         let mut layers: Vec<Element<'a, Message>> = vec![media, num];
         if ws.is_some() { layers.push(preview_corner_overlay(preview_close_button(Message::CloseWorkspace(idx)), l.thumb_w, l.thumb_h, true)); }
-        let tf = container(stack(layers).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)))
-            .padding(1).class(ui::box_class(Some(Background::Color(Color::from_rgba(0.03, 0.08, 0.14, 0.45))), Color::from_rgba(1.0, 1.0, 1.0, 0.36), 1.0, 2.0));
-        // Activity / urgency shades the preview card border orange; the active workspace gets the lit Aero card.
-        let (bg, border) = if attention {
-            (ui::vgrad(&[(0.0, Color::from_rgba(1.0, 0.86, 0.62, 0.30)), (1.0, Color::from_rgba(1.0, 0.62, 0.22, 0.26))]), Color::from_rgba(1.0, 0.58, 0.12, 0.95))
-        } else if active {
-            (ui::vgrad(&[(0.0, Color::from_rgba(0.90, 0.96, 1.0, 0.34)), (1.0, Color::from_rgba(0.45, 0.74, 0.98, 0.26))]), Color::from_rgba(0.56, 0.80, 1.0, 0.86))
-        } else if hovered {
-            (ui::vgrad(&[(0.0, Color::from_rgba(0.94, 0.95, 0.96, 0.28)), (1.0, Color::from_rgba(0.66, 0.69, 0.73, 0.23))]), Color::from_rgba(0.84, 0.86, 0.89, 0.82))
+        // Activity / urgency shades the preview card border orange; other states share preview_card_colors.
+        let (bg, border, tc) = if attention {
+            (
+                ui::vgrad(&[(0.0, Color::from_rgba(1.0, 0.86, 0.62, 0.30)), (1.0, Color::from_rgba(1.0, 0.62, 0.22, 0.26))]),
+                Color::from_rgba(1.0, 0.58, 0.12, 0.95),
+                Color::from_rgba(1.0, 1.0, 1.0, 0.36),
+            )
         } else {
-            (ui::vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.07)), (1.0, Color::from_rgba(0.88, 0.94, 1.0, 0.03))]), Color::from_rgba(1.0, 1.0, 1.0, 0.16))
+            preview_card_colors(preview_card_visual(active, hovered))
         };
+        let tf = container(stack(layers).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)))
+            .padding(1).class(ui::box_class(Some(Background::Color(Color::from_rgba(0.03, 0.08, 0.14, 0.45))), tc, 1.0, 2.0));
         let card = container(tf)
             .width(Length::Fixed(l.card_w)).height(Length::Fixed(l.card_h)).padding(4)
             .class(ContainerClass::custom(move |_| container::Style { background: Some(bg), border: Border { color: border, width: if attention { 1.5 } else { 1.0 }, radius: Radius::from(4.0) }, shadow: Shadow::default(), ..Default::default() }));

@@ -24,6 +24,9 @@ pub mod aero_palette {
     pub const LIST_HOVER_FILL_RGB: [u8; 3] = [0xE6, 0xEC, 0xF5];
     pub const LIST_HOVER_BORDER_RGB: [u8; 3] = [0xAA, 0xDD, 0xFA];
     pub const ATTENTION_PUMPKIN_RGB: [u8; 3] = [0xFF, 0x9C, 0x00];
+    pub const CARD_BORDER_RGB: [u8; 3] = [0x4B, 0x64, 0x78];
+    pub const LIGHT_DIVIDER_RGB: [u8; 3] = [0xD6, 0xE5, 0xF5];
+    pub const CARD_TITLE_RGB: [u8; 3] = [0x13, 0x28, 0x3D];
 }
 
 const FILES_IDS: &[&str] = &["cosmicfiles", "files", "dolphin", "nautilus"];

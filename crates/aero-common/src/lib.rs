@@ -108,6 +108,41 @@ macro_rules! impl_layer_shell_boilerplate {
     };
 }
 
+#[macro_export]
+macro_rules! impl_screencopy_boilerplate {
+    ($app:ty) => {
+        impl ::cosmic::cctk::screencopy::ScreencopyHandler for $app {
+            fn screencopy_state(&mut self) -> &mut ::cosmic::cctk::screencopy::ScreencopyState { &mut self.screencopy }
+            fn init_done(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, s: &::cosmic::cctk::screencopy::CaptureSession, f: &::cosmic::cctk::screencopy::Formats) {
+                if let Some(d) = s.data::<$crate::screencopy::CaptureSessionData>() { d.note_formats(f); }
+            }
+            fn ready(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, f: &::cosmic::cctk::screencopy::CaptureFrame, fr: ::cosmic::cctk::screencopy::Frame) {
+                if let Some(d) = f.data::<$crate::screencopy::CaptureFrameData>() { d.note_ready(fr.transform); }
+            }
+            fn failed(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, f: &::cosmic::cctk::screencopy::CaptureFrame, r: ::cosmic::cctk::wayland_client::WEnum<::cosmic::cctk::screencopy::FailureReason>) {
+                if let Some(d) = f.data::<$crate::screencopy::CaptureFrameData>() { d.note_failed(r); }
+            }
+            fn stopped(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, _: &::cosmic::cctk::screencopy::CaptureSession) {}
+        }
+        impl ::cosmic::cctk::wayland_client::Dispatch<::cosmic::cctk::wayland_client::protocol::wl_shm_pool::WlShmPool, ()> for $app {
+            fn event(_: &mut Self, _: &::cosmic::cctk::wayland_client::protocol::wl_shm_pool::WlShmPool, _: ::cosmic::cctk::wayland_client::protocol::wl_shm_pool::Event, _: &(), _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>) {}
+        }
+        ::cosmic::cctk::delegate_screencopy!($app);
+        ::cosmic::cctk::wayland_client::delegate_noop!($app: ignore ::cosmic::cctk::wayland_client::protocol::wl_buffer::WlBuffer);
+    };
+}
+
+#[macro_export]
+macro_rules! impl_empty_toplevel_manager_boilerplate {
+    ($app:ty, $field:ident) => {
+        impl ::cosmic::cctk::toplevel_management::ToplevelManagerHandler for $app {
+            fn toplevel_manager_state(&mut self) -> &mut ::cosmic::cctk::toplevel_management::ToplevelManagerState { &mut self.$field }
+            fn capabilities(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, _: Vec<::cosmic::cctk::wayland_client::WEnum<::cosmic::cctk::cosmic_protocols::toplevel_management::v1::client::zcosmic_toplevel_manager_v1::ZcosmicToplelevelManagementCapabilitiesV1>>) {}
+        }
+        ::cosmic::cctk::delegate_toplevel_manager!($app);
+    };
+}
+
 pub fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
     if let Some(p) = path.parent() { fs::create_dir_all(p)?; }
     let tmp = path.with_extension("tmp");

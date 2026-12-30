@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std::path::PathBuf;
 use serde::Deserialize;
 
+pub const AERO_GLASS_CONFIG_ID: &str = "com.aerospace.AeroGlass";
+
+pub(crate) fn glass_config_dir() -> PathBuf {
+    crate::pins::xdg_config_dir().join("cosmic").join(AERO_GLASS_CONFIG_ID).join("v1")
+}
 fn default_true() -> bool { true }
 #[derive(Deserialize)]
 struct FollowAccentConfig { #[serde(default = "default_true")] follow_cosmic_accent: bool }
 fn parse_follow_cosmic_accent_ron(raw: &str) -> Option<bool> { ron::from_str::<FollowAccentConfig>(raw).ok().map(|c| c.follow_cosmic_accent) }
 
 pub fn load_follow_cosmic_accent() -> bool {
-    if let Ok(raw) = std::fs::read_to_string(crate::pins::xdg_config_dir().join("cosmic/com.aerospace.AeroGlass/v1/follow_cosmic_accent"))
+    if let Ok(raw) = std::fs::read_to_string(glass_config_dir().join("follow_cosmic_accent"))
         && let Ok(v) = ron::from_str::<bool>(raw.trim())
     {
         return v;

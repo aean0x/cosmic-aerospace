@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! CLI trigger parsing and the Unix-socket protocol between the `aero-alttab --next/--prev` trigger and the resident daemon.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use aero_common::peek::runtime_socket_path;
+use aero_common::peek::{runtime_socket_path, send_unix_line};
 
 use crate::mru::Dir;
 
@@ -41,11 +41,7 @@ pub fn decode(line: &str) -> Option<Dir> {
 }
 
 /// Send a trigger to the resident daemon. Returns false when no daemon is listening.
-pub fn send_trigger(dir: Dir) -> bool {
-    let Some(mut s) = socket_path().and_then(|p| UnixStream::connect(p).ok()) else { return false };
-    let _ = s.set_write_timeout(Some(Duration::from_millis(200)));
-    s.write_all(encode(dir).as_bytes()).is_ok() && s.flush().is_ok()
-}
+pub fn send_trigger(dir: Dir) -> bool { send_unix_line(socket_path(), encode(dir)) }
 
 /// Read every trigger line from a connected client.
 pub fn read_triggers(stream: &UnixStream) -> Vec<Dir> {
@@ -58,6 +54,7 @@ pub fn read_triggers(stream: &UnixStream) -> Vec<Dir> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     fn args(a: &[&str]) -> Result<Command, String> { parse_args(a.iter().map(|s| s.to_string())) }
 

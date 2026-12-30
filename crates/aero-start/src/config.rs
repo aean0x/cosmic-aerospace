@@ -205,7 +205,7 @@ pub fn compute_virtual_window(total: usize, scroll_y: f32, viewport_h: f32, stri
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PopupGeometry { pub width: u32, pub main_glass_h: u32, pub total_h: u32, pub overhang_px: u32, pub sidebar_w: f32, pub categories_w: f32, pub results_w: f32, pub list_viewport_h: f32, pub categories_rect: Rectangle }
 
-pub fn default_favorite_apps() -> Vec<String> { ["firefox", "com.system76.CosmicFiles", "com.system76.CosmicTerm", "com.system76.CosmicEdit", "com.system76.CosmicSettings"].into_iter().map(String::from).collect() }
+pub fn default_favorite_apps() -> Vec<String> { aero_common::pins::DEFAULT_START_FAVORITES.iter().map(|&s| String::from(s)).collect() }
 
 fn serde_none<T>() -> Option<T> { None }
 
