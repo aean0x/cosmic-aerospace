@@ -8,6 +8,7 @@ use cosmic::cosmic_config::{self, ConfigGet, CosmicConfigEntry};
 use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, LineHeight, Wrapping};
 use cosmic::iced::futures::{SinkExt, channel::mpsc};
 use cosmic::iced::stream;
+use cosmic::iced::widget::scrollable::{Direction, Scrollbar};
 use cosmic::widget::calendar::{CalendarModel, calendar};
 use cosmic::widget::text;
 use jiff::ZonedDateTime;
@@ -223,6 +224,7 @@ impl AeroClock {
             let list_h = self.notifications.iter().map(|n| 34.0 + if n.summary.is_empty() { 0.0 } else { 16.0 } + if n.body.is_empty() { 0.0 } else { 30.0 }).sum::<f32>()
                 + self.notifications.len().saturating_sub(1) as f32 * 4.0;
             let list = widget::scrollable(column::with_children(items).spacing(4).width(Length::Fill))
+                .direction(Direction::Vertical(Scrollbar::new().spacing(4.0)))
                 .height(Length::Fixed(list_h.clamp(36.0, 220.0)));
             rows.push(list.into());
         }
