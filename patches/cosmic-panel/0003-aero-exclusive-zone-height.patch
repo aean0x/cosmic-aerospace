@@ -44,7 +44,7 @@
 -                        if self.config.exclusive_zone() {
 -                            layer_surface.set_exclusive_zone(panel_size);
 -                        }
-+                        self.apply_exclusive_zone(layer_surface, panel_size, true);
++                        self.apply_exclusive_zone(layer_surface, panel_size, self.config.exclusive_zone());
  
                          self.anchor_gap = target;
                          self.visibility = Visibility::Hidden;
@@ -53,7 +53,7 @@
 -                            if self.config.exclusive_zone() {
 -                                layer_surface.set_exclusive_zone(panel_size - cur_pix);
 -                            }
-+                            self.apply_exclusive_zone(layer_surface, panel_size - cur_pix, true);
++                            self.apply_exclusive_zone(layer_surface, panel_size - cur_pix, self.config.exclusive_zone());
  
                              self.anchor_gap = cur_pix;
                          }
@@ -75,7 +75,7 @@
 -                        if self.config.exclusive_zone() {
 -                            layer_surface.set_exclusive_zone(panel_size);
 -                        }
-+                        self.apply_exclusive_zone(layer_surface, panel_size, true);
++                        self.apply_exclusive_zone(layer_surface, panel_size, self.config.exclusive_zone());
  
                          self.anchor_gap = 0;
                          self.visibility = Visibility::Visible;
@@ -86,7 +86,7 @@
 -                            if self.config.exclusive_zone() {
 -                                layer_surface.set_exclusive_zone(panel_size - cur_pix);
 -                            }
-+                            self.apply_exclusive_zone(layer_surface, panel_size - cur_pix, true);
++                            self.apply_exclusive_zone(layer_surface, panel_size - cur_pix, self.config.exclusive_zone());
  
                              self.anchor_gap = cur_pix;
                          }
@@ -116,7 +116,7 @@
  
                      if !self.config.autohide_enabled() && self.config.exclusive_zone() {
 -                        self.layer.as_ref().unwrap().set_exclusive_zone(list_thickness as i32);
-+                        self.apply_exclusive_zone(layer_surface, list_thickness as i32, true);
++                        self.apply_exclusive_zone(layer_surface, list_thickness as i32, self.config.exclusive_zone());
                          if self.config.get_effective_anchor_gap() > 0 {
                              Self::set_margin(
                                  self.config.anchor,
@@ -127,7 +127,7 @@
 -                        if self.config.exclusive_zone() {
 -                            layer_surface.set_exclusive_zone(list_thickness as i32);
 -                        }
-+                        self.apply_exclusive_zone(layer_surface, list_thickness as i32, true);
++                        self.apply_exclusive_zone(layer_surface, list_thickness as i32, self.config.exclusive_zone());
                          Self::set_margin(
                              self.config.anchor,
                              self.config.get_margin() as i32,
@@ -159,7 +159,7 @@
 -                };
 -                l.set_exclusive_zone(list_thickness);
 +                let rendered = self.rendered_crosswise();
-+                self.apply_exclusive_zone(l, rendered, true);
++                self.apply_exclusive_zone(l, rendered, config.exclusive_zone);
                  let (width, height) = if self.config.is_horizontal() {
 -                    (0, self.dimensions.h)
 +                    (0, rendered)

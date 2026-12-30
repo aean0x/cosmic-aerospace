@@ -29,7 +29,7 @@ source, pinned revision, and license.
        * nix/pkgs/aero-glass-assets.nix: showdesktop.svg
        * nix/pkgs/atp-assets.nix: Seven-Black network.svgz / battery.svgz
          tray icon sources
-      * patches/cosmic-comp/0007-aero-glass-blur-and-shaders.patch (`aero_config.rs`):
+      * patches/cosmic-comp/0008-aero-glass-blur-and-shaders.patch (`aero_config.rs`):
         Rust ports of hsvrgb.h::HSVtoRGB and wackyfunc.h::getMaximizedColorization
 
   c) Win7OS-cursors (cursor theme)
