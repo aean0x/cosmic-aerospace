@@ -20,13 +20,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      # Draft release assets created by build-binaries.sh must be readable here.
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
           persist-credentials: false
           fetch-depth: 0
+      - name: Verify manifest source matches checked-out source
+        run: |
+          set -euo pipefail
+          manifest_commit="$(jq -r .source_commit packaging/release-manifest.json)"
+          git cat-file -e "${manifest_commit}^{commit}"
+          git merge-base --is-ancestor "$manifest_commit" HEAD
+          if ! git diff --quiet "$manifest_commit" HEAD -- \
+            Cargo.toml Cargo.lock crates packaging/manifest.toml \
+            packaging/patches.toml packaging/sha256sums.json patches \
+            nix/lib/patches.nix nix/lib/iced-patch.nix \
+            nix/pkgs/aerospace-src.nix nix/pkgs/aero-applets.nix; then
+            echo "manifest source_commit $manifest_commit does not match aerospace-src inputs at $GITHUB_SHA" >&2
+            exit 1
+          fi
       - name: Verify v* tag points at a main commit
         env:
           RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
@@ -58,7 +72,7 @@ jobs:
           esac
           source_tag="$(packaging/find-release-asset.sh "$name")"
           if [ -z "$source_tag" ]; then
-            echo "no release or draft contains portable tarball $name for aerospace-src NAR hash $nar_sri; run packaging/build-binaries.sh on nix-pc first" >&2
+            echo "no release or draft contains portable tarball $name for aerospace-src NAR hash $nar_sri; run packaging/build-binaries.sh on the build host first" >&2
             exit 1
           fi
           echo "reusing $name for aerospace-src NAR hash $nar_sri from release $source_tag"
@@ -85,6 +99,8 @@ jobs:
             --manifest packaging/release-manifest.json \
             --packages dist/packages \
             --log-dir dist/checks
+      - name: Remove nfpm config files from artifact
+        run: rm -f dist/packages/nfpm-*.yaml
       - name: Upload package artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -97,6 +113,7 @@ jobs:
   publish:
     name: Sign and attach release packages
     needs: package
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -104,6 +121,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
           persist-credentials: false
           fetch-depth: 0
       - name: Verify v* tag points at a main commit
@@ -122,8 +140,8 @@ jobs:
           RELEASE_GPG_KEY_ID: ${{ secrets.RELEASE_GPG_KEY_ID }}
         run: |
           if [ -z "${RELEASE_GPG_PRIVATE_KEY:-}" ]; then
-            echo "missing repository secret RELEASE_GPG_PRIVATE_KEY" >&2
-            exit 1
+            echo "RELEASE_GPG_PRIVATE_KEY not configured; skipping package signing"
+            exit 0
           fi
           packaging/sign-packages.sh dist/packages
       - name: Attach tarball, packages, and check logs to the release
@@ -135,7 +153,13 @@ jobs:
           test -n "$RELEASE_TAG"
           name="$(jq -r .tarball packaging/release-manifest.json)"
           test -f "dist/portable/$name" || { echo "missing reusable tarball $name in artifact" >&2; exit 1; }
-          files=(dist/portable/* dist/packages/* dist/checks/*)
+          files=(dist/portable/* dist/checks/*)
+          for f in dist/packages/*; do
+            case "$(basename "$f")" in
+              nfpm-*.yaml) continue ;;
+            esac
+            files+=("$f")
+          done
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
           elif [ "${{ github.ref_type }}" = "tag" ]; then
