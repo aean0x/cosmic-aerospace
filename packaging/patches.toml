@@ -33,6 +33,7 @@ patches = [
   "cosmic-comp/0027-aero-window-close-animation.patch",
   "cosmic-comp/0028-aero-snap-csd-frame-inset.patch",
   "cosmic-comp/0029-hold-client-buffers-until-vblank.patch",
+  "cosmic-comp/0030-aero-csd-caption-top-pad.patch",
 ]
 vendored = [
   { project = "smithay", subdir = "", patches = ["smithay/0001-output-logical-size-ceil.patch"] },

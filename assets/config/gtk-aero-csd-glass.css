@@ -8,9 +8,9 @@
  *     build `headerbar.header-bar.titlebar` (the `.header-bar` class is Chromium's own synthetic
  *     class and is NOT used by native GTK3 HeaderBar apps). All Chromium-only quirks (translucent
  *     transparent headerbar for IsTopFrameTranslucent(), with adaptive tab-strip frost
- *     supplied by cosmic-comp's aero_glass shader, margin-bottom: 20px/14px vertical flush-top
- *     override, -3px kAlignTrailing counter-margins, and 14px minimize breathing room for
- *     Brave's "v" arrow) are scoped STRICTLY to `headerbar.header-bar.titlebar`.
+ *     supplied by cosmic-comp's aero_glass shader, zero vertical caption padding/margins so
+ *     needed_height stays at 20 DIP, -3px kAlignTrailing counter-margins, and 14px minimize
+ *     breathing room for Brave's "v" arrow) are scoped STRICTLY to `headerbar.header-bar.titlebar`.
  * - Section 3 styles native GTK3 CSD apps (`headerbar.titlebar:not(.header-bar)`) with clean
  *   opaque Win7 light Aero headerbars and hides internal `titlebutton` captions so cosmic-comp's
  *   native Win7 SSD Aero Glass frame owns the only caption buttons.
@@ -61,7 +61,7 @@ window.tiled.csd:backdrop decoration {
  * ============================================================================ */
 headerbar.header-bar.titlebar {
   min-height: 30px;
-  padding: 5px 0 0 6px;
+  padding: 0 0 0 6px;
   border-radius: 6px 6px 0 0;
   border-bottom: none;
   /* Transparent so the tab strip shows the same cosmic-comp glass as the 8px side borders
@@ -83,8 +83,7 @@ headerbar.header-bar.titlebar:backdrop {
 }
 
 /* Maximized GTK frames strip alpha to opaque RGB in Chromium; match authentic Win7 Aero tint
- * while keeping padding-top: 0 and padding-right: 2px so caption buttons stay flush to top-right
- * (unlike the 5px top offset on restored windows). */
+ * while keeping padding-top: 0 and padding-right: 2px for the right caption edge. */
 window.maximized headerbar.header-bar.titlebar {
   border-radius: 0;
   padding: 0 2px 0 6px;
@@ -103,8 +102,14 @@ window.maximized headerbar.header-bar.titlebar:backdrop {
 }
 
 /* Chromium-ONLY Windows 7 Aero SSD PNG caption buttons (29x20 / 27x20 / 48x20):
- * - margin-bottom: 20px (restored 40 DIP) / 14px (maximized 34 DIP) forces top_margin = 0px in
- *   NavButtonProviderGtk without triggering scale-down.
+ * - Chromium's NavButtonProviderGtk scales button sprites uniformly by
+ *   min(1.0, top_area_height / needed_height). Keeping vertical headerbar padding
+ *   and vertical button margins at 0 holds needed_height at the native 20 DIP
+ *   sprite height so every frame height >= 20 DIP (normal tabstrips, shorter web-app
+ *   headerbars, popups, vertical tabs) renders unscaled 29/27/48 x 20 bitmaps.
+ * - NavButtonProviderGtk then centers the 20 DIP sprites vertically inside
+ *   top_area_height at round((top_area_height - 20) / 2), which cosmic-comp mirrors
+ *   directly from the Wayland surface's translucent top inset.
  * - OpaqueBrowserFrameViewLayout kAlignTrailing places Close -> Max -> Min right-to-left:
  *     close.left(0)   aligns Close flush with the inner edge of the 8px right border
  *     gap(Close, Max) = close.right(-3) + max.left(-3) + 6 = 0px

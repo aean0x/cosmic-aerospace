@@ -164,18 +164,24 @@ def render_cosmic_theme(out_root):
 CAPTION_WIDTHS = {"min": 29, "max": 27, "restore": 27, "close": 48}
 
 def _render_captions_gtk3(cdir):
+    # Chromium's NavButtonProviderGtk scales button sprites uniformly by
+    # min(1.0, top_area_height / needed_height), where
+    # needed_height = max(0, header_pad_top + margin_top) + button_h
+    #               + max(0, header_pad_bottom + margin_bottom).
+    # Keep vertical headerbar padding and vertical button margins at 0 so
+    # needed_height equals the native 20 DIP sprite height: every frame height
+    # >= 20 DIP renders unscaled 29/27/48 x 20 bitmaps, never shrunk to fit.
     specs = (
-        ("Minimize (29x20 logical, 2x PNG sprite)", "minimize", "min", CAPTION_WIDTHS["min"], "-5px 14px 20px -3px", "0 14px 14px -3px", False),
-        ("Maximize (27x20 logical, 2x PNG sprite)", "maximize", "max", CAPTION_WIDTHS["max"], "-5px -3px 20px -3px", None, False),
-        ("Restore when window is maximized (27x20 logical, 2x PNG sprite)", "maximize", "restore", None, None, "0 -3px 14px -3px", True),
-        ("Close (48x20 logical, 2x PNG sprite)", "close", "close", CAPTION_WIDTHS["close"], "-5px -3px 20px 0", "0 -3px 14px 0", False),
+        ("Minimize (29x20 logical, 2x PNG sprite)", "minimize", "min", CAPTION_WIDTHS["min"], "0 14px 0 -3px", False),
+        ("Maximize (27x20 logical, 2x PNG sprite)", "maximize", "max", CAPTION_WIDTHS["max"], "0 -3px 0 -3px", False),
+        ("Restore when window is maximized (27x20 logical, 2x PNG sprite)", "maximize", "restore", None, None, True),
+        ("Close (48x20 logical, 2x PNG sprite)", "close", "close", CAPTION_WIDTHS["close"], "0 -3px 0 0", False),
     )
     blocks = []
-    for comment, cls, sp, w, mn, mm, is_max in specs:
+    for comment, cls, sp, w, margin, is_max in specs:
         sel = f"{'window.maximized ' if is_max else ''}headerbar.header-bar.titlebar button.titlebutton.{cls}"
-        body = ([f"  min-width: {w}px;"] if w else []) + ([f"  margin: {mn or mm};"] if (mn or is_max) else []) + [f'  background-image: url("file://{cdir}/{sp}_normal_2x.png");']
+        body = ([f"  min-width: {w}px;"] if w else []) + ([f"  margin: {margin};"] if margin else []) + [f'  background-image: url("file://{cdir}/{sp}_normal_2x.png");']
         parts = [f"/* {comment} */\n{sel} {{\n" + "\n".join(body) + "\n}"]
-        if not is_max and mm: parts.append(f"window.maximized {sel} {{\n  margin: {mm};\n}}")
         parts += [
             f'{sel}:backdrop {{\n  background-image: url("file://{cdir}/{sp}_inactive_2x.png");\n}}',
             f'{sel}:hover,\n{sel}:backdrop:hover {{\n  background-image: url("file://{cdir}/{sp}_hover_2x.png");\n}}',
