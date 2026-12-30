@@ -4,11 +4,10 @@
 let
   cfg = config.programs.aerospace;
   common = import ../lib/common.nix;
-  assetsDir = "${pkgs.aero-glass-assets}/share/aerospace";
-  adwGtk3ThemesDir = if pkgs ? adw-gtk3 then "${pkgs.adw-gtk3}/share/themes" else "/run/current-system/sw/share/themes";
+  dirs = common.mkAssetDirs pkgs;
+  inherit (dirs) assetsDir atpSoundsDir adwGtk3ThemesDir;
   writer = import ../lib/cosmic-config-writer.nix {
-    inherit lib pkgs cfg assetsDir adwGtk3ThemesDir;
-    atpSoundsDir = "${pkgs.atp-assets}/share/sounds";
+    inherit lib pkgs cfg assetsDir atpSoundsDir adwGtk3ThemesDir;
   };
   aeroGlassRon = "(\n" + lib.concatMapStrings (f: "    ${f.k}: ${f.v},\n") (common.aeroGlassFields lib cfg assetsDir) + ")\n";
   seedScript = pkgs.writeShellScript "aerospace-seed-config" ''
@@ -52,14 +51,14 @@ in
       localConf = lib.mkDefault common.fontconfigConf;
     };
 
-    xdg.icons.fallbackCursorThemes = lib.mkDefault [ "Win7OS-cursors" "Cosmic" ];
+    xdg.icons.fallbackCursorThemes = lib.mkDefault [ common.themeNames.cursor "Cosmic" ];
     qt = lib.mkIf cfg.clients.qt.enable { enable = lib.mkDefault true; };
 
     environment.sessionVariables = lib.mkMerge ([
-      { XCURSOR_THEME = lib.mkDefault "Win7OS-cursors"; XCURSOR_SIZE = lib.mkDefault (toString cfg.cursorSize); AERO_GLASS_ASSETS_DIR = assetsDir; }
-      (lib.mkIf cfg.clients.firefox.enable { MOZ_ENABLE_WAYLAND = lib.mkDefault "1"; MOZ_GTK_TITLEBAR_DECORATION = lib.mkDefault "client"; })
+      { XCURSOR_THEME = lib.mkDefault common.themeNames.cursor; XCURSOR_SIZE = lib.mkDefault (toString cfg.cursorSize); AERO_GLASS_ASSETS_DIR = assetsDir; }
+      (lib.mkIf cfg.clients.firefox.enable { MOZ_ENABLE_WAYLAND = lib.mkDefault "1"; })
       (lib.mkIf cfg.clients.chromium.enable { NIXOS_OZONE_WL = lib.mkDefault "1"; })
-    ] ++ common.mkCommonSessionVars { inherit lib cfg; });
+    ] ++ common.mkCommonSessionVars { inherit lib cfg assetsDir; });
 
     environment.etc = lib.mkMerge [
       { "xdg/aerospace/aero-glass.ron".text = aeroGlassRon; }
@@ -80,7 +79,7 @@ in
 
     services.displayManager = lib.mkIf cfg.greeter.enable { defaultSession = lib.mkDefault "cosmic"; cosmic-greeter.enable = lib.mkDefault true; };
     systemd.services.greetd = lib.mkIf greeterActive {
-      environment = { XCURSOR_THEME = lib.mkDefault "Win7OS-cursors"; XCURSOR_SIZE = lib.mkDefault (toString cfg.cursorSize); };
+      environment = { XCURSOR_THEME = lib.mkDefault common.themeNames.cursor; XCURSOR_SIZE = lib.mkDefault (toString cfg.cursorSize); };
     };
     systemd.services.aerospace-seed-greeter = lib.mkIf greeterActive {
       description = "Seed COSMIC Aerospace COSMIC v2 theme defaults for cosmic-greeter";
