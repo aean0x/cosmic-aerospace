@@ -143,10 +143,10 @@ index a88f910..5cf1f64 100644
              Stage::LayerSurface {
                  layer,
 diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
-index 532d701..772aa8f 100644
+index 532d701..ae4e997 100644
 --- a/src/backend/render/shadow.rs
 +++ b/src/backend/render/shadow.rs
-@@ -8,15 +8,26 @@ use smithay::{
+@@ -8,15 +8,36 @@ use smithay::{
              GlesPixelProgram, GlesRenderer, Uniform, UniformValue, element::PixelShaderElement,
          },
      },
@@ -164,18 +164,28 @@ index 532d701..772aa8f 100644
 +    utils::prelude::{Local, PointExt, RectLocalExt, SizeExt},
  };
  
++/// Maximum logical dimensions of a compact hover tooltip popup (caption and tray tooltips),
++/// shared by popup drop-shadow filtering (`0008`) and CSD caption tooltip suppression (`0019`).
++pub const POPUP_TOOLTIP_MAX_WIDTH: i32 = 240;
++pub const POPUP_TOOLTIP_MAX_HEIGHT: i32 = 48;
 +/// Minimum logical popup dimensions that qualify for a compositor-level Aero window drop shadow,
-+/// excluding tiny hover tooltips and degenerate surfaces while covering taskbar previews, Jump
-+/// Lists, Window Menus, Start Menu, and all panel applet popovers.
++/// excluding hover tooltips and degenerate surfaces while covering taskbar previews, Jump Lists,
++/// Window Menus, Start Menu, and all panel applet popovers.
 +pub const POPUP_SHADOW_MIN_WIDTH: i32 = 120;
-+pub const POPUP_SHADOW_MIN_HEIGHT: i32 = 44;
++pub const POPUP_SHADOW_MIN_HEIGHT: i32 = POPUP_TOOLTIP_MAX_HEIGHT + 1;
++
++/// Returns `true` when `(w, h)` represents a compact hover tooltip (`<= 240 x 48` logical px)
++/// or a degenerate (`<= 0`) popup surface.
++pub const fn is_tooltip_popup_size(w: i32, h: i32) -> bool {
++    w <= 0 || h <= 0 || (w <= POPUP_TOOLTIP_MAX_WIDTH && h <= POPUP_TOOLTIP_MAX_HEIGHT)
++}
 +/// Default outer corner radius (logical px) for Aero glass popups that do not declare a custom
 +/// `cosmic_corner_radius_v1` radius (matches the 7 px outer bevel used by Aero popups).
 +pub const AERO_POPUP_DEFAULT_RADIUS: [u8; 4] = [7; 4];
  pub static SHADOW_SHADER: &str = include_str!("./shaders/shadow.frag");
  pub struct ShadowShader(pub GlesPixelProgram);
  
-@@ -30,6 +41,68 @@ pub struct ShadowParameters {
+@@ -30,6 +51,71 @@ pub struct ShadowParameters {
  }
  type ShadowCache = RefCell<HashMap<CosmicMappedKey, (ShadowParameters, PixelShaderElement)>>;
  
@@ -229,7 +239,10 @@ index 532d701..772aa8f 100644
 +        local_geo
 +    };
 +
-+    if shadow_geo.size.w < POPUP_SHADOW_MIN_WIDTH || shadow_geo.size.h < POPUP_SHADOW_MIN_HEIGHT {
++    if is_tooltip_popup_size(shadow_geo.size.w, shadow_geo.size.h)
++        || shadow_geo.size.w < POPUP_SHADOW_MIN_WIDTH
++        || shadow_geo.size.h < POPUP_SHADOW_MIN_HEIGHT
++    {
 +        return None;
 +    }
 +
@@ -244,7 +257,7 @@ index 532d701..772aa8f 100644
  impl ShadowShader {
      pub fn get<R: AsGlowRenderer>(renderer: &R) -> GlesPixelProgram {
          Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
-@@ -41,6 +114,130 @@ impl ShadowShader {
+@@ -41,6 +127,130 @@ impl ShadowShader {
              .clone()
      }
  
@@ -375,7 +388,7 @@ index 532d701..772aa8f 100644
      pub fn element<R: AsGlowRenderer>(
          renderer: &R,
          key: CosmicMappedKey,
-@@ -57,14 +254,6 @@ impl ShadowShader {
+@@ -57,14 +267,6 @@ impl ShadowShader {
              radius,
              dark_mode,
          };
@@ -390,7 +403,7 @@ index 532d701..772aa8f 100644
  
          let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
              .egl_context()
-@@ -74,112 +263,103 @@ impl ShadowShader {
+@@ -74,112 +276,110 @@ impl ShadowShader {
          let mut cache = user_data.get::<ShadowCache>().unwrap().borrow_mut();
          cache.retain(|k, _| k.alive());
  
@@ -531,7 +544,8 @@ index 532d701..772aa8f 100644
 +            weak: surface.downgrade(),
 +            namespace,
 +        };
-+
+ 
+-            cache.insert(key.clone(), (params, element));
 +        let user_data = Borrow::<GlesRenderer>::borrow(renderer.glow_renderer())
 +            .egl_context()
 +            .user_data();
@@ -539,8 +553,7 @@ index 532d701..772aa8f 100644
 +        user_data.insert_if_missing(|| PopupShadowCache::new(HashMap::new()));
 +        let mut cache = user_data.get::<PopupShadowCache>().unwrap().borrow_mut();
 +        cache.retain(|k, _| k.weak.upgrade().is_ok());
- 
--            cache.insert(key.clone(), (params, element));
++
 +        if let Some((old_params, element)) = cache.get_mut(&key) {
 +            if *old_params != params {
 +                let (area, uniforms) = Self::compute_area_and_uniforms(&params);
@@ -568,6 +581,13 @@ index 532d701..772aa8f 100644
 +            resolve_layer_popup_shadow(tooltip, Point::from((100, 1000)), None, [0; 4]),
 +            None
 +        );
++        let wide_caption_tooltip = Rectangle::new(Point::from((100, 40)), Size::from((200, 46)));
++        assert!(is_tooltip_popup_size(200, 46));
++        assert_eq!(
++            resolve_layer_popup_shadow(wide_caption_tooltip, Point::from((100, 40)), None, [0; 4]),
++            None
++        );
++        assert!(!is_tooltip_popup_size(140, 64));
 +
 +        let preview = Rectangle::new(Point::from((200, 838)), Size::from((698, 195)));
 +        let (geo, radii) =

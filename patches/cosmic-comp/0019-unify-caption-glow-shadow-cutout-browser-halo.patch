@@ -36,10 +36,10 @@ index e09affb..6f74f3c 100644
      // Premultiplied texture * opacity (hover_progress * window alpha), as in smodglow.
      // smodglow's colorMatrix(brightness, saturation) is identity at the default
 diff --git a/src/backend/render/shaders/aero_glass.frag b/src/backend/render/shaders/aero_glass.frag
-index 8f653b8..10c3d71 100644
+index 93a2b4f..6398901 100644
 --- a/src/backend/render/shaders/aero_glass.frag
 +++ b/src/backend/render/shaders/aero_glass.frag
-@@ -156,27 +156,6 @@ void main() {
+@@ -157,27 +157,6 @@ void main() {
          }
      }
  
@@ -67,8 +67,8 @@ index 8f653b8..10c3d71 100644
      // Shared Aero glass accent gradient. The Superbar maps it over its own height.
      // Window frames map the same curve over the Superbar height (40 logical px) from
      // the top of the frame, then hold the bottom stop, so titlebars match the taskbar
-@@ -190,6 +169,25 @@ void main() {
-         out_rgb = mix(out_rgb, g.rgb, clamp(g.a, 0.0, 1.0));
+@@ -208,6 +187,25 @@ void main() {
+         out_rgb = mix(out_rgb, panel_vignette.rgb, vig_a);
      }
  
 +    // Feathered white Gaussian readability halo behind the CSD browser tab-label band
@@ -94,10 +94,10 @@ index 8f653b8..10c3d71 100644
          float noise_hash = hash(v_coords);
          float noise_amount = mod(noise_hash, 1.0) - 0.5;
 diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
-index cf43d00..206f668 100644
+index ddab88b..eea1c87 100644
 --- a/src/backend/render/shadow.rs
 +++ b/src/backend/render/shadow.rs
-@@ -154,18 +154,38 @@ impl ShadowShader {
+@@ -167,18 +167,38 @@ impl ShadowShader {
          let radius = radius.map(|r| if r > 0. { r.saturating_add(spread) } else { 0. });
          let shader_size = box_size + Size::from((width, width)).upscale(2.);
          let mut shader_geo = Rectangle::new(Point::from((-width, -width)), shader_size);
@@ -146,7 +146,7 @@ index cf43d00..206f668 100644
  
          let input_to_geo = Mat3::from(
              Affine2::from_scale(area_size)
-@@ -185,7 +205,7 @@ impl ShadowShader {
+@@ -198,7 +218,7 @@ impl ShadowShader {
          );
  
          (
@@ -156,10 +156,10 @@ index cf43d00..206f668 100644
                  Uniform::new("shadow_color", color),
                  Uniform::new("sigma", sigma as f32),
 diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
-index 7cc1c96..0f0f204 100644
+index 71660f4..1f4162f 100644
 --- a/src/backend/render/wayland/aero_config.rs
 +++ b/src/backend/render/wayland/aero_config.rs
-@@ -427,9 +427,9 @@ pub const BROWSER_FROST_RIM_LIFT: f32 = 0.0;
+@@ -434,9 +434,9 @@ pub const BROWSER_FROST_RIM_LIFT: f32 = 0.0;
  /// Reflection streak brightness/strength multiplier over CSD browser upper chrome (~1.25x, softened peaks).
  pub const BROWSER_REFLECT_BOOST: f32 = 1.0;
  /// White Gaussian halo peak alpha behind CSD browser tab labels on focused windows.
@@ -270,7 +270,7 @@ index 1789662..0019948 100644
 +    None
 +}
 diff --git a/src/shell/element/surface.rs b/src/shell/element/surface.rs
-index 698fffa..f5f57a5 100644
+index 698fffa..6381ba8 100644
 --- a/src/shell/element/surface.rs
 +++ b/src/shell/element/surface.rs
 @@ -896,6 +896,13 @@ impl CosmicSurface {
@@ -287,7 +287,7 @@ index 698fffa..f5f57a5 100644
      pub fn push_popup_render_elements<R>(
          &self,
          renderer: &mut R,
-@@ -908,11 +915,41 @@ impl CosmicSurface {
+@@ -908,11 +915,43 @@ impl CosmicSurface {
      ) where
          R: Renderer + ImportAll + AsGlowRenderer,
          R::TextureId: Clone + 'static,
@@ -323,7 +323,9 @@ index 698fffa..f5f57a5 100644
                  let surface = toplevel.wl_surface();
                  for (popup, popup_offset) in PopupManager::popups_for_surface(surface) {
 +                    let pop_sz = popup.geometry().size;
-+                    if suppress_small_tooltips && pop_sz.h <= 48 && pop_sz.w <= 240 {
++                    if suppress_small_tooltips
++                        && crate::backend::render::shadow::is_tooltip_popup_size(pop_sz.w, pop_sz.h)
++                    {
 +                        continue;
 +                    }
                      let offset = (self.0.geometry().loc + popup_offset - popup.geometry().loc)
