@@ -154,7 +154,7 @@ index 10fe0ca..be3db39 100644
              section,
          ));
 diff --git a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/space/panel_space.rs
-index 38a5bd5..d8afa6d 100644
+index 38a5bd5..b92ddd9 100644
 --- a/cosmic-panel-bin/src/space/panel_space.rs
 +++ b/cosmic-panel-bin/src/space/panel_space.rs
 @@ -53,6 +53,7 @@ use smithay::backend::renderer::Bind;
@@ -174,7 +174,7 @@ index 38a5bd5..d8afa6d 100644
  
  use crate::PanelCalloopMsg;
  use crate::iced::elements::CosmicMappedInternal;
-@@ -297,6 +298,78 @@ pub enum HoverId {
+@@ -297,6 +298,89 @@ pub enum HoverId {
      Overflow(id::Id),
  }
  
@@ -198,6 +198,36 @@ index 38a5bd5..d8afa6d 100644
 +        f.debug_struct("AeroTrayHoverCache").field("entries", &self.buffers.len()).finish()
 +    }
 +}
++pub(crate) fn right_stock_tray_client_name(
++    clients_right: &Clients,
++    cid: &ClientId,
++) -> Option<String> {
++    let guard = clients_right.lock().unwrap();
++    guard
++        .iter()
++        .find(|c| c.client.as_ref().is_some_and(|cl| cl.id() == *cid))
++        .filter(|c| c.name != "spacer-end" && !c.name.starts_with("com.aerospace."))
++        .map(|c| c.name.clone())
++}
++
++pub(crate) fn clamped_element_size(
++    target: &CosmicMappedInternal,
++) -> smithay::utils::Size<i32, smithay::utils::Logical> {
++    let mut size = target.geometry().size;
++    if let Some(configured) = target
++        .toplevel()
++        .and_then(|t| t.with_committed_state(|s| s.as_ref().and_then(|s| s.size)))
++    {
++        if configured.w > 0 {
++            size.w = size.w.min(configured.w);
++        }
++        if configured.h > 0 {
++            size.h = size.h.min(configured.h);
++        }
++    }
++    size
++}
++
 +pub(crate) fn aero_tray_horizontal_trim_for(
 +    config: &CosmicPanelConfig,
 +    clients_right: &Clients,
@@ -212,29 +242,10 @@ index 38a5bd5..d8afa6d 100644
 +    let Some(cid) = w.wl_surface().and_then(|s| s.client().map(|c| c.id())) else {
 +        return (0, 0);
 +    };
-+    let is_right_stock = {
-+        let guard = clients_right.lock().unwrap();
-+        guard.iter().any(|c| {
-+            c.client.as_ref().is_some_and(|cl| cl.id() == cid)
-+                && c.name != "spacer-end"
-+                && !c.name.starts_with("com.aerospace.")
-+        })
-+    };
-+    if !is_right_stock {
++    if right_stock_tray_client_name(clients_right, &cid).is_none() {
 +        return (0, 0);
 +    }
-+    let mut size = target.geometry().size;
-+    if let Some(configured) = target
-+        .toplevel()
-+        .and_then(|t| t.with_committed_state(|s| s.as_ref().and_then(|s| s.size)))
-+    {
-+        if configured.w > 0 {
-+            size.w = size.w.min(configured.w);
-+        }
-+        if configured.h > 0 {
-+            size.h = size.h.min(configured.h);
-+        }
-+    }
++    let size = clamped_element_size(target);
 +    // Narrow single-icon stock right-wing tray cells by ~25% horizontally while leaving
 +    // multi-icon surfaces (e.g. StatusArea with 2+ tray apps) intact.
 +    if size.h <= 0 || size.w <= 0 || size.w > size.h + size.h / 2 {
@@ -253,7 +264,7 @@ index 38a5bd5..d8afa6d 100644
  #[derive(Debug)]
  pub struct PanelSharedState {
      pub c_focused_surface: Rc<RefCell<ClientFocus>>,
-@@ -395,6 +468,10 @@ pub struct PanelSpace {
+@@ -395,6 +479,10 @@ pub struct PanelSpace {
      pub(crate) start_show_instant: Rc<RefCell<Option<Instant>>>,
      pub shared: Rc<PanelSharedState>,
      pub(crate) qh: QueueHandle<GlobalState>,
@@ -264,7 +275,7 @@ index 38a5bd5..d8afa6d 100644
  }
  
  impl PanelSpace {
-@@ -486,9 +563,28 @@ impl PanelSpace {
+@@ -486,9 +574,28 @@ impl PanelSpace {
              compositor_state: None,
              corner_radius_manager: corner_radius_manager.cloned(),
              corner_radius_wlr: None,
@@ -293,7 +304,7 @@ index 38a5bd5..d8afa6d 100644
      pub fn has_toplevel_overlap(&self) -> bool {
          self.toplevel_overlaps.iter().any(|t| !self.minimized_toplevels.contains(t))
      }
-@@ -1385,6 +1481,9 @@ impl PanelSpace {
+@@ -1385,6 +1492,9 @@ impl PanelSpace {
                  }
                  ret
              });
@@ -303,7 +314,7 @@ index 38a5bd5..d8afa6d 100644
              self.subsurfaces.retain_mut(|s: &mut WrapperSubsurface| s.handle_events());
              self.handle_overflow_popup_events(renderer);
              if prev == self.popups.len()
-@@ -2269,18 +2368,23 @@ impl PanelSpace {
+@@ -2269,18 +2379,23 @@ impl PanelSpace {
          corners: CacheableCorners,
          surface: &WlSurface,
      ) -> bool {
@@ -329,7 +340,7 @@ index 38a5bd5..d8afa6d 100644
          let corners_surface = popup.popup.corner_radius.take().unwrap_or_else(|| {
              corner_manager.get_corner_radius_surface(
                  popup.popup.c_popup.xdg_surface(),
-@@ -2288,15 +2392,12 @@ impl PanelSpace {
+@@ -2288,15 +2403,12 @@ impl PanelSpace {
                  (),
              )
          });
@@ -360,7 +371,7 @@ index 8aeabe1..e84e4cc 100644
          for (popup, surface, s_surface) in to_destroy {
              self.shared.c_focused_surface.borrow_mut().retain(|s| s.0 != surface);
 diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/render.rs
-index 38e3e62..fc458e5 100644
+index 38e3e62..d686511 100644
 --- a/cosmic-panel-bin/src/space/render.rs
 +++ b/cosmic-panel-bin/src/space/render.rs
 @@ -11,19 +11,25 @@ use itertools::Itertools;
@@ -478,7 +489,7 @@ index 38e3e62..fc458e5 100644
  
                  if let Some(bg) = self.background_element.as_ref().map(|e| {
                      let pos = e.with_program(|p| p.logical_pos);
-@@ -541,4 +587,201 @@ impl PanelSpace {
+@@ -541,4 +587,187 @@ impl PanelSpace {
  
          Ok(())
      }
@@ -494,15 +505,8 @@ index 38e3e62..fc458e5 100644
 +            let Some(cid) = popup.s_surface.wl_surface().client().map(|c| c.id()) else {
 +                continue;
 +            };
-+            let is_stock_tray = {
-+                let guard = self.clients_right.lock().unwrap();
-+                guard.iter().any(|c| {
-+                    c.client.as_ref().is_some_and(|cl| cl.id() == cid)
-+                        && c.name != "spacer-end"
-+                        && !c.name.starts_with("com.aerospace.")
-+                })
-+            };
-+            if !is_stock_tray {
++            if super::panel_space::right_stock_tray_client_name(&self.clients_right, &cid).is_none()
++            {
 +                continue;
 +            }
 +            if let Some((last_cid, x, width)) = self.aero_tray_last_cell.as_ref()
@@ -528,14 +532,7 @@ index 38e3e62..fc458e5 100644
 +                        pressed: true,
 +                    });
 +                }
-+                let mut width = elem.geometry().size.w;
-+                if let Some(configured) = elem
-+                    .toplevel()
-+                    .and_then(|t| t.with_committed_state(|s| s.as_ref().and_then(|s| s.size)))
-+                    && configured.w > 0
-+                {
-+                    width = width.min(configured.w);
-+                }
++                let width = super::panel_space::clamped_element_size(elem).w;
 +                if width > 0 {
 +                    return Some(super::panel_space::AeroTrayHover {
 +                        x: loc.x,
@@ -681,7 +678,7 @@ index 38e3e62..fc458e5 100644
 +    .map(PanelRenderElement::Iced)
  }
 diff --git a/cosmic-panel-bin/src/space/wrapper_space.rs b/cosmic-panel-bin/src/space/wrapper_space.rs
-index dcaf941..8b7db20 100644
+index dcaf941..5e88103 100644
 --- a/cosmic-panel-bin/src/space/wrapper_space.rs
 +++ b/cosmic-panel-bin/src/space/wrapper_space.rs
 @@ -89,6 +89,20 @@ fn space_focus<T>(space: &Space<T>, x: i32, y: i32) -> Option<SpaceFocus<T>>
@@ -717,7 +714,7 @@ index dcaf941..8b7db20 100644
  
          if bbox.contains((x as f64, y as f64)) {
              SpaceTarget::try_from(e.clone()).ok().map(|s| SpaceFocus {
-@@ -117,6 +136,87 @@ where
+@@ -117,6 +136,68 @@ where
      })
  }
  
@@ -739,28 +736,9 @@ index dcaf941..8b7db20 100644
 +    match target {
 +        CosmicMappedInternal::Window(w) => {
 +            let cid = w.wl_surface().and_then(|s| s.client().map(|c| c.id()))?;
-+            let client_name = {
-+                let guard = clients_right.lock().unwrap();
-+                guard
-+                    .iter()
-+                    .find(|c| c.client.as_ref().is_some_and(|cl| cl.id() == cid))
-+                    .map(|c| c.name.clone())
-+            }?;
-+            if client_name == "spacer-end" || client_name.starts_with("com.aerospace.") {
-+                return None;
-+            }
-+            let mut size = target.geometry().size;
-+            if let Some(configured) = target
-+                .toplevel()
-+                .and_then(|t| t.with_committed_state(|s| s.as_ref().and_then(|s| s.size)))
-+            {
-+                if configured.w > 0 {
-+                    size.w = size.w.min(configured.w);
-+                }
-+                if configured.h > 0 {
-+                    size.h = size.h.min(configured.h);
-+                }
-+            }
++            let client_name =
++                super::panel_space::right_stock_tray_client_name(clients_right, &cid)?;
++            let size = super::panel_space::clamped_element_size(target);
 +            if size.w <= 0 {
 +                return None;
 +            }
@@ -805,7 +783,7 @@ index dcaf941..8b7db20 100644
  impl WrapperSpace for PanelSpace {
      type Config = CosmicPanelConfig;
  
-@@ -244,6 +344,25 @@ impl WrapperSpace for PanelSpace {
+@@ -244,6 +325,25 @@ impl WrapperSpace for PanelSpace {
              self.layer.as_ref().unwrap().get_popup(c_popup.xdg_popup());
          }
  
@@ -831,7 +809,7 @@ index dcaf941..8b7db20 100644
          let input_region = Region::new(compositor_state)?;
  
          if let Some(s_window_geometry) = with_states(s_surface.wl_surface(), |states| {
-@@ -318,7 +437,7 @@ impl WrapperSpace for PanelSpace {
+@@ -318,7 +418,7 @@ impl WrapperSpace for PanelSpace {
                  grab: true,
                  pending_initial_commit: true,
                  blur_surface: None,
@@ -840,7 +818,7 @@ index dcaf941..8b7db20 100644
              },
              s_surface,
          });
-@@ -899,6 +1018,13 @@ impl WrapperSpace for PanelSpace {
+@@ -899,6 +999,13 @@ impl WrapperSpace for PanelSpace {
  
      /// returns false to forward the button press, and true to intercept
      fn handle_button(&mut self, seat_name: &str, press: bool) -> Option<SpaceTarget> {
@@ -854,7 +832,7 @@ index dcaf941..8b7db20 100644
          if let Some(prev_foc) = {
              let c_hovered_surface: &ClientFocus = &self.shared.c_hovered_surface.borrow();
  
-@@ -953,6 +1079,8 @@ impl WrapperSpace for PanelSpace {
+@@ -953,6 +1060,8 @@ impl WrapperSpace for PanelSpace {
          let mut overflow_client_hover_id = None;
          let mut hover_relative_loc = None;
          let mut hover_geo = None;
@@ -863,7 +841,7 @@ index dcaf941..8b7db20 100644
  
          let ret = if let Some(p) =
              self.popups.iter().find(|p| p.popup.c_popup.wl_surface() == &c_wl_surface)
-@@ -984,7 +1112,30 @@ impl WrapperSpace for PanelSpace {
+@@ -984,7 +1093,30 @@ impl WrapperSpace for PanelSpace {
              }
          } else if self.layer.as_ref().is_some_and(|s| *s.wl_surface() == c_wl_surface) {
              // if not on this panel's client surface return None
@@ -895,7 +873,7 @@ index dcaf941..8b7db20 100644
                  let geo = focus.geo(self.scale);
  
                  if let Some(prev_kbd) = prev_foc {
-@@ -1091,9 +1242,15 @@ impl WrapperSpace for PanelSpace {
+@@ -1091,9 +1223,15 @@ impl WrapperSpace for PanelSpace {
                  let (pos, _) = prev_hover.unwrap();
                  self.s_hovered_surface.remove(pos);
              }
@@ -911,7 +889,7 @@ index dcaf941..8b7db20 100644
          let prev_popup_client = self
              .popups
              .iter()
-@@ -1386,7 +1543,13 @@ impl WrapperSpace for PanelSpace {
+@@ -1386,7 +1524,13 @@ impl WrapperSpace for PanelSpace {
              if self.layer.as_ref().map(|s| *s.wl_surface() != c_wl_surface).unwrap_or(true) {
                  return None;
              }
@@ -926,7 +904,7 @@ index dcaf941..8b7db20 100644
                  let geo = focus.geo(self.scale);
                  Some(ServerPointerFocus {
                      surface: focus.space_target,
-@@ -1437,6 +1600,8 @@ impl WrapperSpace for PanelSpace {
+@@ -1437,6 +1581,8 @@ impl WrapperSpace for PanelSpace {
      fn pointer_leave(&mut self, seat_name: &str, _s: Option<c_wl_surface::WlSurface>) {
          self.hover_track.set_hover_id(None);
          self.s_hovered_surface.retain(|focus| focus.seat_name != seat_name);

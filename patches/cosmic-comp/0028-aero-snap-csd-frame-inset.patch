@@ -19,10 +19,37 @@ index 87f0e80..69f95ba 100644
          match &self.element {
              CosmicMappedInternal::Window(w) => w.corner_radius(geometry_size, default_radius),
 diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
-index 065abe5..bd315f2 100644
+index 065abe5..6c1a486 100644
 --- a/src/shell/element/window.rs
 +++ b/src/shell/element/window.rs
-@@ -301,6 +301,36 @@ impl CosmicWindowInternal {
+@@ -130,6 +130,26 @@ impl SsdMargins {
+     pub const fn vertical(self) -> i32 {
+         self.top + self.bottom
+     }
++    /// Aero CSD glass rim margins outside client xdg geometry: 8 px on L/R/B for main
++    /// windows with glass titlebars, or 8 px on all four sides for parented dialogs.
++    pub const fn csd_frame(has_parent: bool) -> Self {
++        Self {
++            left: FRAME_BORDER,
++            top: if has_parent { FRAME_BORDER } else { 0 },
++            right: FRAME_BORDER,
++            bottom: FRAME_BORDER,
++        }
++    }
++
++    pub fn expand_f64(self, rect: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
++        Rectangle::new(
++            rect.loc - Point::from((self.left as f64, self.top as f64)),
++            Size::from((
++                rect.size.w + self.horizontal() as f64,
++                rect.size.h + self.vertical() as f64,
++            )),
++        )
++    }
+ }
+ #[derive(Clone, PartialEq, Eq, Hash)]
+ pub struct CosmicWindow(pub(super) IcedElement<CosmicWindowInternal>);
+@@ -301,6 +321,21 @@ impl CosmicWindowInternal {
          }
      }
  
@@ -38,28 +65,13 @@ index 065abe5..bd315f2 100644
 +        {
 +            return SsdMargins::ZERO;
 +        }
-+        let border = FRAME_BORDER;
-+        if self.window.has_parent() {
-+            SsdMargins {
-+                left: border,
-+                top: border,
-+                right: border,
-+                bottom: border,
-+            }
-+        } else {
-+            SsdMargins {
-+                left: border,
-+                top: 0,
-+                right: border,
-+                bottom: border,
-+            }
-+        }
++        SsdMargins::csd_frame(self.window.has_parent())
 +    }
 +
      pub fn title_text(&self) -> &str {
          &self.last_title
      }
-@@ -401,6 +431,10 @@ impl CosmicWindow {
+@@ -401,6 +436,10 @@ impl CosmicWindow {
          self.0.with_program(|p| p.ssd_margins(pending))
      }
  
@@ -70,6 +82,51 @@ index 065abe5..bd315f2 100644
      pub fn ssd_top_height(&self, pending: bool) -> Option<i32> {
          self.0
              .with_program(|p| p.has_ssd(pending).then(|| p.ssd_margins(pending).top))
+@@ -674,17 +713,8 @@ impl CosmicWindow {
+             geo.size.w += m.horizontal() as f64;
+             geo.size.h += m.vertical() as f64;
+             if is_aero_csd_browser && geo.size.w > 0.0 && geo.size.h > 0.0 {
+-                // Exempted CSD browser/OpenXplorer: match `csd_frame_geo` (8px L/R/B for
+-                // main windows with glass titlebars, or full 4-sided 8px for modal dialogs).
+-                let border = FRAME_BORDER as f64;
+-                geo.loc.x -= border;
+-                geo.size.w += 2.0 * border;
+-                if p.window.has_parent() {
+-                    geo.loc.y -= border;
+-                    geo.size.h += 2.0 * border;
+-                } else {
+-                    geo.size.h += border;
+-                }
++                // Exempted CSD browser/OpenXplorer: match `csd_frame_geo`.
++                geo = SsdMargins::csd_frame(p.window.has_parent()).expand_f64(geo);
+             }
+             geo = geo.upscale(scale);
+             geo.loc += location.to_f64().to_logical(output_scale);
+@@ -820,22 +850,8 @@ impl CosmicWindow {
+         //    interior (5x-47x fewer pixels) and keeps the client's opaque region intact in
+         //    OutputDamageTracker.
+         let mut blur_full_geo = geo;
+-        let csd_frame_geo = if is_aero_csd_browser && geo.size.w > 0.0 && geo.size.h > 0.0 {
+-            let border = FRAME_BORDER as f64;
+-            if is_csd_dialog {
+-                Some(Rectangle::new(
+-                    geo.loc - Point::from((border, border)),
+-                    Size::from((geo.size.w + 2.0 * border, geo.size.h + 2.0 * border)),
+-                ))
+-            } else {
+-                Some(Rectangle::new(
+-                    geo.loc - Point::from((border, 0.0)),
+-                    Size::from((geo.size.w + 2.0 * border, geo.size.h + border)),
+-                ))
+-            }
+-        } else {
+-            None
+-        };
++        let csd_frame_geo = (is_aero_csd_browser && geo.size.w > 0.0 && geo.size.h > 0.0)
++            .then(|| SsdMargins::csd_frame(is_csd_dialog).expand_f64(geo));
+         let mut browser_tab_frost_height = 0.0_f32;
+         let frame_strips: Option<[(Option<Rectangle<f64, Logical>>, [u8; 4], bool); 4]> =
+             if has_ssd && frosted > 0 {
 diff --git a/src/shell/layout/floating/mod.rs b/src/shell/layout/floating/mod.rs
 index f3c341f..6fb2e89 100644
 --- a/src/shell/layout/floating/mod.rs
