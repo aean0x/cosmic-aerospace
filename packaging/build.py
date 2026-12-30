@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stage the portable release tree and package it for each distro family."""
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -37,6 +38,7 @@ PACKAGED_DIR_ROOTS = (
     "usr/share/sounds/Windows 7",
     "usr/share/fonts/truetype/aerospace",
     "etc/xdg/aerospace",
+    "usr/share/doc/cosmic-aerospace",
 )
 
 
@@ -74,7 +76,7 @@ def remove_tree(path: Path) -> None:
     shutil.rmtree(path)
 
 
-def copy_tree_deref(src: Path, dst: Path) -> None:
+def copy_tree_deref(src: Path, dst: Path, deref_all: bool = False) -> None:
     if dst.exists():
         remove_tree(dst)
     shutil.copytree(src, dst, symlinks=True)
@@ -83,8 +85,10 @@ def copy_tree_deref(src: Path, dst: Path) -> None:
             p = Path(root) / name
             if p.is_symlink():
                 tgt = os.readlink(p)
-                if tgt.startswith("/nix/store"):
+                if deref_all or tgt.startswith("/nix/store"):
                     real = p.resolve()
+                    if not real.exists():
+                        continue
                     p.unlink()
                     if real.is_dir():
                         shutil.copytree(real, p, symlinks=False)
@@ -168,7 +172,7 @@ def rewrite_store_paths(stage: Path) -> None:
                 p.write_text(text, encoding="utf-8")
 
 
-def stage_release(src_root: Path, bin_dir: Path, stage: Path) -> None:
+def stage_release(src_root: Path, bin_dir: Path, stage: Path, version: str) -> None:
     """Build the complete root tree from aerospace-src binaries and Nix assets."""
     if stage.exists():
         remove_tree(stage)
@@ -186,14 +190,17 @@ def stage_release(src_root: Path, bin_dir: Path, stage: Path) -> None:
     copy_tree_deref(glass_out / "share/themes/Win7Aero", stage / "usr/share/themes/Win7Aero")
     bundle_adw_gtk3(stage)
     for icon in ("Windows 7 Aero", "Win7OS-cursors"):
-        copy_tree_deref(atp_out / "share/icons" / icon, stage / "usr/share/icons" / icon)
+        copy_tree_deref(atp_out / "share/icons" / icon, stage / "usr/share/icons" / icon,
+                        deref_all=(icon == "Windows 7 Aero"))
     for sound in (atp_out / "share/sounds").iterdir():
         if sound.is_dir():
             copy_tree_deref(sound, stage / "usr/share/sounds" / sound.name)
     fonts_dst = stage / "usr/share/fonts/truetype/aerospace"
     fonts_dst.mkdir(parents=True, exist_ok=True)
     for font in (atp_out / "share/fonts/truetype").glob("*"):
-        shutil.copy2(font.resolve() if font.is_symlink() else font, fonts_dst / font.name)
+        dst_font = fonts_dst / font.name
+        shutil.copy2(font.resolve() if font.is_symlink() else font, dst_font)
+        os.chmod(dst_font, 0o644)
 
     rel = bin_dir
     bin_dst = stage / "usr/lib/aerospace/bin"
@@ -249,9 +256,15 @@ def stage_release(src_root: Path, bin_dir: Path, stage: Path) -> None:
         link.unlink(missing_ok=True)
         os.symlink(f"../{unit}", link)
 
-    for p in (stage / "usr/lib/aerospace").rglob("*"):
-        if p.is_file() and p.parent.name in ("bin", "libexec"):
-            os.chmod(p, 0o755)
+    doc_dir = stage / "usr/share/doc/cosmic-aerospace"
+    doc_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime())
+    changelog = (
+        f"cosmic-aerospace ({version}-1) unstable; urgency=medium\n\n"
+        "  * Release package from the portable COSMIC Aerospace build.\n\n"
+        f" -- aean <3682177+aean0x@users.noreply.github.com>  {stamp}\n"
+    )
+    (doc_dir / "changelog.Debian.gz").write_bytes(gzip.compress(changelog.encode(), mtime=0))
 
     rewrite_store_paths(stage)
 
@@ -266,7 +279,10 @@ def write_nfpm_config(target: dict, stage: Path, out_yaml: Path, version: str) -
         elif p.is_symlink():
             contents.append({"src": os.readlink(p), "dst": rel_abs, "type": "symlink"})
         elif p.is_file():
-            contents.append({"src": str(p), "dst": rel_abs})
+            entry = {"src": str(p), "dst": rel_abs}
+            if rel.startswith("etc/"):
+                entry["type"] = "config"
+            contents.append(entry)
     cfg = {
         "name": "cosmic-aerospace",
         "arch": target["package_arch"],
@@ -276,7 +292,7 @@ def write_nfpm_config(target: dict, stage: Path, out_yaml: Path, version: str) -
         "section": "x11",
         "priority": "optional",
         "maintainer": "aean <3682177+aean0x@users.noreply.github.com>",
-        "description": "COSMIC Aerospace: Windows 7 Aero-evolved COSMIC desktop",
+        "description": "COSMIC Aerospace: Windows 7 Aero-evolved COSMIC desktop\n Aero glass, frames, Superbar and Start menu for System76 COSMIC",
         "license": "GPL-3.0-only",
         "depends": target["runtime_deps"],
         "contents": contents,
@@ -392,7 +408,8 @@ def main() -> None:
     stage.add_argument("--src", required=True, help="aerospace-src output path")
     stage.add_argument("--bin-dir", required=True, help="cargo release binary directory")
     stage.add_argument("--stage", required=True, help="destination root tree")
-    stage.set_defaults(func=lambda a: stage_release(Path(a.src), Path(a.bin_dir), Path(a.stage)))
+    stage.add_argument("--version", required=True, help="package version for generated docs")
+    stage.set_defaults(func=lambda a: stage_release(Path(a.src), Path(a.bin_dir), Path(a.stage), a.version))
 
     pkg = sub.add_parser("package", help="package one family from a verified release tarball")
     pkg.add_argument("--manifest", required=True)

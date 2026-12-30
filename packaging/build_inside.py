@@ -13,6 +13,7 @@ SRC = Path(os.environ.get("SRC", "/src"))
 WORK_ROOT = Path(os.environ.get("WORK", "/work"))
 SOURCE_ROOT = WORK_ROOT / "src"
 CARGO_HOME = Path(os.environ.get("CARGO_HOME", "/cargo"))
+TARGET_DIR = Path(os.environ.get("CARGO_TARGET_DIR", "/target"))
 
 RECIPES = {
     "cosmic-comp": {
@@ -157,6 +158,17 @@ def main() -> None:
         cwd = source_dir(comp)
         log(f"== build {name}")
         run(recipe["cmd"], cwd=cwd)
+
+    log("== strip release binaries")
+    release = TARGET_DIR / "release"
+    for p in sorted(release.iterdir()):
+        if not p.is_file() or p.is_symlink() or not os.access(p, os.X_OK):
+            continue
+        with open(p, "rb") as f:
+            if f.read(4) != b"\x7fELF":
+                continue
+        log(f"strip {p.name}")
+        run(["strip", "--strip-unneeded", str(p)])
 
     log("ALL BUILT")
 

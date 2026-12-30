@@ -94,12 +94,14 @@ echo "build-binaries: compiling in $IMAGE (glibc $GLIBC baseline)"
 echo "build-binaries: staging release tree"
 rm -rf "$OUT_DIR/stage"
 python3 "$ROOT/packaging/build.py" stage \
-  --src "$SRC_OUT" --bin-dir "$OUT_DIR/target/release" --stage "$OUT_DIR/stage"
+  --src "$SRC_OUT" --bin-dir "$OUT_DIR/target/release" --stage "$OUT_DIR/stage" \
+  --version "$VERSION"
 
 TARBALL_NAME="aerospace-${VERSION}-x86_64.tar.zst"
 TARBALL="$OUT_DIR/dist/$TARBALL_NAME"
 rm -f "$TARBALL" "$TARBALL.sha256"
-tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+BUILD_EPOCH="$(date +%s)"
+tar --sort=name --mtime="@$BUILD_EPOCH" --owner=0 --group=0 --numeric-owner \
   -C "$OUT_DIR/stage" -cf - . | zstd -T0 -10 -q -o "$TARBALL"
 SHA="$(sha256sum "$TARBALL" | awk '{print $1}')"
 printf '%s  %s\n' "$SHA" "$TARBALL_NAME" >"$TARBALL.sha256"
