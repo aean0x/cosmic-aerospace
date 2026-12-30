@@ -15,6 +15,7 @@ patches = [
   "cosmic-comp/0008-aero-window-and-layer-glass-frames.patch",
   "cosmic-comp/0009-aero-window-animations-and-minimize.patch",
   "cosmic-comp/0010-aero-peek.patch",
+  "cosmic-comp/0011-sync-workarea-on-exclusive-zone-change.patch",
 ]
 vendored = [
   { project = "smithay", subdir = "", patches = ["smithay/0001-output-logical-size-ceil.patch"] },
@@ -27,6 +28,7 @@ source = "https://github.com/pop-os/cosmic-panel/archive/refs/tags/epoch-1.12.0.
 patches = [
   "cosmic-panel/0001-upstream-panel-popup-and-dmabuf-fixes.patch",
   "cosmic-panel/0002-aero-superbar-and-tray-framing.patch",
+  "cosmic-panel/0003-aero-exclusive-zone-height.patch",
 ]
 
 [[components]]
