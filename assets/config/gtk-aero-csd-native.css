@@ -13,13 +13,19 @@ popover.background {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
 }
 /* ============================================================================
- * 3. Native GTK3 CSD apps (`:not(.header-bar)`) — geometry & text-shadow only
- *    (accent-derived background/border/specular come from gtk3-aero-palette.css,
- *    foreground inherits from adw-gtk3, and internal titlebuttons stay hidden
- *    because cosmic-comp SSD owns caption buttons)
+ * 3. Native GTK3 CSD apps (`:not(.header-bar)`) — geometry & foreground only
+ *    (accent-derived background/border/specular come from gtk3-aero-palette.css
+ *    at PRIORITY_USER=800; foreground text color is not set by the palette so
+ *    it stays here, and internal titlebuttons stay hidden under cosmic-comp SSD)
  * ============================================================================ */
 headerbar.titlebar:not(.header-bar) {
   padding: 4px 8px;
+  color: #101c2a;
+  text-shadow: none;
+}
+
+headerbar.titlebar:not(.header-bar):backdrop {
+  color: #3a4a5c;
   text-shadow: none;
 }
 
