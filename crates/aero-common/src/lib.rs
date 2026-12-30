@@ -10,7 +10,6 @@ pub mod panel;
 pub mod minimize;
 pub mod peek;
 pub mod pins;
-pub mod preview_glass;
 pub mod preview_layout;
 pub mod process;
 pub mod radial_glow;
@@ -29,7 +28,7 @@ pub mod prelude {
     pub use cosmic::theme::{Button as ButtonClass, Container as ContainerClass};
     pub use cosmic::widget::{self, column, container, mouse_area, row};
     pub use cosmic::{Element, Task, app, surface};
-    pub use crate::config::load_follow_cosmic_accent;
+    pub use crate::config::{DEFAULT_FLYOUT_EDGE_MARGIN_PX, load_flyout_edge_margin, load_follow_cosmic_accent};
     pub use crate::context_menu::{context_menu_item, segoe_ui, segoe_ui_semibold, win7_context_menu, win7_light_menu_theme};
     pub use crate::dwm::system_accent_rgb;
     pub use crate::panel::{PanelMetrics, TASKBAR_POPUP_GAP_PX, panel_height_px, panel_size_subscription};

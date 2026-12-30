@@ -10,7 +10,6 @@ use cosmic::theme::TextInput as TextInputClass;
 use cosmic::widget::button::Style as ButtonStyle;
 use crate::app::Message;
 
-pub use aero_common::preview_glass::{CornerGlowSprites, corner_glow_opacity, load_corner_glow_sprites};
 pub const COGWHEEL_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6.8 1.4h2.4l.4 1.8a5.1 5.1 0 0 1 1.2.5l1.6-1 1.7 1.7-1 1.6c.2.4.4.8.5 1.2l1.8.4v2.4l-1.8.4c-.1.4-.3.8-.5 1.2l1 1.6-1.7 1.7-1.6-1c-.4.2-.8.4-1.2.5l-.4 1.8H6.8l-.4-1.8a5.1 5.1 0 0 1-1.2-.5l-1.6 1-1.7-1.7 1-1.6a5.1 5.1 0 0 1-.5-1.2L.6 9.2V6.8l1.8-.4c.1-.4.3-.8.5-1.2l-1-1.6 1.7-1.7 1.6 1c.4-.2.8-.4 1.2-.5l.4-1.8ZM8 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2Z" fill="#eef5fc" fill-rule="evenodd" stroke="#18222c" stroke-opacity="0.45" stroke-width="0.65" stroke-linejoin="round"/></svg>"##;
 pub const SEARCH_GLASS_LIGHT_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="10" cy="6.5" r="4" fill="#74B8FC" fill-opacity="0.28" stroke="#3C7FB1" stroke-width="1.6"/><path d="M7 9.5L2.5 14" stroke="#2C628B" stroke-width="2" stroke-linecap="round"/></svg>"##;
 pub const SEARCH_GLASS_DARK_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="10" cy="6.5" r="4" fill="#74B8FC" fill-opacity="0.22" stroke="#88C4F8" stroke-width="1.6"/><path d="M7 9.5L2.5 14" stroke="#A4D2FB" stroke-width="2" stroke-linecap="round"/></svg>"##;
@@ -272,21 +271,4 @@ pub fn settings_danger_btn_style(p: AeroPalette) -> ButtonClass {
             else { (Background::Color(Color::TRANSPARENT), Color::TRANSPARENT, p.text_secondary) };
         btn_style(Some(bg), bc, if h || pr { 1.0 } else { 0.0 }, 3.0, Some(tc))
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use aero_common::preview_glass::build_procedural_corner_glow_rgba;
-    #[test] fn procedural_corner_glow_is_horizontally_symmetric_and_respects_corner_mask() {
-        let (w, h) = (64u32, 32u32);
-        let (l, r) = build_procedural_corner_glow_rgba(w, h, 7.0);
-        let (li, ri) = (((6 * w + 10) * 4) as usize, ((6 * w + (w - 11)) * 4) as usize);
-        assert_eq!((l.len(), r.len(), l[3], r[((w - 1) * 4 + 3) as usize], l[((6 * w + w - 1) * 4 + 3) as usize], l[(((h - 1) * w + 10) * 4 + 3) as usize]), ((w * h * 4) as usize, (w * h * 4) as usize, 0, 0, 0, 0));
-        assert!(l[li + 3] > 80 && l[li..li + 4] == r[ri..ri + 4]);
-    }
-    #[test] fn corner_glow_opacity_matches_62_percent_intensity_target() {
-        let (l, d) = (corner_glow_opacity(false), corner_glow_opacity(true));
-        assert!((l - 0.62 * 0.80).abs() < 1e-5 && d > 0.35 && d < l);
-    }
 }

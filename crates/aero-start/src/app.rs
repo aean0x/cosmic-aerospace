@@ -40,7 +40,7 @@ use crate::orb_bleed::*;
 use crate::places::*;
 use crate::power::*;
 use crate::recent_files::*;
-use crate::theme::{COGWHEEL_SVG, CornerGlowSprites, SEARCH_GLASS_DARK_SVG, SEARCH_GLASS_LIGHT_SVG, load_corner_glow_sprites};
+use crate::theme::{COGWHEEL_SVG, SEARCH_GLASS_DARK_SVG, SEARCH_GLASS_LIGHT_SVG};
 use crate::view::{view_context_menu_popup, view_start_menu};
 
 define_config_watch!(StartSettingsTriggerWatch, "open_settings_nonce", u64, |c| c.get::<u64>("open_settings_nonce").unwrap_or(0));
@@ -258,7 +258,7 @@ pub struct AeroStart {
     pub recent_files: Vec<RecentFile>, pub recent_file_icons: Vec<widget::icon::Handle>,
     pub cached_browse_indices: Vec<usize>, pub cached_local_search_indices: Vec<usize>, pub cached_favorite_indices: Vec<(usize, usize)>,
     pub config: StartConfig, pub taskbar_pins: Vec<String>, pub orb: OrbState, orb_bleed_tx: Option<calloop::channel::Sender<OrbBleedCommand>>, orb_bleed_started: bool,
-    pub avatar: AvatarState, pub corner_glow: CornerGlowSprites, pub popup: Option<window::Id>, pub context_popup: Option<window::Id>,
+    pub avatar: AvatarState, pub popup: Option<window::Id>, pub context_popup: Option<window::Id>,
     surface_width: u32, surface_total_h: u32, drag_mode: Option<DragMode>,
     last_blur_key: Option<(u32, u32, u32)>,
     last_bleed_state: Option<(bool, u32)>,
@@ -844,7 +844,7 @@ impl Application for AeroStart {
             resolved_shortcuts, shortcut_icons, recent_files: rec, recent_file_icons,
             cached_browse_indices, cached_local_search_indices: Vec::new(), cached_favorite_indices: Vec::new(),
             config: cfg, taskbar_pins: load_pinned_tasks(), orb: OrbState::load(), orb_bleed_tx: None, orb_bleed_started, avatar: AvatarState::load(),
-            corner_glow: load_corner_glow_sprites(), popup: None, context_popup: None, surface_width: MAX_EXPANDED_WIDTH_PX, surface_total_h: MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX,
+            popup: None, context_popup: None, surface_width: MAX_EXPANDED_WIDTH_PX, surface_total_h: MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX,
             drag_mode: None, last_blur_key: None, last_bleed_state: None,
             divider_hovered: false, corner_grip_hovered: false, power_overflow_open: false, power_overflow_selected: 0,
             search_query: String::new(), search_input_id: widget::Id::new("aero-start-search"),
