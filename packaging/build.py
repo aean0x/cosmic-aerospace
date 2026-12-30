@@ -81,6 +81,8 @@ def copy_tree_deref(src: Path, dst: Path, deref_all: bool = False) -> None:
         remove_tree(dst)
     shutil.copytree(src, dst, symlinks=True)
     for root, dirs, files in os.walk(dst):
+        os.chmod(root, 0o755)
+    for root, dirs, files in os.walk(dst):
         for name in list(dirs) + list(files):
             p = Path(root) / name
             if p.is_symlink():
