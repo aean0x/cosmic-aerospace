@@ -1,0 +1,11 @@
+/* AERO-WIN7-GTK3-PALETTE-DARK */
+/* Fluent 2 -> Aero homogenous dark palette for GTK 3 apps (Win7Aero / adw-gtk3-dark base).
+ * Lives ONLY in Win7Aero/gtk-3.0/gtk-dark.css (PRIORITY_THEME=200) so apps with their own
+ * themes (e.g. GIMP 3 at PRIORITY_APPLICATION=600) keep their native colors.
+ * Every surface mixes upstream adw-gtk3-dark semantic tokens with the live COSMIC @accent_color. */
+
+@AERO_GTK3_PALETTE_DARK@
+
+@AERO_SMODGLOW_GTK3@
+
+/* END AERO-WIN7-GTK3-PALETTE-DARK */

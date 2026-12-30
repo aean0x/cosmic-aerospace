@@ -45,11 +45,27 @@ GtkTheme=${common.themeNames.gtk}
 IconTheme=${common.themeNames.icon}
 CursorTheme=${common.themeNames.cursor}
 EOF
-    for pair in "gtk-3.0:gtk-aero-csd-native.css" "gtk-4.0:gtk4-aero-ssd.css"; do
-      gd="''${pair%%:*}"; extra="''${pair#*:}"
-      { printf '@import url("file://${adw-gtk3}/share/themes/adw-gtk3/%s/gtk.css");\n\n' "$gd"; cat "$out/share/aerospace/gtk-aero-scrollbars.css"; printf '\n'; cat "$out/share/aerospace/$extra"; } > "$out/share/themes/Win7Aero/$gd/gtk.css"
-      printf '@import url("file://${adw-gtk3}/share/themes/adw-gtk3-dark/%s/gtk.css");\n' "$gd" > "$out/share/themes/Win7Aero/$gd/gtk-dark.css"
-    done
+    {
+      printf '@import url("file://${adw-gtk3}/share/themes/adw-gtk3/gtk-3.0/gtk.css");\n\n'
+      cat "$out/share/aerospace/gtk-aero-scrollbars.css"
+      printf '\n'
+      cat "$out/share/aerospace/gtk3-aero-palette.css"
+      printf '\n'
+      cat "$out/share/aerospace/gtk-aero-csd-native.css"
+    } > "$out/share/themes/Win7Aero/gtk-3.0/gtk.css"
+    {
+      printf '@import url("file://${adw-gtk3}/share/themes/adw-gtk3-dark/gtk-3.0/gtk.css");\n\n'
+      cat "$out/share/aerospace/gtk3-aero-palette-dark.css"
+      printf '\n'
+      cat "$out/share/aerospace/gtk-aero-csd-native.css"
+    } > "$out/share/themes/Win7Aero/gtk-3.0/gtk-dark.css"
+    {
+      printf '@import url("file://${adw-gtk3}/share/themes/adw-gtk3/gtk-4.0/gtk.css");\n\n'
+      cat "$out/share/aerospace/gtk-aero-scrollbars.css"
+      printf '\n'
+      cat "$out/share/aerospace/gtk4-aero-ssd.css"
+    } > "$out/share/themes/Win7Aero/gtk-4.0/gtk.css"
+    printf '@import url("file://${adw-gtk3}/share/themes/adw-gtk3-dark/gtk-4.0/gtk.css");\n' > "$out/share/themes/Win7Aero/gtk-4.0/gtk-dark.css"
     runHook postInstall
   '';
   meta = {

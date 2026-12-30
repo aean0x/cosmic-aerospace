@@ -1,31 +1,35 @@
 /* AERO-WIN7-CSD-NATIVE */
-/* Native GTK3 CSD headerbars (non-Chromium). Lives ONLY in the Win7Aero theme (PRIORITY_THEME=200)
- * so apps with their own dark themes (GIMP 3) keep their headerbars. */
+/* Native GTK3 CSD headerbars and popovers (non-Chromium). Lives ONLY in the Win7Aero theme
+ * (PRIORITY_THEME=200) so apps with their own dark themes (GIMP 3) keep their chrome. */
 
-/* GTK 3 draws the popover surface on the `popover` node itself. */
+/* GTK 3 draws the popover surface on the `popover` node itself; derive from upstream theme tokens. */
 popover,
 popover.background {
-  background-color: #f7f7f7;
-  background-image: linear-gradient(to bottom, #fbfbfb 0%, #f0f0f0 100%);
-  color: #000000;
-  border: 1px solid #979797;
+  background-color: @popover_bg_color;
+  background-image: linear-gradient(
+    to bottom,
+    alpha(#ffffff, 0.08) 0%,
+    alpha(#000000, 0.04) 100%
+  );
+  color: @popover_fg_color;
+  border: 1px solid alpha(@window_fg_color, 0.28);
   border-radius: 3px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
 }
 /* ============================================================================
- * 3. Native GTK3 CSD apps (`:not(.header-bar)`) — geometry & foreground only
+ * 3. Native GTK3 CSD apps (`:not(.header-bar)`) — geometry & dynamic foreground
  *    (accent-derived background/border/specular come from gtk3-aero-palette.css
- *    at PRIORITY_USER=800; foreground text color is not set by the palette so
- *    it stays here, and internal titlebuttons stay hidden under cosmic-comp SSD)
+ *    in the same Win7Aero theme at PRIORITY_THEME=200; internal titlebuttons stay
+ *    hidden because cosmic-comp SSD owns the caption cluster)
  * ============================================================================ */
 headerbar.titlebar:not(.header-bar) {
   padding: 4px 8px;
-  color: #101c2a;
+  color: @headerbar_fg_color;
   text-shadow: none;
 }
 
 headerbar.titlebar:not(.header-bar):backdrop {
-  color: #3a4a5c;
+  color: alpha(@headerbar_fg_color, 0.72);
   text-shadow: none;
 }
 

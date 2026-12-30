@@ -237,7 +237,7 @@ PALETTE_BASE = {
 def _indent(text, pad):
     return "\n".join((pad + l if l else "") for l in text.splitlines())
 
-def _render_gtk3_palette():
+def _render_gtk3_palette(dark=False):
     S = {
         "chrome": "headerbar:not(.header-bar),\n.titlebar:not(.header-bar):not(decoration),\ntoolbar,\n.toolbar,\nmenubar,\n.path-bar,\n.path-bar box",
         "chrome_b": "headerbar:not(.header-bar),\nmenubar,\n.path-bar",
@@ -250,50 +250,42 @@ def _render_gtk3_palette():
         "stat": "statusbar,\n.statusbar",
         "opaque": "dialog,\nmessagedialog,\n.dialog-vbox,\nmenu,\n.menu,\n.context-menu",
     }
-    T = {
-        dark: dict(
-            c=b["chrome"], c_bd=b["chrome_bd"], spec=b["spec"],
-            cb=f"border-bottom-color: {b['line']};" if dark else f"border-bottom: 1px solid {b['line']};",
-            side=b["side"], view=b["view"],
-            ha=b["ha"], hb=b["hb"], hg=b["hg"], sa=b["sa"], sb=b["sb"], sg=b["sg"],
-            sep=b["sep"], nb_bg=b["chrome_bd"], nb_b=b["line"],
-            st_bg=b["status"],
-            st_b=f"border-top-color: {b['status_line']};" if dark else f"border-top: 1px solid {b['status_line']};",
-            st_s=b["status_spec"],
-        )
-        for dark, b in PALETTE_BASE.items()
-    }
-    def emit(dark):
-        t = T[dark]
-        bg_none = "\n  background-image: none;" if not dark else ""
-        sel_col = "\n  color: inherit;" if not dark else ""
-        rules = [
-            f"{S['chrome']} {{\n  background-color: {t['c']};{bg_none}\n  box-shadow: inset 0 1px alpha(#ffffff, {t['spec']});\n}}",
-            f"{S['chrome_b']} {{\n  {t['cb']}\n}}",
-            f"{S['chrome_bd']} {{\n  background-color: {t['c_bd']};\n}}",
-            f"{S['side']} {{\n  background-color: {t['side']};\n}}",
-            f"{S['view']} {{\n  background-color: {t['view']};\n}}",
-            f"{S['hov']} {{\n  background-color: alpha(@accent_color, {t['ha']});\n  box-shadow: inset 0 0 0 1px alpha(@accent_color, {t['hb']}), inset 0 1px alpha(#ffffff, {t['hg']});\n}}",
-            f"{S['sel']} {{\n  background-color: alpha(@accent_color, {t['sa']});{sel_col}\n  box-shadow: inset 0 0 0 1px alpha(@accent_color, {t['sb']}), inset 0 1px alpha(#ffffff, {t['sg']});\n}}",
-            f"separator {{\n  background-color: {t['sep']};\n}}",
-            f"notebook > header {{\n  background-color: {t['nb_bg']};\n  border-color: {t['nb_b']};\n}}",
-            f"notebook > header tab:checked {{\n  background-color: {t['view']};" + ("\n  box-shadow: inset 0 2px alpha(@accent_color, 0.55);" if not dark else "") + "\n}",
-            f"{S['stat']} {{\n  background-color: {t['st_bg']};\n  {t['st_b']}\n  box-shadow: inset 0 1px alpha(#ffffff, {t['st_s']});\n}}",
-            f"{S['opaque']} {{\n  background-color: @window_bg_color;\n}}",
-        ]
-        if dark:
-            return "@media (prefers-color-scheme: dark) {\n" + "\n".join(rules) + "\n}"
-        return (
-            "/* Headerbars, toolbars, menubars, pathbars: accent-tinted Aero mist + 1px top specular. */\n" + "\n".join(rules[:3]) + "\n\n"
-            "/* Sidebar wash (Vista/Win7 nav pane). */\n" + rules[3] + "\n\n"
-            "/* Content canvas, barely accent-cooled. */\n" + rules[4] + "\n\n"
-            "/* Translucent accent glass hover / selection pills: 1px border + top inner gloss. */\n" + rules[5] + "\n" + rules[6] + "\n"
-            f"{S['sel_bd']} {{\n  background-color: alpha(@accent_color, 0.14);\n  box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.27);\n}}\n\n"
-            "/* Accent-tinted dividers, notebook tabs and statusbars. */\n" + rules[7] + "\n" + rules[8] + "\n"
-            "notebook > header tab {\n  border-color: alpha(mix(@accent_color, #ffffff, 0.55), 0.45);\n}\n" + rules[9] + "\n" + rules[10] + "\n\n"
-            "/* Dialogs, popovers and menus stay opaque and legible. */\n" + rules[11]
-        )
-    return emit(False) + "\n\n" + emit(True)
+    b = PALETTE_BASE[dark]
+    # Derive GTK 3 surface fills dynamically from upstream adw-gtk3 semantic tokens
+    # mixed with the live COSMIC @accent_color (Win7Aero PRIORITY_THEME=200).
+    chrome = "mix(@headerbar_bg_color, @accent_color, 0.10)" if dark else "mix(@headerbar_bg_color, @accent_color, 0.07)"
+    chrome_bd = "mix(@headerbar_backdrop_color, @accent_color, 0.07)" if dark else "mix(@headerbar_backdrop_color, @accent_color, 0.05)"
+    side = "mix(@window_bg_color, @accent_color, 0.10)" if dark else "mix(@window_bg_color, @accent_color, 0.09)"
+    view = "mix(@view_bg_color, @accent_color, 0.04)" if dark else "mix(@view_bg_color, @accent_color, 0.015)"
+    status = "mix(@window_bg_color, @accent_color, 0.08)" if dark else "mix(@window_bg_color, @accent_color, 0.07)"
+    cb = f"border-bottom: 1px solid {b['line']};"
+    st_b = f"border-top: 1px solid {b['status_line']};"
+    rules = [
+        f"{S['chrome']} {{\n  background-color: {chrome};\n  background-image: none;\n  box-shadow: inset 0 1px alpha(#ffffff, {b['spec']});\n}}",
+        f"{S['chrome_b']} {{\n  {cb}\n}}",
+        f"{S['chrome_bd']} {{\n  background-color: {chrome_bd};\n}}",
+        f"{S['side']} {{\n  background-color: {side};\n}}",
+        f"{S['view']} {{\n  background-color: {view};\n}}",
+        f"{S['hov']} {{\n  background-color: alpha(@accent_color, {b['ha']});\n  box-shadow: inset 0 0 0 1px alpha(@accent_color, {b['hb']}), inset 0 1px alpha(#ffffff, {b['hg']});\n}}",
+        f"{S['sel']} {{\n  background-color: alpha(@accent_color, {b['sa']});\n  color: inherit;\n  box-shadow: inset 0 0 0 1px alpha(@accent_color, {b['sb']}), inset 0 1px alpha(#ffffff, {b['sg']});\n}}",
+        f"separator {{\n  background-color: {b['sep']};\n}}",
+        f"notebook > header {{\n  background-color: {chrome_bd};\n  border-color: {b['line']};\n}}",
+        f"notebook > header tab:checked {{\n  background-color: {view};" + ("\n  box-shadow: inset 0 2px alpha(@accent_color, 0.55);" if not dark else "") + "\n}",
+        f"{S['stat']} {{\n  background-color: {status};\n  {st_b}\n  box-shadow: inset 0 1px alpha(#ffffff, {b['status_spec']});\n}}",
+        f"{S['opaque']} {{\n  background-color: @window_bg_color;\n}}",
+    ]
+    if dark:
+        return "\n".join(rules)
+    return (
+        "/* Headerbars, toolbars, menubars, pathbars: accent-tinted Aero mist + 1px top specular. */\n" + "\n".join(rules[:3]) + "\n\n"
+        "/* Sidebar wash (Vista/Win7 nav pane). */\n" + rules[3] + "\n\n"
+        "/* Content canvas, barely accent-cooled. */\n" + rules[4] + "\n\n"
+        "/* Translucent accent glass hover / selection pills: 1px border + top inner gloss. */\n" + rules[5] + "\n" + rules[6] + "\n"
+        f"{S['sel_bd']} {{\n  background-color: alpha(@accent_color, 0.14);\n  box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.27);\n}}\n\n"
+        "/* Accent-tinted dividers, notebook tabs and statusbars. */\n" + rules[7] + "\n" + rules[8] + "\n"
+        "notebook > header tab {\n  border-color: alpha(mix(@accent_color, #ffffff, 0.55), 0.45);\n}\n" + rules[9] + "\n" + rules[10] + "\n\n"
+        "/* Dialogs, popovers and menus stay opaque and legible. */\n" + rules[11]
+    )
 
 def _render_gtk4_global_palette():
     S = {
@@ -543,7 +535,8 @@ STATIC_TOKENS = {
     "@QSS_INPUT_FOCUS@": "border-top-color: #3d7bad;\n    border-right-color: #a4c9e3;\n    border-bottom-color: #b7d9ed;\n    border-left-color: #b5cfe7;",
     "@QSS_SCROLLBARS@": _render_qss_scrollbars(),
     "@QSS_SLIDERS@": _render_qss_sliders(),
-    "@AERO_GTK3_PALETTE@": _render_gtk3_palette(),
+    "@AERO_GTK3_PALETTE_LIGHT@": _render_gtk3_palette(False),
+    "@AERO_GTK3_PALETTE_DARK@": _render_gtk3_palette(True),
     "@AERO_GTK4_GLOBAL_PALETTE@": _render_gtk4_global_palette(),
     "@AERO_GTK4_OX_PALETTE@": _render_gtk4_ox_palette(),
     "@AERO_SMODGLOW_GTK3@": _render_gtk_smodglow(("headerbar button.titlebutton", "headerbar windowcontrols button", ".titlebar button.titlebutton")),
@@ -551,8 +544,8 @@ STATIC_TOKENS = {
 
 CSS_QSS_FILES = (
     "gtk-aero-scrollbars.css", "gtk-aero-csd-glass.css", "gtk-aero-csd-native.css",
-    "gtk3-aero-palette.css", "gtk4-aero-ssd.css", "firefox-aero-userChrome.css",
-    "qt-aero-scrollbars.qss", "qt-aero-global.qss",
+    "gtk3-aero-palette.css", "gtk3-aero-palette-dark.css", "gtk4-aero-ssd.css",
+    "firefox-aero-userChrome.css", "qt-aero-scrollbars.qss", "qt-aero-global.qss",
 )
 
 def render_text(text, captions_dir):
