@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parent.parent
 TARGETS = REPO / "packaging/targets"
 
 UPSTREAM_REQUIRED = [
-    "cosmic-comp", "cosmic-panel", "cosmic-workspaces", "cosmic-settings",
+    "cosmic-comp", "cosmic-panel", "cosmic-notifications", "cosmic-workspaces", "cosmic-settings",
     "cosmic-files", "cosmic-files-applet", "cosmic-files-thumbnailer",
     "cosmic-applets", "cosmic-app-list", "cosmic-applet-a11y",
     "cosmic-applet-audio", "cosmic-applet-battery", "cosmic-applet-bluetooth",

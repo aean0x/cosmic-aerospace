@@ -42,6 +42,11 @@ in
     patches = (old.patches or [ ]) ++ componentPatches "cosmic-panel";
   });
 
+  cosmic-notifications = prev.cosmic-notifications.overrideAttrs (old: {
+    doCheck = false; separateDebugInfo = false;
+    patches = (old.patches or [ ]) ++ componentPatches "cosmic-notifications";
+  });
+
   cosmic-workspaces-epoch = prev.cosmic-workspaces-epoch.overrideAttrs (old: {
     doCheck = false; separateDebugInfo = false;
     patches = (old.patches or [ ]) ++ componentPatches "cosmic-workspaces-epoch";

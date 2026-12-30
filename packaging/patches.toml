@@ -53,6 +53,14 @@ patches = [
 ]
 
 [[components]]
+name = "cosmic-notifications"
+version = "1.12.0"
+source = "https://github.com/pop-os/cosmic-notifications/archive/refs/tags/epoch-1.12.0.tar.gz"
+patches = [
+  "cosmic-notifications/0001-honor-config-anchor.patch",
+]
+
+[[components]]
 name = "cosmic-workspaces-epoch"
 version = "1.12.0"
 source = "https://github.com/pop-os/cosmic-workspaces-epoch/archive/refs/tags/epoch-1.12.0.tar.gz"

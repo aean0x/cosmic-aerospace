@@ -37,8 +37,8 @@
           inherit nixpkgs system;
           aerospace = self;
         };
-      pkgNames = [ "cosmic-comp" "cosmic-panel" "cosmic-settings" "cosmic-files" "cosmic-workspaces-epoch" "aero-applets" "openxplorer" "atp-assets" "aero-glass-assets" "aerospace-src" ];
-      checkPkgNames = [ "aero-glass-assets" "atp-assets" "aero-applets" "cosmic-panel" "cosmic-settings" "cosmic-files" "cosmic-comp" "aerospace-src" ];
+      pkgNames = [ "cosmic-comp" "cosmic-panel" "cosmic-notifications" "cosmic-settings" "cosmic-files" "cosmic-workspaces-epoch" "aero-applets" "openxplorer" "atp-assets" "aero-glass-assets" "aerospace-src" ];
+      checkPkgNames = [ "aero-glass-assets" "atp-assets" "aero-applets" "cosmic-panel" "cosmic-notifications" "cosmic-settings" "cosmic-files" "cosmic-comp" "aerospace-src" ];
       in
       {
         packages = pkgs.lib.genAttrs pkgNames (n: pkgs.${n}) // { default = pkgs.aero-applets; };
