@@ -91,7 +91,7 @@ index 937fa31..c632f7a 100644
 +    }
 +}
 diff --git a/src/wayland/handlers/compositor.rs b/src/wayland/handlers/compositor.rs
-index 995ca0f..45476d2 100644
+index 995ca0f..0f1281d 100644
 --- a/src/wayland/handlers/compositor.rs
 +++ b/src/wayland/handlers/compositor.rs
 @@ -36,6 +36,7 @@ use std::{collections::VecDeque, sync::Mutex, time::Duration};
@@ -178,7 +178,7 @@ index 995ca0f..45476d2 100644
                  let zone = layer_map_for_output(&active_output).non_exclusive_zone();
 -                Some(zone.size)
 +                let ssd_h = if !pending.surface.is_decorated(true) {
-+                    crate::shell::element::window::SSD_HEIGHT_MAXIMIZED
++                    crate::shell::element::window::SSD_HEIGHT
 +                } else {
 +                    0
 +                };
@@ -257,7 +257,7 @@ index 1c472c6..0cfd92d 100644
          }
      }
 diff --git a/src/xwayland.rs b/src/xwayland.rs
-index b977d99..15c0b1b 100644
+index b977d99..193c493 100644
 --- a/src/xwayland.rs
 +++ b/src/xwayland.rs
 @@ -33,9 +33,17 @@ use smithay::{
@@ -424,7 +424,7 @@ index b977d99..15c0b1b 100644
      }
  }
  
-@@ -941,38 +1043,51 @@ impl XwmHandler for State {
+@@ -941,38 +1043,50 @@ impl XwmHandler for State {
              .element_for_surface(&window)
              .filter(|mapped| !mapped.is_minimized())
          {
@@ -476,13 +476,12 @@ index b977d99..15c0b1b 100644
 +                    mapped.set_geometry(zone);
 +                    mapped.configure();
 +                } else {
-+                    let m = mapped.ssd_margins(true);
++                    let ssd_height = mapped.ssd_height(true).unwrap_or(0);
 +                    mapped.set_geometry(Rectangle::new(
 +                        current_geo.loc,
 +                        (
-+                            w.map(|w| w as i32 + m.horizontal())
-+                                .unwrap_or(current_geo.size.w),
-+                            h.map(|h| h as i32 + m.vertical())
++                            w.map(|w| w as i32).unwrap_or(current_geo.size.w),
++                            h.map(|h| h as i32 + ssd_height)
 +                                .unwrap_or(current_geo.size.h),
 +                        )
 +                            .into(),

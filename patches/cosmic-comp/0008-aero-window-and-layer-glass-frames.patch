@@ -4746,6 +4746,19 @@ index d08edd8..c7353b7 100644
          let xdg_decoration_state = XdgDecorationState::new::<Self>(dh);
          let session_lock_manager_state =
              SessionLockManagerState::new::<Self, _>(dh, client_not_sandboxed);
+diff --git a/src/wayland/handlers/compositor.rs b/src/wayland/handlers/compositor.rs
+index 0f1281d..45476d2 100644
+--- a/src/wayland/handlers/compositor.rs
++++ b/src/wayland/handlers/compositor.rs
+@@ -405,7 +405,7 @@ impl State {
+                 let active_output = shell.seats.last_active().active_output();
+                 let zone = layer_map_for_output(&active_output).non_exclusive_zone();
+                 let ssd_h = if !pending.surface.is_decorated(true) {
+-                    crate::shell::element::window::SSD_HEIGHT
++                    crate::shell::element::window::SSD_HEIGHT_MAXIMIZED
+                 } else {
+                     0
+                 };
 diff --git a/src/wayland/handlers/decoration.rs b/src/wayland/handlers/decoration.rs
 index a1efbd0..ac8eb34 100644
 --- a/src/wayland/handlers/decoration.rs
@@ -5143,3 +5156,24 @@ index 99de648..f202133 100644
  }
  
  fn position_popup_within_rect(
+diff --git a/src/xwayland.rs b/src/xwayland.rs
+index 193c493..15c0b1b 100644
+--- a/src/xwayland.rs
++++ b/src/xwayland.rs
+@@ -1076,12 +1076,13 @@ impl XwmHandler for State {
+                     mapped.set_geometry(zone);
+                     mapped.configure();
+                 } else {
+-                    let ssd_height = mapped.ssd_height(true).unwrap_or(0);
++                    let m = mapped.ssd_margins(true);
+                     mapped.set_geometry(Rectangle::new(
+                         current_geo.loc,
+                         (
+-                            w.map(|w| w as i32).unwrap_or(current_geo.size.w),
+-                            h.map(|h| h as i32 + ssd_height)
++                            w.map(|w| w as i32 + m.horizontal())
++                                .unwrap_or(current_geo.size.w),
++                            h.map(|h| h as i32 + m.vertical())
+                                 .unwrap_or(current_geo.size.h),
+                         )
+                             .into(),
