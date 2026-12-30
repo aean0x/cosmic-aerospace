@@ -196,7 +196,7 @@ if [ "$NO_UPLOAD" -ne 1 ]; then
   else
     (cd "$ROOT" && gh release create "$RELEASE_TAG" --draft --target "$SOURCE_COMMIT" \
       --title "$RELEASE_TAG" \
-      --notes "Draft release for COSMIC Aerospace $VERSION (portable binaries built on nix-pc).")
+      --notes "Draft release for COSMIC Aerospace $VERSION (portable binaries built on the build host).")
   fi
   (cd "$ROOT" && gh release upload "$RELEASE_TAG" "$TARBALL" "$TARBALL.sha256" --clobber)
   echo "build-binaries: uploaded draft release $RELEASE_TAG"

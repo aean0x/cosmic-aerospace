@@ -9,18 +9,6 @@ if [ -z "${CACHIX_AUTH_TOKEN:-}" ] && [ ! -f "$HOME/.config/cachix/cachix.dhall"
   echo "push-cache: no Cachix auth token configured; skipping push to $CACHE"
   exit 0
 fi
-set +e
-preflight="$(nix --extra-experimental-features 'nix-command flakes' run nixpkgs#cachix -- push "$CACHE" 2>&1)"
-rc=$?
-set -e
-if [ "$rc" -ne 0 ]; then
-  if printf '%s\n' "$preflight" | grep -Eqi 'doesn.t exist|does not exist|not authorized'; then
-    echo "push-cache: Cachix cache $CACHE does not exist or the token lacks access; create it at https://app.cachix.org/cache/$CACHE; skipping push"
-    exit 0
-  fi
-  printf '%s\n' "$preflight" >&2
-  exit "$rc"
-fi
 mapfile -t OUTPUTS < <(
   nix --extra-experimental-features 'nix-command flakes' build \
     "$ROOT#aero-applets" "$ROOT#aero-glass-assets" "$ROOT#atp-assets" \
@@ -29,6 +17,18 @@ mapfile -t OUTPUTS < <(
     "$ROOT#cosmic-files" "$ROOT#aerospace-src" \
     --no-link --print-out-paths
 )
-nix --extra-experimental-features 'nix-command flakes' run nixpkgs#cachix -- \
-  push "$CACHE" "${OUTPUTS[@]}"
+set +e
+push_out="$(nix --extra-experimental-features 'nix-command flakes' run nixpkgs#cachix -- \
+  push "$CACHE" "${OUTPUTS[@]}" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+  if printf '%s\n' "$push_out" | grep -Eqi 'doesn.t exist|does not exist|not authorized|unauthorized'; then
+    echo "push-cache: Cachix cache $CACHE does not exist or the token lacks access; create it at https://app.cachix.org/cache/$CACHE; skipping push"
+    exit 0
+  fi
+  printf '%s\n' "$push_out" >&2
+  exit "$rc"
+fi
+printf '%s\n' "$push_out"
 echo "push-cache: pushed ${#OUTPUTS[@]} outputs to $CACHE"
