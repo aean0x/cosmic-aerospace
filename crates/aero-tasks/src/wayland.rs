@@ -125,15 +125,21 @@ fn parse_slot_line(line: &str) -> Option<usize> {
 
 fn process_slot_lines(buf: &mut Vec<u8>, eof: bool, st: &mut AppData) {
     while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-        let line = String::from_utf8_lossy(&buf[..pos]);
-        if let Some(s) = parse_slot_line(&line) {
+        let slot = {
+            let line = String::from_utf8_lossy(&buf[..pos]);
+            parse_slot_line(&line)
+        };
+        if let Some(s) = slot {
             st.emit(WaylandUpdate::ActivateSlot(s));
         }
         buf.drain(..=pos);
     }
     if eof && !buf.is_empty() {
-        let line = String::from_utf8_lossy(buf);
-        if let Some(s) = parse_slot_line(&line) {
+        let slot = {
+            let line = String::from_utf8_lossy(buf);
+            parse_slot_line(&line)
+        };
+        if let Some(s) = slot {
             st.emit(WaylandUpdate::ActivateSlot(s));
         }
         buf.clear();
