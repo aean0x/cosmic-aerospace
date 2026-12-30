@@ -71,6 +71,7 @@ if ! "$PODMAN" images --format '{{.Repository}}:{{.Tag}}' | grep -Fxq "$IMAGE"; 
   "$PODMAN" rm -f "$NAME" >/dev/null 2>&1 || true
   "$PODMAN" run --name "$NAME" --network=host --cgroups=disabled \
     -v "$ROOT/packaging/containers/release/setup.sh:/setup.sh:ro" \
+    -v "$ROOT/packaging/keys:/keys:ro" \
     "$BASE_IMAGE" bash /setup.sh
   "$PODMAN" commit "$NAME" "$IMAGE" >/dev/null
   "$PODMAN" rm -f "$NAME" >/dev/null

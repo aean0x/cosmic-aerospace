@@ -2,6 +2,10 @@
 # Build the single pinned Ubuntu 26.04 (glibc 2.43) release compiler image.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
+cp /keys/pop-archive-keyring.gpg /usr/share/keyrings/pop-archive-keyring.gpg
+cat >/etc/apt/sources.list.d/pop-os.list <<'LIST'
+deb [signed-by=/usr/share/keyrings/pop-archive-keyring.gpg] http://apt.pop-os.org/release resolute main
+LIST
 echo 'APT::Sandbox::User "root";' >/etc/apt/apt.conf.d/99sandbox
 printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
 chmod +x /usr/sbin/policy-rc.d
@@ -14,7 +18,7 @@ for c in chown chgrp dpkg-statoverride; do
 done
 apt-get update -qq
 apt-get install -y --no-install-recommends \
-  build-essential pkg-config git curl ca-certificates xz-utils patch just file \
+  build-essential pkg-config git curl ca-certificates xz-utils patch just rustc cargo file \
   libssl-dev libwayland-dev libwayland-cursor0 libwayland-egl-backend-dev \
   libxkbcommon-dev libxkbcommon-x11-dev libudev-dev libinput-dev libseat-dev \
   libgbm-dev libegl1-mesa-dev libgles2-mesa-dev libdisplay-info-dev \
@@ -29,14 +33,7 @@ apt-get install -y --no-install-recommends \
   libcairo2-dev librsvg2-bin gettext desktop-file-utils libsystemd-dev \
   libdav1d-dev libpci-dev libacl1-dev libcap-dev libflatpak-dev python3
 dpkg --configure -a || apt-get -f install -y
-# COSMIC 1.12 requires rustc 1.95; Ubuntu 26.04 apt rustc is 1.93.1.
-curl -fsSL https://static.rust-lang.org/dist/rust-1.95.0-x86_64-unknown-linux-gnu.tar.xz \
-  -o /tmp/rust-1.95.0.tar.xz
-echo "2e0338f18ecbaa4a0f631b9e80e8b8e26bb6fe77dd5454fba8a70cf96c1e84a1  /tmp/rust-1.95.0.tar.xz" | sha256sum -c -
-tar -xJf /tmp/rust-1.95.0.tar.xz -C /tmp
-/tmp/rust-1.95.0-x86_64-unknown-linux-gnu/install.sh \
-  --prefix=/usr/local --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu
-rm -rf /tmp/rust-1.95.0.tar.xz /tmp/rust-1.95.0-x86_64-unknown-linux-gnu
+rustc --version | grep -q '^rustc 1\.95\.0' || { echo "release-builder: expected rustc 1.95.0" >&2; exit 1; }
 rm -f /usr/local/bin/chown /usr/local/bin/chgrp /usr/local/bin/dpkg-statoverride
 rm -f /usr/sbin/policy-rc.d
 apt-get clean
