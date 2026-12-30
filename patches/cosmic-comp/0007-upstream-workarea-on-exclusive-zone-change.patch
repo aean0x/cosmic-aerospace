@@ -1,0 +1,19 @@
+--- a/src/wayland/handlers/compositor.rs
++++ b/src/wayland/handlers/compositor.rs
+@@ -373,11 +373,14 @@
+                 .cloned();
+ 
+             if let Some(output) = layer_output {
++                let before_zone = layer_map_for_output(&output).non_exclusive_zone();
+                 let changed = layer_map_for_output(&output).arrange();
+-                if changed {
++                let zone_changed =
++                    layer_map_for_output(&output).non_exclusive_zone() != before_zone;
++                if changed || zone_changed {
+                     shell.workspaces.recalculate();
+                 }
+-                changed
++                changed || zone_changed
+             } else {
+                 false
+             }

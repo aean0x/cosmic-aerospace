@@ -1,0 +1,171 @@
+--- a/cosmic-panel-bin/src/space/panel_space.rs
++++ b/cosmic-panel-bin/src/space/panel_space.rs
+@@ -785,6 +785,25 @@
+         }
+     }
+ 
++    /// Full rendered crosswise panel height in logical pixels, including the
++    /// Aero glass/top border. Layer-shell sizing and exclusive zones both derive
++    /// from this value so the work area ends exactly at the taskbar top edge.
++    fn rendered_crosswise(&self) -> i32 {
++        let gap = self.gap() as i32;
++        let constrained = self.constrain_dim(self.actual_size, Some(self.gap() as u32));
++        if self.config.is_horizontal() { constrained.h + gap } else { constrained.w + gap }
++    }
++
++    /// Apply the panel's exclusive zone at one place, always in the same
++    /// crosswise unit as the rendered layer surface.
++    fn apply_exclusive_zone(&self, layer: &LayerSurface, crosswise: i32, reserve: bool) {
++        if reserve {
++            layer.set_exclusive_zone(crosswise.max(1));
++        } else {
++            layer.set_exclusive_zone(-1);
++        }
++    }
++
+     pub fn id(&self) -> String {
+         let id = format!(
+             "panel-{}-{}-{}",
+@@ -986,27 +1005,19 @@
+                         prev_margin,
+                     }
+                 } else {
+-                    let panel_size = if self.config().is_horizontal() {
+-                        self.dimensions.h
+-                    } else {
+-                        self.dimensions.w
+-                    };
++                    let panel_size = self.rendered_crosswise();
+                     let target = -panel_size + handle;
+ 
+                     let cur_pix = (progress_norm * target as f32) as i32;
+ 
+                     if progress >= total_t {
+-                        if self.config.exclusive_zone() {
+-                            layer_surface.set_exclusive_zone(panel_size);
+-                        }
++                        self.apply_exclusive_zone(layer_surface, panel_size, self.config.exclusive_zone());
+ 
+                         self.anchor_gap = target;
+                         self.visibility = Visibility::Hidden;
+                     } else {
+                         if prev_margin != cur_pix {
+-                            if self.config.exclusive_zone() {
+-                                layer_surface.set_exclusive_zone(panel_size - cur_pix);
+-                            }
++                            self.apply_exclusive_zone(layer_surface, panel_size - cur_pix, self.config.exclusive_zone());
+ 
+                             self.anchor_gap = cur_pix;
+                         }
+@@ -1050,19 +1061,13 @@
+                         prev_margin,
+                     }
+                 } else {
+-                    let panel_size = if self.config().is_horizontal() {
+-                        self.dimensions.h
+-                    } else {
+-                        self.dimensions.w
+-                    };
++                    let panel_size = self.rendered_crosswise();
+                     let start = -panel_size + handle;
+ 
+                     let cur_pix = ((1.0 - progress_norm) * start as f32) as i32;
+ 
+                     if progress >= total_t {
+-                        if self.config.exclusive_zone() {
+-                            layer_surface.set_exclusive_zone(panel_size);
+-                        }
++                        self.apply_exclusive_zone(layer_surface, panel_size, self.config.exclusive_zone());
+ 
+                         self.anchor_gap = 0;
+                         self.visibility = Visibility::Visible;
+@@ -1074,9 +1079,7 @@
+                         );
+                     } else {
+                         if prev_margin != cur_pix {
+-                            if self.config.exclusive_zone() {
+-                                layer_surface.set_exclusive_zone(panel_size - cur_pix);
+-                            }
++                            self.apply_exclusive_zone(layer_surface, panel_size - cur_pix, self.config.exclusive_zone());
+ 
+                             self.anchor_gap = cur_pix;
+                         }
+@@ -1110,8 +1113,7 @@
+             self.transitioning = true;
+             self.is_dirty = true;
+             self.needs_layout = true;
+-            let _panel_size =
+-                if self.config().is_horizontal() { self.dimensions.h } else { self.dimensions.w };
++            let _panel_size = self.rendered_crosswise();
+ 
+             self.anchor_gap = 0;
+             self.visibility = Visibility::Visible;
+@@ -1306,8 +1308,10 @@
+                 if let (Some(size), Some(layer_surface)) =
+                     (self.pending_dimensions.take(), self.layer.as_ref())
+                 {
++                    let rendered = self.rendered_crosswise() as u32;
+                     let width: u32 = size.w.try_into().unwrap();
+                     let height: u32 = size.h.try_into().unwrap();
++                    let (width, height) = if self.config.is_horizontal() { (width, rendered) } else { (rendered, height) };
+                     if self.config.is_horizontal() {
+                         layer_surface.set_size(0, height);
+                     } else {
+@@ -1319,7 +1323,7 @@
+                     };
+ 
+                     if !self.config.autohide_enabled() && self.config.exclusive_zone() {
+-                        self.layer.as_ref().unwrap().set_exclusive_zone(list_thickness as i32);
++                        self.apply_exclusive_zone(layer_surface, list_thickness as i32, self.config.exclusive_zone());
+                         if self.config.get_effective_anchor_gap() > 0 {
+                             Self::set_margin(
+                                 self.config.anchor,
+@@ -1332,9 +1336,7 @@
+                     } else if self.config.autohide_enabled()
+                         && matches!(self.visibility, Visibility::Hidden)
+                     {
+-                        if self.config.exclusive_zone() {
+-                            layer_surface.set_exclusive_zone(list_thickness as i32);
+-                        }
++                        self.apply_exclusive_zone(layer_surface, list_thickness as i32, self.config.exclusive_zone());
+                         Self::set_margin(
+                             self.config.anchor,
+                             self.config.get_margin() as i32,
+@@ -1794,16 +1796,7 @@
+         if config.exclusive_zone != self.config.exclusive_zone
+             && let Some(l) = self.layer.as_ref()
+         {
+-            let list_thickness = if config.exclusive_zone {
+-                match self.config.anchor() {
+-                    PanelAnchor::Left | PanelAnchor::Right => self.dimensions.w,
+-                    PanelAnchor::Top | PanelAnchor::Bottom => self.dimensions.h,
+-                }
+-            } else {
+-                -1
+-            };
+-
+-            l.set_exclusive_zone(list_thickness);
++            self.apply_exclusive_zone(l, self.rendered_crosswise(), config.exclusive_zone);
+             needs_commit = true;
+         }
+ 
+@@ -1812,15 +1805,12 @@
+                 let margin = config.get_effective_anchor_gap() as i32;
+                 Self::set_margin(config.anchor, margin, self.additional_gap, l);
+                 self.anchor_gap = 0;
+-                let list_thickness = match self.config.anchor() {
+-                    PanelAnchor::Left | PanelAnchor::Right => self.dimensions.w,
+-                    PanelAnchor::Top | PanelAnchor::Bottom => self.dimensions.h,
+-                };
+-                l.set_exclusive_zone(list_thickness);
++                let rendered = self.rendered_crosswise();
++                self.apply_exclusive_zone(l, rendered, config.exclusive_zone);
+                 let (width, height) = if self.config.is_horizontal() {
+-                    (0, self.dimensions.h)
++                    (0, rendered)
+                 } else {
+-                    (self.dimensions.w, 0)
++                    (rendered, 0)
+                 };
+                 l.set_size(width as u32, height as u32);
+                 needs_commit = true;

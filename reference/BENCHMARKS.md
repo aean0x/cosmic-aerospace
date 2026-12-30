@@ -18,7 +18,7 @@ Before/after measurements for the Start menu rendering overhaul on branch `perf/
 | Backdrop | 60 FPS `mpv` video behind the menu for the static `S0` scenes |
 | Build | Release, with scratch trace hooks used only for measurement (not committed) |
 
-After GPU suite: 21:07–21:09 CET. After open suite (`S7`): 21:09–21:10 CET. After `llvmpipe` suite: 21:11–21:12 CET. After `llvmpipe` `S0d`: 21:16 CET. All after runs use the final patches, including the blur-capture GL-target fix (now in `cosmic-comp/0007`).
+After GPU suite: 21:07–21:09 CET. After open suite (`S7`): 21:09–21:10 CET. After `llvmpipe` suite: 21:11–21:12 CET. After `llvmpipe` `S0d`: 21:16 CET. All after runs use the final patches, including the blur-capture GL-target fix (now in `cosmic-comp/0008`).
 
 ### Scenarios
 
