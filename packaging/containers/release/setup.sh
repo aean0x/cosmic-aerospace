@@ -35,7 +35,7 @@ curl -fsSL https://static.rust-lang.org/dist/rust-1.95.0-x86_64-unknown-linux-gn
 echo "2e0338f18ecbaa4a0f631b9e80e8b8e26bb6fe77dd5454fba8a70cf96c1e84a1  /tmp/rust-1.95.0.tar.xz" | sha256sum -c -
 tar -xJf /tmp/rust-1.95.0.tar.xz -C /tmp
 /tmp/rust-1.95.0-x86_64-unknown-linux-gnu/install.sh \
-  --prefix=/usr/local --components=rustc,cargo,rust-std
+  --prefix=/usr/local --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu
 rm -rf /tmp/rust-1.95.0.tar.xz /tmp/rust-1.95.0-x86_64-unknown-linux-gnu
 rm -f /usr/local/bin/chown /usr/local/bin/chgrp /usr/local/bin/dpkg-statoverride
 rm -f /usr/sbin/policy-rc.d
