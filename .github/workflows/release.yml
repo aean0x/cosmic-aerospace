@@ -27,30 +27,46 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify manifest source matches checked-out source
-        run: |
-          set -euo pipefail
-          manifest_commit="$(jq -r .source_commit packaging/release-manifest.json)"
-          git cat-file -e "${manifest_commit}^{commit}"
-          git merge-base --is-ancestor "$manifest_commit" HEAD
-          if ! git diff --quiet "$manifest_commit" HEAD -- \
-            Cargo.toml Cargo.lock crates packaging/manifest.toml \
-            packaging/patches.toml packaging/sha256sums.json patches \
-            nix/lib/patches.nix nix/lib/iced-patch.nix \
-            nix/pkgs/aerospace-src.nix nix/pkgs/aero-applets.nix; then
-            echo "manifest source_commit $manifest_commit does not match aerospace-src inputs at $GITHUB_SHA" >&2
-            exit 1
-          fi
-      - name: Verify v* tag points at a main commit
-        env:
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
-        run: scripts/check-release-tag.sh "$RELEASE_TAG"
       - name: Install packaging tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends curl ca-certificates zstd gnupg jq
           packaging/install-nfpm.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Verify manifest source matches checked-out source
+        run: |
+          set -euo pipefail
+          name="$(jq -r .tarball packaging/release-manifest.json)"
+          nar_sri="$(jq -r .aerospace_src_nar_hash packaging/release-manifest.json)"
+          nar_nix32="$(jq -r .aerospace_src_nar_hash_nix32 packaging/release-manifest.json)"
+          test -n "$nar_sri" && [ "$nar_sri" != "null" ] || {
+            echo "manifest is missing aerospace_src_nar_hash" >&2; exit 1;
+          }
+          test -n "$nar_nix32" && [ "$nar_nix32" != "null" ] || {
+            echo "manifest is missing aerospace_src_nar_hash_nix32" >&2; exit 1;
+          }
+          case "$name" in
+            *"$nar_nix32"*) ;;
+            *) echo "manifest tarball $name is not keyed by aerospace-src NAR hash $nar_nix32" >&2; exit 1 ;;
+          esac
+          manifest_commit="$(jq -r .source_commit packaging/release-manifest.json)"
+          if git cat-file -e "${manifest_commit}^{commit}" 2>/dev/null; then
+            git merge-base --is-ancestor "$manifest_commit" HEAD
+            if ! git diff --quiet "$manifest_commit" HEAD -- \
+              Cargo.toml Cargo.lock crates packaging/manifest.toml \
+              packaging/patches.toml packaging/sha256sums.json patches \
+              nix/lib/patches.nix nix/lib/iced-patch.nix \
+              nix/pkgs/aerospace-src.nix nix/pkgs/aero-applets.nix; then
+              echo "manifest source_commit $manifest_commit does not match aerospace-src inputs at $GITHUB_SHA" >&2
+              exit 1
+            fi
+          else
+            echo "manifest source_commit $manifest_commit is not in this checkout (rebased PR); relying on the NAR-hash-keyed tarball and checksum"
+          fi
+      - name: Verify v* tag points at a main commit
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+        run: scripts/check-release-tag.sh "$RELEASE_TAG"
       - name: Find and verify hash-keyed release tarball
         env:
           GH_TOKEN: ${{ github.token }}
