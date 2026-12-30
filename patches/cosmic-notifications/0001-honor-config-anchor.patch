@@ -1,0 +1,81 @@
+diff --git a/src/app.rs b/src/app.rs
+index 71be7c2..a819d77 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -23,7 +23,7 @@ use cosmic::surface;
+ use cosmic::surface::action::LiveSettings;
+ use cosmic::widget::{autosize, button, icon, text};
+ use cosmic::{Application, Element, app::Task};
+-use cosmic_notifications_config::{NotificationsConfig, UrgencyFilter};
++use cosmic_notifications_config::{Anchor as ConfigAnchor, NotificationsConfig, UrgencyFilter};
+ use cosmic_notifications_util::markup::html_to_spans;
+ use cosmic_notifications_util::{ActionId, CloseReason, Notification};
+ use cosmic_panel_config::{CosmicPanelConfig, CosmicPanelOuput, PanelAnchor};
+@@ -36,6 +36,19 @@ use tokio::sync::mpsc;
+ 
+ static NOTIFICATIONS_APPLET: &str = "com.system76.CosmicAppletNotifications";
+ 
++fn layer_anchor(anchor: &ConfigAnchor) -> Anchor {
++    match anchor {
++        ConfigAnchor::Top => Anchor::TOP,
++        ConfigAnchor::Bottom => Anchor::BOTTOM,
++        ConfigAnchor::Right => Anchor::RIGHT,
++        ConfigAnchor::Left => Anchor::LEFT,
++        ConfigAnchor::TopLeft => Anchor::TOP.union(Anchor::LEFT),
++        ConfigAnchor::TopRight => Anchor::TOP.union(Anchor::RIGHT),
++        ConfigAnchor::BottomLeft => Anchor::BOTTOM.union(Anchor::LEFT),
++        ConfigAnchor::BottomRight => Anchor::BOTTOM.union(Anchor::RIGHT),
++    }
++}
++
+ pub fn run() -> cosmic::iced::Result {
+     cosmic::app::run::<CosmicNotifications>(
+         Settings::default()
+@@ -263,7 +276,7 @@ impl CosmicNotifications {
+                     None
+                 })
+             })
+-            .unwrap_or((Anchor::TOP, None))
++            .unwrap_or_else(|| (layer_anchor(&self.config.anchor), None))
+     }
+ 
+     /// Which layer a given notification belongs on, per the configured
+@@ -777,7 +790,7 @@ impl cosmic::Application for CosmicNotifications {
+                 core,
+                 top: NotifSurface::new(),
+                 overlay: NotifSurface::new(),
+-                anchor: None,
++                anchor: Some((layer_anchor(&config.anchor), None)),
+                 config,
+                 dock_config: CosmicPanelConfig::default(),
+                 panel_config: CosmicPanelConfig::default(),
+@@ -851,6 +864,19 @@ impl cosmic::Application for CosmicNotifications {
+             Message::Config(config) => {
+                 let dnd_turned_on = config.do_not_disturb && !self.config.do_not_disturb;
+                 self.config = config;
++                let next_anchor = Some(self.anchor_for_notification_applet());
++                let mut tasks = Vec::new();
++                if self.anchor != next_anchor {
++                    self.anchor = next_anchor;
++                    for layer in [Layer::Overlay, Layer::Top] {
++                        let surface = self.surface_mut(layer);
++                        if surface.active {
++                            surface.active = false;
++                            surface.popups.clear();
++                            tasks.push(destroy_layer_surface(surface.id));
++                        }
++                    }
++                }
+                 if dnd_turned_on {
+                     let ids: Vec<u32> = self.cards.iter().map(|n| n.id).collect();
+                     for id in ids {
+@@ -859,7 +885,8 @@ impl cosmic::Application for CosmicNotifications {
+                 }
+                 // The fullscreen behavior may also have changed, re-partitioning
+                 // notifications across the two surfaces.
+-                return self.sync_surfaces();
++                tasks.push(self.sync_surfaces());
++                return Task::batch(tasks);
+             }
+             Message::PanelConfig(c) => {
+                 self.panel_config = c;

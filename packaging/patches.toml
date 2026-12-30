@@ -57,7 +57,7 @@ name = "cosmic-notifications"
 version = "1.12.0"
 source = "https://github.com/pop-os/cosmic-notifications/archive/refs/tags/epoch-1.12.0.tar.gz"
 patches = [
-  "cosmic-notifications/0001-aero-notification-anchor-and-margins.patch",
+  "cosmic-notifications/0001-honor-config-anchor.patch",
 ]
 
 [[components]]
