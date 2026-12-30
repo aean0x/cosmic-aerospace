@@ -12,74 +12,137 @@ Subject: [PATCH] iced: skip no-op presents, send partial SHM damage, and dedupli
    no-op present restores `FrameStatus::Received` without stalling redraws.
 ---
 diff --git a/tiny_skia/src/window/compositor.rs b/tiny_skia/src/window/compositor.rs
+index b841c24..06ad655 100644
 --- a/tiny_skia/src/window/compositor.rs
 +++ b/tiny_skia/src/window/compositor.rs
-@@ -167,13 +167,14 @@
+@@ -160,44 +160,93 @@ pub fn present(
+         .buffer_mut()
+         .map_err(|_| compositor::SurfaceError::Lost)?;
+
+-    let last_layers = {
++    let viewport_rect = Rectangle::with_size(viewport.logical_size());
++    let (has_presented, present_damage, render_damage) = {
+         let age = buffer.age();
+
+         surface.max_age = surface.max_age.max(age);
          surface.layer_stack.truncate(surface.max_age as usize);
 
-         if age > 0 {
+-        if age > 0 {
 -            surface.layer_stack.get(age as usize - 1)
-+            surface.layer_stack.get(age as usize - 1).cloned()
++        let bg_same = surface.background_color == background_color;
++        let presented = surface.layer_stack.front();
++        let has_presented = presented.is_some();
++
++        let present_damage = presented
++            .and_then(|presented| {
++                bg_same.then(|| {
++                    damage::diff(
++                        presented,
++                        renderer.layers(),
++                        |layer| vec![layer.bounds],
++                        Layer::damage,
++                    )
++                })
++            })
++            .unwrap_or_else(|| vec![viewport_rect]);
++
++        let render_damage = if age == 1 {
++            present_damage.clone()
++        } else if age > 1 {
++            surface
++                .layer_stack
++                .get(age as usize - 1)
++                .and_then(|last_layers| {
++                    bg_same.then(|| {
++                        damage::diff(
++                            last_layers,
++                            renderer.layers(),
++                            |layer| vec![layer.bounds],
++                            Layer::damage,
++                        )
++                    })
++                })
++                .unwrap_or_else(|| vec![viewport_rect])
          } else {
-             None
-         }
+-            None
+-        }
++            vec![viewport_rect]
++        };
++
++        (has_presented, present_damage, render_damage)
      };
 
-     let damage = last_layers
-+        .as_deref()
-         .and_then(|last_layers| {
-             (surface.background_color == background_color).then(|| {
-                 damage::diff(
-@@ -186,10 +187,12 @@
+-    let damage = last_layers
+-        .and_then(|last_layers| {
+-            (surface.background_color == background_color).then(|| {
+-                damage::diff(
+-                    last_layers,
+-                    renderer.layers(),
+-                    |layer| vec![layer.bounds],
+-                    Layer::damage,
+-                )
++    if present_damage.is_empty() && has_presented {
++        return Ok(());
++    }
++
++    let grouped_present = damage::group(present_damage, viewport_rect);
++    let scale = viewport.scale_factor() as f32;
++    let max_w = physical_size.width;
++    let max_h = physical_size.height;
++    let physical_damage: Vec<softbuffer::Rect> = grouped_present
++        .iter()
++        .filter_map(|rect| {
++            let x0 = (rect.x * scale).floor().max(0.0) as u32;
++            let y0 = (rect.y * scale).floor().max(0.0) as u32;
++            let x1 = ((rect.x + rect.width) * scale).ceil().max(0.0) as u32;
++            let y1 = ((rect.y + rect.height) * scale).ceil().max(0.0) as u32;
++            let x0 = x0.min(max_w);
++            let y0 = y0.min(max_h);
++            let x1 = x1.min(max_w);
++            let y1 = y1.min(max_h);
++            let width = NonZeroU32::new(x1.saturating_sub(x0))?;
++            let height = NonZeroU32::new(y1.saturating_sub(y0))?;
++            Some(softbuffer::Rect {
++                x: x0,
++                y: y0,
++                width,
++                height,
+             })
          })
-         .unwrap_or_else(|| vec![Rectangle::with_size(viewport.logical_size())]);
+-        .unwrap_or_else(|| vec![Rectangle::with_size(viewport.logical_size())]);
++        .collect();
 
 -    if damage.is_empty() {
 -        if let Some(last_layers) = last_layers {
 -            surface.layer_stack.push_front(last_layers.clone());
 -        }
-+    if damage.is_empty() && last_layers.is_some() {
+-    } else {
+-        surface.layer_stack.push_front(renderer.layers().to_vec());
+-        surface.background_color = background_color;
++    if physical_damage.is_empty() && has_presented {
 +        return Ok(());
 +    }
+
+-        let damage = damage::group(
+-            damage,
+-            Rectangle::with_size(viewport.logical_size()),
+-        );
++    surface.layer_stack.push_front(renderer.layers().to_vec());
++    surface.background_color = background_color;
 +
-+    let physical_damage: Vec<softbuffer::Rect> = if damage.is_empty() {
-+        Vec::new()
-     } else {
-         surface.layer_stack.push_front(renderer.layers().to_vec());
-         surface.background_color = background_color;
-@@ -213,10 +216,45 @@
-             &damage,
++    if !render_damage.is_empty() {
++        let grouped_render = damage::group(render_damage, viewport_rect);
+
+         let mut pixels = tiny_skia::PixmapMut::from_bytes(
+             bytemuck::cast_slice_mut(&mut buffer),
+@@ -210,13 +259,19 @@ pub fn present(
+             &mut pixels,
+             &mut surface.clip_mask,
+             viewport,
+-            &damage,
++            &grouped_render,
              background_color,
          );
-+
-+        let scale = viewport.scale_factor() as f32;
-+        let max_w = physical_size.width;
-+        let max_h = physical_size.height;
-+        damage
-+            .iter()
-+            .filter_map(|rect| {
-+                let x0 = (rect.x * scale).floor().max(0.0) as u32;
-+                let y0 = (rect.y * scale).floor().max(0.0) as u32;
-+                let x1 = ((rect.x + rect.width) * scale).ceil().max(0.0) as u32;
-+                let y1 = ((rect.y + rect.height) * scale).ceil().max(0.0) as u32;
-+                let x0 = x0.min(max_w);
-+                let y0 = y0.min(max_h);
-+                let x1 = x1.min(max_w);
-+                let y1 = y1.min(max_h);
-+                let width = NonZeroU32::new(x1.saturating_sub(x0))?;
-+                let height = NonZeroU32::new(y1.saturating_sub(y0))?;
-+                Some(softbuffer::Rect {
-+                    x: x0,
-+                    y: y0,
-+                    width,
-+                    height,
-+                })
-+            })
-+            .collect()
-+    };
-+
-+    if physical_damage.is_empty() && last_layers.is_some() {
-+        return Ok(());
      }
 
      on_pre_present();
@@ -95,9 +158,10 @@ diff --git a/tiny_skia/src/window/compositor.rs b/tiny_skia/src/window/composito
 
  pub fn screenshot(
 diff --git a/wgpu/src/layer.rs b/wgpu/src/layer.rs
+index d4a96ef..b65a8bb 100644
 --- a/wgpu/src/layer.rs
 +++ b/wgpu/src/layer.rs
-@@ -39,6 +39,14 @@
+@@ -39,6 +39,14 @@ impl Layer {
              && self.pending_text.is_empty()
      }
 
@@ -113,13 +177,13 @@ diff --git a/wgpu/src/layer.rs b/wgpu/src/layer.rs
          &mut self,
          quad: renderer::Quad,
 diff --git a/wgpu/src/lib.rs b/wgpu/src/lib.rs
+index 03a7204..bd90d00 100644
 --- a/wgpu/src/lib.rs
 +++ b/wgpu/src/lib.rs
-@@ -71,6 +71,23 @@
+@@ -71,6 +71,27 @@ use crate::graphics::mesh;
  use crate::graphics::text::{Editor, Paragraph};
  use crate::graphics::{Shell, Viewport};
 
-+#[derive(PartialEq)]
 +pub(crate) struct StaticSceneSnapshot {
 +    physical_size: (u32, u32),
 +    scale_bits: u32,
@@ -127,7 +191,6 @@ diff --git a/wgpu/src/lib.rs b/wgpu/src/lib.rs
 +    layers: Vec<StaticLayerSnapshot>,
 +}
 +
-+#[derive(PartialEq)]
 +struct StaticLayerSnapshot {
 +    bounds: [u32; 4],
 +    solids: Vec<u8>,
@@ -136,10 +199,16 @@ diff --git a/wgpu/src/lib.rs b/wgpu/src/lib.rs
 +    images: Vec<crate::graphics::Image>,
 +}
 +
++pub(crate) enum StaticSceneCheck {
++    Dynamic,
++    Unchanged,
++    Changed(StaticSceneSnapshot),
++}
++
  /// A [`wgpu`] graphics renderer for [`iced`].
  ///
  /// [`wgpu`]: https://github.com/gfx-rs/wgpu-rs
-@@ -95,6 +112,7 @@
+@@ -95,6 +116,7 @@ pub struct Renderer {
      image_cache: std::cell::RefCell<image::Cache>,
 
      staging_belt: wgpu::util::StagingBelt,
@@ -147,65 +216,105 @@ diff --git a/wgpu/src/lib.rs b/wgpu/src/lib.rs
  }
 
  impl Renderer {
-@@ -131,7 +149,47 @@
+@@ -131,9 +153,86 @@ impl Renderer {
              ),
 
              engine,
 +            last_static_scene: None,
-+        }
-+    }
-+
-+    pub(crate) fn static_scene_snapshot(
+         }
+     }
+
++    pub(crate) fn check_static_scene(
 +        &mut self,
 +        viewport: &Viewport,
 +        background_color: Color,
-+    ) -> Option<StaticSceneSnapshot> {
++    ) -> StaticSceneCheck {
 +        self.layers.merge();
-+        let mut layers = Vec::new();
-+        for layer in self.layers.iter() {
-+            if !layer.is_static_quad_image_only() {
-+                return None;
-+            }
-+            let (solids, gradients) = layer.quads.snapshot_bytes();
-+            layers.push(StaticLayerSnapshot {
-+                bounds: [
-+                    layer.bounds.x.to_bits(),
-+                    layer.bounds.y.to_bits(),
-+                    layer.bounds.width.to_bits(),
-+                    layer.bounds.height.to_bits(),
-+                ],
-+                solids,
-+                gradients,
-+                #[cfg(any(feature = "svg", feature = "image"))]
-+                images: layer.images.clone(),
-+            });
-         }
++        if !self.layers.iter().all(|layer| layer.is_static_quad_image_only()) {
++            return StaticSceneCheck::Dynamic;
++        }
 +        let phys = viewport.physical_size();
-+        Some(StaticSceneSnapshot {
-+            physical_size: (phys.width, phys.height),
-+            scale_bits: (viewport.scale_factor() as f32).to_bits(),
-+            background: [
-+                background_color.r.to_bits(),
-+                background_color.g.to_bits(),
-+                background_color.b.to_bits(),
-+                background_color.a.to_bits(),
-+            ],
++        let physical_size = (phys.width, phys.height);
++        let scale_bits = (viewport.scale_factor() as f32).to_bits();
++        let background = [
++            background_color.r.to_bits(),
++            background_color.g.to_bits(),
++            background_color.b.to_bits(),
++            background_color.a.to_bits(),
++        ];
++        if let Some(prev) = &self.last_static_scene {
++            if prev.physical_size == physical_size
++                && prev.scale_bits == scale_bits
++                && prev.background == background
++                && prev.layers.len() == self.layers.iter().count()
++                && prev.layers.iter().zip(self.layers.iter()).all(|(p, l)| {
++                    let (solids, gradients) = l.quads.raw_bytes();
++                    p.bounds
++                        == [
++                            l.bounds.x.to_bits(),
++                            l.bounds.y.to_bits(),
++                            l.bounds.width.to_bits(),
++                            l.bounds.height.to_bits(),
++                        ]
++                        && p.solids.as_slice() == solids
++                        && p.gradients.as_slice() == gradients
++                        && {
++                            #[cfg(any(feature = "svg", feature = "image"))]
++                            {
++                                p.images == l.images
++                            }
++                            #[cfg(not(any(feature = "svg", feature = "image")))]
++                            {
++                                true
++                            }
++                        }
++                })
++            {
++                return StaticSceneCheck::Unchanged;
++            }
++        }
++        let layers = self
++            .layers
++            .iter()
++            .map(|layer| {
++                let (solids, gradients) = layer.quads.raw_bytes();
++                StaticLayerSnapshot {
++                    bounds: [
++                        layer.bounds.x.to_bits(),
++                        layer.bounds.y.to_bits(),
++                        layer.bounds.width.to_bits(),
++                        layer.bounds.height.to_bits(),
++                    ],
++                    solids: solids.to_vec(),
++                    gradients: gradients.to_vec(),
++                    #[cfg(any(feature = "svg", feature = "image"))]
++                    images: layer.images.clone(),
++                }
++            })
++            .collect();
++        StaticSceneCheck::Changed(StaticSceneSnapshot {
++            physical_size,
++            scale_bits,
++            background,
 +            layers,
 +        })
-     }
-
++    }
++
      fn draw(
+         &mut self,
+         clear_color: Option<Color>,
 diff --git a/wgpu/src/quad.rs b/wgpu/src/quad.rs
+index 4cab259..5ec9600 100644
 --- a/wgpu/src/quad.rs
 +++ b/wgpu/src/quad.rs
-@@ -263,6 +263,13 @@
+@@ -263,6 +263,13 @@ impl Batch {
          self.solids.is_empty() && self.gradients.is_empty()
      }
 
-+    pub(crate) fn snapshot_bytes(&self) -> (Vec<u8>, Vec<u8>) {
++    pub(crate) fn raw_bytes(&self) -> (&[u8], &[u8]) {
 +        (
-+            bytemuck::cast_slice(&self.solids).to_vec(),
-+            bytemuck::cast_slice(&self.gradients).to_vec(),
++            bytemuck::cast_slice(&self.solids),
++            bytemuck::cast_slice(&self.gradients),
 +        )
 +    }
 +
@@ -213,21 +322,23 @@ diff --git a/wgpu/src/quad.rs b/wgpu/src/quad.rs
      pub fn add(&mut self, quad: Quad, background: &Background) {
          let kind = match background {
 diff --git a/wgpu/src/window/compositor.rs b/wgpu/src/window/compositor.rs
+index 9cfe814..2805064 100644
 --- a/wgpu/src/window/compositor.rs
 +++ b/wgpu/src/window/compositor.rs
-@@ -345,6 +345,11 @@
+@@ -345,6 +345,12 @@ pub fn present(
      background_color: Color,
      on_pre_present: impl FnOnce(),
  ) -> Result<(), compositor::SurfaceError> {
-+    let static_snap = renderer.static_scene_snapshot(viewport, background_color);
-+    if static_snap.is_some() && renderer.last_static_scene == static_snap {
-+        return Ok(());
-+    }
++    let static_snap = match renderer.check_static_scene(viewport, background_color) {
++        crate::StaticSceneCheck::Unchanged => return Ok(()),
++        crate::StaticSceneCheck::Changed(snap) => Some(snap),
++        crate::StaticSceneCheck::Dynamic => None,
++    };
 +
      match surface.get_current_texture() {
          Ok(frame) => {
              // configure_surface clamps to this limit
-@@ -361,6 +366,7 @@
+@@ -361,6 +367,7 @@ pub fn present(
              if frame.texture.width() != viewport.physical_width()
                  || frame.texture.height() != viewport.physical_height()
              {
@@ -235,7 +346,7 @@ diff --git a/wgpu/src/window/compositor.rs b/wgpu/src/window/compositor.rs
                  return Err(compositor::SurfaceError::Outdated);
              }
 
-@@ -382,24 +388,31 @@
+@@ -382,24 +389,31 @@ pub fn present(
              frame.present();
 
              if suboptimal {
@@ -252,6 +363,10 @@ diff --git a/wgpu/src/window/compositor.rs b/wgpu/src/window/compositor.rs
 -            }
 -            wgpu::SurfaceError::Outdated => {
 -                Err(compositor::SurfaceError::Outdated)
+-            }
+-            wgpu::SurfaceError::Lost => Err(compositor::SurfaceError::Lost),
+-            wgpu::SurfaceError::OutOfMemory => {
+-                Err(compositor::SurfaceError::OutOfMemory)
 +        Err(error) => {
 +            renderer.last_static_scene = None;
 +            match error {
@@ -269,10 +384,6 @@ diff --git a/wgpu/src/window/compositor.rs b/wgpu/src/window/compositor.rs
 +                    Err(compositor::SurfaceError::Other)
 +                }
              }
--            wgpu::SurfaceError::Lost => Err(compositor::SurfaceError::Lost),
--            wgpu::SurfaceError::OutOfMemory => {
--                Err(compositor::SurfaceError::OutOfMemory)
--            }
 -            wgpu::SurfaceError::Other => Err(compositor::SurfaceError::Other),
 -        },
 +        }
@@ -280,9 +391,10 @@ diff --git a/wgpu/src/window/compositor.rs b/wgpu/src/window/compositor.rs
  }
 
 diff --git a/winit/src/lib.rs b/winit/src/lib.rs
+index f08dad6..cc9bd15 100644
 --- a/winit/src/lib.rs
 +++ b/winit/src/lib.rs
-@@ -1254,17 +1254,34 @@
+@@ -1254,17 +1254,34 @@ async fn run_instance<P>(
                  window.draw_preedit();
 
                  let present_span = debug::present(id);
@@ -319,7 +431,7 @@ diff --git a/winit/src/lib.rs b/winit/src/lib.rs
                          compositor::SurfaceError::OutOfMemory => {
                              // This is an unrecoverable error.
                              panic!("{error:?}");
-@@ -1306,7 +1323,8 @@
+@@ -1306,7 +1323,8 @@ async fn run_instance<P>(
                                  window.raw.request_redraw();
                              }
                          }
@@ -330,9 +442,10 @@ diff --git a/winit/src/lib.rs b/winit/src/lib.rs
              }
              Event::Winit(window_id, event) => {
 diff --git a/winit/src/platform_specific/wayland/event_loop/mod.rs b/winit/src/platform_specific/wayland/event_loop/mod.rs
+index 01bd751..76b34fc 100644
 --- a/winit/src/platform_specific/wayland/event_loop/mod.rs
 +++ b/winit/src/platform_specific/wayland/event_loop/mod.rs
-@@ -225,6 +225,42 @@
+@@ -225,6 +225,42 @@ impl SctkEventLoop {
                                      *e = FrameStatus::Ready;
                                  }
                              }
@@ -375,7 +488,7 @@ diff --git a/winit/src/platform_specific/wayland/event_loop/mod.rs b/winit/src/p
                              crate::platform_specific::Action::Dropped(id) => {
                                  _ = state.destroyed.remove(&id.inner());
                              }
-@@ -570,7 +606,6 @@
+@@ -570,7 +606,6 @@ impl SctkEventLoop {
                          }
                          wake_up = true;
 
@@ -384,9 +497,10 @@ diff --git a/winit/src/platform_specific/wayland/event_loop/mod.rs b/winit/src/p
                          _ = state.state.events_sender.unbounded_send(
                              Control::Winit(
 diff --git a/winit/src/platform_specific/wayland/mod.rs b/winit/src/platform_specific/wayland/mod.rs
+index 5b41e1c..16b2961 100644
 --- a/winit/src/platform_specific/wayland/mod.rs
 +++ b/winit/src/platform_specific/wayland/mod.rs
-@@ -35,6 +35,7 @@
+@@ -35,6 +35,7 @@ pub(crate) enum Action {
      SetCursor(ObjectId, CursorIcon),
      SetCursorVisible(ObjectId, bool),
      RequestRedraw(ObjectId),
@@ -394,7 +508,7 @@ diff --git a/winit/src/platform_specific/wayland/mod.rs b/winit/src/platform_spe
      TrackWindow(Arc<dyn winit::window::Window>, window::Id),
      ResizeWindow(window::Id),
      RemoveWindow(window::Id),
-@@ -60,6 +61,9 @@
+@@ -60,6 +61,9 @@ impl std::fmt::Debug for Action {
              Self::RequestRedraw(arg0) => {
                  f.debug_tuple("RequestRedraw").field(arg0).finish()
              }

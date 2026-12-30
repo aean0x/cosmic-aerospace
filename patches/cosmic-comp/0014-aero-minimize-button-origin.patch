@@ -1,20 +1,19 @@
 diff --git a/src/backend/render/wayland/aero_minimize.rs b/src/backend/render/wayland/aero_minimize.rs
 new file mode 100644
-index 0000000..ed19251
+index 0000000..903588e
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_minimize.rs
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,228 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +//! Per-window taskbar button origins published by `aero-tasks` over
 +//! `$XDG_RUNTIME_DIR/aero-minimize.sock` (lines `rect <identifier> x y w h` / `clear <identifier>`).
 +
 +use std::{
 +    collections::HashMap,
-+    io::{BufRead, BufReader},
++    io::Read,
 +    os::unix::net::{UnixListener, UnixStream},
 +    path::PathBuf,
 +    sync::LazyLock,
-+    time::Duration,
 +};
 +
 +use parking_lot::RwLock;
@@ -98,16 +97,64 @@ index 0000000..ed19251
 +    Some(PathBuf::from(dir).join(MINIMIZE_SOCKET_NAME))
 +}
 +
-+fn handle_client(stream: UnixStream) {
-+    let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
-+    let mut reader = BufReader::new(stream);
-+    let mut line = String::new();
-+    while reader.read_line(&mut line).unwrap_or(0) > 0 {
-+        if let Some(cmd) = parse_minimize_command(&line) {
++const MAX_MINIMIZE_CLIENT_BUF: usize = 16384;
++
++fn process_minimize_lines(buf: &mut Vec<u8>, eof: bool) {
++    while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
++        let cmd = {
++            let line = String::from_utf8_lossy(&buf[..pos]);
++            parse_minimize_command(&line)
++        };
++        if let Some(cmd) = cmd {
 +            apply_minimize_command(cmd);
 +        }
-+        line.clear();
++        buf.drain(..=pos);
 +    }
++    if eof && !buf.is_empty() {
++        let cmd = {
++            let line = String::from_utf8_lossy(buf);
++            parse_minimize_command(&line)
++        };
++        if let Some(cmd) = cmd {
++            apply_minimize_command(cmd);
++        }
++        buf.clear();
++    }
++}
++
++fn register_minimize_client(handle: &LoopHandle<'static, State>, stream: UnixStream) {
++    if stream.set_nonblocking(true).is_err() {
++        return;
++    }
++    let mut buf: Vec<u8> = Vec::with_capacity(512);
++    let mut tmp = [0u8; 512];
++    let _ = handle.insert_source(
++        Generic::new(stream, Interest::READ, Mode::Level),
++        move |_, stream, _state| {
++            // SAFETY: stream is never dropped inside the callback.
++            let stream = unsafe { stream.get_mut() };
++            loop {
++                match stream.read(&mut tmp) {
++                    Ok(0) => {
++                        process_minimize_lines(&mut buf, true);
++                        return Ok(PostAction::Remove);
++                    }
++                    Ok(n) => {
++                        if buf.len() + n > MAX_MINIMIZE_CLIENT_BUF {
++                            return Ok(PostAction::Remove);
++                        }
++                        buf.extend_from_slice(&tmp[..n]);
++                        process_minimize_lines(&mut buf, false);
++                    }
++                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
++                        return Ok(PostAction::Continue);
++                    }
++                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
++                    Err(_) => return Ok(PostAction::Remove),
++                }
++            }
++        },
++    );
 +}
 +
 +/// Registers an event-driven non-blocking listener at `$XDG_RUNTIME_DIR/aero-minimize.sock`
@@ -133,12 +180,14 @@ index 0000000..ed19251
 +
 +    if let Err(err) = handle.insert_source(
 +        Generic::new(listener, Interest::READ, Mode::Level),
-+        move |_, listener, _state| {
++        move |_, listener, state| {
 +            // SAFETY: listener is never dropped inside the callback.
 +            let listener = unsafe { listener.get_mut() };
 +            loop {
 +                match listener.accept() {
-+                    Ok((stream, _)) => handle_client(stream),
++                    Ok((stream, _)) => {
++                        register_minimize_client(&state.common.event_loop_handle, stream);
++                    }
 +                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
 +                    Err(_) => break,
 +                }

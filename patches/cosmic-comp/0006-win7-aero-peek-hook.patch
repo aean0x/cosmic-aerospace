@@ -1,13 +1,13 @@
 diff --git a/src/backend/render/wayland/aero_peek.rs b/src/backend/render/wayland/aero_peek.rs
 new file mode 100644
-index 0000000..cddba30
+index 0000000..02bdaee
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_peek.rs
-@@ -0,0 +1,731 @@
+@@ -0,0 +1,829 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +use std::{
-+    io::{BufRead, BufReader},
++    io::Read,
 +    os::unix::net::{UnixListener, UnixStream},
 +    path::PathBuf,
 +    sync::{
@@ -258,6 +258,56 @@ index 0000000..cddba30
 +        (base - focus).clamp(0.0, 1.0)
 +    }
 +
++    /// Evaluates the per-window ghost factor for `surface`, skipping `toplevel_identifier`,
++    /// `app_id`, and `title` queries whenever Desktop Peek has no focus matchers or an earlier
++    /// identifier/app_id check already decides the match.
++    pub fn ghost_factor_for_surface_at(&self, surface: &CosmicSurface, now: Instant) -> f32 {
++        if !self.animating && self.target == AeroPeekState::Off {
++            return 0.0;
++        }
++        let e = self.eased_progress_at(now);
++        let base = self.from.base_ghost + (self.to.base_ghost - self.from.base_ghost) * e;
++        if self.from.focus_weights.is_empty() && self.to.focus_weights.is_empty() {
++            return base.clamp(0.0, 1.0);
++        }
++        let ident = toplevel_identifier(surface);
++        let mut app_id_cache: Option<String> = None;
++        let mut title_cache: Option<String> = None;
++        let mut match_weight = |snap: &PeekSnapshot| -> f32 {
++            let mut sum = 0.0;
++            for (m, w) in &snap.focus_weights {
++                let matched = if !m.identifier.is_empty()
++                    && ident.as_deref() == Some(m.identifier.as_str())
++                {
++                    true
++                } else if !m.app_id.is_empty() {
++                    let app = app_id_cache.get_or_insert_with(|| surface.app_id());
++                    if !app.eq_ignore_ascii_case(&m.app_id) {
++                        false
++                    } else if m.title.is_empty() {
++                        true
++                    } else {
++                        let title = title_cache.get_or_insert_with(|| surface.title());
++                        title.as_str() == m.title.as_str()
++                    }
++                } else if !m.title.is_empty() {
++                    let title = title_cache.get_or_insert_with(|| surface.title());
++                    title.as_str() == m.title.as_str()
++                } else {
++                    false
++                };
++                if matched {
++                    sum += *w;
++                }
++            }
++            sum
++        };
++        let from_focus = match_weight(&self.from);
++        let to_focus = match_weight(&self.to);
++        let focus = from_focus + (to_focus - from_focus) * e;
++        (base - focus).clamp(0.0, 1.0)
++    }
++
 +    pub fn transition_to_at(
 +        &mut self,
 +        next: AeroPeekState,
@@ -365,14 +415,9 @@ index 0000000..cddba30
 +    if !PEEK_VISIBLE.load(Ordering::Relaxed) {
 +        return 0.0;
 +    }
-+    let state = PEEK_STATE.read();
-+    let ident = toplevel_identifier(surface);
-+    state.ghost_factor_for_fields_at(
-+        ident.as_deref(),
-+        &surface.app_id(),
-+        &surface.title(),
-+        Instant::now(),
-+    )
++    PEEK_STATE
++        .read()
++        .ghost_factor_for_surface_at(surface, Instant::now())
 +}
 +
 +/// Advances and prunes a completed Aero Peek transition on the main event loop.
@@ -421,18 +466,79 @@ index 0000000..cddba30
 +    Some(PathBuf::from(dir).join(PEEK_SOCKET_NAME))
 +}
 +
-+fn handle_client(stream: UnixStream) -> bool {
-+    let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
-+    let mut reader = BufReader::new(stream);
-+    let mut line = String::new();
++const MAX_PEEK_CLIENT_BUF: usize = 4096;
++
++fn process_peek_lines(buf: &mut Vec<u8>, eof: bool) -> bool {
 +    let mut changed = false;
-+    while reader.read_line(&mut line).unwrap_or(0) > 0 {
-+        if let Some(next) = parse_peek_command(&line) {
++    while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
++        let next = {
++            let line = String::from_utf8_lossy(&buf[..pos]);
++            parse_peek_command(&line)
++        };
++        if let Some(next) = next {
 +            changed |= set_peek_state(next);
 +        }
-+        line.clear();
++        buf.drain(..=pos);
++    }
++    if eof && !buf.is_empty() {
++        let next = {
++            let line = String::from_utf8_lossy(buf);
++            parse_peek_command(&line)
++        };
++        if let Some(next) = next {
++            changed |= set_peek_state(next);
++        }
++        buf.clear();
 +    }
 +    changed
++}
++
++fn trigger_peek_redraw(state: &mut State) {
++    state.common.shell.write().workspaces.force_redraw();
++    let outputs: Vec<_> = state.common.shell.read().outputs().cloned().collect();
++    for output in outputs {
++        state.backend.schedule_render(&output);
++    }
++}
++
++fn register_peek_client(handle: &LoopHandle<'static, State>, stream: UnixStream) {
++    if stream.set_nonblocking(true).is_err() {
++        return;
++    }
++    let mut buf: Vec<u8> = Vec::with_capacity(256);
++    let mut tmp = [0u8; 256];
++    let _ = handle.insert_source(
++        Generic::new(stream, Interest::READ, Mode::Level),
++        move |_, stream, state| {
++            // SAFETY: stream is never dropped inside the callback.
++            let stream = unsafe { stream.get_mut() };
++            let mut changed = false;
++            let action = loop {
++                match stream.read(&mut tmp) {
++                    Ok(0) => {
++                        changed |= process_peek_lines(&mut buf, true);
++                        break PostAction::Remove;
++                    }
++                    Ok(n) => {
++                        if buf.len() + n > MAX_PEEK_CLIENT_BUF {
++                            break PostAction::Remove;
++                        }
++                        buf.extend_from_slice(&tmp[..n]);
++                        changed |= process_peek_lines(&mut buf, false);
++                    }
++                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
++                        break PostAction::Continue;
++                    }
++                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
++                    Err(_) => break PostAction::Remove,
++                }
++            };
++            if changed {
++                trigger_peek_redraw(state);
++            }
++            Ok(action)
++        },
++    );
 +}
 +
 +/// Registers an event-driven non-blocking Unix socket listener at
@@ -460,21 +566,13 @@ index 0000000..cddba30
 +        move |_, listener, state| {
 +            // SAFETY: listener is never dropped inside the callback.
 +            let listener = unsafe { listener.get_mut() };
-+            let mut changed = false;
 +            loop {
 +                match listener.accept() {
 +                    Ok((stream, _)) => {
-+                        changed |= handle_client(stream);
++                        register_peek_client(&state.common.event_loop_handle, stream);
 +                    }
 +                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
 +                    Err(_) => break,
-+                }
-+            }
-+            if changed {
-+                state.common.shell.write().workspaces.force_redraw();
-+                let outputs: Vec<_> = state.common.shell.read().outputs().cloned().collect();
-+                for output in outputs {
-+                    state.backend.schedule_render(&output);
 +                }
 +            }
 +            Ok(PostAction::Continue)
