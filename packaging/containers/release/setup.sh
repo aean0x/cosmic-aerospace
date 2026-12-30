@@ -14,7 +14,7 @@ for c in chown chgrp dpkg-statoverride; do
 done
 apt-get update -qq
 apt-get install -y --no-install-recommends \
-  build-essential pkg-config git curl ca-certificates patch just rustc cargo file \
+  build-essential pkg-config git curl ca-certificates xz-utils patch just file \
   libssl-dev libwayland-dev libwayland-cursor0 libwayland-egl-backend-dev \
   libxkbcommon-dev libxkbcommon-x11-dev libudev-dev libinput-dev libseat-dev \
   libgbm-dev libegl1-mesa-dev libgles2-mesa-dev libdisplay-info-dev \
@@ -29,6 +29,14 @@ apt-get install -y --no-install-recommends \
   libcairo2-dev librsvg2-bin gettext desktop-file-utils libsystemd-dev \
   libdav1d-dev libpci-dev libacl1-dev libcap-dev libflatpak-dev python3
 dpkg --configure -a || apt-get -f install -y
+# COSMIC 1.12 requires rustc 1.95; Ubuntu 26.04 apt rustc is 1.93.1.
+curl -fsSL https://static.rust-lang.org/dist/rust-1.95.0-x86_64-unknown-linux-gnu.tar.xz \
+  -o /tmp/rust-1.95.0.tar.xz
+echo "2e0338f18ecbaa4a0f631b9e80e8b8e26bb6fe77dd5454fba8a70cf96c1e84a1  /tmp/rust-1.95.0.tar.xz" | sha256sum -c -
+tar -xJf /tmp/rust-1.95.0.tar.xz -C /tmp
+/tmp/rust-1.95.0-x86_64-unknown-linux-gnu/install.sh \
+  --prefix=/usr/local --components=rustc,cargo,rust-std
+rm -rf /tmp/rust-1.95.0.tar.xz /tmp/rust-1.95.0-x86_64-unknown-linux-gnu
 rm -f /usr/local/bin/chown /usr/local/bin/chgrp /usr/local/bin/dpkg-statoverride
 rm -f /usr/sbin/policy-rc.d
 apt-get clean

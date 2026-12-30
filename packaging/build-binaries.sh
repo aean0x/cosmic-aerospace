@@ -53,12 +53,14 @@ print(d["base_image"])
 print(d["container_image"])
 print(d["glibc"])
 print(d["setup"])
+print(d.get("rust", ""))
 PY
 )
 BASE_IMAGE="${RECIPE[0]}"
 IMAGE="${RECIPE[1]}"
 GLIBC="${RECIPE[2]}"
 SETUP="${RECIPE[3]}"
+RUST_VERSION="${RECIPE[4]}"
 
 mkdir -p "$OUT_DIR"/{target,work,dist,cargo,stage}
 mkdir -p "$OUT_DIR/target/tmp"
@@ -101,9 +103,9 @@ tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
 SHA="$(sha256sum "$TARBALL" | awk '{print $1}')"
 printf '%s  %s\n' "$SHA" "$TARBALL_NAME" >"$TARBALL.sha256"
 MANIFEST="$ROOT/packaging/release-manifest.json"
-python3 - "$MANIFEST" "$VERSION" "$COSMIC_VERSION" "$SOURCE_COMMIT" "$TARBALL_NAME" "$SHA" "$GLIBC" <<'PY'
+python3 - "$MANIFEST" "$VERSION" "$COSMIC_VERSION" "$SOURCE_COMMIT" "$TARBALL_NAME" "$SHA" "$GLIBC" "$RUST_VERSION" <<'PY'
 import json, sys, time
-path, version, cosmic, commit, tarball, sha, glibc = sys.argv[1:]
+path, version, cosmic, commit, tarball, sha, glibc, rust = sys.argv[1:]
 manifest = {
     "version": version,
     "cosmic_version": cosmic,
@@ -111,6 +113,7 @@ manifest = {
     "tarball": tarball,
     "sha256": sha,
     "glibc_baseline": glibc,
+    "rust_version": rust,
     "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
 }
 open(path, "w").write(json.dumps(manifest, indent=2) + "\n")
