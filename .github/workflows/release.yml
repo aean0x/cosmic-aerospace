@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Draft or published GitHub release tag with the release tarball
+        description: Existing v* release tag whose commit is on main
         required: true
         type: string
 
@@ -20,7 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      contents: read
+      # Draft release assets created by build-binaries.sh must be readable here.
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -36,29 +37,47 @@ jobs:
           sudo apt-get install -y --no-install-recommends curl ca-certificates zstd gnupg jq
           packaging/install-nfpm.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Download and verify release tarball
+      - name: Find and verify hash-keyed release tarball
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
         run: |
           set -euo pipefail
-          test -n "$RELEASE_TAG"
           name="$(jq -r .tarball packaging/release-manifest.json)"
+          nar_sri="$(jq -r .aerospace_src_nar_hash packaging/release-manifest.json)"
+          nar_nix32="$(jq -r .aerospace_src_nar_hash_nix32 packaging/release-manifest.json)"
           expected="$(jq -r .sha256 packaging/release-manifest.json)"
-          mkdir -p dist
-          gh release download "$RELEASE_TAG" --pattern "$name" --dir dist
-          test -f "dist/$name" || { echo "release asset $name is missing from $RELEASE_TAG" >&2; exit 1; }
-          actual="$(sha256sum "dist/$name" | awk '{print $1}')"
+          test -n "$nar_sri" && [ "$nar_sri" != "null" ] || {
+            echo "manifest is missing aerospace_src_nar_hash" >&2; exit 1;
+          }
+          test -n "$nar_nix32" && [ "$nar_nix32" != "null" ] || {
+            echo "manifest is missing aerospace_src_nar_hash_nix32" >&2; exit 1;
+          }
+          case "$name" in
+            *"$nar_nix32"*) ;;
+            *) echo "manifest tarball $name is not keyed by aerospace-src NAR hash $nar_nix32" >&2; exit 1 ;;
+          esac
+          source_tag="$(packaging/find-release-asset.sh "$name")"
+          if [ -z "$source_tag" ]; then
+            echo "no release or draft contains portable tarball $name for aerospace-src NAR hash $nar_sri; run packaging/build-binaries.sh on nix-pc first" >&2
+            exit 1
+          fi
+          echo "reusing $name for aerospace-src NAR hash $nar_sri from release $source_tag"
+          mkdir -p dist/portable
+          gh release download "$source_tag" --pattern "$name" --dir dist/portable
+          gh release download "$source_tag" --pattern "$name.sha256" --dir dist/portable 2>/dev/null || true
+          test -f "dist/portable/$name" || { echo "missing downloaded asset $name from $source_tag" >&2; exit 1; }
+          actual="$(sha256sum "dist/portable/$name" | awk '{print $1}')"
           if [ "$actual" != "$expected" ]; then
             echo "sha256 mismatch for $name: expected $expected, got $actual" >&2
             exit 1
           fi
+          printf '%s  %s\n' "$actual" "$name" > "dist/portable/$name.sha256"
       - name: Package .deb, .rpm and pacman files with nfpm
         run: |
           name="$(jq -r .tarball packaging/release-manifest.json)"
           packaging/build.py package-all \
             --manifest packaging/release-manifest.json \
-            --tarball "dist/$name" \
+            --tarball "dist/portable/$name" \
             --out dist/packages
       - name: Lintian, rpmlint, namcap and per-family ldd checks
         run: |
@@ -73,6 +92,7 @@ jobs:
           path: |
             dist/packages/*
             dist/checks/*
+            dist/portable/*
 
   publish:
     name: Sign and attach release packages
@@ -106,14 +126,16 @@ jobs:
             exit 1
           fi
           packaging/sign-packages.sh dist/packages
-      - name: Attach packages and check logs to the release
+      - name: Attach tarball, packages, and check logs to the release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
         run: |
           set -euo pipefail
           test -n "$RELEASE_TAG"
-          files=(dist/packages/* dist/checks/*)
+          name="$(jq -r .tarball packaging/release-manifest.json)"
+          test -f "dist/portable/$name" || { echo "missing reusable tarball $name in artifact" >&2; exit 1; }
+          files=(dist/portable/* dist/packages/* dist/checks/*)
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
           elif [ "${{ github.ref_type }}" = "tag" ]; then

@@ -8,7 +8,7 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "aerospace-applets";
-  version = "0.1.0";
+  version = manifestData.package_version;
   src = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.difference (lib.fileset.unions [ ../../Cargo.toml ../../Cargo.lock ../../crates ]) ../../crates/AGENTS.md;

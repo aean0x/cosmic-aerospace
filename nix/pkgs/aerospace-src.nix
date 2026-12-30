@@ -7,6 +7,7 @@ let
     root = root;
   };
   patchData = patchLib.patchData;
+  manifestData = builtins.fromTOML (builtins.readFile (root + "/packaging/manifest.toml"));
   pins = builtins.fromJSON (builtins.readFile (root + "/packaging/sha256sums.json"));
   workspaceSrc = lib.fileset.toSource {
     root = root;
@@ -36,7 +37,7 @@ let
 in
 stdenvNoCC.mkDerivation {
   pname = "aerospace-src";
-  version = "0.1.0";
+  version = manifestData.package_version;
   dontUnpack = true;
   nativeBuildInputs = [ patch ];
   buildPhase = ''

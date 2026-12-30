@@ -364,9 +364,15 @@ def package_target(target: dict, stage: Path, out_dir: Path, version: str) -> Pa
 
 def load_manifest(path: Path) -> dict:
     manifest = json.loads(path.read_text())
-    for key in ("version", "cosmic_version", "source_commit", "tarball", "sha256"):
+    for key in ("version", "cosmic_version", "source_commit",
+                "aerospace_src_nar_hash", "aerospace_src_nar_hash_nix32",
+                "tarball", "sha256"):
         if key not in manifest:
             raise SystemExit(f"build: manifest {path} missing {key}")
+    if manifest["aerospace_src_nar_hash_nix32"] not in manifest["tarball"]:
+        raise SystemExit(
+            f"build: manifest tarball {manifest['tarball']} is not keyed by "
+            f"aerospace-src NAR hash {manifest['aerospace_src_nar_hash_nix32']}")
     return manifest
 
 

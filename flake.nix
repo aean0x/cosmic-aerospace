@@ -23,7 +23,7 @@
       homeManagerModules.default = homeManagerModule;
       nixConfig = {
         extra-substituters = [ "https://cosmic-aerospace.cachix.org" ];
-        extra-trusted-public-keys = [ "cosmic-aerospace.cachix.org-1-TODO_REPLACE_AFTER_CACHE_CREATION" ];
+        extra-trusted-public-keys = [ "cosmic-aerospace.cachix.org-1:bEOORXpTEiM8F99TLXvnGBNH8uO0cPzewX/ESB0JYBU=" ];
       };
     }
     // flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (

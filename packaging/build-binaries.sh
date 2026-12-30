@@ -65,54 +65,113 @@ RUST_VERSION="${RECIPE[4]}"
 mkdir -p "$OUT_DIR"/{target,work,dist,cargo,stage}
 mkdir -p "$OUT_DIR/target/tmp"
 
-if ! "$PODMAN" images --format '{{.Repository}}:{{.Tag}}' | grep -Fxq "$IMAGE"; then
-  "$PODMAN" pull "$BASE_IMAGE"
-  NAME="aero-release-builder-setup"
-  "$PODMAN" rm -f "$NAME" >/dev/null 2>&1 || true
-  "$PODMAN" run --name "$NAME" --network=host --cgroups=disabled \
-    -v "$ROOT/packaging/containers/release/setup.sh:/setup.sh:ro" \
-    -v "$ROOT/packaging/keys:/keys:ro" \
-    "$BASE_IMAGE" bash /setup.sh
-  "$PODMAN" commit "$NAME" "$IMAGE" >/dev/null
-  "$PODMAN" rm -f "$NAME" >/dev/null
-fi
-
-echo "build-binaries: building aerospace-src"
+echo "build-binaries: resolving aerospace-src NAR hash"
 SRC_OUT="$(nix --extra-experimental-features 'nix-command flakes' build "$ROOT#aerospace-src" --no-link --print-out-paths)"
 printf '%s\n' "$SRC_OUT" >"$OUT_DIR/source-path.txt"
-echo "build-binaries: compiling in $IMAGE (glibc $GLIBC baseline)"
-"$PODMAN" run --rm --network=host --cgroups=disabled \
-  -v "$ROOT:/repo:ro" \
-  -v "$SRC_OUT:/src:ro" \
-  -v "$OUT_DIR/cargo:/cargo" \
-  -v "$OUT_DIR/target:/target" \
-  -v "$OUT_DIR/work:/work" \
-  -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -e CARGO_INCREMENTAL=0 \
-  -e SRC=/src -e REPO=/repo -e TMPDIR=/target/tmp \
-  "$IMAGE" python3 /repo/packaging/build_inside.py 2>&1 | tee "$OUT_DIR/build.log"
-
-echo "build-binaries: staging release tree"
-rm -rf "$OUT_DIR/stage"
-python3 "$ROOT/packaging/build.py" stage \
-  --src "$SRC_OUT" --bin-dir "$OUT_DIR/target/release" --stage "$OUT_DIR/stage" \
-  --version "$VERSION" --libs "$OUT_DIR/target/aerospace-libs"
-
-TARBALL_NAME="aerospace-${VERSION}-x86_64.tar.zst"
+SRC_NAR_SRI="$(nix --extra-experimental-features 'nix-command flakes' hash path --format sri "$SRC_OUT")"
+SRC_NAR_NIX32="$(nix --extra-experimental-features 'nix-command flakes' hash path --format nix32 "$SRC_OUT")"
+TARBALL_NAME="aerospace-${VERSION}-${SRC_NAR_NIX32}-x86_64.tar.zst"
 TARBALL="$OUT_DIR/dist/$TARBALL_NAME"
-rm -f "$TARBALL" "$TARBALL.sha256"
-BUILD_EPOCH="$(date +%s)"
-tar --sort=name --mtime="@$BUILD_EPOCH" --owner=0 --group=0 --numeric-owner \
-  -C "$OUT_DIR/stage" -cf - . | zstd -T0 -10 -q -o "$TARBALL"
-SHA="$(sha256sum "$TARBALL" | awk '{print $1}')"
-printf '%s  %s\n' "$SHA" "$TARBALL_NAME" >"$TARBALL.sha256"
+REUSED_FROM=""
+SHA=""
+
+verify_tarball() {
+  local file="$1"
+  local sidecar="$file.sha256"
+  local actual expected
+  [ -f "$file" ] || return 1
+  actual="$(sha256sum "$file" | awk '{print $1}')"
+  if [ -f "$sidecar" ]; then
+    expected="$(awk '{print $1}' "$sidecar")"
+    if [ "$expected" != "$actual" ]; then
+      echo "build-binaries: sha256 mismatch for reused tarball $file" >&2
+      return 2
+    fi
+  else
+    printf '%s  %s\n' "$actual" "$(basename "$file")" >"$sidecar"
+  fi
+  SHA="$actual"
+}
+
+if [ -f "$TARBALL" ]; then
+  if ! verify_tarball "$TARBALL"; then
+    echo "build-binaries: refusing to reuse invalid local tarball $TARBALL" >&2
+    exit 1
+  fi
+  REUSED_FROM="local $TARBALL"
+fi
+
+if [ -z "$REUSED_FROM" ] && command -v gh >/dev/null 2>&1; then
+  if source_tag="$(cd "$ROOT" && packaging/find-release-asset.sh "$TARBALL_NAME" 2>/dev/null)" \
+    && [ -n "$source_tag" ]; then
+    echo "build-binaries: found $TARBALL_NAME in release $source_tag"
+    rm -f "$TARBALL" "$TARBALL.sha256"
+    if ! (cd "$ROOT" && gh release download "$source_tag" \
+      --pattern "$TARBALL_NAME" --dir "$OUT_DIR/dist") >/dev/null 2>&1; then
+      echo "build-binaries: failed to download $TARBALL_NAME from $source_tag" >&2
+      exit 1
+    fi
+    (cd "$ROOT" && gh release download "$source_tag" \
+      --pattern "$TARBALL_NAME.sha256" --dir "$OUT_DIR/dist") >/dev/null 2>&1 || true
+    if ! verify_tarball "$TARBALL"; then
+      echo "build-binaries: downloaded tarball $TARBALL_NAME failed verification" >&2
+      exit 1
+    fi
+    REUSED_FROM="release $source_tag"
+  fi
+fi
+
+if [ -z "$REUSED_FROM" ]; then
+  if ! "$PODMAN" images --format '{{.Repository}}:{{.Tag}}' | grep -Fxq "$IMAGE"; then
+    "$PODMAN" pull "$BASE_IMAGE"
+    NAME="aero-release-builder-setup"
+    "$PODMAN" rm -f "$NAME" >/dev/null 2>&1 || true
+    "$PODMAN" run --name "$NAME" --network=host --cgroups=disabled \
+      -v "$ROOT/packaging/containers/release/setup.sh:/setup.sh:ro" \
+      -v "$ROOT/packaging/keys:/keys:ro" \
+      "$BASE_IMAGE" bash /setup.sh
+    "$PODMAN" commit "$NAME" "$IMAGE" >/dev/null
+    "$PODMAN" rm -f "$NAME" >/dev/null
+  fi
+
+  echo "build-binaries: compiling in $IMAGE (glibc $GLIBC baseline)"
+  "$PODMAN" run --rm --network=host --cgroups=disabled \
+    -v "$ROOT:/repo:ro" \
+    -v "$SRC_OUT:/src:ro" \
+    -v "$OUT_DIR/cargo:/cargo" \
+    -v "$OUT_DIR/target:/target" \
+    -v "$OUT_DIR/work:/work" \
+    -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -e CARGO_INCREMENTAL=0 \
+    -e SRC=/src -e REPO=/repo -e TMPDIR=/target/tmp \
+    "$IMAGE" python3 /repo/packaging/build_inside.py 2>&1 | tee "$OUT_DIR/build.log"
+
+  echo "build-binaries: staging release tree"
+  rm -rf "$OUT_DIR/stage"
+  python3 "$ROOT/packaging/build.py" stage \
+    --src "$SRC_OUT" --bin-dir "$OUT_DIR/target/release" --stage "$OUT_DIR/stage" \
+    --version "$VERSION" --libs "$OUT_DIR/target/aerospace-libs"
+
+  rm -f "$TARBALL" "$TARBALL.sha256"
+  BUILD_EPOCH="$(date +%s)"
+  tar --sort=name --mtime="@$BUILD_EPOCH" --owner=0 --group=0 --numeric-owner \
+    -C "$OUT_DIR/stage" -cf - . | zstd -T0 -10 -q -o "$TARBALL"
+  SHA="$(sha256sum "$TARBALL" | awk '{print $1}')"
+  printf '%s  %s\n' "$SHA" "$TARBALL_NAME" >"$TARBALL.sha256"
+else
+  echo "build-binaries: skipping compile; reusing $TARBALL_NAME from $REUSED_FROM"
+fi
+
 MANIFEST="$ROOT/packaging/release-manifest.json"
-python3 - "$MANIFEST" "$VERSION" "$COSMIC_VERSION" "$SOURCE_COMMIT" "$TARBALL_NAME" "$SHA" "$GLIBC" "$RUST_VERSION" <<'PY'
+python3 - "$MANIFEST" "$VERSION" "$COSMIC_VERSION" "$SOURCE_COMMIT" "$TARBALL_NAME" "$SHA" \
+  "$GLIBC" "$RUST_VERSION" "$SRC_NAR_SRI" "$SRC_NAR_NIX32" <<'PY'
 import json, sys, time
-path, version, cosmic, commit, tarball, sha, glibc, rust = sys.argv[1:]
+path, version, cosmic, commit, tarball, sha, glibc, rust, nar_sri, nar_nix32 = sys.argv[1:]
 manifest = {
     "version": version,
     "cosmic_version": cosmic,
     "source_commit": commit,
+    "aerospace_src_nar_hash": nar_sri,
+    "aerospace_src_nar_hash_nix32": nar_nix32,
     "tarball": tarball,
     "sha256": sha,
     "glibc_baseline": glibc,
