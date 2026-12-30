@@ -98,7 +98,7 @@ The overlay supplies the patched COSMIC components and Aerospace assets; module 
 
 NixOS uses the flake above. The flake advertises the public Cachix cache `cosmic-aerospace`; its public key is TODO until the cache is created (set `nix.settings.trusted-public-keys` if your Nix ignores `nixConfig`). Push after a nix-pc build with `scripts/push-cache.sh`. Overriding the `nixpkgs` input with `follows` causes cache misses.
 
-Distro packages are built without recompiling: `packaging/build-binaries.sh` compiles once on nix-pc, uploads a draft release asset and writes `packaging/release-manifest.json`; the release workflow (on `v*` tags) verifies the asset, packages `.deb`/`.rpm`/pacman with nfpm, runs lintian/rpmlint/namcap and per-family `ldd` checks, signs with repository secret `RELEASE_GPG_PRIVATE_KEY` (optional `RELEASE_GPG_PASSPHRASE`/`RELEASE_GPG_KEY_ID`), and attaches artifacts to the release. Local: `scripts/distro-install/build.sh all` and `packaging/check-release.sh`.
+Distro packages are built without recompiling: `packaging/build-binaries.sh` compiles once on nix-pc, uploads a draft release asset and writes `packaging/release-manifest.json`; the release workflow (on `v*` tags pointing at `main` commits) verifies the asset, packages `.deb`/`.rpm`/pacman with nfpm, runs lintian/rpmlint/namcap and per-family `ldd` checks, signs with repository secret `RELEASE_GPG_PRIVATE_KEY` (optional `RELEASE_GPG_PASSPHRASE`/`RELEASE_GPG_KEY_ID`), and attaches artifacts to the release. Local: `scripts/distro-install/build.sh all` and `packaging/check-release.sh`.
 
 ## Distro support
 

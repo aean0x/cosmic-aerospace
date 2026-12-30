@@ -40,7 +40,7 @@ packaging/check-release.sh                    # lintian/rpmlint/namcap + per-fam
 scripts/distro-test-env/smoke-aerospace.sh <image> <package-file> [outdir]
 ```
 
-`build-binaries.sh` builds the `aerospace-src` flake output in project-local rootless Podman, stages the `/usr/lib/aerospace` tree, and writes `packaging/release-manifest.json`. `build.py` verifies the tarball SHA-256 before nfpm packaging. Per-distro compile containers are retired; the release workflow packages only and never runs cargo or nix builds.
+`build-binaries.sh` builds the `aerospace-src` flake output in project-local rootless Podman, stages the `/usr/lib/aerospace` tree, and writes `packaging/release-manifest.json`. `build.py` verifies the tarball SHA-256 before nfpm packaging. Per-distro compile containers are retired; the release workflow packages only and never runs cargo or nix builds. Feature PRs target `dev`; only the owner promotes `dev` to `main`, and release workflow publishes only `v*` tags that point at `main` commits.
 
 `smoke-aerospace.sh` resets the VM, installs with the family's package manager (`dpkg`/apt, `pacman`, `dnf`, `zypper`), launches `/usr/lib/aerospace/bin/cosmic-aerospace-session`, verifies private comp/panel and app activation, records `aerospace-session.png`, launches private Files and Settings, switches to stock `start-cosmic`, records `stock-clean.png`, restores user state, uninstalls, and diffs package/path lists against baseline. It must end with `PASS`, empty `packages.diff` and `paths.diff`, `user-restore-ok`, and `visual: PASS` in `aerospace-visual.txt`.
 

@@ -7,7 +7,7 @@ description: "Use to move COSMIC Aerospace to a new COSMIC Epoch: update Nix and
 
 ## Order of work
 
-1. Branch from `origin/main`; record old and new COSMIC Epoch tags and upstream release notes.
+1. Branch from `origin/dev`; feature PRs target `dev`, the owner promotes `dev` to `main`, and releases/tags are cut from `main` only. Record old and new COSMIC Epoch tags and upstream release notes.
 2. Update the Nix pin: `flake.nix` nixpkgs URL/rev and description (`epoch-<version>`); update `flake.lock` (`nix flake update nixpkgs`); confirm `pkgs.cosmic-comp.version`; update the minimum-version assertion in `nix/modules/nixos.nix`, the expected `cosmic_comp_version` in `nix/checks/multi-host-eval.nix`, and any renamed overlay attributes.
 3. Update packaging pins: `packaging/patches.toml` component `version` and `source` URLs for `cosmic-comp`, `cosmic-panel`, `cosmic-workspaces-epoch`, `cosmic-applets`, `cosmic-settings`, `cosmic-files`; refresh every tarball hash in `packaging/sha256sums.json` (the packager verifies these and fails on mismatch); update `packaging/manifest.toml` if the workspace package set changes; update `packaging/targets/*.toml` runtime deps, target compatibility patches, and pinned base-image digests as needed.
 4. Update Rust/vendor state: refresh `Cargo.lock` (or upstream component `Cargo.lock`s) and build in each target container so `cargo fetch --locked` refreshes the shared cache. Update Nix hashes that change (`cargoHash` in `nix/pkgs/aero-applets.nix`, asset hashes under `nix/lib`/`nix/pkgs` if touched); never hand-edit a hash without a build error proving the replacement. If a vendored crate's source changes, verify `nix/lib/iced-patch.nix` and the libcosmic helper still find their crate directories.
