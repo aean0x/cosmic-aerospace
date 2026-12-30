@@ -1,0 +1,10 @@
+{
+  "version": "0.1.0",
+  "cosmic_version": "1.12.0",
+  "source_commit": "85b18ff9287e00fc0aaac7e228bcc6e89b268740",
+  "tarball": "aerospace-0.1.0-x86_64.tar.zst",
+  "sha256": "ba7ad057e559bca508c69feb844ea2d48df9352082598cb28fdc8ce709180a19",
+  "glibc_baseline": "2.43",
+  "rust_version": "1.95.0",
+  "built_at": "2026-12-30T14:47:21Z"
+}
