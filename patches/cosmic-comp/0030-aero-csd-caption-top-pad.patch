@@ -1,0 +1,309 @@
+diff --git a/src/shell/element/aero_decorations.rs b/src/shell/element/aero_decorations.rs
+index 50f7b45..b566b3b 100644
+--- a/src/shell/element/aero_decorations.rs
++++ b/src/shell/element/aero_decorations.rs
+@@ -64,6 +64,53 @@ pub fn is_aero_csd_browser_app_id(app_id: &str) -> bool {
+ pub fn is_aero_csd_browser_surface(surface: &crate::shell::element::CosmicSurface) -> bool {
+     surface.with_app_id(is_aero_csd_browser_app_id)
+ }
++
++/// CSD glass apps whose own stylesheets (`firefox-aero-userChrome.css`,
++/// `gtk4-aero-ssd.css`) pin the 20 px Win7 caption sprites flush to y = 0.
++/// All other CSD glass apps render through GTK `NavButtonProviderGtk`, which
++/// vertically centers the 20 DIP sprites inside `top_area_height`.
++pub fn is_flush_top_csd_caption_app_id(app_id: &str) -> bool {
++    let base = strip_desktop_suffix_ci(app_id.trim());
++    [
++        "firefox",
++        "firefox-esr",
++        "firefox-beta",
++        "firefox-nightly",
++        "firefox-devedition",
++        "org.mozilla.firefox",
++        "librewolf",
++        "floorp",
++        "zen",
++        "zen-browser",
++        "io.winspace.development",
++        "io.winspace.development.native",
++    ]
++    .iter()
++    .any(|id| base.eq_ignore_ascii_case(id))
++        || (starts_with_ci(base, "ffpwa-") && base.len() > "ffpwa-".len())
++}
++
++pub fn is_flush_top_csd_caption_surface(surface: &crate::shell::element::CosmicSurface) -> bool {
++    surface.with_app_id(is_flush_top_csd_caption_app_id)
++}
++
++/// Vertical top inset (client-local logical px) of the 20 px Win7 caption
++/// cluster inside a CSD glass window.
++///
++/// Flush-top CSS clients keep `CAPTION_TOP_PAD` (1 px). GTK `NavButtonProviderGtk`
++/// clients with `needed_height = 20 DIP` (zero vertical padding/margin) center
++/// the 20 DIP sprites inside the surface's translucent headerbar height
++/// (`opaque_top_inset`, which Chromium publishes via `GetTranslucentTopAreaHeight()`
++/// on both restored and maximized Wayland windows): `round((h - 20) / 2)`.
++pub fn csd_caption_top_pad(opaque_top_inset: Option<f64>, flush_top: bool) -> f64 {
++    if flush_top {
++        return CAPTION_TOP_PAD;
++    }
++    match opaque_top_inset {
++        Some(h) if h >= CAPTION_H => ((h - CAPTION_H) * 0.5).round(),
++        _ => CAPTION_TOP_PAD,
++    }
++}
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum CaptionKind {
+     Minimize,
+@@ -906,8 +953,14 @@ pub fn hit_test_csd_caption(
+     local_y: f64,
+     client_w: f64,
+     maximized: bool,
++    top_pad: f64,
+ ) -> Option<CaptionKind> {
+-    if local_y < 0.0 || local_y >= CAPTION_TOP_PAD + CAPTION_H {
++    let min_y = if maximized || top_pad <= CAPTION_TOP_PAD {
++        0.0
++    } else {
++        top_pad
++    };
++    if local_y < min_y || local_y >= top_pad + CAPTION_H {
+         return None;
+     }
+     let right_edge = client_w;
+diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
+index 81a60f8..82ab739 100644
+--- a/src/shell/element/window.rs
++++ b/src/shell/element/window.rs
+@@ -574,20 +574,29 @@ impl CosmicWindow {
+                 let caption_cluster_w = (super::aero_decorations::CAPTION_CLOSE_W
+                     + super::aero_decorations::CAPTION_MAX_W
+                     + super::aero_decorations::CAPTION_MIN_W) as f64;
+-                let in_caption_band = local.y >= 0.0
+-                    && local.y
+-                        < super::aero_decorations::CAPTION_TOP_PAD
+-                            + super::aero_decorations::CAPTION_H
++                let in_caption_col = local.y >= 0.0
++                    && local.y < 120.0
+                     && local.x >= geo.size.w as f64 - caption_cluster_w
+                     && local.x < geo.size.w as f64
+                     && !p.window.has_parent()
+                     && super::aero_decorations::is_aero_csd_browser_surface(&p.window);
+-                if in_caption_band {
++                if in_caption_col {
++                    let maximized = p.window.is_maximized(false);
++                    let flush_top =
++                        super::aero_decorations::is_flush_top_csd_caption_surface(&p.window);
++                    let opaque_top = if flush_top {
++                        None
++                    } else {
++                        Self::csd_browser_opaque_top_inset(&p.window, geo)
++                    };
++                    let top_pad =
++                        super::aero_decorations::csd_caption_top_pad(opaque_top, flush_top);
+                     let next_caption = super::aero_decorations::hit_test_csd_caption(
+                         local.x,
+                         local.y,
+                         geo.size.w as f64,
+-                        p.window.is_maximized(false),
++                        maximized,
++                        top_pad,
+                     );
+                     if next_caption.is_some() || CSD_CAPTION_HOVER_ACTIVE.load(Ordering::Relaxed) {
+                         record_csd_caption_hit(self.clone(), next_caption);
+@@ -994,7 +1003,9 @@ impl CosmicWindow {
+             let now = std::time::Instant::now();
+             let glows = self.0.with_program(|p| {
+                 let maximized = p.window.is_maximized(false);
+-                if !has_ssd && !is_csd_glow {
++                if (!has_ssd && !is_csd_glow)
++                    || !p.caption_glow.iter().any(|g| g.progress(now) > 0.001)
++                {
+                     return Vec::new();
+                 }
+                 let (frame_loc, rects) = if has_ssd {
+@@ -1006,24 +1017,38 @@ impl CosmicWindow {
+                         floc,
+                         super::aero_decorations::caption_button_rects(total_w, maximized),
+                     )
+-                } else if let Some(fg) = csd_frame_geo.filter(|_| !maximized) {
+-                    (
+-                        fg.loc,
+-                        super::aero_decorations::caption_button_rects_with_inset(
+-                            fg.size.w,
+-                            FRAME_BORDER as f64,
+-                            super::aero_decorations::CAPTION_TOP_PAD,
+-                        ),
+-                    )
+                 } else {
+-                    (
+-                        geo.loc,
+-                        super::aero_decorations::caption_button_rects_with_inset(
+-                            geo.size.w,
+-                            0.0,
+-                            super::aero_decorations::CAPTION_TOP_PAD,
+-                        ),
+-                    )
++                    let flush_top =
++                        super::aero_decorations::is_flush_top_csd_caption_surface(&p.window);
++                    let opaque_top = if flush_top {
++                        None
++                    } else {
++                        Self::csd_browser_opaque_top_inset(
++                            &p.window,
++                            SpaceElement::geometry(&p.window),
++                        )
++                    };
++                    let top_pad =
++                        super::aero_decorations::csd_caption_top_pad(opaque_top, flush_top);
++                    if let Some(fg) = csd_frame_geo.filter(|_| !maximized) {
++                        (
++                            fg.loc,
++                            super::aero_decorations::caption_button_rects_with_inset(
++                                fg.size.w,
++                                FRAME_BORDER as f64,
++                                top_pad,
++                            ),
++                        )
++                    } else {
++                        (
++                            geo.loc,
++                            super::aero_decorations::caption_button_rects_with_inset(
++                                geo.size.w,
++                                0.0,
++                                top_pad,
++                            ),
++                        )
++                    }
+                 };
+                 let mut out = Vec::new();
+                 for (slot, bx, by, bw, bh) in rects {
+@@ -1304,31 +1329,34 @@ impl CosmicWindow {
+         }
+     }
+
+-/// Derives the translucent tabstrip/titlebar height (in logical px) of an exempted
+-/// Chromium-family CSD browser from its Wayland `opaque_region` top inset relative to
+-/// `client_geo` (`xdg_surface.set_window_geometry`), falling back cleanly to 44px.
+-fn csd_browser_titlebar_height(
++/// Extracts the translucent headerbar height (in logical px) of an exempted
++/// CSD glass window from its Wayland `opaque_region` top inset relative to
++/// `client_geo` (`xdg_surface.set_window_geometry`), returning `None` when
++/// absent or outside `[CAPTION_H, 120]`.
++fn csd_browser_opaque_top_inset(
+     window: &CosmicSurface,
+     client_geo: Rectangle<i32, Logical>,
+-) -> f64 {
+-    const FALLBACK_TITLEBAR_H: f64 = 44.0;
+-    let Some(wl_surface) = window.wl_surface() else {
+-        return FALLBACK_TITLEBAR_H.min(client_geo.size.h.max(0) as f64);
+-    };
++) -> Option<f64> {
++    const MIN_HEADER_H: i32 = super::aero_decorations::CAPTION_H as i32;
++    const MAX_HEADER_H: i32 = 120;
++    let wl_surface = window.wl_surface()?;
+     let top_inset = smithay::wayland::compositor::with_states(&wl_surface, |states| {
+         let mut attrs = states
+             .cached_state
+             .get::<smithay::wayland::compositor::SurfaceAttributes>();
+         let reg = attrs.current().opaque_region.as_ref()?;
+         let min_body_w = (client_geo.size.w / 2).max(1);
+-        if reg.rects.len() == 1
+-            && let Some((smithay::wayland::compositor::RectangleKind::Add, rect)) =
+-                reg.rects.first()
+-        {
+-            return rect
+-                .intersection(client_geo)
++        if reg.rects.iter().all(|(op, _)| {
++            matches!(op, smithay::wayland::compositor::RectangleKind::Add)
++        }) {
++            return reg
++                .rects
++                .iter()
++                .filter_map(|(_, rect)| rect.intersection(client_geo))
+                 .filter(|r| r.size.w >= min_body_w && r.size.h >= 24)
+-                .map(|r| r.loc.y - client_geo.loc.y);
++                .map(|r| r.loc.y - client_geo.loc.y)
++                .filter(|&inset| (MIN_HEADER_H..=MAX_HEADER_H).contains(&inset))
++                .min();
+         }
+         let (added, subtracted): (Vec<_>, Vec<_>) = reg
+             .rects
+@@ -1348,14 +1376,25 @@ fn csd_browser_titlebar_height(
+             // Skip thin top bands (Firefox Alt menu bar at y=0) and pick the first
+             // opaque band below the tab strip on multi-rect CSD browsers.
+             .map(|r| r.loc.y - client_geo.loc.y)
+-            .filter(|&inset| (24..=120).contains(&inset))
++            .filter(|&inset| (MIN_HEADER_H..=MAX_HEADER_H).contains(&inset))
+             .min()
+     });
+-    let h = match top_inset {
+-        Some(inset) if (24..=120).contains(&inset) => inset as f64,
+-        _ => FALLBACK_TITLEBAR_H,
+-    };
+-    h.min(client_geo.size.h.max(0) as f64)
++    top_inset
++        .filter(|&inset| (MIN_HEADER_H..=MAX_HEADER_H).contains(&inset))
++        .map(|inset| (inset as f64).min(client_geo.size.h.max(0) as f64))
++}
++
++/// Derives the translucent tabstrip/titlebar height (in logical px) of an exempted
++/// CSD browser from its Wayland `opaque_region` top inset relative to
++/// `client_geo` (`xdg_surface.set_window_geometry`), falling back cleanly to 44px.
++fn csd_browser_titlebar_height(
++    window: &CosmicSurface,
++    client_geo: Rectangle<i32, Logical>,
++) -> f64 {
++    const FALLBACK_TITLEBAR_H: f64 = 44.0;
++    Self::csd_browser_opaque_top_inset(window, client_geo)
++        .unwrap_or(FALLBACK_TITLEBAR_H)
++        .min(client_geo.size.h.max(0) as f64)
+ }
+
+     pub(crate) fn set_theme(&self, mut theme: cosmic::Theme) {
+@@ -2847,6 +2886,44 @@ mod aero_window_tests {
+         }
+     }
+
++    #[test]
++    fn csd_caption_top_pad_centers_from_header_height_without_app_special_cases() {
++        use super::super::aero_decorations::{
++            CAPTION_TOP_PAD, CaptionKind, csd_caption_top_pad, hit_test_csd_caption,
++            is_flush_top_csd_caption_app_id,
++        };
++        assert_eq!(csd_caption_top_pad(Some(40.0), false), 10.0);
++        assert_eq!(csd_caption_top_pad(Some(34.0), false), 7.0);
++        assert_eq!(csd_caption_top_pad(Some(30.0), false), 5.0);
++        assert_eq!(csd_caption_top_pad(Some(28.0), false), 4.0);
++        assert_eq!(csd_caption_top_pad(Some(24.0), false), 2.0);
++        assert_eq!(csd_caption_top_pad(Some(20.0), false), 0.0);
++        assert_eq!(csd_caption_top_pad(Some(19.0), false), CAPTION_TOP_PAD);
++        assert_eq!(csd_caption_top_pad(None, false), CAPTION_TOP_PAD);
++        assert_eq!(csd_caption_top_pad(Some(40.0), true), CAPTION_TOP_PAD);
++
++        assert!(is_flush_top_csd_caption_app_id("firefox"));
++        assert!(is_flush_top_csd_caption_app_id("FFPWA-01HABCDEF"));
++        assert!(is_flush_top_csd_caption_app_id("io.winspace.development"));
++        assert!(!is_flush_top_csd_caption_app_id("brave-browser"));
++        assert!(!is_flush_top_csd_caption_app_id("brave-hnpfjngllnobngcgfapefoaidbinmjnm-Default"));
++        assert!(!is_flush_top_csd_caption_app_id("crx_hnpfjngllnobngcgfapefoaidbinmjnm"));
++        assert!(!is_flush_top_csd_caption_app_id("custom-chromium-fork"));
++
++        // Restored centered cluster (40 DIP header -> top_pad=10, y in [10, 30))
++        assert_eq!(hit_test_csd_caption(780.0, 9.5, 800.0, false, 10.0), None);
++        assert_eq!(hit_test_csd_caption(780.0, 10.0, 800.0, false, 10.0), Some(CaptionKind::Close));
++        assert_eq!(hit_test_csd_caption(740.0, 29.5, 800.0, false, 10.0), Some(CaptionKind::Maximize));
++        assert_eq!(hit_test_csd_caption(780.0, 30.0, 800.0, false, 10.0), None);
++        // Maximized centered cluster (34 DIP header -> top_pad=7, Fitts-law y in [0, 27))
++        assert_eq!(hit_test_csd_caption(1260.0, 0.0, 1280.0, true, 7.0), Some(CaptionKind::Close));
++        assert_eq!(hit_test_csd_caption(1220.0, 26.5, 1280.0, true, 7.0), Some(CaptionKind::Restore));
++        assert_eq!(hit_test_csd_caption(1260.0, 27.0, 1280.0, true, 7.0), None);
++        // Flush-top cluster (top_pad=1, y in [0, 21))
++        assert_eq!(hit_test_csd_caption(780.0, 0.0, 800.0, false, CAPTION_TOP_PAD), Some(CaptionKind::Close));
++        assert_eq!(hit_test_csd_caption(780.0, 21.0, 800.0, false, CAPTION_TOP_PAD), None);
++    }
++
+     #[test]
+     fn focus_under_rect_hits_all_nine_regions_cleanly() {
+         let geo = Rectangle::new(Point::from((0, 0)), Size::from((800, 600)));
