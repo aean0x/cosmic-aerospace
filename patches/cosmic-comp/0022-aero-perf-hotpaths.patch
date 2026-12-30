@@ -378,21 +378,70 @@ index e7623e7..0d27830 100644
                          CropRenderElement::from_element(
                              RescaleRenderElement::from_element(
 diff --git a/src/backend/render/shaders/aero_glass.frag b/src/backend/render/shaders/aero_glass.frag
-index 10c3d71..b87cbf8 100644
+index 10c3d71..7625d98 100644
 --- a/src/backend/render/shaders/aero_glass.frag
 +++ b/src/backend/render/shaders/aero_glass.frag
-@@ -112,7 +112,10 @@ void main() {
+@@ -29,11 +29,6 @@ uniform vec4 aero_color;
+ uniform vec4 aero_balances;
+ uniform float browser_tab_frost_height;
+ uniform vec4 strip_to_win;
+-uniform vec2 screen_res;
+-uniform vec2 window_pos;
+-uniform vec2 window_phys_size;
+-uniform float translate;
+-uniform vec4 browser_frost_params;
+ uniform float browser_tab_halo_peak;
+ uniform float glass_gradient;
+ uniform vec4 glass_grad_top;
+@@ -112,48 +107,6 @@ void main() {
              + coverage * (tint_rgb * color_balance)
              + (1.0 - coverage) * fallback_rgb;
  
 -        if (browser_tab_frost_height > 0.0) {
-+        if (browser_tab_frost_height > 0.0
-+                && (browser_frost_params.y > 0.0
-+                    || browser_frost_params.z > 0.0
-+                    || browser_frost_params.w > 0.0)) {
-             float top_h = max(browser_tab_frost_height, 1.0);
-             float tail_h = max(browser_frost_params.x, 1.0);
-             float peak_lift = browser_frost_params.y;
+-            float top_h = max(browser_tab_frost_height, 1.0);
+-            float tail_h = max(browser_frost_params.x, 1.0);
+-            float peak_lift = browser_frost_params.y;
+-            float tab_floor = browser_frost_params.z;
+-            float rim_lift = browser_frost_params.w;
+-
+-            // Window-relative Y in logical px so frost is continuous across top, side, and bottom strips.
+-            float win_y = coords_geo.y * geo_size.y + strip_to_win.y;
+-
+-            // Screen-space diagonal shimmer modulation using the exact same parallax `dx`
+-            // as `aero_reflect.frag` so frost swells and reflection streaks move in lockstep.
+-            float middle_line = window_pos.x + window_phys_size.x * 0.5;
+-            float middle_screen = screen_res.x * 0.5;
+-            float dx = translate * (middle_screen - middle_line) * 0.13;
+-            float u = (gl_FragCoord.x + dx) / max(screen_res.x, 1.0);
+-            float v = 1.0 - (gl_FragCoord.y / max(screen_res.y, 1.0));
+-            float diag = u - 0.42 * v;
+-            float shimmer_wave =
+-                0.68 * sin(diag * 11.938052) + 0.32 * sin(diag * 20.106193 + 1.1);
+-            float shimmer_mod = 1.133 + 0.044 * shimmer_wave;
+-
+-            // Multi-stop feathered falloff: full through 0.55 * eff_top_h, smooth shoulder
+-            // through eff_top_h, then a long feathered tail over eff_tail_h (~64px).
+-            float eff_top_h = top_h * shimmer_mod;
+-            float eff_tail_h = tail_h * shimmer_mod;
+-            float stop1 = eff_top_h * 0.55;
+-            float core = 1.0 - smoothstep(stop1, eff_top_h * 1.22, win_y);
+-            float tail = 1.0 - smoothstep(stop1, eff_top_h + eff_tail_h, win_y);
+-            float falloff = 0.58 * core + 0.42 * tail;
+-
+-            // Continuous blend from upper-chrome peak to gentler side/bottom rim lift,
+-            // clamped >= tab_floor at tab-text height so dark inactive tab text stays legible.
+-            float base_strength = mix(rim_lift, peak_lift, falloff) * shimmer_mod;
+-            float tab_text_mask = 1.0 - smoothstep(top_h * 0.72, top_h * 0.98, win_y);
+-            float lift_strength = max(base_strength, tab_floor * tab_text_mask);
+-
+-            float dark_factor = 1.0 - smoothstep(0.14, 0.58, luma);
+-            float lift = clamp(lift_strength * dark_factor, 0.0, 1.0);
+-            vec3 frost_rgb = mix(vec3(0.90, 0.94, 0.99), tint_rgb, 0.22);
+-            out_rgb = mix(out_rgb, frost_rgb, lift);
+-        }
+     }
+ 
+     // Shared Aero glass accent gradient. The Superbar maps it over its own height.
 diff --git a/src/backend/render/shaders/aero_peek_sheet.frag b/src/backend/render/shaders/aero_peek_sheet.frag
 index 6fabeec..632081f 100644
 --- a/src/backend/render/shaders/aero_peek_sheet.frag
@@ -415,6 +464,39 @@ index 6fabeec..632081f 100644
  
      #if defined(DEBUG_FLAGS)
      if (tint == 1.0)
+diff --git a/src/backend/render/shaders/aero_reflect.frag b/src/backend/render/shaders/aero_reflect.frag
+index 6f20ddd..747d879 100644
+--- a/src/backend/render/shaders/aero_reflect.frag
++++ b/src/backend/render/shaders/aero_reflect.frag
+@@ -27,10 +27,6 @@ uniform vec2 screen_res;
+ uniform vec2 window_pos;
+ uniform vec2 window_phys_size;
+ uniform float translate;
+-uniform vec4 strip_to_win;
+-uniform float browser_chrome_height;
+-uniform float browser_chrome_fade;
+-uniform float browser_reflect_boost;
+ 
+ float rounding_alpha(vec2 coords, vec2 size) {
+     vec2 center;
+@@ -79,16 +75,7 @@ void main() {
+     float u = fract((gl_FragCoord.x + dx) / max(screen_res.x, 1.0));
+     float v = fract(1.0 - (gl_FragCoord.y / max(screen_res.y, 1.0)));
+ 
+-    float boost = 1.0;
+-    if (browser_chrome_height > 0.0 && browser_reflect_boost > 1.0) {
+-        float win_y = coords_geo.y * geo_size.y + strip_to_win.y;
+-        float boost_start = browser_chrome_height * 0.55;
+-        float boost_end = browser_chrome_height + max(browser_chrome_fade, 1.0);
+-        float vertical_t = 1.0 - smoothstep(boost_start, boost_end, win_y);
+-        boost = mix(1.0, browser_reflect_boost, vertical_t);
+-    }
+-
+-    vec4 refl = clamp(texture2D(tex, vec2(u, v)) * (alpha * boost), 0.0, 1.0) * mask;
++    vec4 refl = clamp(texture2D(tex, vec2(u, v)) * alpha, 0.0, 1.0) * mask;
+ 
+     #if defined(DEBUG_FLAGS)
+     if (tint == 1.0) {
 diff --git a/src/backend/render/shaders/rounded_outline.frag b/src/backend/render/shaders/rounded_outline.frag
 index d3266e6..c613ef4 100644
 --- a/src/backend/render/shaders/rounded_outline.frag
@@ -713,7 +795,7 @@ index 206f668..9cc5cb7 100644
  }
  
 diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
-index 0f0f204..c9effea 100644
+index 0f0f204..490d43d 100644
 --- a/src/backend/render/wayland/aero_config.rs
 +++ b/src/backend/render/wayland/aero_config.rs
 @@ -1,7 +1,10 @@
@@ -828,8 +910,110 @@ index 0f0f204..c9effea 100644
      let mut bb = bb_i as f32;
      let mut al = if cfg.intensity < 26 {
          cfg.intensity as f32 / 255.0
+@@ -416,16 +439,6 @@ pub fn resolve_balances(
+     }
+ }
+ 
+-/// Vertical feathered fade tail (logical px) past `top_h` for CSD browser frost & reflection boost.
+-pub const BROWSER_FROST_TAIL_PX: f32 = 64.0;
+-/// Upper-chrome frost peak lift over dark wallpapers (tuned with tighter shimmer band to lift troughs).
+-pub const BROWSER_FROST_PEAK: f32 = 0.0;
+-/// Minimum frost lift floor at tab-text height over dark wallpapers so dark inactive tab text stays legible.
+-pub const BROWSER_FROST_TAB_TEXT_FLOOR: f32 = 0.0;
+-/// Gentler glass rim lift on side and bottom strips of CSD browsers for continuous corner blending.
+-pub const BROWSER_FROST_RIM_LIFT: f32 = 0.0;
+-/// Reflection streak brightness/strength multiplier over CSD browser upper chrome (~1.25x, softened peaks).
+-pub const BROWSER_REFLECT_BOOST: f32 = 1.0;
+ /// White Gaussian halo peak alpha behind CSD browser tab labels on focused windows.
+ pub const BROWSER_TAB_HALO_PEAK_FOCUSED: f32 = 0.30;
+ /// White Gaussian halo peak alpha behind CSD browser tab labels on unfocused windows.
+@@ -442,39 +455,12 @@ pub fn browser_tab_halo_peak(chrome_height: f32, active: bool) -> f32 {
+     }
+ }
+ 
+-#[derive(Clone, Copy, Debug, PartialEq)]
+-pub struct BrowserLuminescenceUniforms {
+-    /// Logical px height of CSD browser top chrome (`0.0` disables browser luminescence).
+-    pub chrome_height: f32,
+-    /// Logical px vertical fade tail past `chrome_height` (`0.0` when disabled).
+-    pub fade_distance: f32,
+-    /// Reflection pass multiplier over upper chrome (`1.0` when disabled).
+-    pub reflect_boost: f32,
+-    /// `[tail_px, peak_lift, tab_text_floor, rim_lift]` passed to `aero_glass.frag`.
+-    pub frost_params: [f32; 4],
+-}
+-
+-/// Computes the coupled blur-frost and reflection-boost uniforms for a window strip.
+-/// Non-positive or non-finite `chrome_height` disables all browser-specific luminescence.
+-pub fn resolve_browser_luminescence(chrome_height: f32) -> BrowserLuminescenceUniforms {
+-    if !chrome_height.is_finite() || chrome_height <= 0.0 {
+-        return BrowserLuminescenceUniforms {
+-            chrome_height: 0.0,
+-            fade_distance: 0.0,
+-            reflect_boost: 1.0,
+-            frost_params: [0.0; 4],
+-        };
+-    }
+-    BrowserLuminescenceUniforms {
+-        chrome_height,
+-        fade_distance: BROWSER_FROST_TAIL_PX,
+-        reflect_boost: BROWSER_REFLECT_BOOST,
+-        frost_params: [
+-            BROWSER_FROST_TAIL_PX,
+-            BROWSER_FROST_PEAK,
+-            BROWSER_FROST_TAB_TEXT_FLOOR,
+-            BROWSER_FROST_RIM_LIFT,
+-        ],
++/// Sanitizes CSD browser top-chrome height (`0.0` when non-positive or non-finite).
++pub fn sanitize_browser_chrome_height(chrome_height: f32) -> f32 {
++    if chrome_height.is_finite() && chrome_height > 0.0 {
++        chrome_height
++    } else {
++        0.0
+     }
+ }
+ 
+@@ -560,31 +546,15 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn browser_luminescence_disabled_for_non_positive_or_non_finite_height() {
++    fn browser_tab_halo_peak_and_chrome_height_guard() {
+         for &h in &[0.0_f32, -1.0, -44.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+-            let u = resolve_browser_luminescence(h);
+-            assert_eq!(u.chrome_height, 0.0);
+-            assert_eq!(u.fade_distance, 0.0);
+-            assert_eq!(u.reflect_boost, 1.0);
+-            assert_eq!(u.frost_params, [0.0; 4]);
++            assert_eq!(sanitize_browser_chrome_height(h), 0.0);
++            assert_eq!(browser_tab_halo_peak(h, true), 0.0);
++            assert_eq!(browser_tab_halo_peak(h, false), 0.0);
+         }
+-    }
+-
+-    #[test]
+-    fn browser_luminescence_uniforms_match_design_targets() {
+-        let u = resolve_browser_luminescence(44.0);
+-        assert_eq!(u.chrome_height, 44.0);
+-        assert!((56.0..=72.0).contains(&u.fade_distance));
+-        assert_eq!(u.reflect_boost, 1.0);
+-        assert_eq!(
+-            u.frost_params,
+-            [
+-                BROWSER_FROST_TAIL_PX,
+-                BROWSER_FROST_PEAK,
+-                BROWSER_FROST_TAB_TEXT_FLOOR,
+-                BROWSER_FROST_RIM_LIFT,
+-            ]
+-        );
++        assert_eq!(sanitize_browser_chrome_height(44.0), 44.0);
++        assert_eq!(browser_tab_halo_peak(44.0, true), BROWSER_TAB_HALO_PEAK_FOCUSED);
++        assert_eq!(browser_tab_halo_peak(44.0, false), BROWSER_TAB_HALO_PEAK_UNFOCUSED);
+     }
+ 
+ }
 diff --git a/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
-index a9e050c..759d436 100644
+index a9e050c..2204945 100644
 --- a/src/backend/render/wayland/aero_layer_glass.rs
 +++ b/src/backend/render/wayland/aero_layer_glass.rs
 @@ -13,7 +13,6 @@
@@ -849,12 +1033,29 @@ index a9e050c..759d436 100644
      wayland::handlers::corner_radius::surface_corners,
  };
  
-@@ -168,20 +167,25 @@ where
+@@ -146,6 +145,7 @@ where
+ 
+         // 1px bevel rings, in front of the rim.
+         let outer_i = outer.to_i32_round().as_local();
++        let content_i = content.to_i32_round().as_local();
+         let r = GLASS_LAYER_FRAME_RADIUS;
+         let rings: [(Rectangle<i32, crate::utils::geometry::Local>, [u8; 4], f32, [f32; 3]); 3] = [
+             (outer_i, [r; 4], 0.62, [0.0, 0.0, 0.0]),
+@@ -160,31 +160,34 @@ where
+             ),
+             (
+                 Rectangle::new(
+-                    content.to_i32_round().as_local().loc - Point::from((1, 1)),
+-                    content.to_i32_round().as_local().size + smithay::utils::Size::from((2, 2)),
++                    content_i.loc - Point::from((1, 1)),
++                    content_i.size + smithay::utils::Size::from((2, 2)),
+                 ),
+                 [0; 4],
+                 0.42,
                  [0.0, 0.0, 0.0],
              ),
          ];
 -        let mut borders: Vec<PixelShaderElement> = Vec::new();
-+        let mut borders: Vec<HollowPixelShaderElement> = Vec::new();
          for (idx, (geo, radii, alpha, color)) in rings.into_iter().enumerate() {
              if geo.size.w <= 2 || geo.size.h <= 2 {
                  continue;
@@ -862,7 +1063,7 @@ index a9e050c..759d436 100644
 -            borders.push(IndicatorShader::element(
 -                renderer,
 -                Key::Static(state.border_ids[idx].downgrade()),
-+            borders.push(HollowPixelShaderElement::ring(
++            out.push(CosmicWindowRenderElement::Border(HollowPixelShaderElement::ring(
 +                IndicatorShader::element(
 +                    renderer,
 +                    Key::Static(state.border_ids[idx].downgrade()),
@@ -879,10 +1080,73 @@ index a9e050c..759d436 100644
 -                alpha,
 -                scale,
 -                color,
+-            ));
 +                1,
-             ));
++            )));
          }
-         out.extend(borders.into_iter().map(CosmicWindowRenderElement::Border));
+-        out.extend(borders.into_iter().map(CosmicWindowRenderElement::Border));
+ 
+         // Blurred glass rim strips (disjoint, tucked 1 px under the content edge).
+         let tuck = 1.0;
+@@ -208,6 +211,18 @@ where
+             (right, [0; 4], cfg.enable_corner_glow),
+             (bottom, [0, 0, r, r], false),
+         ];
++        let mk_ctx = |enable_corner_glow| AeroContext {
++            active: true,
++            maximized: false,
++            is_panel_or_popup: false,
++            enable_corner_glow,
++            window_alpha: 1.0,
++            glass_gradient: true,
++            popup_frame_glass: true,
++            browser_tab_frost_height: 0.0,
++            corner_glow_scale,
++            glow_frame_size,
++        };
+         let mut blur_states = state.blur.lock().unwrap();
+         for (idx, (strip, radii, glow)) in strips.into_iter().enumerate() {
+             let region = [Rectangle::new(
+@@ -226,18 +241,7 @@ where
+                 scale,
+                 radii,
+                 blur_strength,
+-                AeroContext {
+-                    active: true,
+-                    maximized: false,
+-                    is_panel_or_popup: false,
+-                    enable_corner_glow: glow,
+-                    window_alpha: 1.0,
+-                    glass_gradient: true,
+-                    popup_frame_glass: true,
+-                    browser_tab_frost_height: 0.0,
+-                    corner_glow_scale,
+-                    glow_frame_size,
+-                },
++                mk_ctx(glow),
+             ) {
+                 out.push(CosmicWindowRenderElement::FrameBlur(elem));
+             }
+@@ -255,18 +259,7 @@ where
+                 scale,
+                 [GLASS_LAYER_CONTENT_RADIUS; 4],
+                 blur_strength,
+-                AeroContext {
+-                    active: true,
+-                    maximized: false,
+-                    is_panel_or_popup: false,
+-                    enable_corner_glow: false,
+-                    window_alpha: 1.0,
+-                    glass_gradient: true,
+-                    popup_frame_glass: true,
+-                    browser_tab_frost_height: 0.0,
+-                    corner_glow_scale,
+-                    glow_frame_size,
+-                },
++                mk_ctx(false),
+             ) {
+                 out.push(CosmicWindowRenderElement::FrameBlur(elem));
+             }
 diff --git a/src/backend/render/wayland/aero_popup_fade.rs b/src/backend/render/wayland/aero_popup_fade.rs
 index dd9458a..b612825 100644
 --- a/src/backend/render/wayland/aero_popup_fade.rs
@@ -900,7 +1164,7 @@ index dd9458a..b612825 100644
      let id = surface.id();
      st.awaiting.remove(&id);
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
-index f1b6b83..35c8d9b 100644
+index f1b6b83..c0d9ebf 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
 @@ -1,6 +1,6 @@
@@ -911,16 +1175,42 @@ index f1b6b83..35c8d9b 100644
  };
  
  use glam::{Affine2, Mat3, Vec2};
-@@ -31,7 +31,7 @@ use crate::{
+@@ -31,8 +31,8 @@ use crate::{
          element::AsGlowRenderer,
          wayland::{
              aero_config::{
 -                AeroGlassConfig, current_aero_config, resolve_balances,
+-                aero_glass_gradient_stops, browser_tab_halo_peak, resolve_browser_luminescence,
 +                AeroGlassConfig, ResolvedAeroBalances, current_aero_config, resolve_balances,
-                 aero_glass_gradient_stops, browser_tab_halo_peak, resolve_browser_luminescence,
++                aero_glass_gradient_stops, browser_tab_halo_peak, sanitize_browser_chrome_height,
              },
              clipped_surface::ClippingShader,
-@@ -325,11 +325,11 @@ impl AeroAssets {
+         },
+@@ -248,12 +248,7 @@ impl AeroAssets {
+                 UniformName::new("aero_color", UniformType::_4f),
+                 UniformName::new("aero_balances", UniformType::_4f),
+                 UniformName::new("strip_to_win", UniformType::_4f),
+-                UniformName::new("screen_res", UniformType::_2f),
+-                UniformName::new("window_pos", UniformType::_2f),
+-                UniformName::new("window_phys_size", UniformType::_2f),
+-                UniformName::new("translate", UniformType::_1f),
+                 UniformName::new("browser_tab_frost_height", UniformType::_1f),
+-                UniformName::new("browser_frost_params", UniformType::_4f),
+                 UniformName::new("browser_tab_halo_peak", UniformType::_1f),
+                 UniformName::new("glass_gradient", UniformType::_1f),
+                 UniformName::new("glass_grad_top", UniformType::_4f),
+@@ -271,10 +266,6 @@ impl AeroAssets {
+                 UniformName::new("window_pos", UniformType::_2f),
+                 UniformName::new("window_phys_size", UniformType::_2f),
+                 UniformName::new("translate", UniformType::_1f),
+-                UniformName::new("strip_to_win", UniformType::_4f),
+-                UniformName::new("browser_chrome_height", UniformType::_1f),
+-                UniformName::new("browser_chrome_fade", UniformType::_1f),
+-                UniformName::new("browser_reflect_boost", UniformType::_1f),
+             ],
+         )?;
+         let aero_corner_glow = renderer.compile_custom_texture_shader(
+@@ -325,11 +316,11 @@ impl AeroAssets {
          })
      }
  
@@ -934,7 +1224,7 @@ index f1b6b83..35c8d9b 100644
              .expect("AeroAssets not initialized")
              .clone()
      }
-@@ -439,9 +439,10 @@ pub struct BlurElement {
+@@ -439,9 +430,10 @@ pub struct BlurElement {
      input_to_geo: Mat3,
      scaling_shaders: BlurShaders,
      render_shader: GlesTexProgram,
@@ -947,7 +1237,16 @@ index f1b6b83..35c8d9b 100644
      region: Vec<Rectangle<i32, Logical>>,
      offset: f64,
      passes: usize,
-@@ -612,14 +613,16 @@ impl BlurElement {
+@@ -604,7 +596,7 @@ impl BlurElement {
+         };
+         let input_to_geo = Mat3::from(geo_scale * geo_translation);
+ 
+-        let browser_lum = resolve_browser_luminescence(aero_ctx.browser_tab_frost_height);
++        let browser_chrome_h = sanitize_browser_chrome_height(aero_ctx.browser_tab_frost_height);
+         let grad_stops = aero_glass_gradient_stops(&aero_cfg);
+         let strip_to_win = [
+             (window_geometry.loc.x - full_window_geometry.loc.x) as f32,
+@@ -612,14 +604,16 @@ impl BlurElement {
              full_window_geometry.size.w as f32,
              full_window_geometry.size.h as f32,
          ];
@@ -965,7 +1264,48 @@ index f1b6b83..35c8d9b 100644
              (
                  aero_assets.aero_glass.clone(),
                  vec![
-@@ -755,7 +758,10 @@ impl BlurElement {
+@@ -656,33 +650,10 @@ impl BlurElement {
+                         ],
+                     ),
+                     Uniform::new("strip_to_win", strip_to_win),
+-                    Uniform::new(
+-                        "window_pos",
+-                        (
+-                            full_window_phys_geo.loc.x as f32,
+-                            full_window_phys_geo.loc.y as f32,
+-                        ),
+-                    ),
+-                    Uniform::new(
+-                        "window_phys_size",
+-                        (
+-                            full_window_phys_geo.size.w as f32,
+-                            full_window_phys_geo.size.h as f32,
+-                        ),
+-                    ),
+-                    Uniform::new(
+-                        "translate",
+-                        if aero_cfg.translate_reflection {
+-                            1.0_f32
+-                        } else {
+-                            0.0_f32
+-                        },
+-                    ),
+                     Uniform::new(
+                         "browser_tab_frost_height",
+-                        UniformValue::_1f(browser_lum.chrome_height),
++                        UniformValue::_1f(browser_chrome_h),
+                     ),
+-                    Uniform::new("browser_frost_params", browser_lum.frost_params),
+                     Uniform::new(
+                         "browser_tab_halo_peak",
+                         UniformValue::_1f(browser_tab_halo_peak(
+@@ -750,17 +721,20 @@ impl BlurElement {
+             && state.aero_generation == aero_generation
+             && state.aero_active == aero_ctx.active
+             && state.aero_maximized == aero_ctx.maximized
+-            && state.aero_browser_frost_height.to_bits() == browser_lum.chrome_height.to_bits());
++            && state.aero_browser_frost_height.to_bits() == browser_chrome_h.to_bits());
+ 
          state.renderer_id = Some(renderer_id);
          state.offset = blur_offset;
          state.passes = blur_passes;
@@ -977,7 +1317,13 @@ index f1b6b83..35c8d9b 100644
          state.src = src;
          state.aero_generation = aero_generation;
          state.aero_active = aero_ctx.active;
-@@ -781,6 +787,7 @@ impl BlurElement {
+         state.aero_maximized = aero_ctx.maximized;
+-        state.aero_browser_frost_height = browser_lum.chrome_height;
++        state.aero_browser_frost_height = browser_chrome_h;
+         if dirty {
+             state.commit.increment();
+         }
+@@ -781,6 +755,7 @@ impl BlurElement {
              aero_assets,
              aero_cfg,
              aero_ctx,
@@ -985,7 +1331,7 @@ index f1b6b83..35c8d9b 100644
              offset: state.offset,
              passes: state.passes,
              region: region
-@@ -909,6 +916,7 @@ where
+@@ -909,6 +884,7 @@ where
          let needs_alloc = |existing: Option<Size<i32, Buffer>>| {
              existing.is_none_or(|sz| sz != cap_size)
          };
@@ -993,7 +1339,7 @@ index f1b6b83..35c8d9b 100644
          if needs_alloc(existing_main) {
              pair.main.take();
              let gl_texture = renderer
-@@ -916,6 +924,7 @@ where
+@@ -916,6 +892,7 @@ where
                  .create_buffer(Fourcc::Abgr8888, cap_size)
                  .map_err(R::from_gles_error)?;
              pair.main = Some(R::tex_from_gl(&ctx_id, gl_texture));
@@ -1001,7 +1347,7 @@ index f1b6b83..35c8d9b 100644
          }
          if needs_alloc(existing_scratch) {
              pair.scratch.take();
-@@ -924,14 +933,35 @@ where
+@@ -924,14 +901,35 @@ where
                  .create_buffer(Fourcc::Abgr8888, cap_size)
                  .map_err(R::from_gles_error)?;
              pair.scratch = Some(R::tex_from_gl(&ctx_id, gl_texture));
@@ -1038,7 +1384,7 @@ index f1b6b83..35c8d9b 100644
              gles_frame,
              src,
              dst,
-@@ -941,7 +971,6 @@ where
+@@ -941,7 +939,6 @@ where
              guard_pad,
          )
          .map_err(R::from_gles_error)?;
@@ -1046,7 +1392,7 @@ index f1b6b83..35c8d9b 100644
  
          let mut textures = [&mut texture, &mut off_texture];
          render_blur(
-@@ -1016,7 +1045,8 @@ where
+@@ -1016,7 +1013,8 @@ where
          let texture_ref = texture.lock().unwrap();
          if let Some(tex) = texture_ref.main.as_ref() {
              let alpha = self.aero_ctx.window_alpha;
@@ -1056,7 +1402,21 @@ index f1b6b83..35c8d9b 100644
              let cap_size = tex.size();
              let active_w = self.src.w.max(1.0) as f32;
              let active_h = self.src.h.max(1.0) as f32;
-@@ -1064,13 +1094,12 @@ where
+@@ -1041,13 +1039,6 @@ where
+             {
+                 let gles_frame =
+                     BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame));
+-                let fb_size = gles_frame.output_size();
+-                if self.aero_cfg.enabled {
+-                    glass_uniforms.push(Uniform::new(
+-                        "screen_res",
+-                        (fb_size.w as f32, fb_size.h as f32),
+-                    ));
+-                }
+                 gles_frame.override_default_tex_program(self.render_shader.clone(), glass_uniforms);
+             }
+             let draw_res = frame.render_texture_from_to(
+@@ -1064,13 +1055,12 @@ where
              draw_res?;
  
              if self.aero_cfg.enabled && !damage.is_empty() {
@@ -1076,16 +1436,39 @@ index f1b6b83..35c8d9b 100644
                  let gles_frame =
                      BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame));
                  let fb_size = gles_frame.output_size();
-@@ -1104,7 +1133,7 @@ where
-                 let browser_lum =
-                     resolve_browser_luminescence(self.aero_ctx.browser_tab_frost_height);
+@@ -1101,10 +1091,8 @@ where
+                     self.full_window_geometry.size.w as f32,
+                     self.full_window_geometry.size.h as f32,
+                 ];
+-                let browser_lum =
+-                    resolve_browser_luminescence(self.aero_ctx.browser_tab_frost_height);
  
 -                if balances.reflection_opacity > 0.0
 +                if reflection_opacity > 0.0
                      && let Some(refl_tex) = self.aero_assets.reflection_tex.as_ref()
                  {
                      let refl_uniforms = [
-@@ -1162,15 +1191,14 @@ where
+@@ -1140,19 +1128,6 @@ where
+                                 0.0_f32
+                             },
+                         ),
+-                        Uniform::new("strip_to_win", strip_to_win),
+-                        Uniform::new(
+-                            "browser_chrome_height",
+-                            UniformValue::_1f(browser_lum.chrome_height),
+-                        ),
+-                        Uniform::new(
+-                            "browser_chrome_fade",
+-                            UniformValue::_1f(browser_lum.fade_distance),
+-                        ),
+-                        Uniform::new(
+-                            "browser_reflect_boost",
+-                            UniformValue::_1f(browser_lum.reflect_boost),
+-                        ),
+                     ];
+                     gles_frame
+                         .render_texture_from_to(
+@@ -1162,15 +1137,14 @@ where
                              &damage,
                              &[],
                              Transform::Normal,
@@ -1103,7 +1486,7 @@ index f1b6b83..35c8d9b 100644
                      let glow_tex = if self.aero_ctx.active {
                          self.aero_assets.corner_glow_active.as_ref()
                      } else {
-@@ -1216,7 +1244,7 @@ where
+@@ -1216,7 +1190,7 @@ where
                                  &glow_damage,
                                  &[],
                                  Transform::Normal,
@@ -1112,7 +1495,7 @@ index f1b6b83..35c8d9b 100644
                                  Some(&self.aero_assets.aero_corner_glow),
                                  &glow_uniforms,
                              )
-@@ -1452,7 +1480,12 @@ fn blit_from_active_fb(
+@@ -1452,7 +1426,12 @@ fn blit_from_active_fb(
              }
          }
          std::mem::drop(renderer);
@@ -1126,7 +1509,7 @@ index f1b6b83..35c8d9b 100644
      }
  }
  
-@@ -1475,7 +1508,6 @@ fn render_blur(
+@@ -1475,7 +1454,6 @@ fn render_blur(
  
      for i in 0..passes {
          let [src_tex, target_tex] = textures;
@@ -1134,7 +1517,7 @@ index f1b6b83..35c8d9b 100644
          let mut fb = renderer.bind(*target_tex)?;
  
          let raw_adj = active_size.downscale(1 << i);
-@@ -1486,27 +1518,18 @@ fn render_blur(
+@@ -1486,27 +1464,18 @@ fn render_blur(
              .to_physical(1);
  
          let mut frame = renderer.render(&mut fb, cap_phys, Transform::Normal)?;
@@ -1173,7 +1556,7 @@ index f1b6b83..35c8d9b 100644
          frame.render_texture_from_to(
              src_tex,
              Rectangle::from_size(adjusted_tex_size.to_f64()),
-@@ -1529,7 +1552,6 @@ fn render_blur(
+@@ -1529,7 +1498,6 @@ fn render_blur(
  
      for i in 0..passes {
          let [src_tex, target_tex] = textures;
@@ -1181,7 +1564,7 @@ index f1b6b83..35c8d9b 100644
          let mut fb = renderer.bind(*target_tex)?;
  
          let raw_adj = active_size.downscale(1 << (passes - i));
-@@ -1541,28 +1563,19 @@ fn render_blur(
+@@ -1541,28 +1509,19 @@ fn render_blur(
  
          let mut frame = renderer.render(&mut fb, cap_phys, Transform::Normal)?;
          if i + 1 < passes {
