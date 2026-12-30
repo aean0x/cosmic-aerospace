@@ -63,6 +63,46 @@ fn duration_until_next_minute(now: SystemTime) -> Duration {
     let since = now.duration_since(UNIX_EPOCH).unwrap_or_default();
     Duration::from_secs(60).saturating_sub(Duration::new(since.as_secs() % 60, since.subsec_nanos())).max(Duration::from_millis(50))
 }
+fn mark_all_read(list: &mut [notifications::Notification]) {
+    for n in list { n.read = true; }
+}
+fn upsert_received(list: &mut Vec<notifications::Notification>, mut n: notifications::Notification, popup_open: bool) {
+    n.read = popup_open;
+    notifications::upsert(list, n);
+}
+/// Bake the white puck and its soft glow directly into one tiny bitmap.
+fn render_notification_puck_rgba(core_px: f32, glow_px: f32, scale: f32) -> Vec<u8> {
+    let side = (((core_px + glow_px * 2.0) * scale).round() as u32).max(1);
+    let mut out = vec![0u8; (side * side * 4) as usize];
+    let (cx, cy) = (side as f32 * 0.5, side as f32 * 0.5);
+    let (core_r, glow_span) = (core_px * 0.5 * scale, (glow_px * scale).max(0.001));
+    let glow_end = core_r + glow_span;
+    for y in 0..side {
+        for x in 0..side {
+            let dist = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
+            if dist >= glow_end + 0.5 { continue; }
+            let core_a = (core_r - dist + 0.5).clamp(0.0, 1.0);
+            let glow_t = if dist <= core_r { 1.0 } else { (1.0 - (dist - core_r) / glow_span).clamp(0.0, 1.0) };
+            let a = 1.0 - (1.0 - core_a) * (1.0 - 0.32 * glow_t * glow_t);
+            if a > 0.002 {
+                let i = ((y * side + x) * 4) as usize;
+                out[i..i + 4].copy_from_slice(&[255, 255, 255, (a * 255.0).round() as u8]);
+            }
+        }
+    }
+    out
+}
+fn notification_puck_handle(small_icons: bool) -> image::Handle {
+    static HANDLES: LazyLock<[image::Handle; 2]> = LazyLock::new(|| {
+        let build = |core: f32| {
+            let (glow, scale) = (2.0, 4.0);
+            let side = (((core + glow * 2.0) * scale).round() as u32).max(1);
+            image::Handle::from_rgba(side, side, render_notification_puck_rgba(core, glow, scale))
+        };
+        [build(4.0), build(4.8)]
+    });
+    HANDLES[usize::from(!small_icons)].clone()
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CosmicTimeConfig { pub military_time: Option<bool>, pub show_seconds: bool, pub first_day_of_week: Option<u8> }
@@ -186,37 +226,23 @@ impl AeroClock {
                 .height(Length::Fixed(list_h.clamp(36.0, 220.0)));
             rows.push(list.into());
         }
-        container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill).padding([2, 4, 2, 4]).into()
+        container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill).padding([6, 4, 6, 4]).into()
     }
 
     fn notification_puck(pm: &PanelMetrics) -> Element<'static, Message> {
-        let d = if pm.small_icons { 10.0 } else { 12.0 };
-        let base = container(widget::space::horizontal())
-            .width(Length::Fixed(d)).height(Length::Fixed(d))
-            .class(ui::box_class(Some(ui::vgrad(&[
-                (0.0, Color::from_rgb8(170, 220, 250)),
-                (0.42, Color::from_rgb8(74, 160, 224)),
-                (1.0, Color::from_rgb8(28, 100, 175)),
-            ])), Color::from_rgba(0.0, 0.0, 0.0, 0.55), 1.0, d / 2.0));
-        let gloss = container(widget::space::horizontal())
-            .width(Length::Fixed((d * 0.44).max(4.0))).height(Length::Fixed((d * 0.20).max(2.0)))
-            .class(ui::box_class(Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.58))), Color::TRANSPARENT, 0.0, 4.0));
-        stack(vec![
-            base.into(),
-            container(gloss).width(Length::Fixed(d)).height(Length::Fixed(d))
-                .align_x(Horizontal::Center).align_y(Vertical::Top)
-                .padding(Padding::new(0.0).top((d * 0.16).max(1.0))).into(),
-        ]).width(Length::Fixed(d)).height(Length::Fixed(d)).into()
+        // 40% of the old 10/12 px puck, as a solid white bitmap with a subtle 2 px glow.
+        let side = if pm.small_icons { 8.0 } else { 8.8 };
+        image(notification_puck_handle(pm.small_icons))
+            .width(Length::Fixed(side)).height(Length::Fixed(side))
+            .filter_method(image::FilterMethod::Linear).into()
     }
 
     fn view_flyout(&self) -> Element<'_, Message> {
         let hdr = container(ui::txt(self.time_str(true), 22.0, Color::from_rgb8(19, 40, 61), false)).width(Length::Fill).align_x(Horizontal::Center);
         let cal = calendar(&self.calendar_model, Message::SelectDate, || Message::PrevMonth, || Message::NextMonth, self.first_day());
         let mut parts: Vec<Element<'_, Message>> = vec![hdr.into(), ui::hline(Color::from_rgb8(214, 229, 245))];
-        if !self.notifications.is_empty() || self.do_not_disturb {
-            parts.push(self.notifications_section());
-            parts.push(ui::hline(Color::from_rgb8(214, 229, 245)));
-        }
+        parts.push(self.notifications_section());
+        parts.push(ui::hline(Color::from_rgb8(214, 229, 245)));
         parts.push(cal.into());
         let card = container(column::with_children(parts).spacing(4).width(Length::Fill))
             .width(Length::Fill).height(Length::Shrink).padding([8, 2, 6, 2])
@@ -299,6 +325,7 @@ impl cosmic::Application for AeroClock {
                 if self.popup.is_some() { return ui::destroy_popup(self.popup.take()); }
                 self.now = ZonedDateTime::now();
                 self.calendar_model.set_selected_visible(self.now.date());
+                mark_all_read(&mut self.notifications);
                 return surface::surface_task(surface::action::app_popup(
                     |_| surface::action::LiveSettings { blur: Some(false), ..Default::default() },
                     |app: &mut Self| {
@@ -320,7 +347,7 @@ impl cosmic::Application for AeroClock {
             Message::PanelHeightChanged(h) => self.panel_height = h,
             Message::NotificationEvent(ev) => match ev {
                 notifications::Output::Ready(tx) => self.notifications_tx = Some(tx),
-                notifications::Output::Notification(n) => notifications::upsert(&mut self.notifications, n),
+                notifications::Output::Notification(n) => upsert_received(&mut self.notifications, n, self.popup.is_some()),
                 notifications::Output::Closed(id) => notifications::remove(&mut self.notifications, id),
             },
             Message::DismissNotification(id) => {
@@ -368,7 +395,7 @@ impl cosmic::Application for AeroClock {
                 Self::centered_line(format_date(self.now.date(), self.locale.date_order), pm.clock_font_size, pm.clock_line_h),
             ]).spacing(1).align_x(Horizontal::Center).width(Length::Fill).height(Length::Shrink).into()
         };
-        let button_content: Element<'_, Message> = if self.notifications.is_empty() {
+        let button_content: Element<'_, Message> = if !self.notifications.iter().any(|n| !n.read) {
             ui::centered(content)
         } else {
             let base = container(content).width(Length::Fill).height(Length::Fill).align_x(Horizontal::Center).align_y(Vertical::Center);
@@ -419,5 +446,31 @@ mod tests {
     fn minute_alignment_waits_for_exact_next_minute_boundary() {
         assert_eq!(duration_until_next_minute(UNIX_EPOCH + Duration::new(125, 250_000_000)), Duration::new(54, 750_000_000));
         assert_eq!(duration_until_next_minute(UNIX_EPOCH + Duration::new(180, 0)), Duration::from_secs(60));
+    }
+    #[test]
+    fn notification_puck_bitmap_is_white_with_subtle_glow() {
+        let buf = render_notification_puck_rgba(4.8, 2.0, 4.0);
+        let side = ((4.8_f32 + 2.0 * 2.0) * 4.0).round() as usize;
+        assert_eq!(buf.len(), side * side * 4);
+        let center = ((side / 2) * side + side / 2) * 4;
+        assert_eq!(&buf[center..center + 4], &[255, 255, 255, 255]);
+        let glow_x = (side as f32 * 0.5 + 4.8 * 2.0 + 4.0) as usize;
+        let glow_a = buf[((side / 2) * side + glow_x) * 4 + 3];
+        assert!(glow_a > 5 && glow_a < 80, "glow alpha {glow_a}");
+        assert_eq!(buf[((side - 1) * side + side - 1) * 4 + 3], 0);
+    }
+    #[test]
+    fn opening_marks_existing_notifications_read_and_open_arrivals_read() {
+        let sample = |id: u32| notifications::Notification {
+            id, app_name: "App".into(), app_icon: String::new(), summary: "s".into(),
+            body: String::new(), actions: Vec::new(), time: SystemTime::now(), read: false,
+        };
+        let mut list = vec![sample(1)];
+        mark_all_read(&mut list);
+        assert!(list[0].read);
+        upsert_received(&mut list, sample(2), true);
+        upsert_received(&mut list, sample(3), false);
+        let seen: Vec<(u32, bool)> = list.iter().map(|n| (n.id, n.read)).collect();
+        assert_eq!(seen, [(1, true), (2, true), (3, false)]);
     }
 }

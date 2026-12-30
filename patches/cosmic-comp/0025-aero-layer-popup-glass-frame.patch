@@ -1,5 +1,5 @@
 diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
-index 0d27830..9b6c7b3 100644
+index 0d27830..1f73b7f 100644
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
 @@ -1111,6 +1111,34 @@ where
@@ -15,7 +15,7 @@ index 0d27830..9b6c7b3 100644
 +                    PopupKind::Xdg(p)
 +                        if p.get_parent_surface().is_some_and(|s| &s == layer.wl_surface())
 +                );
-+                let popup_framed = depth1
++                let popup_framed = (depth1 || !reserves_exclusive_zone)
 +                    && aero_enabled
 +                    && blur_strength > 0
 +                    && matches!(popup, PopupKind::Xdg(_))

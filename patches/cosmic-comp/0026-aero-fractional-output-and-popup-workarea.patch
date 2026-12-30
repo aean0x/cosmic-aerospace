@@ -1,3 +1,16 @@
+diff --git a/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
+index 759d436..f3ab123 100644
+--- a/src/backend/render/wayland/aero_layer_glass.rs
++++ b/src/backend/render/wayland/aero_layer_glass.rs
+@@ -38,6 +38,8 @@ use crate::{
+ /// Logical padding (per side) of the standardized Aero glass popup frame (matches
+ /// `AERO_POPUP_FRAME_PAD` in the panel popup framing patch).
+ pub const GLASS_LAYER_FRAME_PAD: i32 = 8;
++/// Visible gap (logical px) between a framed panel popup and the panel edge.
++pub const GLASS_LAYER_PANEL_GAP: i32 = 7;
+ pub const GLASS_LAYER_FRAME_RADIUS: u8 = 7;
+ /// Corner radius of the framed content area inside the rim.
+ pub const GLASS_LAYER_CONTENT_RADIUS: u8 = 6;
 diff --git a/src/utils/prelude.rs b/src/utils/prelude.rs
 index fbf5653..8313f08 100644
 --- a/src/utils/prelude.rs
@@ -12,10 +25,10 @@ index fbf5653..8313f08 100644
          .as_global()
      }
 diff --git a/src/wayland/handlers/xdg_shell/popup.rs b/src/wayland/handlers/xdg_shell/popup.rs
-index 84591b1..f26ad41 100644
+index 84591b1..de80356 100644
 --- a/src/wayland/handlers/xdg_shell/popup.rs
 +++ b/src/wayland/handlers/xdg_shell/popup.rs
-@@ -150,9 +150,68 @@ fn unconstrain_layer_popup(surface: &PopupKind, output: &Output, layer_surface:
+@@ -150,9 +150,73 @@ fn unconstrain_layer_popup(surface: &PopupKind, output: &Output, layer_surface:
      let map = layer_map_for_output(output);
      let layer_geo = map.layer_geometry(layer_surface).unwrap();
  
@@ -32,6 +45,8 @@ index 84591b1..f26ad41 100644
 +    const UNBOUNDED: i32 = 1_000_000;
 +    let has_bottom = anchor.contains(smithay::wayland::shell::wlr_layer::Anchor::BOTTOM);
 +    let has_top = anchor.contains(smithay::wayland::shell::wlr_layer::Anchor::TOP);
++    let has_left = anchor.contains(smithay::wayland::shell::wlr_layer::Anchor::LEFT);
++    let has_right = anchor.contains(smithay::wayland::shell::wlr_layer::Anchor::RIGHT);
 +    if has_bottom && !has_top {
 +        relative.loc.y -= UNBOUNDED;
 +        relative.size.h += UNBOUNDED;
@@ -57,18 +72,7 @@ index 84591b1..f26ad41 100644
 +        PopupKind::Xdg(popup) => popup.with_pending_state(|state| state.positioner.rect_size),
 +        PopupKind::InputMethod(_) => surface.geometry().size,
 +    };
-+    let popup_overflows = match surface {
-+        PopupKind::Xdg(popup) => popup.with_pending_state(|state| {
-+            let geo = state.positioner.get_geometry();
-+            geo.loc.x < relative.loc.x
-+                || geo.loc.y < relative.loc.y
-+                || geo.loc.x + geo.size.w > relative.loc.x + relative.size.w
-+                || geo.loc.y + geo.size.h > relative.loc.y + relative.size.h
-+        }),
-+        PopupKind::InputMethod(_) => false,
-+    };
 +    if depth1
-+        && popup_overflows
 +        && crate::backend::render::wayland::aero_layer_glass::should_frame_layer_popup(
 +            parent_top_or_overlay,
 +            parent_reserves_exclusive_zone,
@@ -82,6 +86,20 @@ index 84591b1..f26ad41 100644
 +        relative.loc.y += pad;
 +        relative.size.w = (relative.size.w - 2 * pad).max(1);
 +        relative.size.h = (relative.size.h - 2 * pad).max(1);
++        if parent_reserves_exclusive_zone {
++            let gap = crate::backend::render::wayland::aero_layer_glass::GLASS_LAYER_PANEL_GAP;
++            if has_bottom && !has_top {
++                relative.size.h = (relative.size.h - gap).max(1);
++            } else if has_top && !has_bottom {
++                relative.loc.y += gap;
++                relative.size.h = (relative.size.h - gap).max(1);
++            } else if has_left && !has_right {
++                relative.loc.x += gap;
++                relative.size.w = (relative.size.w - gap).max(1);
++            } else if has_right && !has_left {
++                relative.size.w = (relative.size.w - gap).max(1);
++            }
++        }
 +    }
      relative.loc -= get_popup_toplevel_coords(surface);
      position_popup_within_rect(surface, relative.as_global(), false);

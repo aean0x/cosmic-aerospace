@@ -26,6 +26,11 @@ RECIPES = {
         "cwd": "",
         "cmd": ["cargo", "build", "--release", "--locked", "--bin", "cosmic-panel"],
     },
+    "cosmic-notifications": {
+        "src": "cosmic-notifications",
+        "cwd": "",
+        "cmd": ["cargo", "build", "--release", "--locked", "--bin", "cosmic-notifications"],
+    },
     "cosmic-workspaces-epoch": {
         "src": "cosmic-workspaces-epoch",
         "cwd": "",

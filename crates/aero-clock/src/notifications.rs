@@ -23,6 +23,7 @@ pub struct Notification {
     pub body: String,
     pub actions: Vec<(String, String)>,
     pub time: SystemTime,
+    pub read: bool,
 }
 
 impl Notification {
@@ -75,6 +76,7 @@ impl Notification {
             body: body.to_string(),
             actions,
             time: SystemTime::now(),
+            read: false,
         }
     }
 
@@ -297,6 +299,7 @@ mod tests {
             body: String::new(),
             actions: Vec::new(),
             time: SystemTime::now(),
+            read: false,
         }
     }
 
