@@ -14,8 +14,9 @@ pacman -U --noconfirm "$PKG" >/dev/null
 if [ "$LINT" = 1 ]; then
   echo "== namcap =="
   # nfpm's Arch packager writes uid/gid 0:0 but leaves uname/gname empty on
-  # regular files; pacman installs them as root:root. Skip only fileownership.
-  namcap --exclude fileownership "$PKG"
+  # regular files (pacman installs root:root) and does not escape spaces in its
+  # .MTREE paths. Skip only fileownership and py_mtime (the MTREE reader).
+  namcap --exclude fileownership,py_mtime "$PKG"
   echo "namcap: PASS"
 fi
 check_ldd
