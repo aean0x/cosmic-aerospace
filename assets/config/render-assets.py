@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Render COSMIC Aerospace theme configs (COSMIC Theme v2, GTK 3/4, Qt QSS, Firefox)."""
 import argparse
+import json
 import os
 import sys
 
@@ -161,56 +162,66 @@ def render_cosmic_theme(out_root):
                     f.write(v + "\n")
 
 # --- Shared Aero CSS/QSS generators (captions, homogenous light/dark palettes, axis-paired Qt controls) ---
-CAPTION_WIDTHS = {"min": 29, "max": 27, "restore": 27, "close": 48}
+# Single source of truth for Win7 Aero caption geometry (`caption-band.json`),
+# shared between CSS layout spacers and `cosmic-comp` (`aero_decorations.rs`).
+def load_caption_band(src_dir):
+    with open(os.path.join(src_dir, "caption-band.json"), encoding="utf-8") as f:
+        band = json.load(f)
+    band["band_h"] = band["top_pad"] + band["height"]
+    assert band["min_w"] > 0 and band["max_w"] > 0 and band["close_w"] > 0
+    assert band["height"] > 0 and band["top_pad"] >= 0
+    return band
 
-def _render_captions_gtk3(cdir):
-    # Chromium's NavButtonProviderGtk scales button sprites uniformly by
-    # min(1.0, top_area_height / needed_height), where
-    # needed_height = max(0, header_pad_top + margin_top) + button_h
-    #               + max(0, header_pad_bottom + margin_bottom).
-    # Keep vertical headerbar padding and vertical button margins at 0 so
-    # needed_height equals the native 20 DIP sprite height: every frame height
-    # >= 20 DIP renders unscaled 29/27/48 x 20 bitmaps, never shrunk to fit.
+def _render_captions_gtk3(band):
+    # `cosmic-comp` draws and hit-tests the Win7 Aero 2x caption sprites over
+    # `y in [0, band_h)` (band_h = top_pad + height = 21 DIP).
+    # Keep Chromium's titlebuttons as invisible layout spacers so tabs and
+    # Brave's "v" tab-search control never overlap the cluster.
+    # Upstream `NavButtonProviderGtk::RedrawImages` computes:
+    #   needed_height = H + margin.top + margin.bottom
+    #   scale = min(1.0, top_area_height / needed_height)
+    #   y_bottom = round((top_area_height + H + margin.top - margin.bottom) / 2)
+    # Setting H = band["height"] (20 DIP) with zero-sum vertical margins
+    # (-v_shift, +v_shift) keeps needed_height == H <= band_h, so scale == 1.0
+    # (full unscaled 29/27/48 widths) for every headerbar >= H (including 24 DIP
+    # OWA windows), while shifting the invisible GTK hit-box upward so
+    # y_bottom <= band_h up to 46 DIP (zero ghost clicks below the band).
+    h, band_h = band["height"], band["band_h"]
+    v_shift = (46 + h - 2 * band_h + 1) // 2
+    assert h + (-v_shift) + v_shift == h <= band_h
+    assert (46 + h - 2 * v_shift) // 2 <= band_h
+    assert (h + h - 2 * v_shift) // 2 > 0
     specs = (
-        ("Minimize (29x20 logical, 2x PNG sprite)", "minimize", "min", CAPTION_WIDTHS["min"], "0 14px 0 -3px", False),
-        ("Maximize (27x20 logical, 2x PNG sprite)", "maximize", "max", CAPTION_WIDTHS["max"], "0 -3px 0 -3px", False),
-        ("Restore when window is maximized (27x20 logical, 2x PNG sprite)", "maximize", "restore", None, None, True),
-        ("Close (48x20 logical, 2x PNG sprite)", "close", "close", CAPTION_WIDTHS["close"], "0 -3px 0 0", False),
+        (f"Minimize ({band['min_w']}x{h} spacer)", "minimize", band["min_w"], f"{-v_shift}px 14px {v_shift}px -3px"),
+        (f"Maximize ({band['max_w']}x{h} spacer)", "maximize", band["max_w"], f"{-v_shift}px -3px {v_shift}px -3px"),
+        (f"Close ({band['close_w']}x{h} spacer)", "close", band["close_w"], f"{-v_shift}px -3px {v_shift}px 0"),
     )
-    blocks = []
-    for comment, cls, sp, w, margin, is_max in specs:
-        sel = f"{'window.maximized ' if is_max else ''}headerbar.header-bar.titlebar button.titlebutton.{cls}"
-        body = ([f"  min-width: {w}px;"] if w else []) + ([f"  margin: {margin};"] if margin else []) + [f'  background-image: url("file://{cdir}/{sp}_normal_2x.png");']
-        parts = [f"/* {comment} */\n{sel} {{\n" + "\n".join(body) + "\n}"]
-        parts += [
-            f'{sel}:backdrop {{\n  background-image: url("file://{cdir}/{sp}_inactive_2x.png");\n}}',
-            f'{sel}:hover,\n{sel}:backdrop:hover {{\n  background-image: url("file://{cdir}/{sp}_hover_2x.png");\n}}',
-            f'{sel}:active,\n{sel}:backdrop:active {{\n  background-image: url("file://{cdir}/{sp}_pressed_2x.png");\n}}',
-        ]
-        blocks.append("\n\n".join(parts))
-    return "\n\n".join(blocks)
+    return "\n\n".join(
+        f"/* {comment} */\nheaderbar.header-bar.titlebar button.titlebutton.{cls} {{\n"
+        f"  min-width: {w}px;\n  margin: {margin};\n}}"
+        for comment, cls, w, margin in specs
+    )
 
-def _render_captions_gtk4(cdir):
+def _render_captions_gtk4(band):
+    # Reserve exact caption cluster width for cosmic-comp's compositor-owned captions.
     specs = (
-        ("window.ox:not(.ox-dialog) .ox-titlebar button.caption.minimize", "min", CAPTION_WIDTHS["min"]),
-        ("window.ox:not(.ox-dialog) .ox-titlebar button.caption.maximize", "max", CAPTION_WIDTHS["max"]),
-        ("window.ox:not(.ox-dialog).maximized .ox-titlebar button.caption.maximize", "restore", None),
-        ("window.ox:not(.ox-dialog) .ox-titlebar button.caption.close", "close", CAPTION_WIDTHS["close"]),
+        ("window.ox:not(.ox-dialog) .ox-titlebar button.caption.minimize", band["min_w"]),
+        ("window.ox:not(.ox-dialog) .ox-titlebar button.caption.maximize", band["max_w"]),
+        ("window.ox:not(.ox-dialog) .ox-titlebar button.caption.close", band["close_w"]),
     )
-    return "\n\n".join("\n".join([
-        f'{s} {{\n  min-width: {w}px;\n  margin-left: 0;\n  margin-right: 0;\n  background-image: url("file://{cdir}/{sp}_normal_2x.png");\n}}' if w else f'{s} {{ background-image: url("file://{cdir}/{sp}_normal_2x.png"); }}',
-        f'{s}:backdrop {{ background-image: url("file://{cdir}/{sp}_inactive_2x.png"); }}',
-        f'{s}:hover,\n{s}:backdrop:hover {{ background-image: url("file://{cdir}/{sp}_hover_2x.png"); }}',
-        f'{s}:active,\n{s}:backdrop:active {{ background-image: url("file://{cdir}/{sp}_pressed_2x.png"); }}',
-    ]) for s, sp, w in specs)
+    return "\n\n".join(
+        f"{sel} {{\n  min-width: {w}px;\n  margin-left: 0;\n  margin-right: 0;\n}}"
+        for sel, w in specs
+    )
 
-def _render_captions_ff(cdir):
-    return "\n\n".join("\n\n".join([
-        f'{s} {{\n  min-width: {w}px !important;\n  width: {w}px !important;\n  background-image: url("file://{cdir}/{sp}_normal_2x.png") !important;\n}}',
-        f'{s}:-moz-window-inactive {{\n  background-image: url("file://{cdir}/{sp}_inactive_2x.png") !important;\n}}',
-        f'{s}:hover {{\n  background-image: url("file://{cdir}/{sp}_hover_2x.png") !important;\n}}',
-        f'{s}:hover:active {{\n  background-image: url("file://{cdir}/{sp}_pressed_2x.png") !important;\n}}',
-    ]) for s, sp, w in ((f".titlebar-{k}", k, CAPTION_WIDTHS[k]) for k in ("min", "max", "restore", "close")))
+def _render_captions_ff(band):
+    # Reserve exact caption cluster width for cosmic-comp's compositor-owned captions.
+    widths = {"min": band["min_w"], "max": band["max_w"], "restore": band["max_w"], "close": band["close_w"]}
+    return "\n\n".join(
+        f".titlebar-{k} {{\n  min-width: {widths[k]}px !important;\n"
+        f"  width: {widths[k]}px !important;\n}}"
+        for k in ("min", "max", "restore", "close")
+    )
 
 # Shared Aero homogenous light/dark accent-mix tokens reused across GTK3, GTK4, and OpenXplorer.
 PALETTE_BASE = {
@@ -548,12 +559,13 @@ CSS_QSS_FILES = (
     "firefox-aero-userChrome.css", "qt-aero-scrollbars.qss", "qt-aero-global.qss",
 )
 
-def render_text(text, captions_dir):
+def render_text(text, captions_dir, band):
     tokens = {
         **STATIC_TOKENS,
-        "@AERO_CAPTIONS_GTK3@": _render_captions_gtk3(captions_dir),
-        "@AERO_CAPTIONS_GTK4@": _render_captions_gtk4(captions_dir),
-        "@AERO_CAPTIONS_FF@": _render_captions_ff(captions_dir),
+        "@AERO_CAPTION_H@": str(band["height"]),
+        "@AERO_CAPTIONS_GTK3@": _render_captions_gtk3(band),
+        "@AERO_CAPTIONS_GTK4@": _render_captions_gtk4(band),
+        "@AERO_CAPTIONS_FF@": _render_captions_ff(band),
         "@AERO_CAPTIONS_DIR@": captions_dir,
     }
     for k, v in tokens.items():
@@ -572,12 +584,15 @@ def main():
         render_cosmic_theme(args.out)
         return
     os.makedirs(args.out, exist_ok=True)
+    band = load_caption_band(args.src)
+    with open(os.path.join(args.out, "caption-band.json"), "w", encoding="utf-8") as f:
+        json.dump({k: band[k] for k in ("min_w", "max_w", "close_w", "height", "top_pad")}, f, indent=2)
+        f.write("\n")
     render_cosmic_theme(os.path.join(args.out, "cosmic-theme"))
     for name in CSS_QSS_FILES:
         with open(os.path.join(args.src, name), encoding="utf-8") as f:
-            rendered = render_text(f.read(), args.captions_dir)
+            rendered = render_text(f.read(), args.captions_dir, band)
         with open(os.path.join(args.out, name), "w", encoding="utf-8") as f:
             f.write(rendered)
-
 if __name__ == "__main__":
     sys.exit(main())

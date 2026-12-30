@@ -207,18 +207,14 @@ window.ox:not(.ox-dialog) .ox-titlebar:backdrop {
   }
 }
 
-/* ---- OpenXplorer: Windows 7 Aero glossy caption buttons (29x20 / 27x20 / 48x20).
- * Same @AERO_CAPTIONS_DIR@ sprites as the Chromium CSD rules in gtk-aero-csd-glass.css.
- * The flat Win11 wireframe glyphs are hidden and the Aero PNG is the button face. ---- */
+/* ---- OpenXplorer: invisible caption spacers (29x20 / 27x20 / 48x20).
+ * `cosmic-comp` draws and hit-tests the Win7 Aero 2x caption sprites directly at y = 1 px;
+ * keep these transparent boxes purely so titlebar tabs never overlap the caption cluster. ---- */
 window.ox:not(.ox-dialog) .ox-titlebar button.caption,
 window.ox:not(.ox-dialog) .ox-titlebar button.caption:hover,
 window.ox:not(.ox-dialog) .ox-titlebar button.caption:active,
 window.ox:not(.ox-dialog) .ox-titlebar button.caption:backdrop {
-  min-height: 20px;
-  /* OpenXplorer's caption buttons are as tall as the titlebar (min-height 42px),
-   * while the Aero sprite is only the top 20px. An outer box-shadow follows the
-   * widget box, so the halo ran down the full button. GTK 4 has no max-height,
-   * so a bottom margin shrinks the allocated box back to the 20px sprite. */
+  min-height: @AERO_CAPTION_H@px;
   padding: 0;
   margin-top: 0;
   margin-bottom: 22px;
@@ -228,10 +224,8 @@ window.ox:not(.ox-dialog) .ox-titlebar button.caption:backdrop {
   outline: none;
   background-color: transparent;
   background-image: none;
-  background-repeat: no-repeat;
-  background-position: center top;
-  background-size: 100% 20px;
   color: transparent;
+  opacity: 0;
   text-shadow: none;
   -gtk-icon-shadow: none;
 }

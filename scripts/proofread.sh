@@ -174,6 +174,23 @@ if [ -f AGENTS.md ]; then
   done
 fi
 
+# Gate 9 (caption-band-parity): shared caption-band.json matches cosmic-comp defaults.
+if [ -f assets/config/caption-band.json ] && [ -f patches/cosmic-comp/0009-aero-window-and-layer-glass-frames.patch ]; then
+  if ! python3 -c '
+import json, re, sys
+band = json.load(open("assets/config/caption-band.json"))
+patch = open("patches/cosmic-comp/0009-aero-window-and-layer-glass-frames.patch").read()
+pairs = [("min_w", "CAPTION_MIN_W"), ("max_w", "CAPTION_MAX_W"), ("close_w", "CAPTION_CLOSE_W"), ("height", "CAPTION_H"), ("top_pad", "CAPTION_TOP_PAD")]
+for key, sym in pairs:
+    m = re.search(rf"^\+pub const {sym}: f64 = ([0-9.]+);", patch, re.M)
+    if not m or float(m.group(1)) != float(band[key]):
+        print(f"caption-band-parity {sym} mismatch: json={band[key]} patch={m.group(1) if m else None}")
+        sys.exit(1)
+' ; then
+    fail=1
+  fi
+fi
+
 if [ "$fail" -eq 0 ]; then
   echo "proofread: ok"
 else

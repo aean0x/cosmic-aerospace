@@ -157,7 +157,8 @@ body {
   color: #000000 !important;
 }
 
-/* Windows 7 Aero 2x HiDPI PNG caption buttons (29x20 / 27x20 / 48x20), flush top-right */
+/* Invisible Win7 Aero caption spacers (29x20 / 27x20 / 48x20), flush top-right;
+ * `cosmic-comp` renders and hit-tests the real 2x Win7 Aero caption sprites above. */
 .titlebar-buttonbox-container {
   align-items: flex-start !important;
   align-self: flex-start !important;
@@ -177,22 +178,20 @@ body {
 .titlebar-button {
   appearance: none !important;
   -moz-default-appearance: none !important;
-  min-height: 20px !important;
-  height: 20px !important;
-  max-height: 20px !important;
+  min-height: @AERO_CAPTION_H@px !important;
+  height: @AERO_CAPTION_H@px !important;
+  max-height: @AERO_CAPTION_H@px !important;
   margin: 0 !important;
   padding: 0 !important;
   border: none !important;
   border-radius: 0 !important;
   box-shadow: none !important;
   background-color: transparent !important;
-  background-repeat: no-repeat !important;
-  background-position: center top !important;
-  background-size: 100% 100% !important;
+  background-image: none !important;
+  opacity: 0 !important;
   list-style-image: none !important;
   transition: none !important;
 }
-
 .titlebar-button > .toolbarbutton-icon {
   display: none !important;
 }

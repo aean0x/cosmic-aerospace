@@ -1826,10 +1826,10 @@ index 0000000..b612825
 +}
 diff --git a/src/backend/render/wayland/aero_shaders.rs b/src/backend/render/wayland/aero_shaders.rs
 new file mode 100644
-index 0000000..61ac837
+index 0000000..22308db
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_shaders.rs
-@@ -0,0 +1,798 @@
+@@ -0,0 +1,896 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +// Aero Glass custom shader assets, peek/snap wireframe sheet shader, hollow
 +// pixel-shader & caption-glow render elements, blur strip helpers, and popup
@@ -1937,6 +1937,8 @@ index 0000000..61ac837
 +    pub aero_caption_glow: GlesTexProgram,
 +    /// smodglow textures: minimize, maximize, close (from Aero.smod.rcc).
 +    pub caption_glow_textures: [Option<GlesTexture>; 3],
++    /// 2x HiDPI Win7 Aero caption sprites: [min, max, restore, close] x [normal, hover, pressed, inactive].
++    pub caption_button_textures: [[Option<GlesTexture>; 4]; 4],
 +}
 +
 +fn load_png_premultiplied_rgba(path: &str) -> Option<(Vec<u8>, i32, i32)> {
@@ -2076,6 +2078,22 @@ index 0000000..61ac837
 +            "caption-glow-close.png",
 +        ]
 +        .map(|name| import_optional_png(renderer, &glow_dir.join(name).to_string_lossy()));
++        let captions_dir = std::env::var("AERO_GLASS_ASSETS_DIR")
++            .ok()
++            .filter(|s| !s.is_empty())
++            .map(|base| std::path::PathBuf::from(base).join("captions"))
++            .filter(|p| p.is_dir())
++            .unwrap_or_else(|| glow_dir.join("captions"));
++        let caption_button_textures = ["min", "max", "restore", "close"].map(|kind| {
++            ["normal", "hover", "pressed", "inactive"].map(|state| {
++                import_optional_png(
++                    renderer,
++                    &captions_dir
++                        .join(format!("{kind}_{state}_2x.png"))
++                        .to_string_lossy(),
++                )
++            })
++        });
 +
 +        Ok(AeroAssets {
 +            aero_glass,
@@ -2086,6 +2104,7 @@ index 0000000..61ac837
 +            corner_glow_inactive,
 +            aero_caption_glow,
 +            caption_glow_textures,
++            caption_button_textures,
 +        })
 +    }
 +
@@ -2347,6 +2366,85 @@ index 0000000..61ac837
 +            self.inner.alpha(),
 +            Some(&self.program),
 +            &self.uniforms,
++        )
++    }
++}
++
++/// Compositor-drawn Win7 Aero caption button texture element (shared by CSD glass windows).
++pub struct AeroCaptionSpriteElement {
++    inner: TextureRenderElement<GlesTexture>,
++    texture: GlesTexture,
++}
++
++impl AeroCaptionSpriteElement {
++    pub fn new(inner: TextureRenderElement<GlesTexture>, texture: GlesTexture) -> Self {
++        Self { inner, texture }
++    }
++}
++
++impl Element for AeroCaptionSpriteElement {
++    fn id(&self) -> &RendererId {
++        self.inner.id()
++    }
++
++    fn current_commit(&self) -> CommitCounter {
++        self.inner.current_commit()
++    }
++
++    fn src(&self) -> Rectangle<f64, Buffer> {
++        self.inner.src()
++    }
++
++    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
++        self.inner.geometry(scale)
++    }
++
++    fn transform(&self) -> Transform {
++        self.inner.transform()
++    }
++
++    fn damage_since(
++        &self,
++        scale: Scale<f64>,
++        commit: Option<CommitCounter>,
++    ) -> DamageSet<i32, Physical> {
++        self.inner.damage_since(scale, commit)
++    }
++
++    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
++        self.inner.opaque_regions(scale)
++    }
++
++    fn alpha(&self) -> f32 {
++        self.inner.alpha()
++    }
++
++    fn kind(&self) -> Kind {
++        self.inner.kind()
++    }
++}
++
++impl RenderElement<GlowRenderer> for AeroCaptionSpriteElement {
++    fn draw(
++        &self,
++        frame: &mut GlowFrame<'_, '_>,
++        src: Rectangle<f64, Buffer>,
++        dst: Rectangle<i32, Physical>,
++        damage: &[Rectangle<i32, Physical>],
++        opaque_regions: &[Rectangle<i32, Physical>],
++        _cache: Option<&UserDataMap>,
++    ) -> Result<(), GlesError> {
++        let gles_frame = BorrowMut::<GlesFrame<'_, '_>>::borrow_mut(frame);
++        gles_frame.render_texture_from_to(
++            &self.texture,
++            src,
++            dst,
++            damage,
++            opaque_regions,
++            self.inner.transform(),
++            self.inner.alpha(),
++            None,
++            &[],
 +        )
 +    }
 +}
