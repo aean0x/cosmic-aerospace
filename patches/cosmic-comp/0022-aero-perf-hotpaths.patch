@@ -378,7 +378,7 @@ index e7623e7..0d27830 100644
                          CropRenderElement::from_element(
                              RescaleRenderElement::from_element(
 diff --git a/src/backend/render/shaders/aero_glass.frag b/src/backend/render/shaders/aero_glass.frag
-index 10c3d71..7625d98 100644
+index 6398901..ce7c1de 100644
 --- a/src/backend/render/shaders/aero_glass.frag
 +++ b/src/backend/render/shaders/aero_glass.frag
 @@ -29,11 +29,6 @@ uniform vec4 aero_color;
@@ -393,7 +393,7 @@ index 10c3d71..7625d98 100644
  uniform float browser_tab_halo_peak;
  uniform float glass_gradient;
  uniform vec4 glass_grad_top;
-@@ -112,48 +107,6 @@ void main() {
+@@ -113,48 +108,6 @@ void main() {
              + coverage * (tint_rgb * color_balance)
              + (1.0 - coverage) * fallback_rgb;
  
@@ -596,10 +596,10 @@ index fb72349..399593b 100644
  
      color = color * alpha;
 diff --git a/src/backend/render/shadow.rs b/src/backend/render/shadow.rs
-index 206f668..9cc5cb7 100644
+index 00bb0d1..0b4854d 100644
 --- a/src/backend/render/shadow.rs
 +++ b/src/backend/render/shadow.rs
-@@ -39,7 +39,16 @@ pub struct ShadowParameters {
+@@ -44,7 +44,16 @@ pub struct ShadowParameters {
      radius: [u8; 4],
      dark_mode: bool,
  }
@@ -617,7 +617,7 @@ index 206f668..9cc5cb7 100644
  
  #[derive(Clone)]
  struct PopupShadowKey {
-@@ -63,7 +72,16 @@ impl std::hash::Hash for PopupShadowKey {
+@@ -68,7 +77,16 @@ impl std::hash::Hash for PopupShadowKey {
      }
  }
  
@@ -635,7 +635,7 @@ index 206f668..9cc5cb7 100644
  
  /// Computes the effective logical geometry and corner radii for a layer-shell popup drop shadow,
  /// returning `None` when the popup is too small (e.g. a hover tooltip) or empty.
-@@ -116,7 +134,11 @@ impl ShadowShader {
+@@ -121,7 +139,11 @@ impl ShadowShader {
  
      fn compute_area_and_uniforms(
          params: &ShadowParameters,
@@ -648,7 +648,7 @@ index 206f668..9cc5cb7 100644
          let scale = params.scale;
          let ceil = |logical: f64| (logical * scale).ceil() / scale;
  
-@@ -186,6 +208,24 @@ impl ShadowShader {
+@@ -191,6 +213,24 @@ impl ShadowShader {
              Size::from((cutout_w, cutout_h)),
          );
          let win_radius = win_radius.map(|r| (r - cutout_inset).max(0.0));
@@ -673,7 +673,7 @@ index 206f668..9cc5cb7 100644
  
          let input_to_geo = Mat3::from(
              Affine2::from_scale(area_size)
-@@ -247,21 +287,25 @@ impl ShadowShader {
+@@ -252,21 +292,25 @@ impl ShadowShader {
                      ],
                  ),
              ],
@@ -708,7 +708,7 @@ index 206f668..9cc5cb7 100644
          )
      }
  
-@@ -274,6 +318,18 @@ impl ShadowShader {
+@@ -279,6 +323,18 @@ impl ShadowShader {
          scale: f64,
          dark_mode: bool,
      ) -> PixelShaderElement {
@@ -727,7 +727,7 @@ index 206f668..9cc5cb7 100644
          let params = ShadowParameters {
              geo,
              scale,
-@@ -290,22 +346,23 @@ impl ShadowShader {
+@@ -295,22 +351,23 @@ impl ShadowShader {
          let mut cache = user_data.get::<ShadowCache>().unwrap().borrow_mut();
          cache.retain(|k, _| k.alive());
  
@@ -758,7 +758,7 @@ index 206f668..9cc5cb7 100644
          renderer: &R,
          surface: &WlSurface,
          namespace: usize,
-@@ -314,7 +371,7 @@ impl ShadowShader {
+@@ -319,7 +376,7 @@ impl ShadowShader {
          alpha: f32,
          scale: f64,
          dark_mode: bool,
@@ -767,7 +767,7 @@ index 206f668..9cc5cb7 100644
          let params = ShadowParameters {
              geo,
              scale,
-@@ -336,19 +393,20 @@ impl ShadowShader {
+@@ -341,19 +398,20 @@ impl ShadowShader {
          let mut cache = user_data.get::<PopupShadowCache>().unwrap().borrow_mut();
          cache.retain(|k, _| k.weak.upgrade().is_ok());
  
@@ -795,7 +795,7 @@ index 206f668..9cc5cb7 100644
  }
  
 diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
-index 0f0f204..490d43d 100644
+index 1f4162f..d165fad 100644
 --- a/src/backend/render/wayland/aero_config.rs
 +++ b/src/backend/render/wayland/aero_config.rs
 @@ -1,7 +1,10 @@
@@ -810,7 +810,7 @@ index 0f0f204..490d43d 100644
  
  use cosmic_config::{Config, CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry};
  use parking_lot::RwLock;
-@@ -161,24 +164,52 @@ impl AeroGlassConfig {
+@@ -168,24 +171,52 @@ impl AeroGlassConfig {
  
  #[derive(Clone, Debug)]
  pub struct LiveAeroConfig {
@@ -867,7 +867,7 @@ index 0f0f204..490d43d 100644
          guard.generation = guard.generation.wrapping_add(1);
      }
      guard.generation
-@@ -202,7 +233,8 @@ pub fn update_cosmic_accent(rgb: [f32; 3]) -> bool {
+@@ -209,7 +240,8 @@ pub fn update_cosmic_accent(rgb: [f32; 3]) -> bool {
          return false;
      }
      guard.cosmic_accent = Some(clamped);
@@ -877,7 +877,7 @@ index 0f0f204..490d43d 100644
          guard.generation = guard.generation.wrapping_add(1);
          true
      } else {
-@@ -210,20 +242,11 @@ pub fn update_cosmic_accent(rgb: [f32; 3]) -> bool {
+@@ -217,20 +249,11 @@ pub fn update_cosmic_accent(rgb: [f32; 3]) -> bool {
      }
  }
  
@@ -901,7 +901,7 @@ index 0f0f204..490d43d 100644
  pub struct ResolvedAeroBalances {
      pub rgb: [f32; 3],
      pub color_alpha: f32,
-@@ -343,7 +366,7 @@ pub fn resolve_balances(
+@@ -350,7 +373,7 @@ pub fn resolve_balances(
      let (pb_i, sb_i, bb_i) = dwm_color_balances(cfg.intensity);
  
      let mut pb = pb_i as f32;
@@ -910,7 +910,7 @@ index 0f0f204..490d43d 100644
      let mut bb = bb_i as f32;
      let mut al = if cfg.intensity < 26 {
          cfg.intensity as f32 / 255.0
-@@ -416,16 +439,6 @@ pub fn resolve_balances(
+@@ -423,16 +446,6 @@ pub fn resolve_balances(
      }
  }
  
@@ -927,7 +927,7 @@ index 0f0f204..490d43d 100644
  /// White Gaussian halo peak alpha behind CSD browser tab labels on focused windows.
  pub const BROWSER_TAB_HALO_PEAK_FOCUSED: f32 = 0.30;
  /// White Gaussian halo peak alpha behind CSD browser tab labels on unfocused windows.
-@@ -442,39 +455,12 @@ pub fn browser_tab_halo_peak(chrome_height: f32, active: bool) -> f32 {
+@@ -449,39 +462,12 @@ pub fn browser_tab_halo_peak(chrome_height: f32, active: bool) -> f32 {
      }
  }
  
@@ -973,7 +973,7 @@ index 0f0f204..490d43d 100644
      }
  }
  
-@@ -560,31 +546,15 @@ mod tests {
+@@ -567,31 +553,15 @@ mod tests {
      }
  
      #[test]
@@ -1011,7 +1011,7 @@ index 0f0f204..490d43d 100644
 +        assert_eq!(browser_tab_halo_peak(44.0, false), BROWSER_TAB_HALO_PEAK_UNFOCUSED);
      }
  
- }
+     #[test]
 diff --git a/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
 index a9e050c..2204945 100644
 --- a/src/backend/render/wayland/aero_layer_glass.rs
@@ -1164,7 +1164,7 @@ index dd9458a..b612825 100644
      let id = surface.id();
      st.awaiting.remove(&id);
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
-index f1b6b83..c0d9ebf 100644
+index b8084bd..17fc4ec 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
 @@ -1,6 +1,6 @@
@@ -1199,7 +1199,7 @@ index f1b6b83..c0d9ebf 100644
                  UniformName::new("browser_tab_halo_peak", UniformType::_1f),
                  UniformName::new("glass_gradient", UniformType::_1f),
                  UniformName::new("glass_grad_top", UniformType::_4f),
-@@ -271,10 +266,6 @@ impl AeroAssets {
+@@ -272,10 +267,6 @@ impl AeroAssets {
                  UniformName::new("window_pos", UniformType::_2f),
                  UniformName::new("window_phys_size", UniformType::_2f),
                  UniformName::new("translate", UniformType::_1f),
@@ -1210,7 +1210,7 @@ index f1b6b83..c0d9ebf 100644
              ],
          )?;
          let aero_corner_glow = renderer.compile_custom_texture_shader(
-@@ -325,11 +316,11 @@ impl AeroAssets {
+@@ -326,11 +317,11 @@ impl AeroAssets {
          })
      }
  
@@ -1224,7 +1224,7 @@ index f1b6b83..c0d9ebf 100644
              .expect("AeroAssets not initialized")
              .clone()
      }
-@@ -439,9 +430,10 @@ pub struct BlurElement {
+@@ -440,9 +431,10 @@ pub struct BlurElement {
      input_to_geo: Mat3,
      scaling_shaders: BlurShaders,
      render_shader: GlesTexProgram,
@@ -1237,7 +1237,7 @@ index f1b6b83..c0d9ebf 100644
      region: Vec<Rectangle<i32, Logical>>,
      offset: f64,
      passes: usize,
-@@ -604,7 +596,7 @@ impl BlurElement {
+@@ -605,7 +597,7 @@ impl BlurElement {
          };
          let input_to_geo = Mat3::from(geo_scale * geo_translation);
  
@@ -1246,7 +1246,7 @@ index f1b6b83..c0d9ebf 100644
          let grad_stops = aero_glass_gradient_stops(&aero_cfg);
          let strip_to_win = [
              (window_geometry.loc.x - full_window_geometry.loc.x) as f32,
-@@ -612,14 +604,16 @@ impl BlurElement {
+@@ -613,14 +605,16 @@ impl BlurElement {
              full_window_geometry.size.w as f32,
              full_window_geometry.size.h as f32,
          ];
@@ -1264,7 +1264,7 @@ index f1b6b83..c0d9ebf 100644
              (
                  aero_assets.aero_glass.clone(),
                  vec![
-@@ -656,33 +650,10 @@ impl BlurElement {
+@@ -657,33 +651,10 @@ impl BlurElement {
                          ],
                      ),
                      Uniform::new("strip_to_win", strip_to_win),
@@ -1299,7 +1299,7 @@ index f1b6b83..c0d9ebf 100644
                      Uniform::new(
                          "browser_tab_halo_peak",
                          UniformValue::_1f(browser_tab_halo_peak(
-@@ -750,17 +721,20 @@ impl BlurElement {
+@@ -763,17 +734,20 @@ impl BlurElement {
              && state.aero_generation == aero_generation
              && state.aero_active == aero_ctx.active
              && state.aero_maximized == aero_ctx.maximized
@@ -1323,7 +1323,7 @@ index f1b6b83..c0d9ebf 100644
          if dirty {
              state.commit.increment();
          }
-@@ -781,6 +755,7 @@ impl BlurElement {
+@@ -794,6 +768,7 @@ impl BlurElement {
              aero_assets,
              aero_cfg,
              aero_ctx,
@@ -1331,7 +1331,7 @@ index f1b6b83..c0d9ebf 100644
              offset: state.offset,
              passes: state.passes,
              region: region
-@@ -909,6 +884,7 @@ where
+@@ -922,6 +897,7 @@ where
          let needs_alloc = |existing: Option<Size<i32, Buffer>>| {
              existing.is_none_or(|sz| sz != cap_size)
          };
@@ -1339,7 +1339,7 @@ index f1b6b83..c0d9ebf 100644
          if needs_alloc(existing_main) {
              pair.main.take();
              let gl_texture = renderer
-@@ -916,6 +892,7 @@ where
+@@ -929,6 +905,7 @@ where
                  .create_buffer(Fourcc::Abgr8888, cap_size)
                  .map_err(R::from_gles_error)?;
              pair.main = Some(R::tex_from_gl(&ctx_id, gl_texture));
@@ -1347,7 +1347,7 @@ index f1b6b83..c0d9ebf 100644
          }
          if needs_alloc(existing_scratch) {
              pair.scratch.take();
-@@ -924,14 +901,35 @@ where
+@@ -937,14 +914,35 @@ where
                  .create_buffer(Fourcc::Abgr8888, cap_size)
                  .map_err(R::from_gles_error)?;
              pair.scratch = Some(R::tex_from_gl(&ctx_id, gl_texture));
@@ -1384,7 +1384,7 @@ index f1b6b83..c0d9ebf 100644
              gles_frame,
              src,
              dst,
-@@ -941,7 +939,6 @@ where
+@@ -954,7 +952,6 @@ where
              guard_pad,
          )
          .map_err(R::from_gles_error)?;
@@ -1392,7 +1392,7 @@ index f1b6b83..c0d9ebf 100644
  
          let mut textures = [&mut texture, &mut off_texture];
          render_blur(
-@@ -1016,7 +1013,8 @@ where
+@@ -1029,7 +1026,8 @@ where
          let texture_ref = texture.lock().unwrap();
          if let Some(tex) = texture_ref.main.as_ref() {
              let alpha = self.aero_ctx.window_alpha;
@@ -1402,7 +1402,7 @@ index f1b6b83..c0d9ebf 100644
              let cap_size = tex.size();
              let active_w = self.src.w.max(1.0) as f32;
              let active_h = self.src.h.max(1.0) as f32;
-@@ -1041,13 +1039,6 @@ where
+@@ -1054,13 +1052,6 @@ where
              {
                  let gles_frame =
                      BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame));
@@ -1416,7 +1416,7 @@ index f1b6b83..c0d9ebf 100644
                  gles_frame.override_default_tex_program(self.render_shader.clone(), glass_uniforms);
              }
              let draw_res = frame.render_texture_from_to(
-@@ -1064,13 +1055,12 @@ where
+@@ -1077,13 +1068,12 @@ where
              draw_res?;
  
              if self.aero_cfg.enabled && !damage.is_empty() {
@@ -1436,7 +1436,7 @@ index f1b6b83..c0d9ebf 100644
                  let gles_frame =
                      BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame));
                  let fb_size = gles_frame.output_size();
-@@ -1101,10 +1091,8 @@ where
+@@ -1114,10 +1104,8 @@ where
                      self.full_window_geometry.size.w as f32,
                      self.full_window_geometry.size.h as f32,
                  ];
@@ -1448,7 +1448,7 @@ index f1b6b83..c0d9ebf 100644
                      && let Some(refl_tex) = self.aero_assets.reflection_tex.as_ref()
                  {
                      let refl_uniforms = [
-@@ -1140,19 +1128,6 @@ where
+@@ -1153,19 +1141,6 @@ where
                                  0.0_f32
                              },
                          ),
@@ -1468,7 +1468,7 @@ index f1b6b83..c0d9ebf 100644
                      ];
                      gles_frame
                          .render_texture_from_to(
-@@ -1162,15 +1137,14 @@ where
+@@ -1175,15 +1150,14 @@ where
                              &damage,
                              &[],
                              Transform::Normal,
@@ -1486,7 +1486,7 @@ index f1b6b83..c0d9ebf 100644
                      let glow_tex = if self.aero_ctx.active {
                          self.aero_assets.corner_glow_active.as_ref()
                      } else {
-@@ -1216,7 +1190,7 @@ where
+@@ -1229,7 +1203,7 @@ where
                                  &glow_damage,
                                  &[],
                                  Transform::Normal,
@@ -1495,7 +1495,7 @@ index f1b6b83..c0d9ebf 100644
                                  Some(&self.aero_assets.aero_corner_glow),
                                  &glow_uniforms,
                              )
-@@ -1452,7 +1426,12 @@ fn blit_from_active_fb(
+@@ -1465,7 +1439,12 @@ fn blit_from_active_fb(
              }
          }
          std::mem::drop(renderer);
@@ -1509,7 +1509,7 @@ index f1b6b83..c0d9ebf 100644
      }
  }
  
-@@ -1475,7 +1454,6 @@ fn render_blur(
+@@ -1488,7 +1467,6 @@ fn render_blur(
  
      for i in 0..passes {
          let [src_tex, target_tex] = textures;
@@ -1517,7 +1517,7 @@ index f1b6b83..c0d9ebf 100644
          let mut fb = renderer.bind(*target_tex)?;
  
          let raw_adj = active_size.downscale(1 << i);
-@@ -1486,27 +1464,18 @@ fn render_blur(
+@@ -1499,27 +1477,18 @@ fn render_blur(
              .to_physical(1);
  
          let mut frame = renderer.render(&mut fb, cap_phys, Transform::Normal)?;
@@ -1556,7 +1556,7 @@ index f1b6b83..c0d9ebf 100644
          frame.render_texture_from_to(
              src_tex,
              Rectangle::from_size(adjusted_tex_size.to_f64()),
-@@ -1529,7 +1498,6 @@ fn render_blur(
+@@ -1542,7 +1511,6 @@ fn render_blur(
  
      for i in 0..passes {
          let [src_tex, target_tex] = textures;
@@ -1564,7 +1564,7 @@ index f1b6b83..c0d9ebf 100644
          let mut fb = renderer.bind(*target_tex)?;
  
          let raw_adj = active_size.downscale(1 << (passes - i));
-@@ -1541,28 +1509,19 @@ fn render_blur(
+@@ -1554,28 +1522,19 @@ fn render_blur(
  
          let mut frame = renderer.render(&mut fb, cap_phys, Transform::Normal)?;
          if i + 1 < passes {
@@ -1714,7 +1714,7 @@ index 0019948..50f7b45 100644
  }
  
 diff --git a/src/shell/element/surface.rs b/src/shell/element/surface.rs
-index f5f57a5..21318d9 100644
+index 6381ba8..45f2685 100644
 --- a/src/shell/element/surface.rs
 +++ b/src/shell/element/surface.rs
 @@ -237,19 +237,25 @@ impl CosmicSurface {

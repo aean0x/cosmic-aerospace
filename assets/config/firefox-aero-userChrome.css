@@ -72,15 +72,15 @@ body {
   display: none !important;
 }
 
-/* Maximized windows: opaque Win7 Aero glass tint (matching Brave & SSD) */
+/* Maximized windows: stay transparent so cosmic-comp aero_glass renders live blurred glass */
 :root[sizemode="maximized"] #TabsToolbar {
-  background-color: #9ec8f0 !important;
-  background-image: @AERO_MAX_BAR@ !important;
+  background-color: transparent !important;
+  background-image: none !important;
 }
 
 :root[sizemode="maximized"]:-moz-window-inactive #TabsToolbar {
-  background-color: #d4e3f1 !important;
-  background-image: @AERO_MAX_BAR_BACKDROP@ !important;
+  background-color: transparent !important;
+  background-image: none !important;
 }
 
 /* Add 5px breathing room above restored tabs while keeping caption buttons flush top-right */
