@@ -5,23 +5,21 @@
 //! The event loop blocks while idle, so the daemon costs no CPU or GPU until a trigger arrives.
 
 use std::collections::HashMap;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
-use aero_common::screencopy::{CaptureFrameData, CaptureSessionData, ThumbnailCapturer};
-use cctk::screencopy::{CaptureFrame, CaptureSession, FailureReason, Formats, Frame, ScreencopyHandler, ScreencopyState};
-use cctk::sctk::reexports::calloop::generic::Generic;
+use aero_common::screencopy::ThumbnailCapturer;
+use cctk::screencopy::ScreencopyState;
 use cctk::sctk::reexports::{calloop, calloop_wayland_source::WaylandSource};
 use cctk::sctk::registry::{ProvidesRegistryState, RegistryState};
 use cctk::sctk::seat::{SeatHandler, SeatState};
 use cctk::sctk::shm::{Shm, ShmHandler};
 use cctk::toplevel_info::{ToplevelInfo, ToplevelInfoHandler, ToplevelInfoState};
-use cctk::toplevel_management::{ToplevelManagerHandler, ToplevelManagerState};
-use cctk::wayland_client::protocol::{wl_buffer, wl_seat::WlSeat, wl_shm_pool};
-use cctk::wayland_client::{Connection, Dispatch, QueueHandle, WEnum, delegate_noop, globals::registry_queue_init};
+use cctk::toplevel_management::ToplevelManagerState;
+use cctk::wayland_client::protocol::wl_seat::WlSeat;
+use cctk::wayland_client::{Connection, QueueHandle, globals::registry_queue_init};
 use cctk::wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
 use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1::{self, ZcosmicToplevelHandleV1};
-use cosmic_protocols::toplevel_management::v1::client::zcosmic_toplevel_manager_v1;
 use futures::{SinkExt, channel::mpsc};
 
 use crate::ipc;
@@ -95,23 +93,12 @@ impl ToplevelInfoHandler for AppData {
         if let Some(id) = self.ids.remove(t) { self.emit(WaylandUpdate::Closed(id)); }
     }
 }
-impl ToplevelManagerHandler for AppData {
-    fn toplevel_manager_state(&mut self) -> &mut ToplevelManagerState { &mut self.toplevel_mgr }
-    fn capabilities(&mut self, _: &Connection, _: &QueueHandle<Self>, _: Vec<WEnum<zcosmic_toplevel_manager_v1::ZcosmicToplelevelManagementCapabilitiesV1>>) {}
-}
 impl ShmHandler for AppData { fn shm_state(&mut self) -> &mut Shm { &mut self.shm } }
-impl ScreencopyHandler for AppData {
-    fn screencopy_state(&mut self) -> &mut ScreencopyState { &mut self.screencopy }
-    fn init_done(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &CaptureSession, f: &Formats) { if let Some(d) = s.data::<CaptureSessionData>() { d.note_formats(f); } }
-    fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, fr: Frame) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_ready(fr.transform); } }
-    fn failed(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, r: WEnum<FailureReason>) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_failed(r); } }
-    fn stopped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &CaptureSession) {}
-}
-impl Dispatch<wl_shm_pool::WlShmPool, ()> for AppData { fn event(_: &mut Self, _: &wl_shm_pool::WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {} }
 
 cctk::sctk::delegate_shm!(AppData); cctk::sctk::delegate_seat!(AppData); cctk::sctk::delegate_registry!(AppData);
-cctk::delegate_toplevel_info!(AppData); cctk::delegate_toplevel_manager!(AppData); cctk::delegate_screencopy!(AppData);
-delegate_noop!(AppData: ignore wl_buffer::WlBuffer);
+cctk::delegate_toplevel_info!(AppData);
+aero_common::impl_empty_toplevel_manager_boilerplate!(AppData, toplevel_mgr);
+aero_common::impl_screencopy_boilerplate!(AppData);
 
 pub fn subscription() -> cosmic::iced::Subscription<WaylandUpdate> {
     aero_common::spawn_wayland_subscription::<AppData, _, _>(64, WaylandUpdate::Ready, run_wayland_loop)
@@ -137,16 +124,10 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
     let Ok(mut el) = calloop::EventLoop::<AppData>::try_new() else { return };
     let h = el.handle();
     if WaylandSource::new(conn, eq).insert(h.clone()).is_err() { return; }
-    if let Some(sock) = ipc::socket_path() {
-        let _ = std::fs::remove_file(&sock);
-        if let Ok(l) = UnixListener::bind(&sock) {
-            let _ = l.set_nonblocking(true);
-            let _ = h.insert_source(Generic::new(l, calloop::Interest::READ, calloop::Mode::Level), |_, l, st| {
-                let l = unsafe { l.get_mut() };
-                while let Ok((s, _)) = l.accept() { handle_trigger_client(s, st); }
-                Ok(calloop::PostAction::Continue)
-            });
-        } else { tracing::error!("aero-alttab: cannot bind {}", sock.display()); }
+    if let Some(sock) = ipc::socket_path()
+        && let Err(err) = aero_common::peek::insert_unix_listener_source(&h, &sock, handle_trigger_client)
+    {
+        tracing::error!("aero-alttab: cannot bind {}: {err}", sock.display());
     }
     if h.insert_source(rx, |ev, (), st| match ev {
         calloop::channel::Event::Closed => st.exit = true,

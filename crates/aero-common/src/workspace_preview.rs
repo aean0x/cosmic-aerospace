@@ -59,9 +59,6 @@ pub fn workspace_popover_layout(count: usize, collapsed: bool) -> WorkspacePopov
     WorkspacePopoverLayout { cols, rows, card_w, card_h, thumb_w, thumb_h, gap, popup_w, popup_h }
 }
 
-/// Right-click submenu label for a "workspaces visible" count choice (`0` follows the compositor).
-pub fn visible_count_label(n: u32) -> String { format!("{n} visible") }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,10 +85,6 @@ mod tests {
         assert!(l.thumb_w < l.card_w && l.thumb_h < l.card_h);
         // Without the header strip the frame fills the card vertically, same inset as horizontally.
         assert!((l.card_w - l.thumb_w - (l.card_h - l.thumb_h)).abs() < 0.01);
-    }
-    #[test]
-    fn visible_count_labels_read_x_visible() {
-        assert_eq!([0, 2, 4, 8].map(visible_count_label), ["0 visible", "2 visible", "4 visible", "8 visible"]);
     }
     #[test]
     fn hover_open_delays_are_200ms_collapsed_and_250ms_uncollapsed() {

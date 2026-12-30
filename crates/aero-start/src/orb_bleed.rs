@@ -131,7 +131,8 @@ fn run_event_loop(tx: mpsc::Sender<OrbBleedEvent>, rx: calloop::channel::Channel
             OrbBleedCommand::Render { .. } => {}
         }
     });
-    let mut data = AppData { reg: RegistryState::new(&globals), comp, out: OutputState::new(&globals, &qh), seat: SeatState::new(&globals, &qh), shm, layer_shell, pool, ptrs: Vec::new(), surfs: Vec::new(), geom: BleedGeometry { bar_h: 40, slot_w: 55, bleed_h: 0, anchor: BleedAnchor::None }, sprites: None, popup_open: false, hover_progress: 0.0, tx };
+    let std_pm = aero_common::panel::PanelMetrics::for_height(aero_common::panel::STANDARD_PANEL_HEIGHT);
+    let mut data = AppData { reg: RegistryState::new(&globals), comp, out: OutputState::new(&globals, &qh), seat: SeatState::new(&globals, &qh), shm, layer_shell, pool, ptrs: Vec::new(), surfs: Vec::new(), geom: BleedGeometry { bar_h: aero_common::panel::STANDARD_PANEL_HEIGHT, slot_w: std_pm.orb_sprite_w() as u32, bleed_h: 0, anchor: BleedAnchor::None }, sprites: None, popup_open: false, hover_progress: 0.0, tx };
     while el.dispatch(None, &mut data).is_ok() {}
 }
 

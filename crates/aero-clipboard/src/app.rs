@@ -2,6 +2,7 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use aero_common::color::aero_palette::{CARD_TITLE_RGB, LIGHT_DIVIDER_RGB};
 use aero_common::prelude::*;
 use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
 
@@ -71,7 +72,7 @@ impl AeroClipboard {
     fn entry_row<'a>(&'a self, e: &'a history::ClipEntry) -> Element<'a, Message> {
         let body = widget::text::text(preview(&e.text, PREVIEW_CHARS)).size(12.5).font(segoe_ui())
             .wrapping(Wrapping::WordOrGlyph).ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(2)))
-            .class(cosmic::theme::Text::Color(Color::from_rgb8(19, 40, 61)));
+            .class(cosmic::theme::Text::Color(ui::rgb8(CARD_TITLE_RGB)));
         let meta = row::with_children(vec![
             ui::txt(if e.pinned { "Pinned" } else { "Text" }, 10.5, Color::from_rgb8(90, 110, 130), e.pinned),
             ui::txt(relative_time(e.copied_at, self.now), 10.5, Color::from_rgb8(90, 110, 130), false),
@@ -93,7 +94,7 @@ impl AeroClipboard {
     }
 
     fn view_flyout(&self) -> Element<'_, Message> {
-        let title = container(ui::txt("Clipboard", 15.0, Color::from_rgb8(19, 40, 61), true)).width(Length::Fill).align_y(Vertical::Center);
+        let title = container(ui::txt("Clipboard", 15.0, ui::rgb8(CARD_TITLE_RGB), true)).width(Length::Fill).align_y(Vertical::Center);
         let header = row::with_children(vec![title.into(), self.small_button("Clear", Message::Clear, false)])
             .align_y(Vertical::Center).padding([0, 4]);
         let ordered = self.history.ordered();
@@ -112,9 +113,9 @@ impl AeroClipboard {
         } else { list };
         // Fixed content height: the header, divider and card padding add 38 px around the list.
         let card_h = if ordered.len() > 8 { LIST_MAX_H } else if ordered.is_empty() { 48.0 } else { list_h } + 38.0;
-        let card = container(column::with_children(vec![header.into(), ui::hline(Color::from_rgb8(214, 229, 245)), list.into()]).spacing(4).width(Length::Fill))
+        let card = container(column::with_children(vec![header.into(), ui::hline(ui::rgb8(LIGHT_DIVIDER_RGB)), list.into()]).spacing(4).width(Length::Fill))
             .width(Length::Fill).height(Length::Fixed(card_h)).padding([6, 4, 6, 4])
-            .class(ui::box_class(Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.92))), Color::from_rgb8(75, 100, 120), 1.0, 4.0));
+            .class(ui::light_menu_card_class(4.0));
         widget::autosize::autosize(card, POPUP_AUTOSIZE_ID.clone())
             .limits(Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(POPUP_MAX_H)).into()
     }
@@ -218,7 +219,7 @@ impl cosmic::Application for AeroClipboard {
         let pm = PanelMetrics::for_height(self.panel_height);
         let (slot_w, bar_h, open) = (pm.tray_slot_w, pm.bar_h, self.popup.is_some());
         let px = if pm.small_icons { 14.0 } else { 18.0 };
-        let icon = widget::icon::icon(widget::icon::from_svg_bytes(CLIPBOARD_SVG).symbolic(false)).size(px as u16);
+        let icon = ui::svg_icon(CLIPBOARD_SVG, px as u16);
         let btn = widget::button::custom(ui::centered(icon))
             .width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).padding(0)
             .class(ui::btn_class(|_, _| ui::btn_style(None, Color::TRANSPARENT, 0.0, 0.0, None)))
