@@ -128,7 +128,9 @@ macro_rules! impl_screencopy_boilerplate {
             fn event(_: &mut Self, _: &::cosmic::cctk::wayland_client::protocol::wl_shm_pool::WlShmPool, _: ::cosmic::cctk::wayland_client::protocol::wl_shm_pool::Event, _: &(), _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>) {}
         }
         ::cosmic::cctk::delegate_screencopy!($app);
-        ::cosmic::cctk::wayland_client::delegate_noop!($app: ignore ::cosmic::cctk::wayland_client::protocol::wl_buffer::WlBuffer);
+        impl ::cosmic::cctk::wayland_client::Dispatch<::cosmic::cctk::wayland_client::protocol::wl_buffer::WlBuffer, ()> for $app {
+            fn event(_: &mut Self, _: &::cosmic::cctk::wayland_client::protocol::wl_buffer::WlBuffer, _: ::cosmic::cctk::wayland_client::protocol::wl_buffer::Event, _: &(), _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>) {}
+        }
     };
 }
 
