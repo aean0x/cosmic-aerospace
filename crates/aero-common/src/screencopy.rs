@@ -127,8 +127,29 @@ where
     /// Capture one workspace preview, uprighted for the output transform and box-filter downscaled.
     pub fn capture_workspace(&self, handle: ExtWorkspaceHandleV1, max_w: u32, max_h: u32) -> Option<(u32, u32, Vec<u8>)> {
         let (w, h, mmap, transform) = self.capture_raw(&CaptureSource::Workspace(handle), c"aero-workspaces-preview")?;
-        let (uw, uh, upright) = upright_rgba_for_transform(&mmap, w, h, transform.unwrap_or(WEnum::Value(wl_output::Transform::Normal)))?;
-        downscale_rgba_box(&upright, uw, uh, max_w, max_h)
+        downscale_rgba_box_transformed(&mmap, w, h, transform.unwrap_or(WEnum::Value(wl_output::Transform::Normal)), max_w, max_h)
+    }
+}
+
+#[inline(always)]
+fn upright_dims(w: u32, h: u32, t: wl_output::Transform) -> (u32, u32) {
+    use wl_output::Transform as T;
+    if matches!(t, T::_90 | T::_270 | T::Flipped90 | T::Flipped270) { (h, w) } else { (w, h) }
+}
+
+/// Map each upright pixel `(x, y)` back to where the applied `wl_output::Transform` stored it.
+#[inline(always)]
+fn map_transform_coord(x: u32, y: u32, w: u32, h: u32, t: wl_output::Transform) -> (u32, u32) {
+    use wl_output::Transform as T;
+    match t {
+        T::_90 => (y, h - 1 - x),
+        T::_180 => (w - 1 - x, h - 1 - y),
+        T::_270 => (w - 1 - y, x),
+        T::Flipped => (w - 1 - x, y),
+        T::Flipped90 => (y, x),
+        T::Flipped180 => (x, h - 1 - y),
+        T::Flipped270 => (w - 1 - y, h - 1 - x),
+        _ => (x, y),
     }
 }
 
@@ -143,21 +164,11 @@ pub fn upright_rgba_for_transform(src: &[u8], w: u32, h: u32, transform: WEnum<w
     if w == 0 || h == 0 || src.len() < (w as usize) * (h as usize) * 4 { return None; }
     let t = transform.into_result().unwrap_or(T::Normal);
     if t == T::Normal { return Some((w, h, src[..(w as usize) * (h as usize) * 4].to_vec())); }
-    let (dw, dh) = if matches!(t, T::_90 | T::_270 | T::Flipped90 | T::Flipped270) { (h, w) } else { (w, h) };
+    let (dw, dh) = upright_dims(w, h, t);
     let mut out = vec![0u8; (dw as usize) * (dh as usize) * 4];
     for y in 0..dh {
         for x in 0..dw {
-            // Map each upright pixel (x, y) back to where the applied transform stored it.
-            let (sx, sy) = match t {
-                T::_90 => (y, h - 1 - x),
-                T::_180 => (w - 1 - x, h - 1 - y),
-                T::_270 => (w - 1 - y, x),
-                T::Flipped => (w - 1 - x, y),
-                T::Flipped90 => (y, x),
-                T::Flipped180 => (x, h - 1 - y),
-                T::Flipped270 => (w - 1 - y, h - 1 - x),
-                _ => (x, y),
-            };
+            let (sx, sy) = map_transform_coord(x, y, w, h, t);
             let (si, di) = (((sy * w + sx) * 4) as usize, ((y * dw + x) * 4) as usize);
             out[di..di + 4].copy_from_slice(&src[si..si + 4]);
         }
@@ -165,27 +176,61 @@ pub fn upright_rgba_for_transform(src: &[u8], w: u32, h: u32, transform: WEnum<w
     Some((dw, dh, out))
 }
 
-/// Box-filter downscale keeping aspect ratio (never upscales).
-pub fn downscale_rgba_box(src: &[u8], sw: u32, sh: u32, mw: u32, mh: u32) -> Option<(u32, u32, Vec<u8>)> {
-    if sw == 0 || sh == 0 || src.len() < sw as usize * sh as usize * 4 { return None; }
+/// Single-pass `wl_output::Transform` undo + box-filter downscale (never upscales and avoids
+/// allocating an intermediate full-frame upright RGBA buffer).
+pub fn downscale_rgba_box_transformed(
+    src: &[u8],
+    w: u32,
+    h: u32,
+    transform: WEnum<wl_output::Transform>,
+    mw: u32,
+    mh: u32,
+) -> Option<(u32, u32, Vec<u8>)> {
+    use wl_output::Transform as T;
+    if w == 0 || h == 0 || src.len() < (w as usize) * (h as usize) * 4 { return None; }
+    let t = transform.into_result().unwrap_or(T::Normal);
+    let (sw, sh) = upright_dims(w, h, t);
     let sc = (mw as f32 / sw as f32).min(mh as f32 / sh as f32).min(1.0);
     let (dw, dh) = (((sw as f32 * sc).round() as u32).max(1), ((sh as f32 * sc).round() as u32).max(1));
-    let mut out = vec![0u8; (dw * dh * 4) as usize];
+    let mut out = vec![0u8; (dw as usize) * (dh as usize) * 4];
+    let stride = w as usize;
     for y in 0..dh {
-        let (y0, y1) = ((y * sh / dh) as usize, (((y + 1) * sh / dh) as usize).max((y * sh / dh) as usize + 1).min(sh as usize));
+        let y0 = y * sh / dh;
+        let y1 = ((y + 1) * sh / dh).max(y0 + 1).min(sh);
         for x in 0..dw {
-            let (x0, x1) = ((x * sw / dw) as usize, (((x + 1) * sw / dw) as usize).max((x * sw / dw) as usize + 1).min(sw as usize));
+            let x0 = x * sw / dw;
+            let x1 = ((x + 1) * sw / dw).max(x0 + 1).min(sw);
             let (mut acc, mut n) = ([0u32; 4], 0u32);
-            for yy in y0..y1 { for xx in x0..x1 {
-                let i = (yy * sw as usize + xx) * 4;
-                for k in 0..4 { acc[k] += src[i + k] as u32; }
-                n += 1;
-            } }
+            if matches!(t, T::Normal | T::Flipped180) {
+                for yy in y0..y1 {
+                    let sy = if t == T::Flipped180 { h - 1 - yy } else { yy } as usize;
+                    let row = &src[sy * stride * 4..];
+                    for xx in x0 as usize..x1 as usize {
+                        let i = xx * 4;
+                        for k in 0..4 { acc[k] += row[i + k] as u32; }
+                    }
+                    n += x1 - x0;
+                }
+            } else {
+                for yy in y0..y1 {
+                    for xx in x0..x1 {
+                        let (sx, sy) = map_transform_coord(xx, yy, w, h, t);
+                        let i = (sy as usize * stride + sx as usize) * 4;
+                        for k in 0..4 { acc[k] += src[i + k] as u32; }
+                    }
+                    n += x1 - x0;
+                }
+            }
             let o = ((y * dw + x) * 4) as usize;
             for k in 0..4 { out[o + k] = (acc[k] / n.max(1)) as u8; }
         }
     }
     Some((dw, dh, out))
+}
+
+/// Box-filter downscale keeping aspect ratio (never upscales).
+pub fn downscale_rgba_box(src: &[u8], sw: u32, sh: u32, mw: u32, mh: u32) -> Option<(u32, u32, Vec<u8>)> {
+    downscale_rgba_box_transformed(src, sw, sh, WEnum::Value(wl_output::Transform::Normal), mw, mh)
 }
 
 #[cfg(test)]
@@ -235,5 +280,25 @@ mod tests {
     #[test]
     fn default_thumbnail_bounds_match_superbar_previews() {
         assert_eq!((THUMBNAIL_MAX_W, THUMBNAIL_MAX_H), (220, 140));
+    }
+    #[test]
+    fn fused_transform_downscale_matches_two_pass_for_all_transforms() {
+        let (w, h) = (8u32, 6u32);
+        let src: Vec<u8> = (0..w * h).flat_map(|i| [(i * 7) as u8, (i * 13 + 3) as u8, (i * 19 + 5) as u8, 255]).collect();
+        for t in [
+            wl_output::Transform::Normal,
+            wl_output::Transform::_90,
+            wl_output::Transform::_180,
+            wl_output::Transform::_270,
+            wl_output::Transform::Flipped,
+            wl_output::Transform::Flipped90,
+            wl_output::Transform::Flipped180,
+            wl_output::Transform::Flipped270,
+        ] {
+            let (uw, uh, up) = upright_rgba_for_transform(&src, w, h, WEnum::Value(t)).unwrap();
+            let expected = downscale_rgba_box(&up, uw, uh, 4, 3).unwrap();
+            let got = downscale_rgba_box_transformed(&src, w, h, WEnum::Value(t), 4, 3).unwrap();
+            assert_eq!(got, expected, "mismatch for {t:?}");
+        }
     }
 }

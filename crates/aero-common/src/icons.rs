@@ -8,9 +8,12 @@
 //! mimetypes, devices, navigation actions), and applies the Win7 app-id
 //! overrides so every applet picks the same icon.
 
-use std::collections::HashSet;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use cosmic::desktop::{DesktopEntryData, fde};
 use cosmic::widget::icon::{self, IconFallback};
@@ -77,9 +80,77 @@ fn aero_icon_name_in(name: &str, content: &HashSet<String>) -> String {
     t.to_string()
 }
 
-/// Resolve an icon name (or absolute path) through the Aero icon theme.
-pub fn icon_handle(name: &str, size: u16, fallbacks: &[&str]) -> icon::Handle {
-    let t = name.trim();
+const ICON_HANDLE_CACHE_CAP: usize = 256;
+const DESKTOP_INDEX_RESCAN_INTERVAL: Duration = Duration::from_secs(30);
+
+struct CachedIconEntry {
+    name: String,
+    size: u16,
+    fallbacks: Box<[String]>,
+    handle: icon::Handle,
+}
+
+#[derive(Default)]
+struct IconHandleCache {
+    buckets: HashMap<u64, Vec<CachedIconEntry>>,
+    order: VecDeque<u64>,
+    count: usize,
+}
+
+fn hash_icon_key(name: &str, size: u16, fallbacks: &[&str]) -> u64 {
+    let mut h = DefaultHasher::new();
+    name.hash(&mut h);
+    size.hash(&mut h);
+    fallbacks.len().hash(&mut h);
+    for f in fallbacks {
+        f.hash(&mut h);
+    }
+    h.finish()
+}
+
+impl IconHandleCache {
+    fn get(&self, hash: u64, name: &str, size: u16, fallbacks: &[&str]) -> Option<icon::Handle> {
+        self.buckets.get(&hash)?.iter().find(|e| {
+            e.size == size
+                && e.name == name
+                && e.fallbacks.len() == fallbacks.len()
+                && e.fallbacks.iter().zip(fallbacks).all(|(a, b)| a == b)
+        }).map(|e| e.handle.clone())
+    }
+
+    fn insert(&mut self, hash: u64, name: &str, size: u16, fallbacks: &[&str], handle: icon::Handle) {
+        if self.get(hash, name, size, fallbacks).is_some() {
+            return;
+        }
+        while self.count >= ICON_HANDLE_CACHE_CAP {
+            let Some(old_hash) = self.order.pop_front() else { break };
+            let empty = if let Some(bucket) = self.buckets.get_mut(&old_hash) {
+                if !bucket.is_empty() {
+                    bucket.remove(0);
+                    self.count -= 1;
+                }
+                bucket.is_empty()
+            } else {
+                false
+            };
+            if empty {
+                self.buckets.remove(&old_hash);
+            }
+        }
+        self.buckets.entry(hash).or_default().push(CachedIconEntry {
+            name: name.to_string(),
+            size,
+            fallbacks: fallbacks.iter().map(|s| (*s).to_string()).collect(),
+            handle,
+        });
+        self.order.push_back(hash);
+        self.count += 1;
+    }
+}
+
+static ICON_HANDLE_CACHE: LazyLock<Mutex<IconHandleCache>> = LazyLock::new(|| Mutex::new(IconHandleCache::default()));
+
+fn build_icon_handle(t: &str, size: u16, fallbacks: &[&str]) -> icon::Handle {
     if t.contains('/') {
         let p = Path::new(t);
         if p.is_file() {
@@ -102,6 +173,18 @@ pub fn icon_handle(name: &str, size: u16, fallbacks: &[&str]) -> icon::Handle {
     n.handle()
 }
 
+/// Resolve an icon name (or absolute path) through the Aero icon theme.
+pub fn icon_handle(name: &str, size: u16, fallbacks: &[&str]) -> icon::Handle {
+    let t = name.trim();
+    let hash = hash_icon_key(t, size, fallbacks);
+    if let Some(hit) = ICON_HANDLE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(hash, t, size, fallbacks) {
+        return hit;
+    }
+    let handle = build_icon_handle(t, size, fallbacks);
+    ICON_HANDLE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(hash, t, size, fallbacks, handle.clone());
+    handle
+}
+
 /// Resolve an application icon from its app id, applying Win7 overrides first.
 pub fn app_icon_name(app_id: &str, desktop_icon: Option<&str>) -> String {
     if let Some(o) = crate::color::win7_icon_override(app_id) {
@@ -111,17 +194,62 @@ pub fn app_icon_name(app_id: &str, desktop_icon: Option<&str>) -> String {
     aero_icon_name(base)
 }
 
+struct DesktopPathIndex {
+    by_key: HashMap<String, PathBuf>,
+    scanned_at: Instant,
+}
+
+fn scan_desktop_paths(locales: &[String]) -> DesktopPathIndex {
+    let mut by_key = HashMap::new();
+    for p in fde::Iter::new(fde::default_paths()) {
+        let Ok(de) = fde::DesktopEntry::from_path(p.clone(), Some(locales)) else { continue };
+        let id_lower = de.appid.to_lowercase();
+        if !id_lower.is_empty() {
+            by_key.entry(id_lower).or_insert_with(|| p.clone());
+        }
+        if let Some(wm) = de.startup_wm_class() {
+            let wm_lower = wm.to_lowercase();
+            if !wm_lower.is_empty() {
+                by_key.entry(wm_lower).or_insert(p);
+            }
+        }
+    }
+    DesktopPathIndex { by_key, scanned_at: Instant::now() }
+}
+
+static DESKTOP_PATHS: LazyLock<Mutex<Option<DesktopPathIndex>>> = LazyLock::new(|| Mutex::new(None));
+
+fn lookup_desktop_path(locales: &[String], lower: &str) -> Option<PathBuf> {
+    let mut guard = DESKTOP_PATHS.lock().unwrap_or_else(|e| e.into_inner());
+    let idx = guard.get_or_insert_with(|| scan_desktop_paths(locales));
+    if idx.scanned_at.elapsed() >= DESKTOP_INDEX_RESCAN_INTERVAL {
+        *idx = scan_desktop_paths(locales);
+    }
+    idx.by_key.get(lower).cloned()
+}
+
 /// Find the desktop entry whose app id or StartupWMClass matches `app_id`.
 pub fn find_desktop_entry(locales: &[String], app_id: &str) -> Option<DesktopEntryData> {
     let lower = app_id.to_lowercase();
     if lower.is_empty() {
         return None;
     }
-    fde::Iter::new(fde::default_paths()).find_map(|p| {
-        let de = fde::DesktopEntry::from_path(p, Some(locales)).ok()?;
-        (de.appid.to_lowercase() == lower || de.startup_wm_class().is_some_and(|w| w.to_lowercase() == lower))
-            .then(|| DesktopEntryData::from_desktop_entry(locales, de))
-    })
+    if let Some(path) = lookup_desktop_path(locales, &lower) {
+        if let Ok(de) = fde::DesktopEntry::from_path(path, Some(locales)) {
+            return Some(DesktopEntryData::from_desktop_entry(locales, de));
+        }
+        let mut guard = DESKTOP_PATHS.lock().unwrap_or_else(|e| e.into_inner());
+        let idx = scan_desktop_paths(locales);
+        let path = idx.by_key.get(&lower).cloned();
+        *guard = Some(idx);
+        drop(guard);
+        if let Some(p) = path
+            && let Ok(de) = fde::DesktopEntry::from_path(p, Some(locales))
+        {
+            return Some(DesktopEntryData::from_desktop_entry(locales, de));
+        }
+    }
+    None
 }
 
 /// Resolve a desktop entry's `Icon=` source to the icon name or absolute path
@@ -188,5 +316,26 @@ mod tests {
         assert_eq!(icon_source_name(&fde::IconSource::Path(path.clone()), "foot"), path.to_string_lossy());
         assert_eq!(icon_source_name(&fde::IconSource::Name("foot".into()), "foot"), "utilities-terminal");
         assert_eq!(icon_source_name(&fde::IconSource::Name(String::new()), "firefox"), "firefox");
+    }
+
+    #[test]
+    fn icon_handle_cache_distinguishes_keys_and_evicts_fifo_at_cap() {
+        let mut cache = IconHandleCache::default();
+        let h16 = build_icon_handle("firefox", 16, &["application-x-executable"]);
+        let h24 = build_icon_handle("firefox", 24, &["application-x-executable"]);
+        let k16 = hash_icon_key("firefox", 16, &["application-x-executable"]);
+        let k24 = hash_icon_key("firefox", 24, &["application-x-executable"]);
+        cache.insert(k16, "firefox", 16, &["application-x-executable"], h16);
+        cache.insert(k24, "firefox", 24, &["application-x-executable"], h24);
+        assert!(cache.get(k16, "firefox", 16, &["application-x-executable"]).is_some());
+        assert!(cache.get(k24, "firefox", 24, &["application-x-executable"]).is_some());
+        assert!(cache.get(hash_icon_key("firefox", 16, &[]), "firefox", 16, &[]).is_none());
+        for i in 0..ICON_HANDLE_CACHE_CAP + 4 {
+            let name = format!("app-{i}");
+            let h = hash_icon_key(&name, 16, &[]);
+            cache.insert(h, &name, 16, &[], build_icon_handle(&name, 16, &[]));
+        }
+        assert_eq!(cache.count, ICON_HANDLE_CACHE_CAP);
+        assert!(cache.get(k16, "firefox", 16, &["application-x-executable"]).is_none());
     }
 }

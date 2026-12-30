@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Shared Aero window-preview card layout, thumbnail downscaling, and card styling.
 //! Used by the Superbar task grouping previews; reuse for Alt-Tab and workspace overview cards.
+use std::sync::LazyLock;
 use crate::prelude::*;
 use crate::ui;
 pub const DEFAULT_PREVIEW_THUMB_W: f32 = 200.0;
@@ -19,6 +20,7 @@ pub const PREVIEW_CLOSE_ICON_SIZE: u16 = 7;
 pub const PREVIEW_CLOSE_INSET_PX: f32 = 3.0;
 /// White "x" glyph drawn inside the small red preview close button.
 pub const PREVIEW_CLOSE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7" viewBox="0 0 7 7" fill="none"><path d="M1.4 1.4l4.2 4.2M5.6 1.4l-4.2 4.2" stroke="#ffffff" stroke-width="1.35" stroke-linecap="round"/></svg>"##;
+static PREVIEW_CLOSE_ICON: LazyLock<widget::icon::Handle> = LazyLock::new(|| widget::icon::from_svg_bytes(PREVIEW_CLOSE_SVG).symbolic(false));
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PreviewLayout {
@@ -122,7 +124,7 @@ pub fn preview_close_btn_style() -> ButtonClass {
 
 /// Small red Aero `[x]` button for preview cards; place it with [`preview_corner_overlay`] in the top-right.
 pub fn preview_close_button<'a, M: Clone + 'static>(on_press: M) -> Element<'a, M> {
-    widget::button::custom(ui::centered(ui::svg_icon(PREVIEW_CLOSE_SVG, PREVIEW_CLOSE_ICON_SIZE)))
+    widget::button::custom(ui::centered(widget::icon::icon(PREVIEW_CLOSE_ICON.clone()).size(PREVIEW_CLOSE_ICON_SIZE)))
         .width(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).height(Length::Fixed(PREVIEW_CLOSE_BTN_SIZE)).padding(0)
         .class(preview_close_btn_style()).on_press(on_press).into()
 }
