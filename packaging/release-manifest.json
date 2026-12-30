@@ -1,7 +1,7 @@
 {
   "version": "0.1.0",
   "cosmic_version": "1.12.0",
-  "source_commit": "1cb660954ada1152dcb3e18be4ce00d66f330758",
+  "source_commit": "771bbec4f0030f50958e33a4a86109dd9d6fcbe9",
   "aerospace_src_nar_hash": "sha256-XQW84vMwNAfTGmj7j7GWc471p8BtxnPze03bQKSiR3A=",
   "aerospace_src_nar_hash_nix32": "0w27laj41nsdggrp7ikdq2kzb3kkjsqqzyv83b9hfd1hygibq1ax",
   "tarball": "aerospace-0.1.0-0w27laj41nsdggrp7ikdq2kzb3kkjsqqzyv83b9hfd1hygibq1ax-x86_64.tar.zst",
