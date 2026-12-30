@@ -16,7 +16,7 @@
 +    /// Apply the panel's exclusive zone at one place, always in the same
 +    /// crosswise unit as the rendered layer surface.
 +    fn apply_exclusive_zone(&self, layer: &LayerSurface, crosswise: i32, reserve: bool) {
-+        if reserve && self.config.exclusive_zone() {
++        if reserve {
 +            layer.set_exclusive_zone(crosswise.max(1));
 +        } else {
 +            layer.set_exclusive_zone(-1);
