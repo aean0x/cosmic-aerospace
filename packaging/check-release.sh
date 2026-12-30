@@ -21,6 +21,8 @@ if [ -n "${AEROSPACE_CONTAINER_CMD:-}" ]; then
   read -r -a ENGINE <<<"$AEROSPACE_CONTAINER_CMD"
 elif command -v docker >/dev/null 2>&1; then
   ENGINE=(docker)
+elif [ -x "$ROOT/scripts/distro-install/podman.sh" ] && command -v podman >/dev/null 2>&1; then
+  ENGINE=("$ROOT/scripts/distro-install/podman.sh")
 elif command -v podman >/dev/null 2>&1; then
   ENGINE=(podman)
 else
