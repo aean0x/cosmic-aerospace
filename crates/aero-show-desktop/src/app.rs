@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::f32::consts::PI;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use aero_common::peek::{send_peek_clear, send_peek_desktop};
 use aero_common::prelude::*;
@@ -10,6 +11,7 @@ use crate::corner_hitbox::{CornerAnchor, CornerCommand, CornerEvent, CornerGeome
 use crate::wayland::{ShowDesktopRequest, ShowDesktopUpdate};
 
 const PEEK_HOVER_DWELL_MS: u64 = 350;
+static POINTER_HOVERED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -19,7 +21,7 @@ pub enum Message {
     HoverEnter,
     HoverMove,
     HoverExit,
-    PeekDwellElapsed,
+    PeekDwellElapsed(u64),
     PanelHeightChanged(u32),
 }
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -41,6 +43,7 @@ pub struct AeroShowDesktop {
     tx: Option<calloop::channel::Sender<ShowDesktopRequest>>,
     corner_tx: Option<calloop::channel::Sender<CornerCommand>>,
     peek: PeekHoverState,
+    peek_dwell_seq: u64,
     panel_height: u32,
     corner_hovered: bool,
     corner_pressed: bool,
@@ -69,7 +72,14 @@ impl AeroShowDesktop {
         });
     }
 
+    fn sync_dwell_seq(&mut self, was_pending: bool) {
+        if !was_pending && self.peek.hover_dwell_pending {
+            self.peek_dwell_seq = self.peek_dwell_seq.wrapping_add(1);
+        }
+    }
+
     fn trigger_toggle(&mut self) {
+        self.peek_dwell_seq = self.peek_dwell_seq.wrapping_add(1);
         if self.peek.on_toggle() { send_peek_clear(); }
         if let Some(tx) = &self.tx { let _ = tx.send(ShowDesktopRequest::Toggle); }
     }
@@ -88,6 +98,7 @@ impl cosmic::Application for AeroShowDesktop {
             tx: None,
             corner_tx: None,
             peek: PeekHoverState::default(),
+            peek_dwell_seq: 0,
             panel_height: panel_height_px(),
             corner_hovered: false,
             corner_pressed: false,
@@ -100,14 +111,26 @@ impl cosmic::Application for AeroShowDesktop {
             crate::corner_hitbox::subscription().map(Message::Corner),
             panel_size_subscription().map(Message::PanelHeightChanged),
             cosmic::iced::event::listen_with(|ev, _, _| match ev {
-                Event::Mouse(mouse::Event::CursorEntered) => Some(Message::HoverEnter),
-                Event::Mouse(mouse::Event::CursorMoved { .. }) => Some(Message::HoverMove),
-                Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Unfocused) => Some(Message::HoverExit),
+                Event::Mouse(mouse::Event::CursorEntered) => {
+                    POINTER_HOVERED.store(true, Ordering::Relaxed);
+                    Some(Message::HoverEnter)
+                }
+                Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                    if !POINTER_HOVERED.swap(true, Ordering::Relaxed) { Some(Message::HoverMove) } else { None }
+                }
+                Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Unfocused) => {
+                    POINTER_HOVERED.store(false, Ordering::Relaxed);
+                    Some(Message::HoverExit)
+                }
                 _ => None,
             }),
         ];
         if self.peek.hover_dwell_pending {
-            subs.push(cosmic::iced::time::every(Duration::from_millis(PEEK_HOVER_DWELL_MS)).map(|_| Message::PeekDwellElapsed));
+            subs.push(
+                cosmic::iced::time::every(Duration::from_millis(PEEK_HOVER_DWELL_MS))
+                    .with(self.peek_dwell_seq)
+                    .map(|(seq, _)| Message::PeekDwellElapsed(seq)),
+            );
         }
         Subscription::batch(subs)
     }
@@ -117,18 +140,38 @@ impl cosmic::Application for AeroShowDesktop {
             Message::Wayland(ShowDesktopUpdate::Ready(tx)) => self.tx = Some(tx),
             Message::Wayland(ShowDesktopUpdate::ShowingDesktop(a)) => self.peek.on_showing_desktop_changed(a),
             Message::Corner(CornerEvent::Ready(tx)) => { self.corner_tx = Some(tx); self.sync_corner_cfg(); }
-            Message::Corner(CornerEvent::Hover(true)) => { self.corner_hovered = true; self.peek.on_pointer_enter(); }
+            Message::Corner(CornerEvent::Hover(true)) => {
+                let was = self.peek.hover_dwell_pending;
+                self.corner_hovered = true;
+                self.peek.on_pointer_enter();
+                self.sync_dwell_seq(was);
+            }
             Message::Corner(CornerEvent::Hover(false)) => {
                 self.corner_hovered = false;
                 self.corner_pressed = false;
+                self.peek_dwell_seq = self.peek_dwell_seq.wrapping_add(1);
                 if self.peek.on_pointer_leave() { send_peek_clear(); }
             }
             Message::Corner(CornerEvent::Press(p)) => self.corner_pressed = p,
             Message::Corner(CornerEvent::Click) | Message::Toggle => self.trigger_toggle(),
-            Message::HoverEnter => self.peek.on_pointer_enter(),
-            Message::HoverMove => self.peek.on_pointer_move(),
-            Message::HoverExit => if self.peek.on_pointer_leave() { send_peek_clear(); },
-            Message::PeekDwellElapsed => if self.peek.on_dwell_elapsed() { send_peek_desktop(); },
+            Message::HoverEnter => {
+                let was = self.peek.hover_dwell_pending;
+                self.peek.on_pointer_enter();
+                self.sync_dwell_seq(was);
+            }
+            Message::HoverMove => {
+                let was = self.peek.hover_dwell_pending;
+                self.peek.on_pointer_move();
+                self.sync_dwell_seq(was);
+            }
+            Message::HoverExit => {
+                self.peek_dwell_seq = self.peek_dwell_seq.wrapping_add(1);
+                if self.peek.on_pointer_leave() { send_peek_clear(); }
+            }
+            Message::PeekDwellElapsed(seq) if self.peek_dwell_seq == seq => {
+                if self.peek.on_dwell_elapsed() { send_peek_desktop(); }
+            }
+            Message::PeekDwellElapsed(_) => {}
             Message::PanelHeightChanged(h) => { self.panel_height = h; self.sync_corner_cfg(); }
         }
         Task::none()

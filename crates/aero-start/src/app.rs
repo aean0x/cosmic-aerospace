@@ -257,7 +257,7 @@ pub struct AeroStart {
     pub resolved_shortcuts: Vec<ResolvedShortcut>, pub shortcut_icons: Vec<widget::icon::Handle>,
     pub recent_files: Vec<RecentFile>, pub recent_file_icons: Vec<widget::icon::Handle>,
     pub cached_browse_indices: Vec<usize>, pub cached_local_search_indices: Vec<usize>, pub cached_favorite_indices: Vec<(usize, usize)>,
-    pub config: StartConfig, pub taskbar_pins: Vec<String>, pub orb: OrbState, orb_bleed_tx: Option<calloop::channel::Sender<OrbBleedCommand>>,
+    pub config: StartConfig, pub taskbar_pins: Vec<String>, pub orb: OrbState, orb_bleed_tx: Option<calloop::channel::Sender<OrbBleedCommand>>, orb_bleed_started: bool,
     pub avatar: AvatarState, pub corner_glow: CornerGlowSprites, pub popup: Option<window::Id>, pub context_popup: Option<window::Id>,
     surface_width: u32, surface_total_h: u32, drag_mode: Option<DragMode>,
     last_blur_key: Option<(u32, u32, u32)>,
@@ -267,7 +267,7 @@ pub struct AeroStart {
     pub nav: NavState, launcher_tx: Option<mpsc::UnboundedSender<LauncherRequest>>,
     pub launcher_unavailable: bool, pub search_pending: bool, search_seq: u64,
     pending_search_activate: Option<ActivateMod>,
-    last_refresh_at: Option<Instant>, refresh_in_flight: bool,
+    last_refresh_at: Option<Instant>, refresh_in_flight: bool, refresh_queued_mark_new: Option<bool>,
     pub search_results: Vec<SearchResult>, pub search_icons: Vec<Option<widget::icon::Handle>>,
     pub search_category_icons: Vec<Option<widget::icon::Handle>>, pending_context_result: Option<SearchResult>,
     pub action_menu: Option<ActionMenu>, launch_env: LaunchEnv, pub customizer_open: bool, pub shortcut_editor: Option<ShortcutEditorState>,
@@ -487,26 +487,20 @@ impl AeroStart {
             else { self.cached_browse_indices.len() };
         NavCounts { sidebar: self.resolved_shortcuts.len() + self.cached_favorite_indices.len(), categories: if self.search_active() { 0 } else { self.categories.len() }, results, power_rail: self.config.power_rail_layout().focus_slot_count() }
     }
-    fn refresh_browse(&mut self, mark_new: bool) {
-        self.catalog = Catalog::scan(&self.locales, &mut self.known_app_ids, mark_new);
-        self.categories = self.catalog.categories(self.config.show_recent_files);
-        if !self.categories.iter().any(|c| c.id == self.active_category) { self.active_category = CategoryId::All; }
-        self.rebuild_shortcuts();
-        self.rebuild_favorites_cache();
-        self.rebuild_browse_cache();
-        self.rebuild_local_search_cache();
-        self.reload_recent_files();
-        self.nav.clamp(self.nav_counts());
-    }
     fn reload_recent_files(&mut self) {
         self.recent_files = if self.config.show_recent_files { load_recent_files() } else { Vec::new() };
         self.recent_file_icons = resolve_recent_file_icons(&self.recent_files);
     }
     fn refresh_avatar(&mut self) -> app::Task<Message> {
-        self.avatar.refresh_sync();
-        let Ok(u) = std::env::var("USER") else { return Task::none() };
+        let user = std::env::var("USER").ok();
         let prev = self.avatar.stamp.clone();
-        Task::perform(async move { load_user_avatar_stamped(query_dbus_accounts_icon(u).await, prev.as_ref()) }, |r| cosmic::Action::App(Message::AvatarLoaded(r)))
+        Task::perform(async move {
+            let dbus = match user {
+                Some(u) => query_dbus_accounts_icon(u).await,
+                None => None,
+            };
+            tokio::task::spawn_blocking(move || load_user_avatar_stamped(dbus, prev.as_ref())).await.ok().flatten()
+        }, |r| cosmic::Action::App(Message::AvatarLoaded(r)))
     }
     fn focus_search(&self) -> app::Task<Message> { let id = self.search_input_id.clone(); Task::batch([widget::text_input::focus(id.clone()), widget::text_input::move_cursor_to_end(id)]) }
     fn reset_scrolls(&mut self) -> app::Task<Message> { self.scroll_y = [0.0; 3]; Task::batch(self.scroll_ids.iter().map(|id| operation::scroll_to(id.clone(), AbsoluteOffset { x: None, y: Some(0.0) }))) }
@@ -600,7 +594,10 @@ impl AeroStart {
         Task::batch([cp, open])
     }
     fn bg_refresh(&mut self, mark_new: bool) -> app::Task<Message> {
-        if self.refresh_in_flight { return Task::none(); }
+        if self.refresh_in_flight {
+            self.refresh_queued_mark_new = Some(self.refresh_queued_mark_new.unwrap_or(false) || mark_new);
+            return Task::none();
+        }
         self.refresh_in_flight = true;
         let (loc, mut kn, sc_gen, sc_list, inc_bm, srec, def_app) = (
             Arc::clone(&self.locales), self.known_app_ids.clone(), self.shortcuts_gen, self.config.shortcuts().to_vec(),
@@ -839,12 +836,14 @@ impl Application for AeroStart {
         let rec = if cfg.show_recent_files { load_recent_files() } else { Vec::new() };
         let recent_file_icons = resolve_recent_file_icons(&rec);
         let cached_browse_indices = cat.app_indices_for_category(CategoryId::All, &cfg.recent_ids);
+        let panel_height = panel_height_px();
+        let orb_bleed_started = PanelMetrics::for_height(panel_height).orb_bleed_px() > 0.0;
         let mut app = Self {
             core, locales: Arc::from(loc), known_app_ids: known, user_name: std::env::var("USER").unwrap_or_else(|_| "User".into()),
             icons, catalog: cat, categories: cats, active_category: CategoryId::All,
             resolved_shortcuts, shortcut_icons, recent_files: rec, recent_file_icons,
             cached_browse_indices, cached_local_search_indices: Vec::new(), cached_favorite_indices: Vec::new(),
-            config: cfg, taskbar_pins: load_pinned_tasks(), orb: OrbState::load(), orb_bleed_tx: None, avatar: AvatarState::load(),
+            config: cfg, taskbar_pins: load_pinned_tasks(), orb: OrbState::load(), orb_bleed_tx: None, orb_bleed_started, avatar: AvatarState::load(),
             corner_glow: load_corner_glow_sprites(), popup: None, context_popup: None, surface_width: MAX_EXPANDED_WIDTH_PX, surface_total_h: MAX_POPUP_HEIGHT_PX + AVATAR_OVERHANG_PX,
             drag_mode: None, last_blur_key: None, last_bleed_state: None,
             divider_hovered: false, corner_grip_hovered: false, power_overflow_open: false, power_overflow_selected: 0,
@@ -852,9 +851,9 @@ impl Application for AeroStart {
             scroll_ids: [widget::Id::new("aero-start-sidebar-scroll"), widget::Id::new("aero-start-categories-scroll"), widget::Id::new("aero-start-results-scroll")],
             scroll_y: [0.0; 3], viewport_h: [0.0; 3], nav: NavState::default(),
             launcher_tx: None, launcher_unavailable: false, search_pending: false, search_seq: 0, pending_search_activate: None,
-            last_refresh_at: Some(Instant::now()), refresh_in_flight: false, search_results: Vec::new(),
+            last_refresh_at: Some(Instant::now()), refresh_in_flight: false, refresh_queued_mark_new: None, search_results: Vec::new(),
             search_icons: Vec::new(), search_category_icons: Vec::new(), pending_context_result: None, action_menu: None,
-            launch_env: LaunchEnv::default(), customizer_open: false, shortcut_editor: None, shortcuts_gen: 0, panel_height: panel_height_px(),
+            launch_env: LaunchEnv::default(), customizer_open: false, shortcut_editor: None, shortcuts_gen: 0, panel_height,
             tasks_config: load_tasks_config(), is_dark: sys.cosmic().is_dark, system_accent_rgb: system_accent_rgb(sys.cosmic()),
             follow_cosmic_accent: load_follow_cosmic_accent(),
             drawer_open: false, drawer: EasedTransition::new(Duration::from_millis(DRAWER_SWEEP_MS)),
@@ -903,7 +902,7 @@ impl Application for AeroStart {
         let mut subs = vec![
             panel_size_subscription().map(Message::PanelHeightChanged),
             StartSettingsTriggerWatch::subscription(AERO_START_CONFIG_ID).filter_map(|n| (n > 0).then_some(Message::RemoteOpenSettings(n))),
-            toggle_ipc_subscription(), crate::launcher::subscription().map(Message::LauncherEvent), crate::orb_bleed::subscription().map(Message::OrbBleedEvent),
+            toggle_ipc_subscription(), crate::launcher::subscription().map(Message::LauncherEvent),
             cosmic::iced::event::listen_with(|ev, _, id| match ev {
                 Event::Mouse(mouse::Event::CursorEntered) => Some(Message::WindowEvent(id, true)),
                 Event::Mouse(mouse::Event::CursorLeft) => Some(Message::WindowEvent(id, false)),
@@ -911,6 +910,9 @@ impl Application for AeroStart {
                 _ => None,
             }),
         ];
+        if self.orb_bleed_started {
+            subs.push(crate::orb_bleed::subscription().map(Message::OrbBleedEvent));
+        }
         if self.orb.is_animating(self.popup.is_some()) { subs.push(cosmic::iced::time::every(Duration::from_millis(16)).map(|_| Message::OrbHoverTick)); }
         if self.popup.is_some() {
             subs.push(cosmic::iced::event::listen_raw(|ev, _, id| match ev {
@@ -1044,10 +1046,13 @@ impl Application for AeroStart {
             Message::OpenSettingsMenu => return Task::perform(async { tokio::time::sleep(Duration::from_millis(80)).await }, |_| cosmic::Action::App(Message::OpenSettingsMenuNow)),
             Message::OpenSettingsMenuNow => {
                 self.orb.on_popup_open(); self.action_menu = None; self.power_overflow_open = false; self.tasks_config = load_tasks_config();
-                self.panel_height = panel_height_px(); self.follow_cosmic_accent = load_follow_cosmic_accent(); self.customizer_open = true; self.shortcut_editor = None; self.sync_cursor_track();
+                self.panel_height = panel_height_px();
+                if PanelMetrics::for_height(self.panel_height).orb_bleed_px() > 0.0 { self.orb_bleed_started = true; }
+                self.follow_cosmic_accent = load_follow_cosmic_accent(); self.customizer_open = true; self.shortcut_editor = None; self.sync_cursor_track();
                 if self.popup.is_some() { return self.sync_drawer(); }
-                self.config = load_config(); self.shortcuts_gen = self.shortcuts_gen.wrapping_add(1); self.taskbar_pins = load_pinned_tasks(); self.refresh_browse(true);
-                let (av, op) = (self.refresh_avatar(), self.open_popup(true)); return Task::batch([av, op]);
+                self.config = load_config(); self.shortcuts_gen = self.shortcuts_gen.wrapping_add(1); self.taskbar_pins = load_pinned_tasks();
+                self.rebuild_shortcuts(); self.rebuild_favorites_cache(); self.rebuild_browse_cache(); self.rebuild_local_search_cache();
+                let (av, op, bg) = (self.refresh_avatar(), self.open_popup(true), self.bg_refresh(true)); return Task::batch([av, op, bg]);
             }
             Message::LaunchCosmicSettings => { ui::spawn_settings(None); if self.popup.is_some() { return self.close_popup(); } }
             Message::OpenUserSettings => { ui::spawn_settings(Some("system")); return self.close_popup(); }
@@ -1299,7 +1304,11 @@ impl Application for AeroStart {
             }
             Message::Setting(sc) => return self.apply_setting(sc),
             Message::Shortcut(sa) => return self.apply_shortcut_action(sa),
-            Message::PanelHeightChanged(h) => { self.panel_height = h; self.sync_bleed_cfg(); }
+            Message::PanelHeightChanged(h) => {
+                self.panel_height = h;
+                if PanelMetrics::for_height(h).orb_bleed_px() > 0.0 { self.orb_bleed_started = true; }
+                self.sync_bleed_cfg();
+            }
             Message::AvatarLoaded(l) => self.avatar.apply_loaded(l),
             Message::BackgroundRefreshDone(s) => {
                 self.refresh_in_flight = false; self.last_refresh_at = Some(Instant::now());
@@ -1310,7 +1319,9 @@ impl Application for AeroStart {
                 self.rebuild_favorites_cache(); self.rebuild_browse_cache(); self.rebuild_local_search_cache();
                 self.taskbar_pins = s.taskbar_pins; self.tasks_config = s.tasks_config; self.follow_cosmic_accent = s.follow_cosmic_accent;
                 let ch = self.panel_height != s.panel_height; self.panel_height = s.panel_height;
+                if PanelMetrics::for_height(self.panel_height).orb_bleed_px() > 0.0 { self.orb_bleed_started = true; }
                 if ch { self.sync_bleed_cfg(); } self.nav.clamp(self.nav_counts());
+                if let Some(mark_new) = self.refresh_queued_mark_new.take() { return self.bg_refresh(mark_new); }
             }
             Message::LaunchEnvReady(e) => self.launch_env = e,
             Message::LaunchWithToken { req, token } => spawn_desktop_entry(self.launch_env.session_bus.clone(), self.launch_env.gpus.clone(), req, token, Arc::clone(&self.locales)),

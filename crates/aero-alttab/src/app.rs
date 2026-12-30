@@ -49,7 +49,7 @@ pub enum Message {
     /// The overlay layer surface exists; safe to commit the compositor blur rect.
     SurfaceReady(window::Id),
     Hover(Option<usize>),
-    PeekTick(Instant),
+    PeekDwellElapsed(u64),
     Click(usize),
 }
 
@@ -93,12 +93,18 @@ impl AltTabPeekState {
     }
 
     /// Promote a finished hover dwell to the active override. Returns true when the override changed.
+    #[cfg(test)]
     fn poll(&mut self, now: Instant, hovered: Option<usize>) -> bool {
         let Some((since, idx)) = self.pending else { return false };
         if now.saturating_duration_since(since) < Duration::from_millis(HOVER_PEEK_DELAY_MS) {
             return false;
         }
-        self.pending = None;
+        self.finish_dwell(hovered.filter(|&h| h == idx))
+    }
+
+    /// Promote a finished hover dwell to the active override. Returns true when the override changed.
+    fn finish_dwell(&mut self, hovered: Option<usize>) -> bool {
+        let Some((_, idx)) = self.pending.take() else { return false };
         if hovered != Some(idx) {
             return false;
         }
@@ -146,12 +152,14 @@ pub struct AeroAltTab {
     windows: HashMap<String, WinInfo>,
     locales: Vec<String>,
     icon_names: HashMap<String, String>,
+    icon_handles: HashMap<String, (widget::icon::Handle, widget::icon::Handle)>,
     mru: Mru,
     /// Currently focused window id, maintained from activation events and commits.
     focused: Option<String>,
     overlay: Option<Overlay>,
     hovered: Option<usize>,
     peek: AltTabPeekState,
+    peek_dwell_seq: u64,
     thumbnails: HashMap<String, image::Handle>,
     accent: [f32; 3],
     follow_cosmic_accent: bool,
@@ -200,6 +208,7 @@ impl AeroAltTab {
     fn end_peek(&mut self) {
         self.hovered = None;
         self.peek = AltTabPeekState::default();
+        self.peek_dwell_seq = self.peek_dwell_seq.wrapping_add(1);
         send_peek_clear();
     }
 
@@ -209,6 +218,7 @@ impl AeroAltTab {
             if let Some(o) = self.overlay.as_mut() { o.selected = mru::cycle(o.selected, o.windows.len(), dir); }
             self.hovered = None;
             self.peek.on_keyboard_step();
+            self.peek_dwell_seq = self.peek_dwell_seq.wrapping_add(1);
             self.sync_peek();
             return Task::none();
         }
@@ -226,6 +236,7 @@ impl AeroAltTab {
         self.overlay = Some(Overlay { id, windows, selected, opened: Instant::now(), blurred: false });
         self.hovered = None;
         self.peek = AltTabPeekState::default();
+        self.peek_dwell_seq = self.peek_dwell_seq.wrapping_add(1);
         self.sync_peek();
         self.send(WaylandRequest::Capture(ids));
         surface::surface_task(surface::action::app_layer_shell::<Self>(
@@ -254,6 +265,7 @@ impl AeroAltTab {
         if let Some(o) = self.overlay.as_mut() { o.selected = mru::cycle(o.selected, o.windows.len(), dir); }
         self.hovered = None;
         self.peek.on_keyboard_step();
+        self.peek_dwell_seq = self.peek_dwell_seq.wrapping_add(1);
         self.sync_peek();
     }
 
@@ -312,9 +324,21 @@ impl AeroAltTab {
 
     fn icon_for(&self, id: &str, size: u16) -> Element<'static, Message> {
         let app_id = self.windows.get(id).map(|w| w.app_id.as_str()).unwrap_or("");
-        let fallback = aero_common::icons::app_icon_name(app_id, None);
-        let name = self.icon_names.get(app_id).map_or(fallback.as_str(), String::as_str);
-        widget::icon::icon(aero_common::icons::icon_handle(name, size, &[app_id, "application-x-executable"])).size(size).into()
+        let handle = if let Some((h16, h48)) = self.icon_handles.get(app_id) {
+            match size {
+                HEADER_ICON => h16.clone(),
+                48 => h48.clone(),
+                _ => {
+                    let name = self.icon_names.get(app_id).map_or(app_id, String::as_str);
+                    aero_common::icons::icon_handle(name, size, &[app_id, "application-x-executable"])
+                }
+            }
+        } else {
+            let fallback = aero_common::icons::app_icon_name(app_id, None);
+            let name = self.icon_names.get(app_id).map_or(fallback.as_str(), String::as_str);
+            aero_common::icons::icon_handle(name, size, &[app_id, "application-x-executable"])
+        };
+        widget::icon::icon(handle).size(size).into()
     }
 
     /// Glossy Aero glass selection frame matching the Superbar preview cards, tinted with the live accent.
@@ -418,7 +442,7 @@ impl cosmic::Application for AeroAltTab {
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
         let accent = system_accent_rgb(cosmic::theme::active().cosmic());
         let locales = cosmic::desktop::fde::get_languages_from_env();
-        (Self { core, tx: None, windows: HashMap::new(), locales, icon_names: HashMap::new(), mru: Mru::default(), focused: None, overlay: None, hovered: None, peek: AltTabPeekState::default(), thumbnails: HashMap::new(), accent, follow_cosmic_accent: load_follow_cosmic_accent(), blur_rect: None }, Task::none())
+        (Self { core, tx: None, windows: HashMap::new(), locales, icon_names: HashMap::new(), icon_handles: HashMap::new(), mru: Mru::default(), focused: None, overlay: None, hovered: None, peek: AltTabPeekState::default(), peek_dwell_seq: 0, thumbnails: HashMap::new(), accent, follow_cosmic_accent: load_follow_cosmic_accent(), blur_rect: None }, Task::none())
     }
 
     fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
@@ -442,7 +466,11 @@ impl cosmic::Application for AeroAltTab {
             }),
         ];
         if self.peek.pending.is_some() {
-            subs.push(cosmic::iced::time::every(Duration::from_millis(25)).map(Message::PeekTick));
+            subs.push(
+                cosmic::iced::time::every(Duration::from_millis(HOVER_PEEK_DELAY_MS))
+                    .with(self.peek_dwell_seq)
+                    .map(|(seq, _)| Message::PeekDwellElapsed(seq)),
+            );
         }
         Subscription::batch(subs)
     }
@@ -458,6 +486,9 @@ impl cosmic::Application for AeroAltTab {
                     else if self.focused.as_deref() == Some(w.id.as_str()) { self.focused = None; }
                     if !self.icon_names.contains_key(&w.app_id) {
                         let name = aero_common::icons::desktop_icon_name_for_app(&self.locales, &w.app_id);
+                        let h16 = aero_common::icons::icon_handle(&name, HEADER_ICON, &[w.app_id.as_str(), "application-x-executable"]);
+                        let h48 = aero_common::icons::icon_handle(&name, 48, &[w.app_id.as_str(), "application-x-executable"]);
+                        self.icon_handles.insert(w.app_id.clone(), (h16, h48));
                         self.icon_names.insert(w.app_id.clone(), name);
                     }
                     let is_new = self.windows.insert(w.id.clone(), w).is_none();
@@ -500,16 +531,19 @@ impl cosmic::Application for AeroAltTab {
                 if self.hovered == Some(idx) { return Task::none(); }
                 self.hovered = Some(idx);
                 self.peek.on_enter(idx, Instant::now());
+                self.peek_dwell_seq = self.peek_dwell_seq.wrapping_add(1);
             }
             Message::Hover(_) => {
                 self.hovered = None;
                 self.restore_keyboard_selection();
                 self.peek.on_leave();
+                self.peek_dwell_seq = self.peek_dwell_seq.wrapping_add(1);
                 self.sync_peek();
             }
-            Message::PeekTick(now) => {
-                if self.peek.poll(now, self.hovered) { self.sync_peek(); }
+            Message::PeekDwellElapsed(seq) if self.peek_dwell_seq == seq => {
+                if self.peek.finish_dwell(self.hovered) { self.sync_peek(); }
             }
+            Message::PeekDwellElapsed(_) => {}
             Message::Click(i) => {
                 if let Some(o) = self.overlay.as_mut() && i < o.windows.len() { o.selected = i; }
                 return self.commit();

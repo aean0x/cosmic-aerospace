@@ -93,19 +93,22 @@ pub fn subscription() -> Subscription<String> {
 
 /// Puts text back on the Wayland clipboard. wl-copy forks to serve the selection and returns.
 pub fn copy_to_clipboard(text: &str) {
-    let mut child = match Command::new("wl-copy").args(["--type", "text/plain;charset=utf-8"])
-        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!("aero-clipboard: cannot run wl-copy: {e}");
-            return;
+    let text = text.to_owned();
+    let _ = std::thread::Builder::new().name("aero-clipboard-copy".into()).spawn(move || {
+        let mut child = match Command::new("wl-copy").args(["--type", "text/plain;charset=utf-8"])
+            .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("aero-clipboard: cannot run wl-copy: {e}");
+                return;
+            }
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes());
         }
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(text.as_bytes());
-    }
-    let _ = std::thread::Builder::new().name("aero-clipboard-copy".into()).spawn(move || { let _ = child.wait(); });
+        let _ = child.wait();
+    });
 }
 
 #[cfg(test)]

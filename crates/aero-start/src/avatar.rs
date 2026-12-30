@@ -9,8 +9,7 @@ pub type StampedAvatar = (PathBuf, Option<SystemTime>, image::Handle);
 
 pub struct AvatarState { pub frame: Option<image::Handle>, pub avatar: Option<image::Handle>, pub stamp: Option<(PathBuf, Option<SystemTime>)> }
 impl AvatarState {
-    pub fn load() -> Self { let mut s = Self { frame: load_user_frame(), avatar: None, stamp: None }; s.refresh_sync(); s }
-    pub fn refresh_sync(&mut self) { self.apply_loaded(load_user_avatar_stamped(None, self.stamp.as_ref())); }
+    pub fn load() -> Self { Self { frame: load_user_frame(), avatar: None, stamp: None } }
     pub fn apply_loaded(&mut self, l: Option<StampedAvatar>) { if let Some((p, m, h)) = l { self.avatar = Some(h); self.stamp = Some((p, m)); } }
 }
 

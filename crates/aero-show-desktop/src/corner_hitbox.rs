@@ -11,7 +11,7 @@ use cosmic::cctk::sctk::shell::wlr_layer::{
     Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
     LayerSurfaceConfigure,
 };
-use cosmic::cctk::sctk::shm::{Shm, slot::SlotPool};
+use cosmic::cctk::sctk::shm::{Shm, slot::{Buffer, SlotPool}};
 use cosmic::cctk::wayland_client::globals::registry_queue_init;
 use cosmic::cctk::wayland_client::protocol::{wl_output, wl_pointer, wl_shm};
 use cosmic::cctk::wayland_client::{Connection, Proxy, QueueHandle};
@@ -71,6 +71,7 @@ struct CornerSurface {
     layer: LayerSurface,
     configured: bool,
     rendered: bool,
+    buf: Option<(u32, u32, Buffer)>,
 }
 
 struct AppData {
@@ -144,6 +145,7 @@ impl AppData {
                 layer: l,
                 configured: false,
                 rendered: false,
+                buf: None,
             });
         }
     }
@@ -165,16 +167,26 @@ impl AppData {
         }
         let (w, h) = (self.geom.width, self.geom.height);
         for e in self.surfs.iter_mut().filter(|s| s.configured && !s.rendered) {
+            let s = e.layer.wl_surface();
+            if let Some((bw, bh, ref buf)) = e.buf
+                && (bw, bh) == (w, h)
+                && buf.attach_to(s).is_ok()
+            {
+                s.damage_buffer(0, 0, w as i32, h as i32);
+                s.commit();
+                e.rendered = true;
+                continue;
+            }
             let Ok((buf, cv)) =
                 self.pool.create_buffer(w as i32, h as i32, (w * 4) as i32, wl_shm::Format::Argb8888)
             else {
                 continue;
             };
             cv.fill(0);
-            let s = e.layer.wl_surface();
             if buf.attach_to(s).is_ok() {
                 s.damage_buffer(0, 0, w as i32, h as i32);
                 s.commit();
+                e.buf = Some((w, h, buf));
                 e.rendered = true;
             }
         }
