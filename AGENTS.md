@@ -1,109 +1,80 @@
 # COSMIC Aerospace (`aerospace`)
 
-Standalone, host-agnostic NixOS + Home Manager flake delivering **"Alternate-Universe Windows 8 — Evolved Aero"** on System76 COSMIC Desktop: authentic Windows 7 Aero visual DNA (glass physics, specular bevels, luminous feedback, physical motion) evolved onto COSMIC's modern HiDPI canvas.
+Standalone, host-agnostic NixOS + Home Manager flake delivering **Fluent with Aero Glass elements** on System76 COSMIC Desktop (Aero where the shell owns the surface, Fluent where modern toolkits already do).
+
+## Doc ownership map
+
+Each doc owns one job. Never duplicate content across files; link to the owner instead.
+
+| File | Owns |
+| --- | --- |
+| `AGENTS.md` (this file) | Entry point, shared-module index, change placement, hard invariants, build/CI/branch model |
+| `crates/AGENTS.md` | Rust applet crate map and `aero-common` reuse rules |
+| `nix/AGENTS.md` | NixOS/HM module map, config activation, and GTK/Qt CSS scoping rules |
+| `patches/AGENTS.md` | Patch series architecture, externalized shader contract, and patch add/edit/rebase procedure |
+| `upstream.md` | Upstream patch ledger (20 patches) and upstream PR framing rules |
+| `reference/patch-surface.md` | Patch-surface line/hunk/fragility audit and ranked upstream retirement impact |
+| `reference/FLUENT_AERO_DESIGN.md` | Visual standard: material hierarchy, geometry, and Fluent 2 → Aero homogenous color math |
+| `reference/PERFORMANCE_GUIDE.md` | Rendering, redraw, damage, popup-pipeline, and compositor blur/GL performance rules |
+| `reference/BENCHMARKS.md` | Measured Start menu and taskbar benchmark ledger |
+| `.agents/skills/aero-design-reference/SKILL.md` | Primary-source Win7 DWM equations, palettes, control specs, and `CosmicTheme/v2` slots |
+| `README.md` | User-facing showcase, quick start, Cachix/install instructions, distro support matrix |
 
 ## Shared modules
 
-Before adding a helper, color/DWM math routine, panel widget, Nix config helper, or shader constant, find its row or search the tree with rg for precedent. Reuse or extend it, and update this table in the same change when you add or retire a module (`scripts/proofread.sh` fails on any listed path that does not exist).
+Before adding a helper, color/DWM routine, panel widget, Nix helper, or shader constant, reuse or extend the canonical owner below (`scripts/proofread.sh` fails on any missing path).
 
 | When you need to... | Use |
 | --- | --- |
 | compute Win7 DWM colorization, glass tint, or accent conversions | `crates/aero-common/src/{dwm,color}.rs`; `nix/lib/glass-presets.nix` |
 | read/write applet config, taskbar settings, pins, or panel layout | `crates/aero-common/src/{config,tasks_config,pins,panel}.rs` |
-| render context menus, radial hover glow, or Aero Peek IPC | `crates/aero-common/src/{context_menu,radial_glow,peek}.rs` |
-| draw shared Aero UI widgets, recessed Aero glass tiles, Wayland subscriptions, or reuse the applet prelude | `crates/aero-common/src/{lib,ui,glass_tile,workspace_preview}.rs` |
-| ease or frame-pace an animation | `crates/aero-common/src/animation.rs` |
-| draw the fullscreen Alt-Tab overlay glass frame, preview card layout, card colors, close button, or downscale thumbnails | `crates/aero-common/src/{preview_glass,preview_layout}.rs` |
-| capture foreign-toplevel thumbnails via cosmic-screencopy | `crates/aero-common/src/screencopy.rs` |
+| render context menus, radial hover glow, or Aero Peek / minimize IPC | `crates/aero-common/src/{context_menu,radial_glow,peek,minimize}.rs` |
+| draw shared Aero UI widgets, glass tiles, icons, animations, or Wayland helpers | `crates/aero-common/src/{lib,ui,glass_tile,icons,animation,workspace_preview}.rs` |
+| draw fullscreen Alt-Tab overlay glass, preview cards, or screencopy thumbnails | `crates/aero-common/src/{preview_glass,preview_layout,screencopy}.rs` |
 | share process helpers across applets | `crates/aero-common/src/process.rs` |
-| change the Start orb or Start menu | `crates/aero-start/src/`; `crates/aero-start/src/view/` |
-| change Superbar task grouping, reorder, or thumbnails | `crates/aero-tasks/src/` |
-| change the tray clock/calendar, Show Desktop sliver, Workspaces strip, or Clipboard tray applet | `crates/aero-clock/src/`; `crates/aero-show-desktop/src/`; `crates/aero-workspaces/src/`; `crates/aero-clipboard/src/` |
-| change the Windows 7 Aero Alt-Tab switcher daemon and overlay | `crates/aero-alttab/src/` |
-| change compositor glass, SSD frames, captions, animations, Peek, or shadows | `patches/cosmic-comp/` |
-| change the Superbar background or unified tray hover framing | `patches/cosmic-panel/` |
-| change COSMIC app header-bar behavior (SSD close-button hide) | `patches/cosmic-apps/` |
-| share Nix option tables, session vars, GTK settings, systemd user units, glass config fields, asset sources, patch lists, or iced vendored patches | `nix/lib/common.nix`; `nix/lib/icon-aliases.nix`; `nix/lib/patches.nix`; `nix/lib/iced-patch.nix`; `nix/pkgs/aerospace-src.nix` |
-| wire theme tokens, activation, GTK/Qt/sound themes, or module options | `nix/modules/{nixos,home-manager}.nix`; `nix/lib/cosmic-config-writer.nix`; `nix/overlays.nix`; `nix/pkgs/{aero-applets,aero-glass-assets,atp-assets}.nix` |
-| generate/change GTK/Qt/Firefox CSS, GLSL shaders, theme RON, caption, orb, or icon assets | `assets/config/render-assets.py`; `assets/config/`; `assets/shaders/`; `assets/captions/`; `assets/orbs/`; `assets/icons/` |
-| look up Aero/DWM design constants and guardrails | `.agents/skills/aero-design-reference/SKILL.md` |
-| run nested visual captures and metrics | `scripts/stage1-validate.sh`; `scripts/stage2-visual-loop/` |
-| verify glass borders, GTK/browser titlebar seams, taskbar parity, or caption hover glows, or whether a frame has an Aero glass border at all (mathematical pixel checks, corner-anchored) | `scripts/stage2-visual-loop/glass_seam_verify.py` (`--check seam,taskbar-parity,caption-glow,glass-border,freshness`; tests: `scripts/stage2-visual-loop/test_glass_seam_verify.py`) |
-| re-film the product demo | `scripts/demo-video/` |
-| test distro VM installs or rebase COSMIC Epoch | `.omp/skills/distro-vm-testing/SKILL.md`; `.omp/skills/cosmic-rebase/SKILL.md` |
-| build portable release binaries/packages, run release checks, or push the Nix cache | `packaging/build-binaries.sh`; `packaging/build.py`; `packaging/check-release.sh`; `scripts/check-release-tag.sh`; `scripts/push-cache.sh`; `.github/workflows/release.yml` |
+| change the Start menu, taskbar, clock, Show Desktop, workspaces, Alt-Tab, or clipboard applets | `crates/aero-start/src/`; `crates/aero-tasks/src/`; `crates/aero-clock/src/`; `crates/aero-show-desktop/src/`; `crates/aero-workspaces/src/`; `crates/aero-alttab/src/`; `crates/aero-clipboard/src/` |
+| change compositor glass/frames/animations/Peek, Superbar/tray, overview, or app/iced patches | `patches/cosmic-comp/`; `patches/cosmic-panel/`; `patches/cosmic-workspaces/`; `patches/cosmic-applets/`; `patches/cosmic-notifications/`; `patches/cosmic-apps/`; `patches/smithay/` |
+| share Nix option tables, session vars, icon aliases, patch readers, or iced patch helpers | `nix/lib/common.nix`; `nix/lib/icon-aliases.nix`; `nix/lib/patches.nix`; `nix/lib/iced-patch.nix`; `nix/pkgs/aerospace-src.nix` |
+| wire NixOS/HM modules, config activation, overlays, or package derivations | `nix/modules/{nixos,home-manager}.nix`; `nix/lib/cosmic-config-writer.nix`; `nix/overlays.nix`; `nix/pkgs/{aero-applets,aero-glass-assets,atp-assets}.nix` |
+| edit GLSL shaders, CSS/theme generators, captions, orbs, or icons | `assets/shaders/`; `assets/config/render-assets.py`; `assets/config/`; `assets/captions/`; `assets/orbs/`; `assets/icons/` |
+| run validation, nested captures, or mathematical pixel seam checks | `scripts/stage1-validate.sh`; `scripts/stage2-visual-loop/`; `scripts/stage2-visual-loop/glass_seam_verify.py` |
+| build portable release binaries/packages, verify releases, or push Cachix | `packaging/build-binaries.sh`; `packaging/build.py`; `packaging/check-release.sh`; `scripts/check-release-tag.sh`; `scripts/push-cache.sh`; `.github/workflows/release.yml` |
+| test distro VM installs, rebase COSMIC Epoch, or regenerate patches | `.omp/skills/distro-vm-testing/SKILL.md`; `.omp/skills/cosmic-rebase/SKILL.md`; `.omp/skills/nix-cosmic-comp-patch-series-regen/SKILL.md` |
 
 ## Reuse & Lean Codebase Rules
 
-1. Check `## Shared modules` before writing new code. Every layer (`crates/aero-common/`, `nix/lib/common.nix`, `assets/config/render-assets.py`, `scripts/stage2-visual-loop/_nested.sh` + `_img.py`) has one canonical shared library; extend it instead of copying patterns across siblings.
-2. **Rule of One for substrate, Rule of Three for domain logic:** put UI/theme primitives, I/O/config watchers, Wayland subscriptions, build helpers, and test/capture harnesses in the shared library on first write. Keep feature-specific logic local until 2-3 callers prove the seam.
-3. **Data over boilerplate:** 3+ entries with the same shape (options, assets, configs, CSS selectors, cases) must be a data table + one generic loop, never repeated imperative blocks.
-4. **Lowest-level-first & delete on arrival:** solve visual/behavioral features once at the lowest shared layer (compositor rules, global themes, `aero-common`) rather than per-app patches, and remove dead flags, superseded paths, and unused helpers in the same commit.
-5. **Mathematical visual verification:** never rely on eyeballing screenshots alone for glass borders, titlebar seams, taskbar parity, or caption glows; run `scripts/stage2-visual-loop/glass_seam_verify.py` (with fresh file mtime checks) before reporting a visual fix verified.
-
-## Design standard (high precedence)
-
-- **Aero where possible, Fluent where not.** Read `reference/FLUENT_AERO_DESIGN.md` before styling any glass, popup, flyout, titlebar, or app surface.
-- **Universal compositor Aero frames:** `cosmic-comp` draws the Aero glass frame (blurred rim, dark outer and white inner bevels, 62% corner glow, content backdrop) for every floating Top/Overlay layer surface and depth-1 layer xdg popup. Applets submit popup content only. `aero_common::preview_glass::preview_glass_frame` is only for the fullscreen `aero-alttab` overlay. Self-glassed surfaces (the Start menu popup) are marked with an explicit `cosmic_corner_radius_v1` corner-radius request. Never render flat vertical linear-gradient glass frames.
-
-## Performance rules (high precedence)
-
-Read `reference/PERFORMANCE_GUIDE.md` before changing rendering, redraw, animation, popup, blur, or shadow code in any applet or patch. Short form:
-
-1. Render animated or resized applet surfaces with `wgpu` (discrete Vulkan), not `tiny_skia` + `softbuffer`, except `aero-tasks`: its static hover radiance plus opacity fade on tiny-skia partial damage measured 1.9-4.9% CPU vs 16-22% for full-surface wgpu redraws. Keep panel dmabuf v4 default feedback so panel applets pick the right GPU.
-2. Never redraw on every `CursorMoved`; coalesce pointer motion onto frame-paced ticks (`window::frames()` or a bounded 60 Hz timer when panel frame callbacks are not vblank-throttled). Run stationary fade-only ticks at 30 Hz while pointer tracking stays at 60 Hz; wake immediately on new motion. Never velocity-gate drags. Do not keep idle text inputs `always_active()`. Skip no-op presents and send partial damage.
-3. Drive every transition of one property through one clock-evaluated, frame-paced animation. Queue blur rects before `request_redraw`.
-4. Keep popup dirtiness separate from the Superbar, render popups before the bar, never commit an empty frame-0 popup, and keep the panel `blur_hook` forwarding changed regions.
-5. In `cosmic-comp`, keep blur FBOs grow-only with active-subrect viewports, cap software-GL blur, restore the outer EGL surface and GL framebuffer/viewport/scissor/blend after offscreen blur passes, and never flash full-surface shadows before inset blur rects arrive.
-6. Benchmark on GPU and `llvmpipe`, and inspect rapid frame strips. Record results in `reference/BENCHMARKS.md`.
-7. Reuse `crates/aero-common` (`animation`, `preview_glass`, `preview_layout`, `screencopy`) before writing new animation, preview, glass, or thumbnail-capture code.
-
-## Architecture map
-
-| Path | Contents |
-| --- | --- |
-| `crates/` | Rust COSMIC applets: `aero-common` (shared core), `aero-start`, `aero-tasks`, `aero-alttab`, `aero-clipboard`, `aero-clock`, `aero-show-desktop`, `aero-workspaces`. Guide: `crates/AGENTS.md`. |
-| `nix/` | Flake modules (`modules/`), config helpers (`lib/`), overlay (`overlays.nix`), package derivations (`pkgs/`), multi-host eval check (`checks/`). Guide: `nix/AGENTS.md`. |
-| `patches/` | Narrow numbered overlays for `cosmic-comp`, `cosmic-panel`, `cosmic-workspaces`, and `cosmic-apps`, applied by `nix/overlays.nix` (`cosmic-applets` runs stock from nixpkgs). Guide: `patches/AGENTS.md`. |
-| `assets/` | Theme RON, GTK/Qt/Firefox CSS, caption bitmaps, Start orbs, icons. |
-| `scripts/` | `proofread.sh` (doc gates), `stage1-validate.sh` (eval/build), `stage2-visual-loop/` (nested captures), `demo-video/` (demo filming). |
-| `reference/` | Windows 7 and AeroThemePlasma reference screenshots, `BENCHMARKS.md`, `PERFORMANCE_GUIDE.md`, `FLUENT_AERO_DESIGN.md`, and `patch-surface.md`. |
-| `.omp/` | Project-local omp workflow skills for nested captures, perf instrumentation, popup focus, patch series, and taskbar icons. |
+1. **Where a change goes (lowest-level-first):** solve a visual or behavioral requirement once at the lowest shared layer in this order: (a) theme/CSS/config/asset (`assets/config/`, `assets/shaders/`, `nix/lib/cosmic-config-writer.nix`), (b) shared Rust substrate (`crates/aero-common/`), (c) isolated Aero module behind a minimal hook in `patches/` (follow `patches/AGENTS.md`). Never add per-app special cases or forks.
+2. **Rule of One for substrate, Rule of Three for domain logic:** put UI/theme primitives, I/O watchers, Wayland subscriptions, and test harnesses in the shared library on first write; keep feature-specific logic local until 2–3 callers prove the seam.
+3. **Data over boilerplate & delete on arrival:** express 3+ same-shape entries as one data table + loop, and delete dead flags, superseded paths, and unused helpers in the same change.
+4. **Design & performance precedence:** load `.agents/skills/aero-design-reference/SKILL.md` and `reference/FLUENT_AERO_DESIGN.md` before any visual/shader/CSS/UI edit, and `reference/PERFORMANCE_GUIDE.md` before any rendering/redraw/animation/blur/shadow edit.
+5. **Mathematical visual proof:** run `scripts/stage2-visual-loop/glass_seam_verify.py` (with fresh mtimes) instead of eyeballing borders, seams, taskbar parity, or caption glows.
 
 ## Hard invariants
 
-1. **No-fork boundaries:** Style only through `CosmicTheme/v2`, `apply_theme_global`, Home Manager `home.activation`, GTK/Qt CSS, and the native freedesktop/COSMIC sound theme, plus minimal numbered patch overlays in `patches/`. Never fork COSMIC, `libcosmic`, `cosmic-files`, or Chromium/Brave.
-2. **Design precedent:** Load `.agents/skills/aero-design-reference/SKILL.md` before any visual, shader, theme, CSS, or applet edit. Keep ~80% authentic Win7 Aero grammar and ~20% modern HiDPI restraint.
-3. **Inherit from COSMIC:** Never hardcode DPI/scale or override COSMIC's context-menu surface/text colors in `aero-common` or `aero-*` applets.
-4. **Chromium GTK3 CSD scoping:** Keep Chromium/Brave header-bar rules scoped to `.header-bar` in GTK3 only, excluded from `gtk-4.0`, and verify native GTK CSD apps are unaffected.
-5. **Assets:** Prefer vector/shader/CSS. Never commit an AI-upscaled or regenerated bitmap without explicit owner side-by-side (Original vs. New) sign-off.
-6. **Hosts:** Compile and test only on `nix-pc`; never run `cargo` or `nix build` on an edit-only host. Take every screenshot in an isolated nested Wayland session. Never touch the live desktop, reboot `nix-pc`, or kill `display-manager.service`.
-7. **Host-agnostic Nix:** Never hardcode hostnames, display names, GPU PCI IDs, or private IPs in `nix/` or repo docs.
-8. **Git:** Branch from `origin/dev`; stage files by name (never `git add .`, `git add -A`, or `git commit -a`). Attribute every commit to `aean <3682177+aean0x@users.noreply.github.com>`. One change lands as one PR into `dev`; PRs must be up to date with `dev` before merging (auto-merge rebases them onto `dev`, and the building lane re-tests after a rebase). Only the owner promotes `dev` to `main`, fast-forward only: `git push origin <dev-sha>:main`; releases/tags are cut from `main` only. The release workflow publishes only `v*` tags that point at `main` commits. Include verification evidence (nested screenshots for visual changes).
-9. **Blockers are valid:** `"Blocked: <reason>, tried <x>"` is a finished report.
+1. **No-fork boundary:** Style through `CosmicTheme/v2`, `home.activation`, GTK/Qt/Firefox CSS, externalized `assets/shaders/*.frag`, the native sound theme, and narrow zero-fuzz overlays in `patches/`. Never fork COSMIC, `libcosmic`, `cosmic-files`, or browsers.
+2. **Inherit from COSMIC & follow live accent:** Never hardcode DPI/scale, context-menu colors, or fixed blue glass RGB; derive glass from the live COSMIC theme accent.
+3. **Assets:** Prefer vector/shader/CSS. Never commit an AI-upscaled or regenerated bitmap without explicit owner side-by-side (Original vs. New) sign-off.
+4. **Host-agnostic Nix & clean privacy boundary:** Never hardcode hostnames, display names, GPU PCI IDs, private IPs, internal paths, or coordination IDs in `nix/`, docs, commits, or PR bodies.
+5. **Blockers are valid:** `"Blocked: <reason>, tried <x>"` is a finished report.
+
+## Build, CI, Cachix & Branch Model
+
+- **Hosts:** Compile and run builds/tests/captures **only on `nix-pc`** (never run `cargo` or `nix build` on an edit-only host). Run all captures in an isolated nested Wayland session; never touch the live desktop, reboot `nix-pc`, or kill `display-manager.service`.
+- **CI (`.github/workflows/ci.yml`):** Static gates only — `scripts/proofread.sh`, shell/Python/JS/JSON syntax, unified patch hunk + `Cargo.toml`/`Cargo.lock` cleanliness, and `nix flake check --no-build`. CI never compiles Rust or Nix packages.
+- **Cachix:** Public cache `cosmic-aerospace` (`nixConfig` in `flake.nix`). Push outputs from `nix-pc` after builds with `scripts/push-cache.sh`.
+- **Git & releases:** Branch from `origin/dev`; stage files by name (never `git add .`, `git add -A`, or `git commit -a`); commit as `aean <3682177+aean0x@users.noreply.github.com>`. Open one cohesive PR into `dev` (up to date with `dev` before merge). Only the owner fast-forwards `main` from `dev` (`git push origin <dev-sha>:main`); `v*` release tags are cut from `main` only.
 
 ## Verify
 
-```bash
-bash scripts/proofread.sh                    # doc gates; safe on any host, no compilation
-nix flake check --no-build                   # nix-pc: evaluate all flake outputs and checks
-./scripts/stage1-validate.sh                 # nix-pc: flake eval + Stage 1 build/bench
-./scripts/stage2-visual-loop/visual-loop.sh  # nix-pc: isolated nested compositor capture + metrics
-```
-
 | Change kind | Required proof |
 | --- | --- |
-| Docs / skills / entry files | `proofread: ok` |
-| Nix modules, theme tokens, GTK/Qt CSS | proofread + `nix flake check` / `stage1-validate.sh` on `nix-pc` + nested screenshot when visible |
-| Rust applets (`crates/`) | `cargo test --workspace` and `nix build .#aero-applets` on `nix-pc` + nested screenshot |
-| Patches (`patches/`) | `nix build` on `nix-pc` + nested before/after screenshot |
-
-Demo video (`nix-pc`, isolated nested session): copy `scripts/demo-video/film_demo.py` to `/tmp/film_demo.py`, run `bash scripts/demo-video/run_film.sh`, then `node scripts/demo-video/render_gfx.mjs` and `bash scripts/demo-video/master_edit.sh`.
+| Docs / skills / entry files | `bash scripts/proofread.sh` -> `proofread: ok` |
+| Nix modules, theme tokens, GTK/Qt CSS | `proofread.sh` + `nix flake check --no-build` (any host) + `nix build` / `./scripts/stage1-validate.sh` on `nix-pc` + nested screenshot when visible |
+| Rust applets (`crates/`) | `cargo test --workspace` + `nix build .#aero-applets` on `nix-pc` + nested screenshot |
+| Patches (`patches/`) or shaders (`assets/shaders/`) | Strict replay (`patches/AGENTS.md`) + `proofread.sh` + `nix flake check --no-build` + `nix build` on `nix-pc` + nested before/after screenshot for visual changes |
 
 ## Documentation rules
 
 - No `docs/` or `plans/` directories, and no committed RFCs, decision logs, design memos, changelogs, or runbooks.
-- Allowed `.md` files: `README.md`, `AGENTS.md`, `*/AGENTS.md`, `upstream.md`, `reference/BENCHMARKS.md`, `reference/PERFORMANCE_GUIDE.md`, `reference/FLUENT_AERO_DESIGN.md`, `reference/patch-surface.md`, `.agents/skills/*/SKILL.md`, and `.omp/skills/*/SKILL.md`. Anything else fails `scripts/proofread.sh`.
-- Line caps: `README.md` and `upstream.md` <= 130; `AGENTS.md` and `*/AGENTS.md` <= 130; `.agents/skills/*/SKILL.md` and `.omp/skills/*/SKILL.md` <= 330.
-- No private coordination IDs, internal machine paths, or private network addresses in docs, commits, or PR bodies.
+- Allowed `.md` files and line caps (`scripts/proofread.sh`): `README.md`, `AGENTS.md`, `*/AGENTS.md`, `upstream.md` (`<= 130`); `reference/{BENCHMARKS,PERFORMANCE_GUIDE,FLUENT_AERO_DESIGN,patch-surface}.md` (`<= 200`); `.{agents,omp}/skills/*/SKILL.md` (`<= 330`).
 - Write only what the code cannot say: a prohibition, a measured number, a primary-source constant, or an operational order. One home per fact.

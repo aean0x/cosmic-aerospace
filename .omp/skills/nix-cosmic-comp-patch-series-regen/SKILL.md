@@ -3,25 +3,26 @@ name: nix-cosmic-comp-patch-series-regen
 description: "Edit one or more patches in a sequential cosmic-comp patch series and regenerate only affected patches with clean git apply verification."
 ---
 
-# cosmic-comp patch series regeneration
+# Upstream patch series regeneration
 
-Use when editing `patches/cosmic-comp/000N-*.patch` in this repo for a Nix-packaged cosmic-comp build without corrupting later patches.
+Use when editing `patches/<repo>/000N-*.patch` (especially `patches/cosmic-comp/`) without breaking later patches or introducing fuzz. See `patches/AGENTS.md` for series architecture and metadata parity rules.
 
 ## Procedure
 
-1. Locate the base source used by the package (for example, the `-source` path from the cosmic-comp derivation). Copy it to a temp dir, `chmod -R u+w`, `git init`, and commit the base.
-2. Apply each existing patch in order, committing one commit per patch (`p1`, `p2`, ...). Verify the whole series applies before editing. If any fails, stop.
-3. To edit patch `N`, rewind the temp series to the parent commit of `N` (`git reset --hard pN`), apply the intended source edits, `git commit --amend`, then `git cherry-pick` commits `p(N+1)..pLast`. Resolve conflicts in the temp repo only.
-4. Regenerate each changed patch:
-   - preserve the original email header up to the `---` line,
-   - replace the diffstat with `git diff --stat <from> <to>`,
-   - append `git diff <from> <to>`.
-   Never copy a patch file edited only by hand if hunk offsets would break later patches.
-5. Verify in a fresh copy of the base source: `git apply --check` and `git apply` all patches in numeric order. Stage new patch files so Nix sees them in a dirty tree; only then copy regenerated patches into the repo.
-6. Build `nix build .#cosmic-comp`. For GLSL changes, also run an isolated nested-session capture because shader compilation happens at runtime, not at cargo or Nix build time.
+1. Clone the pinned upstream `epoch-*` tag from `packaging/patches.toml` (or copy the Nix `-source` store path) to `/tmp`, `chmod -R u+w`, `git init`, and commit the clean base.
+2. Apply each existing patch in numeric order, committing one commit per patch (`p1`, `p2`, ...). Stop if any patch fails to apply cleanly.
+3. To edit patch `N`, reset or branch at `pN`, apply your Rust edits (keeping Aero logic in isolated new modules such as `aero_*.rs`, `space/aero_tray.rs`, or `src/aero.rs`), `git add -N` any new file, `git commit --amend`, and cherry-pick `p(N+1)..pLast`.
+4. Regenerate each changed patch with plain `git diff <from> <to>`. Never splice unified diff hunks by hand or touch `Cargo.toml`/`Cargo.lock`.
+5. Verify on a fresh copy of the clean base:
+   ```bash
+   git apply --check --whitespace=error patches/<repo>/00*.patch
+   patch -p1 --fuzz=0 --batch --forward < patches/<repo>/<file>.patch
+   ```
+6. Keep pure `000*-upstream-*` patches free of Aero-only symbols (`aero_`, `SsdMargins`, `SSD_HEIGHT_MAXIMIZED`, etc.), and keep `packaging/patches.toml`, `upstream.md`, and `reference/patch-surface.md` in 1:1 sync.
+7. Stage new patch/shader files (`git add`), run `bash scripts/proofread.sh` and `nix flake check --no-build`, then build on `nix-pc` (`nix build .#aero-glass-assets .#cosmic-comp .#cosmic-panel .#cosmic-workspaces-epoch`).
 
-## Gotchas
+## Shaders & gotchas
 
-- `cargo test` does not compile the external patched cosmic-comp; the Nix build does. GLSL shader syntax is checked at runtime by cosmic-comp.
-- Patch files carry a short `From/Subject` header plus diffstat; keep headers valid and diffstats accurate.
-- Use the generated `git diff` body; do not manually edit line counts in large patches.
+- All 5 Aero GLSL fragment shaders live in `assets/shaders/*.frag` (installed to `share/aerospace/shaders/` by `nix/pkgs/aero-glass-assets.nix`), never inline inside `patches/`.
+- `scripts/stage1-validate.sh` Gate 1 validates `assets/shaders/aero_*.frag` with `glslangValidator` and checks all uniform bindings against patched `cosmic-comp` Rust sources. Still run an isolated nested-session capture on `nix-pc` after visual/shader edits.
+- `cargo test` in the repo root does not compile patched upstream COSMIC components; `nix build` on `nix-pc` does.

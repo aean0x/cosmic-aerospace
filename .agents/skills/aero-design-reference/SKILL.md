@@ -9,8 +9,7 @@ Use this skill before editing any shader, frame geometry, `CosmicTheme/v2` token
 
 ## Product direction
 
-- **North Star:** "Alternate-Universe Windows 8 — Evolved Aero": modern HiDPI sensibilities with unmistakable Windows 7 Aero DNA (glass depth, specular double-bevels, luminous feedback, airy inactive states, smooth physical motion).
-- **80/20 brake:** ~80% authentic Win7 Aero grammar (three-term additive glass, screen-space shimmer, `45%` split-gloss controls, cool-neutral `#F0F0F0`/`#FFFFFF` chrome, navy `#003399` headings) and ~20% modern restraint (crisp HiDPI vectors/shaders, dark-wallpaper legibility, `~150 ms` motion, `0%` idle CPU, native COSMIC scaling). Never flatten Aero into generic Material/Fluent.
+- **North Star:** **"Fluent with Aero Glass elements — Aero where possible, Fluent where not"** (see `reference/FLUENT_AERO_DESIGN.md`). Keep ~80% authentic Win7 Aero grammar on shell surfaces (three-term additive glass, screen-space shimmer, `45%` split-gloss controls, cool-neutral `#F0F0F0`/`#FFFFFF` chrome, navy `#003399` headings) and ~20% modern HiDPI restraint (crisp vectors/shaders, dark-wallpaper legibility, `~150 ms` motion, `0%` idle CPU, native COSMIC scaling). Never flatten Aero into generic flat Material.
 
 ## Glass & materials
 
@@ -96,14 +95,12 @@ Surface invariants: mirror Light/Dark values in both `CosmicTheme.{Light,Dark}/v
 - **Taskbar items:** uncollapsed same-app groups share one glass frame with `1 px` dividers; `CombineWhenFull` shrinks buttons, then collapses the largest group into an MRU button with thumbnails; active window gets a stronger inner bevel; urgent flashes `#FF9C00`.
 - **Motion:** hover-in/press `120–150 ms` ease-out; hover-out fade `200–300 ms`; `0%` idle CPU (no idle timers or pulse loops).
 
-## COSMIC implementation guardrails
+## Visual guardrails
 
-1. **No forks:** Use `CosmicTheme/v2` + `apply_theme_global`, `home.activation`, the native sound theme, and narrow numbered overlays in `patches/`. Never fork COSMIC, `libcosmic`, `cosmic-files`, or Chromium/Brave; accept upstream limits (e.g., opaque `cosmic-files` desktop icon cards).
-2. **Inheritance:** `aero-*` applets inherit DPI, scale, density, and context-menu sizing/colors from COSMIC.
-3. **Unified glass framing:** Blur, colorization, and shimmer render in `cosmic-comp` across the whole frame so SSD and CSD frames match in luminance and bevels.
-4. **Chromium GTK scoping:** Scope Chromium-specific GTK rules to `.header-bar` in `gtk-3.0`, exclude `gtk-4.0`, and verify a native GTK CSD app.
-5. **Assets:** Vector/shader/CSS first; AI-upscaled or regenerated bitmaps need explicit owner side-by-side (Original vs. New) sign-off.
-6. **Cross-toolkit cohesion:** Prefer `aero_common::dwm::glass_overlay_stops(accent)` and live COSMIC tokens over hardcoded flyout stops.
+1. **Unified glass framing:** Blur, colorization, and shimmer render in `cosmic-comp` (`assets/shaders/*.frag`) across the whole frame so SSD and CSD frames match in luminance and bevels.
+2. **Cross-toolkit cohesion:** Derive every client-side glass overlay from `aero_common::dwm::glass_overlay_stops(accent)` and live COSMIC tokens; inherit DPI, scale, and context-menu colors from COSMIC.
+3. **Chromium GTK scoping:** Scope Chromium-specific GTK rules to `.header-bar` in `gtk-3.0`, exclude `gtk-4.0`, and verify a native GTK CSD app.
+4. **No forks / asset sign-off:** See root `AGENTS.md` for hard boundaries and bitmap sign-off gates.
 
 ## Upstream COSMIC gaps (contribution candidates, never forks)
 
