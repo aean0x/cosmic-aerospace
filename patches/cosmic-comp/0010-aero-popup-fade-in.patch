@@ -1,7 +1,8 @@
 diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+index 5cf1f64..2047957 100644
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
-@@ -1014,19 +1014,37 @@
+@@ -1014,19 +1014,37 @@ where
                  let local_geo = geometry.to_local(output);
                  let surface_loc = location.to_local(output);
  
@@ -52,7 +53,7 @@ diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
  
                  let namespace = output
                      .user_data()
-@@ -1034,7 +1052,26 @@
+@@ -1034,7 +1052,26 @@ where
                      .map(|id| id.namespace_for_workspace(workspace_idx))
                      .unwrap_or(workspace_idx);
  
@@ -79,7 +80,7 @@ diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
                  push_render_elements_from_surface_tree(
                      renderer,
                      popup.wl_surface(),
-@@ -1043,14 +1080,19 @@
+@@ -1043,14 +1080,19 @@ where
                          .to_physical_precise_round(scale),
                      local_geo.as_logical().to_f64(),
                      Scale::from(scale),
@@ -101,7 +102,7 @@ diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
                          elements.extend(
                              crop_to_output(NamespacedElement::new(elem, namespace).into())
                                  .map(Into::into),
-@@ -1060,11 +1102,18 @@
+@@ -1060,11 +1102,18 @@ where
                  );
  
                  if pushed_surface
@@ -123,7 +124,7 @@ diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
                      && let Some((shadow_geo, shadow_radii)) =
                          resolve_layer_popup_shadow(local_geo, surface_loc, inset_blur_rect, radii)
                  {
-@@ -1074,13 +1119,53 @@
+@@ -1074,13 +1123,53 @@ where
                          namespace,
                          shadow_geo,
                          shadow_radii,
@@ -181,6 +182,8 @@ diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
                  }
              }
 diff --git a/src/backend/render/wayland/aero_popup_fade.rs b/src/backend/render/wayland/aero_popup_fade.rs
+new file mode 100644
+index 0000000..c0a65d4
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_popup_fade.rs
 @@ -0,0 +1,149 @@
@@ -334,9 +337,10 @@ diff --git a/src/backend/render/wayland/aero_popup_fade.rs b/src/backend/render/
 +    false
 +}
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
+index b7bd34c..4a5c6e7 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
-@@ -397,6 +397,13 @@
+@@ -403,6 +403,13 @@ pub struct BlurElement {
  }
  
  impl BlurElement {
@@ -350,7 +354,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
      pub fn from_state<R: ImportAll + AsGlowRenderer>(
          renderer: &mut R,
          state: &mut BlurState,
-@@ -754,7 +761,7 @@
+@@ -760,7 +767,7 @@ impl Element for BlurElement {
      }
  
      fn alpha(&self) -> f32 {
@@ -360,9 +364,10 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
  
      fn kind(&self) -> Kind {
 diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
+index c097b46..1250032 100644
 --- a/src/backend/render/wayland/mod.rs
 +++ b/src/backend/render/wayland/mod.rs
-@@ -18,6 +18,7 @@
+@@ -18,6 +18,7 @@ use crate::backend::render::{
  
  pub mod aero_config;
  pub mod aero_peek;
@@ -371,9 +376,10 @@ diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.
  pub mod clipped_surface;
  
 diff --git a/src/shell/mod.rs b/src/shell/mod.rs
+index 3cd22b2..8c16fab 100644
 --- a/src/shell/mod.rs
 +++ b/src/shell/mod.rs
-@@ -2460,6 +2460,7 @@
+@@ -2460,6 +2460,7 @@ impl Shell {
                          })
              })
              || crate::backend::render::wayland::aero_peek::is_peek_animating()

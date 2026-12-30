@@ -12,10 +12,10 @@ index fbf5653..8313f08 100644
          .as_global()
      }
 diff --git a/src/wayland/handlers/xdg_shell/popup.rs b/src/wayland/handlers/xdg_shell/popup.rs
-index 84591b1..0f83bd5 100644
+index 84591b1..f26ad41 100644
 --- a/src/wayland/handlers/xdg_shell/popup.rs
 +++ b/src/wayland/handlers/xdg_shell/popup.rs
-@@ -150,9 +150,23 @@ fn unconstrain_layer_popup(surface: &PopupKind, output: &Output, layer_surface:
+@@ -150,9 +150,68 @@ fn unconstrain_layer_popup(surface: &PopupKind, output: &Output, layer_surface:
      let map = layer_map_for_output(output);
      let layer_geo = map.layer_geometry(layer_surface).unwrap();
  
@@ -37,6 +37,51 @@ index 84591b1..0f83bd5 100644
 +        relative.size.h += UNBOUNDED;
 +    } else if has_top && !has_bottom {
 +        relative.size.h += UNBOUNDED;
++    }
++    let parent_top_or_overlay = matches!(
++        layer_surface.layer(),
++        smithay::wayland::shell::wlr_layer::Layer::Top
++            | smithay::wayland::shell::wlr_layer::Layer::Overlay
++    );
++    let parent_reserves_exclusive_zone = matches!(
++        layer_surface.cached_state().exclusive_zone,
++        smithay::wayland::shell::wlr_layer::ExclusiveZone::Exclusive(n) if n > 0
++    );
++    let depth1 = match surface {
++        PopupKind::Xdg(popup) => popup
++            .get_parent_surface()
++            .is_some_and(|s| &s == layer_surface.wl_surface()),
++        PopupKind::InputMethod(_) => false,
++    };
++    let popup_size = match surface {
++        PopupKind::Xdg(popup) => popup.with_pending_state(|state| state.positioner.rect_size),
++        PopupKind::InputMethod(_) => surface.geometry().size,
++    };
++    let popup_overflows = match surface {
++        PopupKind::Xdg(popup) => popup.with_pending_state(|state| {
++            let geo = state.positioner.get_geometry();
++            geo.loc.x < relative.loc.x
++                || geo.loc.y < relative.loc.y
++                || geo.loc.x + geo.size.w > relative.loc.x + relative.size.w
++                || geo.loc.y + geo.size.h > relative.loc.y + relative.size.h
++        }),
++        PopupKind::InputMethod(_) => false,
++    };
++    if depth1
++        && popup_overflows
++        && crate::backend::render::wayland::aero_layer_glass::should_frame_layer_popup(
++            parent_top_or_overlay,
++            parent_reserves_exclusive_zone,
++            surface.wl_surface(),
++            popup_size,
++            output.geometry().size.as_logical(),
++        )
++    {
++        let pad = crate::backend::render::wayland::aero_layer_glass::GLASS_LAYER_FRAME_PAD;
++        relative.loc.x += pad;
++        relative.loc.y += pad;
++        relative.size.w = (relative.size.w - 2 * pad).max(1);
++        relative.size.h = (relative.size.h - 2 * pad).max(1);
 +    }
      relative.loc -= get_popup_toplevel_coords(surface);
      position_popup_within_rect(surface, relative.as_global(), false);

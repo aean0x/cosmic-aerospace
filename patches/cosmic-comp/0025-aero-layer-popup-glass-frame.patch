@@ -1,33 +1,72 @@
 diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+index 0d27830..9b6c7b3 100644
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
-@@ -1148,15 +1148,53 @@
-                     None,
-                 );
- 
-+                let popup_framed = pushed_surface
-+                    && popup_alpha > 0.001
+@@ -1111,6 +1111,34 @@ where
+                 {
+                     return std::ops::ControlFlow::Continue(());
+                 }
++                let reserves_exclusive_zone = matches!(
++                    layer.cached_state().exclusive_zone,
++                    smithay::wayland::shell::wlr_layer::ExclusiveZone::Exclusive(n) if n > 0
++                );
++                let depth1 = matches!(
++                    popup,
++                    PopupKind::Xdg(p)
++                        if p.get_parent_surface().is_some_and(|s| &s == layer.wl_surface())
++                );
++                let popup_framed = depth1
 +                    && aero_enabled
 +                    && blur_strength > 0
 +                    && matches!(popup, PopupKind::Xdg(_))
-+                    && crate::backend::render::wayland::aero_layer_glass::should_frame_layer(
-+                        layer.namespace(),
++                    && crate::backend::render::wayland::aero_layer_glass::should_frame_layer_popup(
 +                        matches!(layer.layer(), Layer::Top | Layer::Overlay),
-+                        matches!(
-+                            layer.cached_state().exclusive_zone,
-+                            smithay::wayland::shell::wlr_layer::ExclusiveZone::Exclusive(n) if n > 0
-+                        ),
++                        reserves_exclusive_zone,
++                        popup.wl_surface(),
 +                        local_geo.as_logical().size,
 +                        output.geometry().size.as_logical(),
 +                    );
-+                if popup_framed {
++                let render_radii = if popup_framed {
++                    [
++                        crate::backend::render::wayland::aero_layer_glass::GLASS_LAYER_CONTENT_RADIUS;
++                        4
++                    ]
++                } else {
++                    radii
++                };
+                 let mut pushed_surface = false;
+                 let (popup_alpha, fade_settled) =
+                     crate::backend::render::wayland::aero_popup_fade::popup_fade_alpha(
+@@ -1129,7 +1157,7 @@ where
+                     Scale::from(scale),
+                     popup_alpha,
+                     false,
+-                    radii,
++                    render_radii,
+                     None,
+                     blur_strength,
+                     FRAME_TIME_FILTER,
+@@ -1148,15 +1176,47 @@ where
+                     None,
+                 );
+ 
++                if popup_framed && pushed_surface && popup_alpha > 0.001 {
++                    let client_blurred = with_states(popup.wl_surface(), |states| {
++                        states
++                            .cached_state
++                            .get::<ComputedBlurRegionCachedState>()
++                            .current()
++                            .blur_region
++                            .is_some()
++                    });
 +                    for elem in crate::backend::render::wayland::aero_layer_glass::glass_layer_elements(
 +                        renderer,
 +                        popup.wl_surface(),
 +                        local_geo.as_logical().to_f64(),
 +                        scale,
 +                        blur_strength,
-+                        true,
++                        client_blurred,
++                        theme.cosmic().is_dark,
 +                    ) {
 +                        let ws: WorkspaceRenderElement<R> = elem.into();
 +                        elements.extend(crop_to_output(ws).map(Into::into));
@@ -56,15 +95,3 @@ diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
                      let (shadow_elem, shadow_hollow) = ShadowShader::popup_element_with_hollow(
                          renderer,
                          popup.wl_surface(),
-diff --git a/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
---- a/src/backend/render/wayland/aero_layer_glass.rs
-+++ b/src/backend/render/wayland/aero_layer_glass.rs
-@@ -37,7 +37,7 @@
- /// Logical padding (per side) of the standardized Aero glass popup frame (matches
- /// `AERO_POPUP_FRAME_PAD` in the panel popup framing patch).
- pub const GLASS_LAYER_FRAME_PAD: i32 = 8;
--const GLASS_LAYER_FRAME_RADIUS: u8 = 7;
-+pub const GLASS_LAYER_FRAME_RADIUS: u8 = 7;
- 
- pub fn default_glass_layer_exclude_namespaces() -> Vec<String> {
-     [

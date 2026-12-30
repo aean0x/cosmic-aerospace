@@ -63,7 +63,17 @@ nested_start() {
   sid="$("$xdo" search --name "Smithay" 2>/dev/null | head -n1 || true)"
   if [ -n "$sid" ]; then "$xdo" windowmove --sync "$sid" 0 0 windowsize --sync "$sid" "$w" "$h" windowfocus "$sid" 2>/dev/null || true; sleep 0.4; fi
   if command -v cosmic-bg >/dev/null 2>&1; then cosmic-bg >"$logs/bg.log" 2>&1 & NESTED_PIDS+=("$!"); fi
-  "$panel" >"$logs/panel.log" 2>&1 & NESTED_PIDS+=("$!"); sleep 2.2
+  local notif_bin py wrap
+  notif_bin="${NOTIF_DAEMON_BIN:-$(command -v cosmic-notifications 2>/dev/null || true)}"
+  py="$(resolve_tool python3 || true)"
+  wrap="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_notif_panel.py"
+  if [ -n "$notif_bin" ] && [ -n "$py" ] && [ -f "$wrap" ]; then
+    setsid "$py" "$wrap" "$notif_bin" "$panel" "$logs" >"$logs/panel.log" 2>&1 & NESTED_PIDS+=("$!")
+    sleep 3.2
+    [ -f "$logs/notifications.pid" ] && NESTED_PIDS+=("$(cat "$logs/notifications.pid")")
+  else
+    "$panel" >"$logs/panel.log" 2>&1 & NESTED_PIDS+=("$!"); sleep 2.2
+  fi
 }
 
 nested_env_init() {

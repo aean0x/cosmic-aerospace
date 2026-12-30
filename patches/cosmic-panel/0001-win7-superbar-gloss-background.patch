@@ -5,9 +5,11 @@ Subject: [PATCH] aero: add Windows 7 Superbar flat translucent Aero glass and
  2px top bevel
 
 ---
- .../src/iced/elements/background.rs           | 210 ++++++++++++++++++++++++++++++++++++++++
+ cosmic-panel-bin/src/iced/elements/background.rs | 210 ++++++++++++++++++++++-
  1 file changed, 204 insertions(+), 6 deletions(-)
 
+diff --git a/cosmic-panel-bin/src/iced/elements/background.rs b/cosmic-panel-bin/src/iced/elements/background.rs
+index 683a900..c37cef7 100644
 --- a/cosmic-panel-bin/src/iced/elements/background.rs
 +++ b/cosmic-panel-bin/src/iced/elements/background.rs
 @@ -3,9 +3,10 @@
@@ -24,7 +26,7 @@ Subject: [PATCH] aero: add Windows 7 Superbar flat translucent Aero glass and
  use cosmic::{Theme, theme};
  use cosmic_panel_config::PanelAnchor;
  
-@@ -94,7 +95,40 @@
+@@ -94,7 +95,40 @@ impl Program for Background {
              _ => (true, (0., 0.)),
          };
          let line = self.border_width;
@@ -66,7 +68,7 @@ Subject: [PATCH] aero: add Windows 7 Superbar flat translucent Aero glass and
              let fill_mode = rule::FillMode::AsymmetricPadding(inset.0 as u16, inset.1 as u16);
              Element::from(
                  if line_horizontal { rule::horizontal(line) } else { rule::vertical(line) }.class(
-@@ -110,15 +144,62 @@
+@@ -110,15 +144,62 @@ impl Program for Background {
              Element::from(space::horizontal().width(Length::Fixed(width)))
          };
  
@@ -131,7 +133,7 @@ Subject: [PATCH] aero: add Windows 7 Superbar flat translucent Aero glass and
                      border: cosmic::iced::Border {
                          radius: radius_arr.into(),
                          width: border_width,
-@@ -139,3 +220,120 @@
+@@ -139,3 +220,120 @@ impl Program for Background {
          Element::from(bg)
      }
  }
@@ -252,5 +254,3 @@ Subject: [PATCH] aero: add Windows 7 Superbar flat translucent Aero glass and
 +    let (h, s, _) = glass_hsv_from_accent([c.red, c.green, c.blue]);
 +    hsv_to_rgb(h, (s * 1.35).clamp(12.0, 82.0), 22.0)
 +}
--- 
-2.54.0

@@ -1,6 +1,8 @@
+diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+index 2047957..4c2d7f2 100644
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
-@@ -1036,6 +1036,31 @@
+@@ -1036,6 +1036,31 @@ where
                      crate::backend::render::wayland::aero_config::current_aero_config()
                          .0
                          .enabled;
@@ -32,7 +34,7 @@
                  let radii = match radii.unwrap_or([0; 4]) {
                      r if r.iter().any(|&v| v > 0) => r,
                      _ if aero_enabled => match inset_blur_rect {
-@@ -1106,16 +1131,9 @@
+@@ -1106,16 +1131,9 @@ where
                      && matches!(popup, PopupKind::Xdg(_))
                      && matches!(layer.layer(), Layer::Top | Layer::Overlay)
                      && aero_enabled
@@ -51,10 +53,11 @@
                  {
                      let shadow_elem = ShadowShader::popup_element(
                          renderer,
-diff -ruN before/src/backend/render/wayland/aero_popup_fade.rs src-tree/src/backend/render/wayland/aero_popup_fade.rs
+diff --git a/src/backend/render/wayland/aero_popup_fade.rs b/src/backend/render/wayland/aero_popup_fade.rs
+index c0a65d4..dd9458a 100644
 --- a/src/backend/render/wayland/aero_popup_fade.rs
 +++ b/src/backend/render/wayland/aero_popup_fade.rs
-@@ -14,6 +14,8 @@
+@@ -14,6 +14,8 @@ use std::{
      time::{Duration, Instant},
  };
  
@@ -63,7 +66,7 @@ diff -ruN before/src/backend/render/wayland/aero_popup_fade.rs src-tree/src/back
  use smithay::reexports::wayland_server::{
      Resource, Weak, backend::ObjectId, protocol::wl_surface::WlSurface,
  };
-@@ -33,6 +35,10 @@
+@@ -33,6 +35,10 @@ struct FadeState {
      entries: HashMap<ObjectId, FadeEntry>,
      awaiting: HashMap<ObjectId, (Weak<WlSurface>, Instant)>,
      seen_blur: HashMap<ObjectId, Weak<WlSurface>>,
@@ -74,7 +77,7 @@ diff -ruN before/src/backend/render/wayland/aero_popup_fade.rs src-tree/src/back
      animating: bool,
      final_frame_pending: bool,
  }
-@@ -42,6 +48,7 @@
+@@ -42,6 +48,7 @@ static STATE: LazyLock<Mutex<FadeState>> = LazyLock::new(|| {
          entries: HashMap::new(),
          awaiting: HashMap::new(),
          seen_blur: HashMap::new(),
@@ -82,7 +85,7 @@ diff -ruN before/src/backend/render/wayland/aero_popup_fade.rs src-tree/src/back
          animating: false,
          final_frame_pending: false,
      })
-@@ -76,6 +83,28 @@
+@@ -76,6 +83,28 @@ pub fn popup_awaiting_blur(
      false
  }
  

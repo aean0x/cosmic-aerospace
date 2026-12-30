@@ -1,6 +1,8 @@
+diff --git a/src/shell/mod.rs b/src/shell/mod.rs
+index e33083a..6507827 100644
 --- a/src/shell/mod.rs
 +++ b/src/shell/mod.rs
-@@ -425,7 +425,8 @@
+@@ -425,7 +425,8 @@ fn create_workspace(
          WorkspaceCapabilities::Activate
              | WorkspaceCapabilities::SetTilingState
              | WorkspaceCapabilities::Pin
@@ -10,7 +12,7 @@
      );
      Workspace::new(
          workspace_handle,
-@@ -465,7 +466,8 @@
+@@ -465,7 +466,8 @@ fn create_workspace_from_pinned(
          WorkspaceCapabilities::Activate
              | WorkspaceCapabilities::SetTilingState
              | WorkspaceCapabilities::Pin
@@ -20,9 +22,11 @@
      );
  
      if let Some(ref name) = pinned.name {
+diff --git a/src/wayland/handlers/workspace.rs b/src/wayland/handlers/workspace.rs
+index fc5c835..3e51b8d 100644
 --- a/src/wayland/handlers/workspace.rs
 +++ b/src/wayland/handlers/workspace.rs
-@@ -108,6 +108,27 @@
+@@ -108,6 +108,27 @@ impl WorkspaceHandler for State {
                          true,
                      );
                  }

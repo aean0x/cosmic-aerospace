@@ -8,10 +8,15 @@ Subject: [PATCH] panel: stop dirty_popup from dirtying Superbar and render popup
    `PanelSpace::render` so popup swaps and embedded-client frame callbacks
    do not wait behind a Superbar repaint when both are dirty on one tick.
 ---
+ cosmic-panel-bin/src/space/render.rs        | 139 ++++++++++++++++------------
+ cosmic-panel-bin/src/space/wrapper_space.rs |   2 -
+ 2 files changed, 78 insertions(+), 63 deletions(-)
+
 diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/render.rs
+index fc458e5..eda3d59 100644
 --- a/cosmic-panel-bin/src/space/render.rs
 +++ b/cosmic-panel-bin/src/space/render.rs
-@@ -128,6 +128,108 @@
+@@ -128,6 +128,84 @@ impl PanelSpace {
              });
  
          let clear_color = [0., 0., 0., 0.];
@@ -39,26 +44,14 @@ diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/r
 +
 +            let mut f = renderer.bind(p.popup.egl_surface.as_mut().unwrap())?;
 +
-+            let pad = p.popup.aero_frame_pad;
-+            let inner_loc = if pad > 0 {
-+                Point::<i32, Physical>::from((
-+                    (pad as f64 * self.scale).round() as i32,
-+                    (pad as f64 * self.scale).round() as i32,
-+                ))
-+            } else {
-+                Point::from((0, 0))
-+            };
-+            let mut elements: Vec<PanelRenderElement> = render_elements_from_surface_tree(
++            let elements: Vec<WaylandSurfaceRenderElement<_>> = render_elements_from_surface_tree(
 +                renderer,
 +                p.s_surface.wl_surface(),
-+                inner_loc,
++                (0, 0),
 +                self.scale,
 +                1.0,
 +                smithay::backend::renderer::element::Kind::Unspecified,
-+            )
-+            .into_iter()
-+            .map(PanelRenderElement::Wayland)
-+            .collect();
++            );
 +            if elements.is_empty() {
 +                // The embedded client has not committed its first content buffer yet.
 +                // Do not commit a blank c_popup frame: the compositor would display
@@ -74,18 +67,6 @@ diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/r
 +                    );
 +                }
 +                continue;
-+            }
-+            if pad > 0
-+                && let Some(frame_elem) = render_aero_popup_frame(
-+                    renderer,
-+                    &mut self.aero_popup_frame_cache,
-+                    p.popup.rectangle.size,
-+                    pad,
-+                    self.scale,
-+                    &self.colors.theme,
-+                )
-+            {
-+                elements.push(frame_elem);
 +            }
 +            let res = p.popup.damage_tracked_renderer.render_output(
 +                renderer,
@@ -120,7 +101,7 @@ diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/r
  
          if self.is_dirty && self.has_frame {
              let hovered_clients: HashSet<_> = self
-@@ -360,91 +446,6 @@
+@@ -360,67 +438,6 @@ impl PanelSpace {
                  self.has_frame = false;
              }
          }
@@ -148,38 +129,14 @@ diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/r
 -
 -            let mut f = renderer.bind(p.popup.egl_surface.as_mut().unwrap())?;
 -
--            let pad = p.popup.aero_frame_pad;
--            let inner_loc = if pad > 0 {
--                Point::<i32, Physical>::from((
--                    (pad as f64 * self.scale).round() as i32,
--                    (pad as f64 * self.scale).round() as i32,
--                ))
--            } else {
--                Point::from((0, 0))
--            };
--            let mut elements: Vec<PanelRenderElement> = render_elements_from_surface_tree(
+-            let elements: Vec<WaylandSurfaceRenderElement<_>> = render_elements_from_surface_tree(
 -                renderer,
 -                p.s_surface.wl_surface(),
--                inner_loc,
+-                (0, 0),
 -                self.scale,
 -                1.0,
 -                smithay::backend::renderer::element::Kind::Unspecified,
--            )
--            .into_iter()
--            .map(PanelRenderElement::Wayland)
--            .collect();
--            if pad > 0
--                && let Some(frame_elem) = render_aero_popup_frame(
--                    renderer,
--                    &mut self.aero_popup_frame_cache,
--                    p.popup.rectangle.size,
--                    pad,
--                    self.scale,
--                    &self.colors.theme,
--                )
--            {
--                elements.push(frame_elem);
--            }
+-            );
 -            let res = p.popup.damage_tracked_renderer.render_output(
 -                renderer,
 -                &mut f,
@@ -213,9 +170,10 @@ diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/r
          for subsurface in self.subsurfaces.iter_mut().filter(|subsurface| {
              subsurface.subsurface.dirty
 diff --git a/cosmic-panel-bin/src/space/wrapper_space.rs b/cosmic-panel-bin/src/space/wrapper_space.rs
+index 8b7db20..4667cb9 100644
 --- a/cosmic-panel-bin/src/space/wrapper_space.rs
 +++ b/cosmic-panel-bin/src/space/wrapper_space.rs
-@@ -995,8 +995,6 @@
+@@ -979,8 +979,6 @@ impl WrapperSpace for PanelSpace {
      }
  
      fn dirty_popup(&mut self, _dh: &DisplayHandle, s: &s_WlSurface) {

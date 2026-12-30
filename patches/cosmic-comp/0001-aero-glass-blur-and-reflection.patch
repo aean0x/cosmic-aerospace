@@ -5,19 +5,15 @@ Subject: [PATCH] aero: add Windows 7 Aero Glass blur colorization, parallax
  reflection, and corner glow
 
 ---
- src/backend/render/mod.rs                     |   3 +-
- .../render/shaders/aero_corner_glow.frag      |  92 +++
- src/backend/render/shaders/aero_glass.frag    | 170 ++++
- src/backend/render/shaders/aero_reflect.frag  | 100 +++
- src/backend/render/wayland/aero_config.rs     | 719 +++++++++++++++++
- src/backend/render/wayland/blur_effect.rs     | 754 +++++++++++++++---
- src/backend/render/wayland/mod.rs             |   1 +
- src/theme.rs                                  |  31 +
- 8 files changed, 1758 insertions(+), 112 deletions(-)
- create mode 100644 src/backend/render/shaders/aero_corner_glow.frag
- create mode 100644 src/backend/render/shaders/aero_glass.frag
- create mode 100644 src/backend/render/shaders/aero_reflect.frag
- create mode 100644 src/backend/render/wayland/aero_config.rs
+ src/backend/render/mod.rs                        |   3 +-
+ src/backend/render/shaders/aero_corner_glow.frag |  92 +++
+ src/backend/render/shaders/aero_glass.frag       | 170 ++++
+ src/backend/render/shaders/aero_reflect.frag     | 100 +++
+ src/backend/render/wayland/aero_config.rs        | 504 ++++++++++++
+ src/backend/render/wayland/blur_effect.rs        | 989 +++++++++++++++++++----
+ src/backend/render/wayland/mod.rs                |   1 +
+ src/theme.rs                                     |  31 +
+ 8 files changed, 1737 insertions(+), 153 deletions(-)
 
 diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
 index 9ad6158..eae8ac2 100644
@@ -42,7 +38,7 @@ index 9ad6158..eae8ac2 100644
  
 diff --git a/src/backend/render/shaders/aero_corner_glow.frag b/src/backend/render/shaders/aero_corner_glow.frag
 new file mode 100644
-index 0000000..b21b3d3
+index 0000000..f2a346f
 --- /dev/null
 +++ b/src/backend/render/shaders/aero_corner_glow.frag
 @@ -0,0 +1,92 @@
@@ -71,7 +67,7 @@ index 0000000..b21b3d3
 +uniform vec2 geo_size;
 +uniform vec4 corner_radius;
 +uniform mat3 input_to_geo;
-+uniform vec2 glow_tex_size;
++uniform vec2 glow_scale;
 +uniform vec4 strip_to_win;
 +
 +// Keep the Win7 corner bloom subtle so it blends with the glass instead of
@@ -121,8 +117,8 @@ index 0000000..b21b3d3
 +    vec2 win_px = coords_geo.xy * geo_size + strip_to_win.xy;
 +    float edge_x = min(win_px.x, max(strip_to_win.z - win_px.x, 0.0));
 +    vec2 t_uv = vec2(
-+        edge_x / max(glow_tex_size.x, 1.0),
-+        win_px.y / max(glow_tex_size.y, 1.0)
++        edge_x / max(glow_scale.x, 1.0),
++        win_px.y / max(glow_scale.y, 1.0)
 +    );
 +    if (t_uv.x < 0.0 || t_uv.y < 0.0 || t_uv.x > 1.0 || t_uv.y > 1.0) {
 +        discard;
@@ -140,7 +136,7 @@ index 0000000..b21b3d3
 +}
 diff --git a/src/backend/render/shaders/aero_glass.frag b/src/backend/render/shaders/aero_glass.frag
 new file mode 100644
-index 0000000..1c30c99
+index 0000000..553065d
 --- /dev/null
 +++ b/src/backend/render/shaders/aero_glass.frag
 @@ -0,0 +1,170 @@
@@ -422,7 +418,7 @@ index 0000000..6f20ddd
 +}
 diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
 new file mode 100644
-index 0000000..c16d390
+index 0000000..a8f6b9e
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_config.rs
 @@ -0,0 +1,504 @@
@@ -931,9 +927,10 @@ index 0000000..c16d390
 +
 +}
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
+index b8a7935..b7bd34c 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
-@@ -8,8 +8,8 @@
+@@ -8,8 +8,8 @@ use smithay::{
      backend::{
          allocator::Fourcc,
          renderer::{
@@ -944,7 +941,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
              element::{Element, Id, Kind, RenderElement},
              gles::{
                  GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
-@@ -27,12 +27,24 @@
+@@ -27,12 +27,24 @@ use smithay::{
  use tracing::trace;
  
  use crate::{
@@ -970,7 +967,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
  
  const NOISE: f32 = 0.03;
  const MAX_STEPS: usize = 15;
-@@ -83,6 +95,7 @@
+@@ -83,6 +95,7 @@ static BLUR_PARAMS: LazyLock<Vec<BlurParameters>> = LazyLock::new(|| {
  pub struct BlurShaders {
      down: GlesTexProgram,
      up: GlesTexProgram,
@@ -978,7 +975,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
  }
  
  impl BlurShaders {
-@@ -101,8 +114,33 @@
+@@ -101,8 +114,33 @@ impl BlurShaders {
                  UniformName::new("offset", UniformType::_1f),
              ],
          )?;
@@ -1013,7 +1010,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
      }
  
      pub fn get<R: AsGlowRenderer>(renderer: &R) -> Self {
-@@ -115,8 +153,191 @@
+@@ -115,8 +153,197 @@ impl BlurShaders {
      }
  }
  
@@ -1134,7 +1131,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
 +                UniformName::new("geo_size", UniformType::_2f),
 +                UniformName::new("corner_radius", UniformType::_4f),
 +                UniformName::new("input_to_geo", UniformType::Matrix3x3),
-+                UniformName::new("glow_tex_size", UniformType::_2f),
++                UniformName::new("glow_scale", UniformType::_2f),
 +                UniformName::new("strip_to_win", UniformType::_4f),
 +            ],
 +        )?;
@@ -1172,6 +1169,10 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
 +    pub enable_corner_glow: bool,
 +    pub window_alpha: f32,
 +    pub browser_tab_frost_height: f32,
++    /// Scale applied to the resolved corner glow opacity (light/dark theme parity).
++    pub corner_glow_scale: f32,
++    /// Full frame size used to map the corner glow sprite across a compositor-drawn popup frame.
++    pub glow_frame_size: Option<(f32, f32)>,
 +}
 +
 +impl Default for AeroContext {
@@ -1183,6 +1184,8 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
 +            enable_corner_glow: false,
 +            window_alpha: 1.0,
 +            browser_tab_frost_height: 0.0,
++            corner_glow_scale: 1.0,
++            glow_frame_size: None,
 +        }
 +    }
 +}
@@ -1206,7 +1209,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
  #[derive(Debug)]
  pub struct BlurState {
      pub id: Id,
-@@ -126,6 +347,10 @@
+@@ -126,6 +353,10 @@ pub struct BlurState {
      pub passes: usize,
      pub region: Vec<Rectangle<i32, Logical>>,
      pub commit: CommitCounter,
@@ -1217,7 +1220,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
  }
  
  unsafe impl Send for BlurState {}
-@@ -141,6 +366,10 @@
+@@ -141,6 +372,10 @@ impl Default for BlurState {
              passes: 0,
              region: Vec::new(),
              commit: CommitCounter::default(),
@@ -1228,7 +1231,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
          }
      }
  }
-@@ -151,8 +380,16 @@
+@@ -151,8 +386,16 @@ pub struct BlurElement {
      src: Size<f64, Buffer>,
      extended_offset: Point<f64, Logical>,
      geometry: Rectangle<f64, Logical>,
@@ -1245,7 +1248,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
      region: Vec<Rectangle<i32, Logical>>,
      offset: f64,
      passes: usize,
-@@ -174,13 +411,39 @@
+@@ -174,13 +417,39 @@ impl BlurElement {
              renderer,
              state,
              geometry,
@@ -1285,7 +1288,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
      pub fn from_surface<R: ImportAll + AsGlowRenderer>(
          renderer: &mut R,
          states: &SurfaceData,
-@@ -198,37 +461,73 @@
+@@ -198,37 +467,73 @@ impl BlurElement {
              .data_map
              .get_or_insert_threadsafe::<Mutex<BlurState>, _>(Default::default);
  
@@ -1368,7 +1371,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
          let geo_scale = {
              let Scale { x, y } = geo.size / extended_geo.size;
              Affine2::from_scale(Vec2::new(x as f32, y as f32)).inverse()
-@@ -242,48 +541,142 @@
+@@ -242,48 +547,142 @@ impl BlurElement {
          };
          let input_to_geo = Mat3::from(geo_scale * geo_translation);
  
@@ -1538,7 +1541,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
          if dirty {
              state.commit.increment();
          }
-@@ -293,9 +686,17 @@
+@@ -293,9 +692,17 @@ impl BlurElement {
              commit: state.commit,
              src,
              geometry,
@@ -1558,7 +1561,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
              offset: state.offset,
              passes: state.passes,
              region: region
-@@ -377,44 +778,71 @@
+@@ -377,44 +784,71 @@ where
          cache: &UserDataMap,
      ) -> Result<(), <R>::Error> {
          let transform = frame.transformation();
@@ -1655,7 +1658,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
          gles_frame.wait(&sync).map_err(R::from_gles_error)?;
  
          let mut textures = [&mut texture, &mut off_texture];
-@@ -422,6 +850,7 @@
+@@ -422,6 +856,7 @@ where
              gles_frame.renderer().as_mut(),
              &self.scaling_shaders,
              &mut textures,
@@ -1663,7 +1666,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
              self.offset,
              self.passes,
          )
-@@ -460,51 +889,251 @@
+@@ -460,51 +895,259 @@ where
              return Err(R::from_gles_error(GlesError::BlitError));
          };
          let texture_ref = texture.lock().unwrap();
@@ -1829,7 +1832,8 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
 +                        .map_err(R::from_gles_error)?;
 +                }
 +
-+                if self.aero_ctx.enable_corner_glow && balances.corner_glow_opacity > 0.0 {
++                let glow_opacity = balances.corner_glow_opacity * self.aero_ctx.corner_glow_scale;
++                if self.aero_ctx.enable_corner_glow && glow_opacity > 0.0 {
 +                    let glow_tex = if self.aero_ctx.active {
 +                        self.aero_assets.corner_glow_active.as_ref()
 +                    } else {
@@ -1837,6 +1841,13 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
 +                    };
 +                    if let Some(glow_tex) = glow_tex {
 +                        let gsize = glow_tex.size();
++                        let glow_scale = match self.aero_ctx.glow_frame_size {
++                            Some((fw, fh)) => (
++                                (fw * 0.48).clamp(64.0, gsize.w as f32),
++                                (fh * 0.45).clamp(48.0, gsize.h as f32),
++                            ),
++                            None => (gsize.w as f32, gsize.h as f32),
++                        };
 +                        let glow_uniforms = [
 +                            Uniform::new("geo_size", geo_size),
 +                            Uniform::new("corner_radius", corner_radii),
@@ -1847,7 +1858,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
 +                                    transpose: false,
 +                                },
 +                            ),
-+                            Uniform::new("glow_tex_size", (gsize.w as f32, gsize.h as f32)),
++                            Uniform::new("glow_scale", glow_scale),
 +                            Uniform::new("strip_to_win", strip_to_win),
 +                        ];
 +                        gles_frame
@@ -1858,7 +1869,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
 +                                &damage,
 +                                &[],
 +                                Transform::Normal,
-+                                balances.corner_glow_opacity,
++                                glow_opacity,
 +                                Some(&self.aero_assets.aero_corner_glow),
 +                                &glow_uniforms,
 +                            )
@@ -1937,7 +1948,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
          // We need to copy to a temporary texture to do an actual
          // render pass with `render_texture_from_to` to do the rotation.
          // dst is in screen space, but we just want to do a 1:1 copy in
-@@ -536,7 +1165,7 @@
+@@ -536,7 +1179,7 @@ fn blit_from_active_fb(
          let mut renderer = frame.renderer();
          let mut frame = renderer
              .as_mut()
@@ -1946,7 +1957,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
          frame.wait(&sync)?;
          Frame::render_texture_from_to(
              &mut frame,
-@@ -553,16 +1182,64 @@
+@@ -553,16 +1196,64 @@ fn blit_from_active_fb(
          std::mem::drop(tmp_texture);
          frame.finish()
      } else {
@@ -2020,7 +2031,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
      }
  }
  
-@@ -570,36 +1247,42 @@
+@@ -570,36 +1261,42 @@ fn render_blur(
      renderer: &mut GlesRenderer,
      shaders: &BlurShaders,
      textures: &mut [&mut GlesTexture; 2],
@@ -2082,7 +2093,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
              gl.TexParameteri(
                  ffi::TEXTURE_2D,
                  ffi::TEXTURE_WRAP_S,
-@@ -622,47 +1305,40 @@
+@@ -622,47 +1319,40 @@ fn render_blur(
              Some(&shaders.down),
              &[
                  Uniform::new("half_pixel", half_pixel),
@@ -2149,7 +2160,7 @@ diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayl
              gl.TexParameteri(
                  ffi::TEXTURE_2D,
                  ffi::TEXTURE_WRAP_S,
-@@ -685,16 +1361,11 @@
+@@ -685,16 +1375,11 @@ fn render_blur(
              Some(&shaders.up),
              &[
                  Uniform::new("half_pixel", half_pixel),

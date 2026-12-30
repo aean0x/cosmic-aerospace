@@ -19,7 +19,7 @@ index 87f0e80..69f95ba 100644
          match &self.element {
              CosmicMappedInternal::Window(w) => w.corner_radius(geometry_size, default_radius),
 diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
-index b7f3bdf..3cc11b5 100644
+index 065abe5..bd315f2 100644
 --- a/src/shell/element/window.rs
 +++ b/src/shell/element/window.rs
 @@ -301,6 +301,36 @@ impl CosmicWindowInternal {

@@ -261,22 +261,24 @@ write_config() {
   write_file "$ag/corner_glow_active_path" "\"$ASSETS/framecornereffect.png\""
   write_file "$ag/corner_glow_inactive_path" "\"$ASSETS/framecornereffect-unfocus.png\""
   write_file "$ag/csd_glass_app_ids" '["brave-browser", "brave-browser-beta", "brave-browser-nightly", "com.brave.browser", "io.github.ungoogled_software.ungoogled_chromium", "org.chromium.chromium", "com.google.chrome", "com.vivaldi.vivaldi", "com.microsoft.edge", "vivaldi", "vivaldi-stable", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "chromium", "chromium-browser", "google-chrome", "google-chrome-beta", "google-chrome-unstable", "firefox", "firefox-esr", "firefox-beta", "firefox-nightly", "firefox-devedition", "org.mozilla.firefox", "librewolf", "floorp", "zen", "zen-browser", "io.winspace.development", "io.winspace.development.native"]'
-  write_file "$ag/glass_layer_exclude_namespaces" '["Panel", "Dock", "panel", "dock", "cosmic-panel", "aero-panel", "aero-alttab", "aero-start", "aero-clock", "aero-clipboard", "aero-tasks", "aero-workspaces", "aero-show-desktop", "cosmic-workspaces", "cosmic-workspace-overview", "cosmic-greeter", "cosmic_launcher_dummy"]'
 
   seed_file_if_unset "$CFG/com.system76.CosmicComp/v1/edge_snap_threshold" '8'
   seed_file_if_unset "$CFG/com.system76.CosmicNotifications/v1/anchor" 'BottomRight'
   seed_file_if_unset "$CFG/com.system76.CosmicTerm/v1/font_name" '"Cascadia Mono"'
-  seed_file_if_unset "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_wings" 'Some((["com.aerospace.AeroStart", "com.aerospace.AeroTasks"], ["com.aerospace.AeroWorkspaces", "com.system76.CosmicAppletStatusArea", "com.system76.CosmicAppletNotifications", "com.system76.CosmicAppletBluetooth", "com.system76.CosmicAppletNetwork", "com.system76.CosmicAppletAudio", "com.system76.CosmicAppletBattery", "com.system76.CosmicAppletTiling", "com.aerospace.AeroClipboard", "com.aerospace.AeroClock", "com.aerospace.AeroShowDesktop"]))'
+  seed_file_if_unset "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_wings" 'Some((["com.aerospace.AeroStart", "com.aerospace.AeroTasks"], ["com.aerospace.AeroWorkspaces", "com.system76.CosmicAppletStatusArea", "com.system76.CosmicAppletBluetooth", "com.system76.CosmicAppletNetwork", "com.system76.CosmicAppletAudio", "com.system76.CosmicAppletBattery", "com.system76.CosmicAppletTiling", "com.aerospace.AeroClipboard", "com.aerospace.AeroClock", "com.aerospace.AeroShowDesktop"]))'
   seed_file_if_unset "$CFG/com.system76.CosmicPanel.Panel/v1/plugins_center" 'None'
 
   local WINGS="$CFG/com.system76.CosmicPanel.Panel/v1/plugins_wings"
   "$SED" -i -e 's/, *"com.aerospace.AeroWorkspaces"//g' -e 's/"com.aerospace.AeroWorkspaces", *//g' -e 's/"com.aerospace.AeroWorkspaces"//g' "$WINGS"
   "$SED" -i -e 's/\], *\[/], ["com.aerospace.AeroWorkspaces", /' -e 's/\], *\["com.aerospace.AeroWorkspaces", \]/], ["com.aerospace.AeroWorkspaces"]/' "$WINGS"
 
+  # Notifications live in AeroClock; drop the stock notification applet from existing panels.
+  "$SED" -i -e 's/, *"com.system76.CosmicAppletNotifications"//g' -e 's/"com.system76.CosmicAppletNotifications", *//g' -e 's/"com.system76.CosmicAppletNotifications"//g' "$WINGS"
+
   local qs_mark="$XDG_CFG/aerospace/.quick_settings_seeded"
   if [ -f "$WINGS" ] && [ ! -e "$qs_mark" ]; then
     local prev=com.system76.CosmicAppletStatusArea app
-    for app in com.system76.CosmicAppletNotifications com.system76.CosmicAppletBluetooth com.system76.CosmicAppletBattery com.system76.CosmicAppletTiling; do
+    for app in com.system76.CosmicAppletBluetooth com.system76.CosmicAppletBattery com.system76.CosmicAppletTiling; do
       if ! grep -q "\"$app\"" "$WINGS"; then
         if grep -q "\"$prev\"" "$WINGS"; then
           "$SED" -i "s/\"$prev\"/\"$prev\", \"$app\"/" "$WINGS"

@@ -1,5 +1,5 @@
 diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
-index 2a07e21..a52f435 100644
+index e7623e7..0d27830 100644
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
 @@ -29,7 +29,10 @@ use crate::{
@@ -334,7 +334,7 @@ index 2a07e21..a52f435 100644
          ],
      )?;
  
-@@ -953,9 +963,7 @@ where
+@@ -969,9 +979,7 @@ where
          .ok_or(OutputNoMode)?;
      let is_active_space = workspace.output == focused_output;
      let active_hint = if shell.active_hint
@@ -345,7 +345,7 @@ index 2a07e21..a52f435 100644
      {
          theme.cosmic().active_hint as u8
      } else {
-@@ -1033,9 +1041,7 @@ where
+@@ -1049,9 +1057,7 @@ where
                          (radii, inset_blur, has_buf)
                      });
                  let aero_enabled =
@@ -356,7 +356,7 @@ index 2a07e21..a52f435 100644
                  // A large popup that declares an inset blur rect shadows that rect. If the rect is
                  // absent on some frame (before the first blur commit, or on the close commit that
                  // drops the effect while the buffer is still mapped), reuse the last rect this
-@@ -1135,7 +1141,7 @@ where
+@@ -1151,7 +1157,7 @@ where
                      && let Some((shadow_geo, shadow_radii)) =
                          resolve_layer_popup_shadow(local_geo, surface_loc, shadow_blur_rect, radii)
                  {
@@ -365,7 +365,7 @@ index 2a07e21..a52f435 100644
                          renderer,
                          popup.wl_surface(),
                          namespace,
-@@ -1173,7 +1179,10 @@ where
+@@ -1189,7 +1195,10 @@ where
                          }
                      }
                      let shadow_ws: WorkspaceRenderElement<R> =
@@ -713,7 +713,7 @@ index 206f668..9cc5cb7 100644
  }
  
 diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
-index 10e6e95..7f259e4 100644
+index 0f0f204..c9effea 100644
 --- a/src/backend/render/wayland/aero_config.rs
 +++ b/src/backend/render/wayland/aero_config.rs
 @@ -1,7 +1,10 @@
@@ -728,7 +728,7 @@ index 10e6e95..7f259e4 100644
  
  use cosmic_config::{Config, CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry};
  use parking_lot::RwLock;
-@@ -162,24 +165,52 @@ impl AeroGlassConfig {
+@@ -161,24 +164,52 @@ impl AeroGlassConfig {
  
  #[derive(Clone, Debug)]
  pub struct LiveAeroConfig {
@@ -785,7 +785,7 @@ index 10e6e95..7f259e4 100644
          guard.generation = guard.generation.wrapping_add(1);
      }
      guard.generation
-@@ -203,7 +234,8 @@ pub fn update_cosmic_accent(rgb: [f32; 3]) -> bool {
+@@ -202,7 +233,8 @@ pub fn update_cosmic_accent(rgb: [f32; 3]) -> bool {
          return false;
      }
      guard.cosmic_accent = Some(clamped);
@@ -795,7 +795,7 @@ index 10e6e95..7f259e4 100644
          guard.generation = guard.generation.wrapping_add(1);
          true
      } else {
-@@ -211,20 +243,11 @@ pub fn update_cosmic_accent(rgb: [f32; 3]) -> bool {
+@@ -210,20 +242,11 @@ pub fn update_cosmic_accent(rgb: [f32; 3]) -> bool {
      }
  }
  
@@ -819,7 +819,7 @@ index 10e6e95..7f259e4 100644
  pub struct ResolvedAeroBalances {
      pub rgb: [f32; 3],
      pub color_alpha: f32,
-@@ -344,7 +367,7 @@ pub fn resolve_balances(
+@@ -343,7 +366,7 @@ pub fn resolve_balances(
      let (pb_i, sb_i, bb_i) = dwm_color_balances(cfg.intensity);
  
      let mut pb = pb_i as f32;
@@ -829,7 +829,7 @@ index 10e6e95..7f259e4 100644
      let mut al = if cfg.intensity < 26 {
          cfg.intensity as f32 / 255.0
 diff --git a/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
-index e5dea2f..e8c73ec 100644
+index a9e050c..759d436 100644
 --- a/src/backend/render/wayland/aero_layer_glass.rs
 +++ b/src/backend/render/wayland/aero_layer_glass.rs
 @@ -13,7 +13,6 @@
@@ -839,30 +839,17 @@ index e5dea2f..e8c73ec 100644
 -    backend::renderer::gles::element::PixelShaderElement,
      backend::renderer::{ImportAll, element::Id},
      reexports::wayland_server::protocol::wl_surface::WlSurface,
-     utils::{Logical, Point, Rectangle},
+     utils::{Logical, Point, Rectangle, Size},
 @@ -32,7 +31,7 @@ use crate::{
              blur_effect::{AeroContext, BlurElement, BlurState},
          },
      },
 -    shell::element::window::CosmicWindowRenderElement,
 +    shell::element::window::{HollowPixelShaderElement, CosmicWindowRenderElement},
+     wayland::handlers::corner_radius::surface_corners,
  };
  
- /// Logical padding (per side) of the standardized Aero glass popup frame (matches
-@@ -90,8 +89,10 @@ pub fn should_frame_layer(
-         return false;
-     }
-     let ns = namespace.trim();
--    let lower = ns.to_ascii_lowercase();
--    if lower.starts_with("aero-") || lower.starts_with("aero_") {
-+    if ["aero-", "aero_"].iter().any(|prefix| {
-+        ns.len() >= prefix.len()
-+            && ns.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
-+    }) {
-         return false;
-     }
-     !cfg
-@@ -170,20 +171,25 @@ where
+@@ -168,20 +167,25 @@ where
                  [0.0, 0.0, 0.0],
              ),
          ];
@@ -913,7 +900,7 @@ index dd9458a..b612825 100644
      let id = surface.id();
      st.awaiting.remove(&id);
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
-index 1ecaa5d..33cdfbb 100644
+index f1b6b83..35c8d9b 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
 @@ -1,6 +1,6 @@
@@ -947,7 +934,7 @@ index 1ecaa5d..33cdfbb 100644
              .expect("AeroAssets not initialized")
              .clone()
      }
-@@ -433,9 +433,10 @@ pub struct BlurElement {
+@@ -439,9 +439,10 @@ pub struct BlurElement {
      input_to_geo: Mat3,
      scaling_shaders: BlurShaders,
      render_shader: GlesTexProgram,
@@ -1069,7 +1056,7 @@ index 1ecaa5d..33cdfbb 100644
              let cap_size = tex.size();
              let active_w = self.src.w.max(1.0) as f32;
              let active_h = self.src.h.max(1.0) as f32;
-@@ -1064,13 +1094,11 @@ where
+@@ -1064,13 +1094,12 @@ where
              draw_res?;
  
              if self.aero_cfg.enabled && !damage.is_empty() {
@@ -1084,11 +1071,12 @@ index 1ecaa5d..33cdfbb 100644
 +                // `balances` is resolved at unit window alpha so `set_window_alpha` fades
 +                // reflection and corner glow with the popup alpha.
 +                let reflection_opacity = balances.reflection_opacity * alpha;
-+                let corner_glow_opacity = balances.corner_glow_opacity * alpha;
++                let corner_glow_opacity =
++                    balances.corner_glow_opacity * self.aero_ctx.corner_glow_scale * alpha;
                  let gles_frame =
                      BorrowMut::<GlesFrame>::borrow_mut(<R as AsGlowRenderer>::glow_frame_mut(frame));
                  let fb_size = gles_frame.output_size();
-@@ -1104,7 +1132,7 @@ where
+@@ -1104,7 +1133,7 @@ where
                  let browser_lum =
                      resolve_browser_luminescence(self.aero_ctx.browser_tab_frost_height);
  
@@ -1097,7 +1085,7 @@ index 1ecaa5d..33cdfbb 100644
                      && let Some(refl_tex) = self.aero_assets.reflection_tex.as_ref()
                  {
                      let refl_uniforms = [
-@@ -1162,14 +1190,14 @@ where
+@@ -1162,15 +1191,14 @@ where
                              &damage,
                              &[],
                              Transform::Normal,
@@ -1109,21 +1097,22 @@ index 1ecaa5d..33cdfbb 100644
                          .map_err(R::from_gles_error)?;
                  }
  
--                if self.aero_ctx.enable_corner_glow && balances.corner_glow_opacity > 0.0 {
+-                let glow_opacity = balances.corner_glow_opacity * self.aero_ctx.corner_glow_scale;
+-                if self.aero_ctx.enable_corner_glow && glow_opacity > 0.0 {
 +                if self.aero_ctx.enable_corner_glow && corner_glow_opacity > 0.0 {
                      let glow_tex = if self.aero_ctx.active {
                          self.aero_assets.corner_glow_active.as_ref()
                      } else {
-@@ -1208,7 +1236,7 @@ where
+@@ -1216,7 +1244,7 @@ where
                                  &glow_damage,
                                  &[],
                                  Transform::Normal,
--                                balances.corner_glow_opacity,
+-                                glow_opacity,
 +                                corner_glow_opacity,
                                  Some(&self.aero_assets.aero_corner_glow),
                                  &glow_uniforms,
                              )
-@@ -1444,7 +1472,12 @@ fn blit_from_active_fb(
+@@ -1452,7 +1480,12 @@ fn blit_from_active_fb(
              }
          }
          std::mem::drop(renderer);
@@ -1137,7 +1126,7 @@ index 1ecaa5d..33cdfbb 100644
      }
  }
  
-@@ -1467,7 +1500,6 @@ fn render_blur(
+@@ -1475,7 +1508,6 @@ fn render_blur(
  
      for i in 0..passes {
          let [src_tex, target_tex] = textures;
@@ -1145,7 +1134,7 @@ index 1ecaa5d..33cdfbb 100644
          let mut fb = renderer.bind(*target_tex)?;
  
          let raw_adj = active_size.downscale(1 << i);
-@@ -1478,27 +1510,18 @@ fn render_blur(
+@@ -1486,27 +1518,18 @@ fn render_blur(
              .to_physical(1);
  
          let mut frame = renderer.render(&mut fb, cap_phys, Transform::Normal)?;
@@ -1184,7 +1173,7 @@ index 1ecaa5d..33cdfbb 100644
          frame.render_texture_from_to(
              src_tex,
              Rectangle::from_size(adjusted_tex_size.to_f64()),
-@@ -1521,7 +1544,6 @@ fn render_blur(
+@@ -1529,7 +1552,6 @@ fn render_blur(
  
      for i in 0..passes {
          let [src_tex, target_tex] = textures;
@@ -1192,7 +1181,7 @@ index 1ecaa5d..33cdfbb 100644
          let mut fb = renderer.bind(*target_tex)?;
  
          let raw_adj = active_size.downscale(1 << (passes - i));
-@@ -1533,28 +1555,19 @@ fn render_blur(
+@@ -1541,28 +1563,19 @@ fn render_blur(
  
          let mut frame = renderer.render(&mut fb, cap_phys, Transform::Normal)?;
          if i + 1 < passes {
@@ -1394,7 +1383,7 @@ index f5f57a5..21318d9 100644
                      true
                  };
 diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
-index 4bd3632..e8a7325 100644
+index 87452a2..b393e6c 100644
 --- a/src/shell/element/window.rs
 +++ b/src/shell/element/window.rs
 @@ -4,7 +4,6 @@ use crate::{
@@ -1562,7 +1551,7 @@ index 4bd3632..e8a7325 100644
                  csd_top_h,
                  p.is_activated(),
                  m,
-@@ -949,19 +973,10 @@ impl CosmicWindow {
+@@ -951,19 +975,10 @@ impl CosmicWindow {
          //    white bevel, as smodglow does on Windows 7. The glow centre is transparent, so
          //    the button face stays visible while the halo spills outside.
          {
@@ -1583,7 +1572,7 @@ index 4bd3632..e8a7325 100644
                      return Vec::new();
                  }
                  let (frame_loc, rects) = if has_ssd {
-@@ -1028,7 +1043,7 @@ impl CosmicWindow {
+@@ -1030,7 +1045,7 @@ impl CosmicWindow {
                          phys,
                          tex.clone(),
                          1,
@@ -1592,7 +1581,7 @@ index 4bd3632..e8a7325 100644
                          Some((progress * alpha).clamp(0.0, 1.0)),
                          None,
                          Some(Size::<i32, Logical>::from((
-@@ -1038,10 +1053,11 @@ impl CosmicWindow {
+@@ -1040,10 +1055,11 @@ impl CosmicWindow {
                          None,
                          Kind::Unspecified,
                      );
@@ -1607,7 +1596,7 @@ index 4bd3632..e8a7325 100644
                              Uniform::new(
                                  "bordertop",
                                  (super::aero_decorations::CAPTION_GLOW_SMT * scale.y) as f32,
-@@ -1059,7 +1075,7 @@ impl CosmicWindow {
+@@ -1061,7 +1077,7 @@ impl CosmicWindow {
                                  (tsize.w as f32, tsize.h as f32),
                              ),
                          ],
@@ -1616,7 +1605,7 @@ index 4bd3632..e8a7325 100644
                      push_above(CosmicWindowRenderElement::CaptionGlow(elem));
                  }
              }
-@@ -1073,15 +1089,20 @@ impl CosmicWindow {
+@@ -1075,15 +1091,20 @@ impl CosmicWindow {
              let dark_a = if activated { 0.62 } else { 0.38 } * alpha;
              let white_a = if activated { 0.55 } else { 0.35 } * alpha;
  
@@ -1644,7 +1633,7 @@ index 4bd3632..e8a7325 100644
              )));
  
              if outer_geo.size.w > 2 && outer_geo.size.h > 2 {
-@@ -1090,15 +1111,20 @@ impl CosmicWindow {
+@@ -1092,15 +1113,20 @@ impl CosmicWindow {
                      outer_geo.size - Size::from((2, 2)),
                  );
                  let inner_radii = radii.map(|r| r.saturating_sub(1));
@@ -1672,7 +1661,7 @@ index 4bd3632..e8a7325 100644
                  )));
              }
  
-@@ -1109,15 +1135,20 @@ impl CosmicWindow {
+@@ -1111,15 +1137,20 @@ impl CosmicWindow {
                      outer_geo.loc + Point::from((m.left - 1, m.top - 1)),
                      Size::from((cw + 2, ch + 2)),
                  );
@@ -1700,7 +1689,7 @@ index 4bd3632..e8a7325 100644
                  )));
  
                  if m.left >= 2 && m.top >= 2 {
-@@ -1125,15 +1156,20 @@ impl CosmicWindow {
+@@ -1127,15 +1158,20 @@ impl CosmicWindow {
                          outer_geo.loc + Point::from((m.left - 2, m.top - 2)),
                          Size::from((cw + 4, ch + 4)),
                      );
@@ -1728,7 +1717,7 @@ index 4bd3632..e8a7325 100644
                      )));
                  }
              }
-@@ -1148,15 +1184,20 @@ impl CosmicWindow {
+@@ -1150,15 +1186,20 @@ impl CosmicWindow {
              let dark_a = if activated { 0.62 } else { 0.38 } * alpha;
              let white_a = if activated { 0.55 } else { 0.35 } * alpha;
  
@@ -1756,7 +1745,7 @@ index 4bd3632..e8a7325 100644
              )));
  
              if outer_geo.size.w > 2 && outer_geo.size.h > 2 {
-@@ -1165,30 +1206,41 @@ impl CosmicWindow {
+@@ -1167,30 +1208,41 @@ impl CosmicWindow {
                      outer_geo.size - Size::from((2, 2)),
                  );
                  let inner_radii = csd_radii.map(|r| r.saturating_sub(1));
@@ -1813,7 +1802,7 @@ index 4bd3632..e8a7325 100644
              )));
          }
  
-@@ -1250,6 +1302,16 @@ fn csd_browser_titlebar_height(
+@@ -1252,6 +1304,16 @@ fn csd_browser_titlebar_height(
              .cached_state
              .get::<smithay::wayland::compositor::SurfaceAttributes>();
          let reg = attrs.current().opaque_region.as_ref()?;
@@ -1830,7 +1819,7 @@ index 4bd3632..e8a7325 100644
          let (added, subtracted): (Vec<_>, Vec<_>) = reg
              .rects
              .iter()
-@@ -1261,7 +1323,6 @@ fn csd_browser_titlebar_height(
+@@ -1263,7 +1325,6 @@ fn csd_browser_titlebar_height(
              added_rects,
              subtracted.into_iter().map(|(_, rect)| rect),
          );
@@ -1838,7 +1827,7 @@ index 4bd3632..e8a7325 100644
          opaque
              .into_iter()
              .filter_map(|r| r.intersection(client_geo))
-@@ -1666,8 +1727,8 @@ impl CosmicWindow {
+@@ -1668,8 +1729,8 @@ impl CosmicWindow {
                  let Some(next) = Focus::under_with_margins(&p.window, margins, location) else {
                      if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
                          caption_changed = true;
@@ -1848,7 +1837,7 @@ index 4bd3632..e8a7325 100644
                      return;
                  };
  
-@@ -1694,7 +1755,9 @@ impl CosmicWindow {
+@@ -1696,7 +1757,9 @@ impl CosmicWindow {
                      p.pressed_caption = None;
                      caption_changed = true;
                  }
@@ -1859,7 +1848,7 @@ index 4bd3632..e8a7325 100644
  
                  let cursor_state = seat.user_data().get::<CursorState>().unwrap();
                  cursor_state.lock().unwrap().set_shape(next.cursor_shape());
-@@ -1823,8 +1886,8 @@ impl PointerTarget<State> for CosmicWindow {
+@@ -1825,8 +1888,8 @@ impl PointerTarget<State> for CosmicWindow {
              let _previous = p.swap_focus(None);
              if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
                  cleared_hover = true;
@@ -1869,7 +1858,7 @@ index 4bd3632..e8a7325 100644
          });
          if cleared_hover {
              self.0.force_update();
-@@ -2101,13 +2164,239 @@ impl WaylandFocus for CosmicWindow {
+@@ -2103,13 +2166,239 @@ impl WaylandFocus for CosmicWindow {
      }
  }
  
@@ -2112,7 +2101,7 @@ index 4bd3632..e8a7325 100644
      Window(SurfaceRenderElement<R>),
  }
  
-@@ -2299,7 +2588,19 @@ where
+@@ -2301,7 +2590,19 @@ where
                      cache,
                  )
              }
@@ -2133,7 +2122,7 @@ index 4bd3632..e8a7325 100644
                  RenderElement::<GlowRenderer>::draw(
                      elem,
                      R::glow_frame_mut(frame),
-@@ -2324,7 +2625,10 @@ where
+@@ -2326,7 +2627,10 @@ where
                  elem.underlying_storage(renderer.glow_renderer_mut())
              }
              CosmicWindowRenderElement::FrameBlur(elem) => elem.underlying_storage(renderer),
@@ -2145,7 +2134,7 @@ index 4bd3632..e8a7325 100644
                  elem.underlying_storage(renderer.glow_renderer_mut())
              }
              CosmicWindowRenderElement::Window(elem) => elem.underlying_storage(renderer),
-@@ -2355,7 +2659,17 @@ where
+@@ -2357,7 +2661,17 @@ where
              CosmicWindowRenderElement::FrameBlur(elem) => {
                  <BlurElement as RenderElement<R>>::capture_framebuffer(elem, frame, src, dst, cache)
              }
@@ -2164,7 +2153,7 @@ index 4bd3632..e8a7325 100644
                  RenderElement::<GlowRenderer>::capture_framebuffer(
                      elem,
                      R::glow_frame_mut(frame),
-@@ -2712,6 +3026,7 @@ std::thread_local! {
+@@ -2714,6 +3028,7 @@ std::thread_local! {
  }
  
  static LAST_CSD_GLOW_WINDOW: std::sync::Mutex<Option<CosmicWindow>> = std::sync::Mutex::new(None);
@@ -2172,7 +2161,7 @@ index 4bd3632..e8a7325 100644
  
  fn record_csd_caption_hit(
      win: CosmicWindow,
-@@ -2730,25 +3045,32 @@ pub fn begin_csd_caption_hit_test() {
+@@ -2732,25 +3047,32 @@ pub fn begin_csd_caption_hit_test() {
  
  pub fn finish_csd_caption_hit_test() {
      let hit = CURRENT_CSD_CAPTION_HIT.with(|cell| cell.borrow_mut().take());
@@ -2213,7 +2202,7 @@ index 4bd3632..e8a7325 100644
          }
      }
  }
-@@ -2758,8 +3080,8 @@ impl CosmicWindow {
+@@ -2760,8 +3082,8 @@ impl CosmicWindow {
          self.0.with_program(|p| {
              if p.hovered_caption != next {
                  p.hovered_caption = next;

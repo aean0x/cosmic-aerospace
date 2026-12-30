@@ -5,7 +5,7 @@
 
 use crate::preview_layout::{
     DEFAULT_PREVIEW_THUMB_H, DEFAULT_PREVIEW_THUMB_W, PREVIEW_CARD_GAP_RATIO, PREVIEW_CARD_PAD_H,
-    PREVIEW_HEADER_H, PREVIEW_HEADER_SPACING, PREVIEW_OUTER_PAD_H_RATIO, PREVIEW_THUMB_FRAME_BORDER,
+    PREVIEW_HEADER_H, PREVIEW_HEADER_SPACING, PREVIEW_THUMB_FRAME_BORDER,
 };
 
 /// Workspace preview cards are 20 % smaller than the `aero-tasks` window preview cards.
@@ -31,7 +31,6 @@ pub struct WorkspacePopoverLayout {
     pub thumb_w: f32,
     pub thumb_h: f32,
     pub gap: f32,
-    pub pad: f32,
     pub popup_w: f32,
     pub popup_h: f32,
 }
@@ -55,10 +54,9 @@ pub fn workspace_popover_layout(count: usize, collapsed: bool) -> WorkspacePopov
     let inset = ((PREVIEW_THUMB_FRAME_BORDER + PREVIEW_CARD_PAD_H) * k).round();
     let (thumb_w, thumb_h) = (card_w - 2.0 * inset, card_h - 2.0 * inset);
     let gap = (DEFAULT_PREVIEW_THUMB_W * PREVIEW_CARD_GAP_RATIO * k).round().max(6.0);
-    let pad = (DEFAULT_PREVIEW_THUMB_W * PREVIEW_OUTER_PAD_H_RATIO * k).round().max(6.0);
-    let popup_w = 2.0 * pad + cols as f32 * card_w + (cols as f32 - 1.0) * gap;
-    let popup_h = 2.0 * pad + rows as f32 * card_h + (rows as f32 - 1.0) * gap;
-    WorkspacePopoverLayout { cols, rows, card_w, card_h, thumb_w, thumb_h, gap, pad, popup_w, popup_h }
+    let popup_w = cols as f32 * card_w + (cols as f32 - 1.0) * gap;
+    let popup_h = rows as f32 * card_h + (rows as f32 - 1.0) * gap;
+    WorkspacePopoverLayout { cols, rows, card_w, card_h, thumb_w, thumb_h, gap, popup_w, popup_h }
 }
 
 /// Right-click submenu label for a "workspaces visible" count choice (`0` follows the compositor).

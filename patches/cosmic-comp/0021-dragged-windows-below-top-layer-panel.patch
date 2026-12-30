@@ -1,6 +1,8 @@
+diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
+index 5f8d60b..e7623e7 100644
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
-@@ -916,6 +916,22 @@
+@@ -916,6 +916,22 @@ where
          &mut |elem| elements.push(elem),
      );
  
@@ -23,7 +25,7 @@
      let shell = shell.read();
      let overview = shell.overview_mode();
      let (resize_mode, resize_indicator) = shell.resize_mode();
-@@ -1325,6 +1341,9 @@
+@@ -1334,6 +1350,9 @@ where
                  });
              }
              Stage::Sticky(layout) => {
@@ -33,7 +35,7 @@
                  let alpha = match &overview.0 {
                      OverviewMode::Started(_, started) => {
                          (1.0 - (Instant::now().duration_since(*started).as_millis()
-@@ -1389,6 +1408,9 @@
+@@ -1398,6 +1417,9 @@ where
                  );
              }
              Stage::Workspace { workspace, offset } => {
@@ -43,7 +45,7 @@
                  workspace.render(
                      renderer,
                      last_active_seat,
-@@ -1416,6 +1438,10 @@
+@@ -1425,6 +1447,10 @@ where
          ControlFlow::Continue(())
      })?;
  
