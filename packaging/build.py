@@ -174,7 +174,7 @@ def rewrite_store_paths(stage: Path) -> None:
                 p.write_text(text, encoding="utf-8")
 
 
-def stage_release(src_root: Path, bin_dir: Path, stage: Path, version: str) -> None:
+def stage_release(src_root: Path, bin_dir: Path, stage: Path, version: str, libs_dir: Path | None = None) -> None:
     """Build the complete root tree from aerospace-src binaries and Nix assets."""
     if stage.exists():
         remove_tree(stage)
@@ -187,6 +187,16 @@ def stage_release(src_root: Path, bin_dir: Path, stage: Path, version: str) -> N
     ], cwd=REPO)
 
     shutil.copytree(REPO / "packaging/rootfs", stage, dirs_exist_ok=True, symlinks=True)
+
+    if libs_dir is not None:
+        if not (libs_dir / "libdisplay-info.so.3").is_file():
+            raise SystemExit(f"build: missing bundled libdisplay-info.so.3 in {libs_dir}")
+        dst_lib = stage / "usr/lib/aerospace/lib"
+        dst_lib.mkdir(parents=True, exist_ok=True)
+        for lib in libs_dir.iterdir():
+            if lib.is_file():
+                shutil.copy2(lib, dst_lib / lib.name)
+                os.chmod(dst_lib / lib.name, 0o644)
 
     copy_tree_deref(glass_out / "share/aerospace", stage / "usr/share/aerospace")
     copy_tree_deref(glass_out / "share/themes/Win7Aero", stage / "usr/share/themes/Win7Aero")
@@ -410,7 +420,10 @@ def main() -> None:
     stage.add_argument("--bin-dir", required=True, help="cargo release binary directory")
     stage.add_argument("--stage", required=True, help="destination root tree")
     stage.add_argument("--version", required=True, help="package version for generated docs")
-    stage.set_defaults(func=lambda a: stage_release(Path(a.src), Path(a.bin_dir), Path(a.stage), a.version))
+    stage.add_argument("--libs", default="", help="bundled runtime libraries directory")
+    stage.set_defaults(func=lambda a: stage_release(
+        Path(a.src), Path(a.bin_dir), Path(a.stage), a.version,
+        Path(a.libs) if a.libs else None))
 
     pkg = sub.add_parser("package", help="package one family from a verified release tarball")
     pkg.add_argument("--manifest", required=True)

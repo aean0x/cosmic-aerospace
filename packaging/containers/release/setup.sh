@@ -18,7 +18,7 @@ for c in chown chgrp dpkg-statoverride; do
 done
 apt-get update -qq
 apt-get install -y --no-install-recommends \
-  build-essential pkg-config git curl ca-certificates xz-utils patch just rustc cargo file \
+  build-essential pkg-config git curl ca-certificates xz-utils patch just rustc cargo file patchelf \
   libssl-dev libwayland-dev libwayland-cursor0 libwayland-egl-backend-dev \
   libxkbcommon-dev libxkbcommon-x11-dev libudev-dev libinput-dev libseat-dev \
   libgbm-dev libegl1-mesa-dev libgles2-mesa-dev libdisplay-info-dev \

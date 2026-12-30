@@ -95,7 +95,7 @@ echo "build-binaries: staging release tree"
 rm -rf "$OUT_DIR/stage"
 python3 "$ROOT/packaging/build.py" stage \
   --src "$SRC_OUT" --bin-dir "$OUT_DIR/target/release" --stage "$OUT_DIR/stage" \
-  --version "$VERSION"
+  --version "$VERSION" --libs "$OUT_DIR/target/aerospace-libs"
 
 TARBALL_NAME="aerospace-${VERSION}-x86_64.tar.zst"
 TARBALL="$OUT_DIR/dist/$TARBALL_NAME"

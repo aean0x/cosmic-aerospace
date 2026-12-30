@@ -170,6 +170,34 @@ def main() -> None:
         log(f"strip {p.name}")
         run(["strip", "--strip-unneeded", str(p)])
 
+    # Arch rolling ships libdisplay-info 0.4 (soname 4); Pop/Fedora/openSUSE
+    # ship 0.3 (soname 3). Carry the 0.3 runtime library for cosmic-comp and
+    # give that binary a private $ORIGIN/../lib RPATH so one portable build runs
+    # on every supported family.
+    libs_dir = TARGET_DIR / "aerospace-libs"
+    libs_dir.mkdir(parents=True, exist_ok=True)
+    ldd_out = subprocess.run(["ldd", str(release / "cosmic-comp")],
+                             capture_output=True, text=True, check=True).stdout
+    lib_path = None
+    for line in ldd_out.splitlines():
+        if "libdisplay-info.so.3 =>" in line:
+            lib_path = Path(line.split("=>", 1)[1].strip().split()[0])
+            break
+    if lib_path is None or not lib_path.is_file():
+        raise SystemExit(f"build_inside: could not resolve libdisplay-info.so.3: {ldd_out}")
+    shutil.copy2(lib_path, libs_dir / "libdisplay-info.so.3")
+    for p in sorted(release.iterdir()):
+        if not p.is_file() or p.is_symlink() or not os.access(p, os.X_OK):
+            continue
+        with open(p, "rb") as f:
+            if f.read(4) != b"\x7fELF":
+                continue
+        needed = subprocess.run(["patchelf", "--print-needed", str(p)],
+                                capture_output=True, text=True, check=True).stdout.splitlines()
+        if "libdisplay-info.so.3" in needed:
+            log(f"set RPATH on {p.name}")
+            run(["patchelf", "--set-rpath", "$ORIGIN/../lib", str(p)])
+
     log("ALL BUILT")
 
 
