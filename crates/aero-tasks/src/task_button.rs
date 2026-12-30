@@ -77,15 +77,12 @@ fn tile_glow(w: u32, h: u32, active: bool) -> image::Handle {
     static CACHE: LazyLock<Mutex<HashMap<(u32, u32, bool), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
     ui::cached_rgba(&CACHE, (w, h, active), 32, w, h, || render_tile_glass_glow_rgba(w, h, active))
 }
-fn hot_glow(w: u32, h: u32, cx: f32, rgb: [u8; 3], int: f32) -> image::Handle {
-    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, u8, [u8; 3], u8), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+fn hot_glow(w: u32, h: u32, cx: f32, rgb: [u8; 3]) -> image::Handle {
+    static CACHE: LazyLock<Mutex<HashMap<(u32, u32, u8, [u8; 3]), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
     let xs = f32::from(HOT_TRACK_X_STEPS);
-    let (cq, iq) = (
-        (cx.clamp(0.0, 1.0) * xs).round() as u8,
-        (int.clamp(0.0, 1.0) * 32.0).round() as u8,
-    );
-    ui::cached_rgba(&CACHE, (w, h, cq, rgb, iq), 256, w, h, || {
-        render_hot_track_rgba(w, h, f32::from(cq) / xs, rgb, f32::from(iq) / 32.0)
+    let cq = (cx.clamp(0.0, 1.0) * xs).round() as u8;
+    ui::cached_rgba(&CACHE, (w, h, cq, rgb), 256, w, h, || {
+        render_hot_track_rgba(w, h, f32::from(cq) / xs, rgb, 1.0)
     })
 }
 fn running_bg() -> Background { vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.22)), (0.48, mix8(SKY_GLASS_PRESET.rgb, WHITE, 0.68, 0.12)), (1.0, mix8(SKY_GLASS_PRESET.rgb, BLACK, 0.74, 0.18))]) }
@@ -110,10 +107,15 @@ fn bar<'a>(w: f32, h: f32, bg: Background) -> Element<'a, Message> {
 }
 
 pub fn view_task_button<'a>(group: &'a TaskGroup, spec: ButtonSpec) -> Element<'a, Message> {
-    view_task_button_parts(group.icon_name.as_str(), group.dominant_rgb, spec)
+    view_task_button_inner(group.task_icon_handle(spec.icon_size), group.dominant_rgb, spec)
 }
 
 pub fn view_task_button_parts<'a>(icon_name: &'a str, dominant_rgb: [u8; 3], spec: ButtonSpec) -> Element<'a, Message> {
+    let icon_handle = aero_common::icons::icon_handle(icon_name, spec.icon_size, &["utilities-terminal", "application-x-executable"]);
+    view_task_button_inner(icon_handle, dominant_rgb, spec)
+}
+
+fn view_task_button_inner<'a>(icon_handle: widget::icon::Handle, dominant_rgb: [u8; 3], spec: ButtonSpec) -> Element<'a, Message> {
     let (running, active, hov, flash, launch, drag) = (spec.running, spec.active, spec.hovered, spec.flash_intensity > 0.01, spec.launching, spec.is_dragging);
     let urgent = spec.urgent_intensity > 0.01 && !active;
     let show_glass = running || hov || flash || launch || urgent || drag;
@@ -126,7 +128,7 @@ pub fn view_task_button_parts<'a>(icon_name: &'a str, dominant_rgb: [u8; 3], spe
     let content_w = spec.content_width.map_or(mw, |cw| if use_sliver { (cw - sw).max(16.0) } else { cw }).max(mw);
     let is_clipped = spec.content_width.is_some() && mw + 0.25 < content_w;
 
-    let icon: Element<'a, Message> = widget::icon::icon(aero_common::icons::icon_handle(icon_name, spec.icon_size, &["utilities-terminal", "application-x-executable"])).size(spec.icon_size).into();
+    let icon: Element<'a, Message> = widget::icon::icon(icon_handle).size(spec.icon_size).into();
     let inner_content: Element<'a, Message> = if let Some(title) = spec.label {
         let sz = spec.label_font_size;
         let halo = container(ui::txt1(title.clone(), sz, Color::from_rgba(0.0, 0.0, 0.0, 0.14), false, true)).padding(Padding::new(0.0).top(0.5).left(0.5)).width(Length::Fill);
@@ -171,17 +173,25 @@ pub fn view_task_button_parts<'a>(icon_name: &'a str, dominant_rgb: [u8; 3], spe
             .class(box_class(Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.44)), (0.55, Color::from_rgba(1.0, 1.0, 1.0, 0.16)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.0))])), Color::TRANSPARENT, 0.0, r));
         layers.push(container(g).width(Length::Fixed(mw)).height(Length::Fixed(bh)).padding(Padding::new(0.0).top(1.0)).align_x(Horizontal::Center).align_y(Vertical::Top).into());
     } else {
-        let base_glow = if urgent { Some(hot_glow(wu, hu, 0.5, aero_palette::ATTENTION_PUMPKIN_RGB, (0.40 + 0.55 * spec.urgent_intensity).clamp(0.0, 1.0))) }
-            else if launch { Some(hot_glow(wu, hu, 0.5, dominant_rgb, 0.85)) }
-            else if running { Some(tile_glow(wu, hu, active)) } else { None };
-        if let Some(h) = base_glow {
-            layers.push(image(h).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).into());
+        let base_glow: Option<(image::Handle, f32)> = if urgent {
+            Some((hot_glow(wu, hu, 0.5, aero_palette::ATTENTION_PUMPKIN_RGB), (0.40 + 0.55 * spec.urgent_intensity).clamp(0.0, 1.0)))
+        } else if launch {
+            Some((hot_glow(wu, hu, 0.5, dominant_rgb), 0.85))
+        } else if running {
+            Some((tile_glow(wu, hu, active), 1.0))
+        } else {
+            None
+        };
+        if let Some((h, op)) = base_glow {
+            layers.push(image(h).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).opacity(op).into());
         }
         if let Some((cx, opacity)) = spec.hover_glow {
-            layers.push(image(hot_glow(wu, hu, cx, dominant_rgb, 0.92)).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).opacity(opacity).into());
+            layers.push(image(hot_glow(wu, hu, cx, dominant_rgb)).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).opacity((0.92 * opacity).clamp(0.0, 1.0)).into());
         }
     }
-    if flash { layers.push(image(hot_glow(wu, hu, 0.5, SKY_GLASS_PRESET.rgb, (spec.flash_intensity * 0.96).clamp(0.0, 1.0))).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).into()); }
+    if flash {
+        layers.push(image(hot_glow(wu, hu, 0.5, SKY_GLASS_PRESET.rgb)).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).opacity((spec.flash_intensity * 0.96).clamp(0.0, 1.0)).into());
+    }
 
     if show_glass && tp == TilePosition::Single {
         if mw >= 4.0 {
