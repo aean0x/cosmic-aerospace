@@ -5,3 +5,8 @@ addFilter("no-changelogname-tag")
 addFilter("not-listed-as-documentation")
 # The theme intentionally ships duplicate icon/sound assets across themes.
 addFilter("files-duplicated-waste")
+# libdisplay-info.so.3 is a private RPATH library for cosmic-comp, not a system
+# ldconfig library; it is outside the loader cache by design.
+addFilter("library-without-ldconfig-postin")
+addFilter("library-without-ldconfig-postun")
+addFilter("missing-hash-section")

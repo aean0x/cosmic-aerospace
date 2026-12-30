@@ -293,6 +293,12 @@ def write_nfpm_config(target: dict, stage: Path, out_yaml: Path, version: str) -
             entry = {"src": str(p), "dst": rel_abs}
             if rel.startswith("etc/"):
                 entry["type"] = "config"
+            # Fedora/openSUSE rpmlint requires shared libraries to be executable,
+            # while Debian lintian rejects executable shared libraries. Keep the
+            # tarball/deb/Arch mode 0644 and set 0755 only for rpm.
+            if (target["package_format"] == "rpm"
+                    and rel.startswith("usr/lib/aerospace/lib/")):
+                entry["file_info"] = {"mode": "0o755"}
             contents.append(entry)
     cfg = {
         "name": "cosmic-aerospace",
@@ -324,6 +330,10 @@ def write_nfpm_config(target: dict, stage: Path, out_yaml: Path, version: str) -
         lines.append("    dst: " + json.dumps(entry["dst"]))
         if entry.get("type"):
             lines.append(f"    type: {entry['type']}")
+        if entry.get("file_info"):
+            lines.append("    file_info:")
+            for fk, fv in entry["file_info"].items():
+                lines.append(f"      {fk}: {fv}")
     out_yaml.write_text("\n".join(lines) + "\n")
 
 
