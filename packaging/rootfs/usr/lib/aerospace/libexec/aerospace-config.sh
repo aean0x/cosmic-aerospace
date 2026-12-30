@@ -164,16 +164,10 @@ sh_sync_gtk_css() {
       fi
     done
   }
+  # GTK 3 palette lives inside Win7Aero (PRIORITY_THEME=200); the strip loop above
+  # purges any legacy AERO-WIN7-GTK3-PALETTE block from user GTK CSS.
   inject_css gtk-3.0 AERO-WIN7-CSD-GLASS "$ASSETS/gtk-aero-csd-glass.css"
   inject_css gtk-4.0 AERO-WIN7-GTK4-SSD "$ASSETS/gtk4-aero-ssd.css"
-  for t in "$XDG_CFG/gtk-3.0/gtk.css" "$XDG_CFG/gtk-4.0/cosmic/light.css" "$XDG_CFG/gtk-4.0/cosmic/dark.css" "$XDG_CFG/gtk-4.0/gtk.css"; do
-    [ -f "$t" ] || continue
-    rt="$(readlink -f "$t" 2>/dev/null || printf '%s' "$t")"
-    [ -w "$rt" ] || continue
-    grep -q 'AERO-WIN7-GTK3-PALETTE' "$rt" && continue
-    printf '\n' >>"$rt"
-    cat "$ASSETS/gtk3-aero-palette.css" >>"$rt"
-  done
 }
 
 sh_sync_qt_appearance() {
@@ -367,13 +361,14 @@ flatpak_theme() {
   record_path "$XDG_DATA/icons/Win7OS-cursors"
   record_path "$XDG_DATA/fonts/aerospace"
   record_path "$HOME/.local/share/flatpak/overrides/global"
-  if [ ! -d "$theme_dst" ] || [ ! -f "$theme_dst/.aerospace-theme-stamp" ]; then
+  local stamp="distro v2 $(cksum "$SYS_SHARE/themes/Win7Aero/gtk-3.0/gtk.css" "$SYS_SHARE/themes/Win7Aero/gtk-3.0/gtk-dark.css" "$SYS_SHARE/themes/Win7Aero/gtk-4.0/gtk.css" 2>/dev/null | tr '\n' ';')"
+  if [ ! -d "$theme_dst" ] || [ "$(cat "$theme_dst/.aerospace-theme-stamp" 2>/dev/null || true)" != "$stamp" ]; then
     rm -rf "$theme_dst"
     mkdir -p "$theme_dst/assets"
     cp -R --no-dereference --no-preserve=mode "$SYS_SHARE/themes/Win7Aero/." "$theme_dst/"
     cp -R --no-dereference --no-preserve=mode "$ASSETS/adw-gtk3/adw-gtk3" "$ASSETS/adw-gtk3/adw-gtk3-dark" "$theme_dst/assets/"
     cp -R --no-dereference --no-preserve=mode "$ASSETS/captions" "$theme_dst/assets/"
-    printf 'distro v1\n' >"$theme_dst/.aerospace-theme-stamp"
+    printf '%s\n' "$stamp" >"$theme_dst/.aerospace-theme-stamp"
   fi
   deref_store_links "$theme_dst"
   "$SED" -i -E "s|file:///nix/store/[^/]*/share/themes/|file://$theme_dst/assets/|g; s|file:///nix/store/[^/]*/share/aerospace/captions/|file://$theme_dst/assets/captions/|g" "$theme_dst"/gtk-3.0/gtk*.css "$theme_dst"/gtk-4.0/gtk*.css

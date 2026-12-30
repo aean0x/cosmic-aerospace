@@ -1,18 +1,17 @@
 /* AERO-WIN7-GTK3-PALETTE */
-/* Fluent 2 -> Aero homogenous palette for GTK 3 apps (Win7Aero / adw-gtk3 base).
- * See reference/FLUENT_AERO_DESIGN.md, "Fluent 2 -> Aero homogenous color translation".
+/* Fluent 2 -> Aero homogenous light palette for GTK 3 apps (Win7Aero / adw-gtk3 base).
+ * Lives ONLY in Win7Aero/gtk-3.0/gtk.css (PRIORITY_THEME=200) so apps with their own
+ * themes (e.g. GIMP 3 at PRIORITY_APPLICATION=600) override it cleanly and keep their
+ * native menubar/toolbar/canvas colors.
  *
- * Accent source: @accent_color, the live COSMIC accent that COSMIC writes into
- * gtk-4.0/cosmic/{light,dark}.css (gtk-3.0/gtk.css links to the active one). Every
- * homogenous colour is a mix()/alpha() of it, so changing the COSMIC accent re-tints
- * GTK 3 apps; no literal blue. Light rules come first; the dark rules follow between
- * the @media (prefers-color-scheme: dark) block. GTK 3 has no prefers-color-scheme support, so it
- * ignores that block and keeps the light rules, matching the light Win7Aero GTK 3 theme.
- * Text colours are never changed. CSD browser titlebars (headerbar.header-bar,
- * Chromium/Brave/Firefox) are excluded so gtk-aero-csd-glass.css keeps drawing them.
- * Dialogs, popovers and menus keep their opaque surfaces. */
+ * Every surface derives dynamically from upstream adw-gtk3 semantic tokens
+ * (@headerbar_bg_color, @window_bg_color, @view_bg_color, @headerbar_fg_color) mixed
+ * with COSMIC's live @accent_color (inherited through GtkStyleCascade from
+ * ~/.config/gtk-3.0/gtk.css, falling back to adw-gtk3's @accent_color when absent).
+ * CSD browser titlebars (headerbar.header-bar) are excluded so gtk-aero-csd-glass.css
+ * keeps drawing them. */
 
-@AERO_GTK3_PALETTE@
+@AERO_GTK3_PALETTE_LIGHT@
 
 @AERO_SMODGLOW_GTK3@
 

@@ -6,7 +6,6 @@ let
   qtScrollbarsQss = "${assetsDir}/qt-aero-scrollbars.qss";
   qtGlobalQss = "${assetsDir}/qt-aero-global.qss";
   qtAccentAwk = ../../scripts/qt-aero-accent.awk;
-  gtk3AeroPaletteCss = "${assetsDir}/gtk3-aero-palette.css";
   gtkCsdGlassCss = "${assetsDir}/gtk-aero-csd-glass.css";
   firefoxUserChromeCss = "${assetsDir}/firefox-aero-userChrome.css";
   gtk4AeroSsdCss = "${assetsDir}/gtk4-aero-ssd.css";
@@ -122,23 +121,11 @@ let
         if [ -w "$rt" ] && ! grep -q "$2" "$rt"; then printf '\n' >> "$rt"; cat "$3" >> "$rt"; fi
       done
     }
-    # Append the GTK 3 palette (light rules + a prefers-color-scheme dark block that GTK 3 ignores)
-    # to every GTK stylesheet COSMIC maintains, including the one gtk-3.0/gtk.css links to.
-    inject_gtk3_palette() {
-      local rt
-
-      for t in "$XDG_CFG/gtk-3.0/gtk.css" "$XDG_CFG/gtk-4.0/cosmic/light.css" "$XDG_CFG/gtk-4.0/cosmic/dark.css" "$XDG_CFG/gtk-4.0/gtk.css"; do
-        [ -f "$t" ] || continue; rt="$(readlink -f "$t" 2>/dev/null || printf '%s' "$t")"
-        [ -w "$rt" ] || continue
-        if grep -q 'AERO-WIN7-GTK3-PALETTE' "$rt"; then continue; fi
-
-        printf '\n' >> "$rt"
-        cat "${gtk3AeroPaletteCss}" >> "$rt"
-      done
-    }
+    # GTK 3 palette lives inside the Win7Aero theme (PRIORITY_THEME=200) so apps with
+    # their own themes (e.g. GIMP 3 at PRIORITY_APPLICATION=600) are never overridden
+    # at PRIORITY_USER=800; the strip loop above purges any legacy user-CSS palette block.
     inject_css gtk-3.0 AERO-WIN7-CSD-GLASS "${gtkCsdGlassCss}"
     inject_css gtk-4.0 AERO-WIN7-GTK4-SSD "${gtk4AeroSsdCss}"
-    inject_gtk3_palette
     ${lib.optionalString cfg.clients.gtk.enable ''
       XDG_DATA="''${XDG_DATA_HOME:-$HOME/.local/share}"; flatpak_assets="$XDG_DATA/themes/${common.themeNames.gtk}/assets"
       for f in "$XDG_CFG"/gtk-{3,4}.0/gtk.css* "$XDG_CFG"/gtk-{3,4}.0/cosmic/*.css*; do
