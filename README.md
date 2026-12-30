@@ -98,7 +98,7 @@ The overlay supplies the patched COSMIC components and Aerospace assets; module 
 
 NixOS uses the flake above. The flake advertises the public Cachix cache `cosmic-aerospace` with trusted key `cosmic-aerospace.cachix.org-1:bEOORXpTEiM8F99TLXvnGBNH8uO0cPzewX/ESB0JYBU=` (set `nix.settings.trusted-public-keys` if your Nix ignores `nixConfig`). Push after a build with `scripts/push-cache.sh`. Overriding the `nixpkgs` input with `follows` causes cache misses.
 
-Distro packages are built without recompiling: `packaging/build-binaries.sh` compiles once on the build host, keys the tarball by the `aerospace-src` NAR hash, uploads a draft release asset, and writes `packaging/release-manifest.json`; the release workflow (on `v*` tags pointing at `main` commits) finds and reuses the existing tarball for that hash, packages `.deb`/`.rpm`/pacman with nfpm, runs lintian/rpmlint/namcap and per-family `ldd` checks, signs each package with the release key (public key `packaging/release-signing-key.asc`, fingerprint `C00F0FC7E60D89B5356FE75FB33625267F54CC8D`; verify with `gpg --import packaging/release-signing-key.asc && gpg --verify <pkg>.asc <pkg>`), and attaches artifacts to the release; it never compiles and fails if the keyed tarball is missing. Local: `scripts/distro-install/build.sh all` and `packaging/check-release.sh`.
+Distro packages (`.deb`, `.rpm`, pacman) are published on tagged releases from `main` and signed with the release key (`packaging/release-signing-key.asc`, fingerprint `C00F0FC7E60D89B5356FE75FB33625267F54CC8D`; verify with `gpg --import packaging/release-signing-key.asc && gpg --verify <pkg>.asc <pkg>`). Local packaging: `scripts/distro-install/build.sh all` and `packaging/check-release.sh`.
 
 ## Distro support
 
@@ -127,4 +127,4 @@ All VM proof is x86_64 only; aarch64 is not validated. Release inputs: `packagin
 - **Desktop:** [COSMIC](https://system76.com/cosmic) by System76.
 - Glass textures, sounds, cursors, fonts, and further provenance: [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt).
 
-Contributors and coding agents: start with [`AGENTS.md`](AGENTS.md).
+Contributors and coding agents: start with [`AGENTS.md`](AGENTS.md); upstream patch ledger: [`upstream.md`](upstream.md).

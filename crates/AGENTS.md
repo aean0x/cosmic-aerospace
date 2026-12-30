@@ -1,34 +1,27 @@
 # AGENTS.md — Rust COSMIC Applets (`crates/`)
 
-Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before editing any crate.
+Read root `AGENTS.md`, `reference/PERFORMANCE_GUIDE.md`, and `.agents/skills/aero-design-reference/SKILL.md` before editing any crate.
 
 ## Crate map
 
 | Crate | Responsibility |
 | --- | --- |
-| `crates/aero-common/` | Shared core (`lib.rs`: tracing, Wayland subscription/layer-shell macros, atomic config IO), DWM colorization (`dwm.rs`, `color.rs`), config & pins (`config.rs`, `tasks_config.rs`, `pins.rs`, `panel.rs`), UI & glass (`ui.rs`, `glass_tile.rs`, `context_menu.rs`, `radial_glow.rs`, `preview_glass.rs`, `preview_layout.rs`, `workspace_preview.rs`, `animation.rs`, `icons.rs`), IPC & capture (`peek.rs`, `minimize.rs`, `screencopy.rs`, `process.rs`) |
-| `crates/aero-start/` | Distro Start orb (300ms fade, click-close grace), Cinnamon-inspired 3-column Evolved Aero Start Menu v2, `pop-launcher` IPC search, XDG catalog/places/recent files, `--toggle` socket, power rail |
-| `crates/aero-tasks/` | Superbar task pills, `CombineWhenFull` grouping, 1:1 smooth drag-to-reorder (`reorder.rs`), live thumbnail strip (shared `aero_common::preview_layout`), Wayland toplevel management (`wayland.rs`, capture via `aero_common::screencopy`) |
+| `crates/aero-common/` | Shared core (`lib.rs`: tracing via `init_tracing!()`, Wayland subscription/layer-shell macros, atomic config IO), DWM colorization (`dwm.rs`, `color.rs`), config & pins (`config.rs`, `tasks_config.rs`, `pins.rs`, `panel.rs`), UI & glass (`ui.rs`, `glass_tile.rs`, `context_menu.rs`, `radial_glow.rs`, `preview_glass.rs`, `preview_layout.rs`, `workspace_preview.rs`, `animation.rs`, `icons.rs`), IPC & capture (`peek.rs`, `minimize.rs`, `screencopy.rs`, `process.rs`) |
+| `crates/aero-start/` | Distro Start orb, 3-column Evolved Aero Start Menu, `pop-launcher` IPC search, XDG catalog/places/recent files, `--toggle` socket, power rail |
+| `crates/aero-tasks/` | Superbar task pills, `CombineWhenFull` grouping, drag-to-reorder, live thumbnail strip, Wayland toplevel management |
 | `crates/aero-clock/` | Tray clock, calendar popup, and notifications center/puck |
-| `crates/aero-show-desktop/` | Right-edge Show Desktop / Aero Peek sliver with native `wlr-layer-shell` bottom-right Fitts corner hitbox (`corner_hitbox.rs`) |
-| `crates/aero-workspaces/` | Superbar recessed Aero glass workspace tiles (auto-follow up to 4 + overflow icon, hover preview, ext-workspace activate/scroll) |
-| `crates/aero-alttab/` | Resident Windows 7 Aero Alt-Tab switcher daemon & overlay (live screencopy thumbnails via `aero-common::screencopy`, MRU order) |
-| `crates/aero-clipboard/` | Aero glass clipboard history tray applet (pin/delete/clear, `wl-paste` watcher, shared `ui::tray_hover_handle`) |
+| `crates/aero-show-desktop/` | Right-edge Show Desktop / Aero Peek sliver with bottom-right `wlr-layer-shell` Fitts corner hitbox |
+| `crates/aero-workspaces/` | Superbar recessed Aero glass workspace tiles (auto-follow + overflow, hover preview, ext-workspace activate/scroll) |
+| `crates/aero-alttab/` | Resident Aero Alt-Tab switcher daemon & fullscreen overlay (live screencopy thumbnails, MRU order) |
+| `crates/aero-clipboard/` | Aero glass clipboard history tray applet (`wl-paste` watcher, pin/delete/clear) |
 
-## Non-negotiables for `crates/`
+## Crate invariants
 
-1. **Reuse `aero-common` first:** Never duplicate DWM colorization math, accent parsing, context-menu styling, radial glow rendering, Peek signaling, animation easing, preview glass frames, preview card layout/styling, or screencopy thumbnail capture in an individual applet. Follow `reference/PERFORMANCE_GUIDE.md`.
-2. **Inherit DPI, density, and context-menu colors from COSMIC:** Never hardcode fixed pixel assumptions that break HiDPI scaling, and never override COSMIC's context-menu surface/text tokens with static mismatched colors.
-3. **Never fork `libcosmic`:** Work within upstream `libcosmic` / `CosmicTheme/v2` APIs. Note missing theme tokens (e.g., 2-stop gradients, hover borders) as upstream contribution candidates in the PR body.
-4. **Live accent & dark-mode parity:** Prefer `aero_common::dwm::glass_overlay_stops(accent)` and live COSMIC theme tokens over hardcoded static blue-teal flyout gradients.
-5. **Respect asset sign-off gates:** Prefer vector/shader/CSS icons and borders; never commit an AI-upscaled bitmap asset without explicit owner side-by-side (**Original vs. New**) approval.
+1. **Reuse `aero-common` first:** Never duplicate DWM colorization, accent parsing, tracing setup (`aero_common::init_tracing!()` is enforced by `scripts/proofread.sh` Gate 7), context menus, glow, Peek/minimize IPC, easing, preview cards, or screencopy in an individual applet.
+2. **Submit popup content only:** `cosmic-comp` draws the universal Aero glass frame around floating layer popups. Only `aero-alttab` uses `preview_glass_frame`, and self-glassed popups (Start menu) opt out with a nonzero protocol corner radius.
+3. **Inherit COSMIC tokens & follow `PERFORMANCE_GUIDE.md`:** Never hardcode DPI/scale, context-menu surface/text colors, or fixed blue tint; use `wgpu` for animated/resized surfaces (except `aero-tasks` static-opacity partial-damage path).
 
 ## Verify
 
-- **Never run `cargo build` or `cargo test` on `belpointe-lenovo`.**
-- On `nix-pc` only:
-  ```bash
-  cargo test --workspace
-  nix build .#aero-applets
-  ```
-- For visible panel/menu/taskbar changes, capture an isolated nested-session screenshot via `scripts/stage2-visual-loop/` verifying DPI scaling and context-menu color inheritance.
+- Never run `cargo` or `nix build` on an edit-only host.
+- On `nix-pc` only: `cargo test --workspace` and `nix build .#aero-applets`, plus an isolated nested screenshot via `scripts/stage2-visual-loop/` for visible UI changes.
