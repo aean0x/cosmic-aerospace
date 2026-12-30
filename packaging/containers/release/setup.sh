@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
-# Build the Pop!_OS 26.04 ABI builder image (Ubuntu 26.04 + Pop release repo).
+# Build the single pinned Ubuntu 26.04 (glibc 2.43) release compiler image.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-cp /keys/pop-archive-keyring.gpg /usr/share/keyrings/pop-archive-keyring.gpg
-cat >/etc/apt/sources.list.d/pop-os.list <<'LIST'
-deb [signed-by=/usr/share/keyrings/pop-archive-keyring.gpg] http://apt.pop-os.org/release resolute main
-LIST
 echo 'APT::Sandbox::User "root";' >/etc/apt/apt.conf.d/99sandbox
 printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
 chmod +x /usr/sbin/policy-rc.d
@@ -18,7 +14,7 @@ for c in chown chgrp dpkg-statoverride; do
 done
 apt-get update -qq
 apt-get install -y --no-install-recommends \
-  build-essential pkg-config git curl ca-certificates just rustc cargo file \
+  build-essential pkg-config git curl ca-certificates patch just rustc cargo file \
   libssl-dev libwayland-dev libwayland-cursor0 libwayland-egl-backend-dev \
   libxkbcommon-dev libxkbcommon-x11-dev libudev-dev libinput-dev libseat-dev \
   libgbm-dev libegl1-mesa-dev libgles2-mesa-dev libdisplay-info-dev \

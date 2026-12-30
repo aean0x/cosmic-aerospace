@@ -73,7 +73,6 @@ NixOS configuration:
 ```nix
 {
   inputs.aerospace.url = "github:aean0x/cosmic-aerospace";
-
   outputs = { nixpkgs, aerospace, ... }: {
     nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
@@ -90,13 +89,16 @@ NixOS configuration:
 Home Manager (per-user theme, GTK/Qt, Firefox, and sound setup):
 
 ```nix
-{
-  imports = [ aerospace.homeManagerModules.default ];
-  programs.aerospace.enable = true;
-}
+{ imports = [ aerospace.homeManagerModules.default ]; programs.aerospace.enable = true; }
 ```
 
 The overlay supplies the patched COSMIC components and Aerospace assets; module options live under `programs.aerospace`.
+
+## Install
+
+NixOS uses the flake above. The flake advertises the public Cachix cache `cosmic-aerospace`; its public key is TODO until the cache is created (set `nix.settings.trusted-public-keys` if your Nix ignores `nixConfig`). Push after a nix-pc build with `scripts/push-cache.sh`. Overriding the `nixpkgs` input with `follows` causes cache misses.
+
+Distro packages are built without recompiling: `packaging/build-binaries.sh` compiles once on nix-pc, uploads a draft release asset and writes `packaging/release-manifest.json`; the release workflow (on `v*` tags) verifies the asset, packages `.deb`/`.rpm`/pacman with nfpm, runs lintian/rpmlint/namcap and per-family `ldd` checks, signs with repository secret `RELEASE_GPG_PRIVATE_KEY` (optional `RELEASE_GPG_PASSPHRASE`/`RELEASE_GPG_KEY_ID`), and attaches artifacts to the release. Local: `scripts/distro-install/build.sh all` and `packaging/check-release.sh`.
 
 ## Distro support
 
@@ -115,7 +117,7 @@ The overlay supplies the patched COSMIC components and Aerospace assets; module 
 | Other orb distros | — | native | Untested inference: alpine, gentoo, slackware, solus, void |
 | Generic Linux | — | — | `cosmic` fallback orb |
 
-All VM proof is x86_64 only; aarch64 is not validated. Build inputs: `packaging/build.py <target>`. Orb mapping: `packaging/orb-support.toml`.
+All VM proof is x86_64 only; aarch64 is not validated. Release inputs: `packaging/build-binaries.sh`; orb mapping: `packaging/orb-support.toml`.
 
 ## Credits & license
 

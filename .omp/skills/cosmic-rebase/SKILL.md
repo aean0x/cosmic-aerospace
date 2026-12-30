@@ -40,22 +40,21 @@ Compile on the build host only (never an edit-only host):
 ```bash
 bash scripts/proofread.sh
 nix flake check --no-build
-nix build .#aero-applets .#cosmic-comp .#cosmic-panel .#cosmic-workspaces-epoch .#cosmic-settings .#cosmic-files
-scripts/distro-install/build.sh pop-26.04
-scripts/distro-install/build.sh arch
-scripts/distro-install/build.sh fedora
-scripts/distro-install/build.sh opensuse
+nix build .#aerospace-src
+packaging/build-binaries.sh --no-upload
+scripts/distro-install/build.sh all
+packaging/check-release.sh
 ```
 
-Compare applet output trees with the previous build for unexpected package changes. Read the build log; do not add host packages or use host root networking to fix a container failure.
+`aerospace-src` and the overlays read the same `packaging/patches.toml` and `packaging/sha256sums.json`; the release compile container is Ubuntu 26.04 (glibc 2.43, oldest supported baseline). Compare the staged tree and package sizes with the previous build. Read the build log; do not add host packages or use host root networking to fix a container failure. After a nix-pc deploy/build, push outputs with `scripts/push-cache.sh` (token from `CACHIX_AUTH_TOKEN` or `~/.config/cachix`).
 
 Then smoke all four x86_64 families with the exact artifacts using `.omp/skills/distro-vm-testing/SKILL.md`:
 
 ```bash
-scripts/distro-test-env/smoke-aerospace.sh pop-cosmic ~/vm/aerospace-test/packaging/dist/cosmic-aerospace_0.1.0_1_amd64.deb
-scripts/distro-test-env/smoke-aerospace.sh arch ~/vm/aerospace-test/packaging/dist/cosmic-aerospace-0.1.0-1-x86_64.pkg.tar.zst
-scripts/distro-test-env/smoke-aerospace.sh fedora ~/vm/aerospace-test/packaging/dist/cosmic-aerospace-0.1.0-1.fedora.x86_64.rpm
-scripts/distro-test-env/smoke-aerospace.sh opensuse ~/vm/aerospace-test/packaging/dist/cosmic-aerospace-0.1.0-1.opensuse.x86_64.rpm
+scripts/distro-test-env/smoke-aerospace.sh pop-cosmic ~/vm/aerospace-test/release/packages/cosmic-aerospace_0.1.0_1_amd64.deb
+scripts/distro-test-env/smoke-aerospace.sh arch ~/vm/aerospace-test/release/packages/cosmic-aerospace-0.1.0-1-x86_64.pkg.tar.zst
+scripts/distro-test-env/smoke-aerospace.sh fedora ~/vm/aerospace-test/release/packages/cosmic-aerospace-0.1.0-1.fedora.x86_64.rpm
+scripts/distro-test-env/smoke-aerospace.sh opensuse ~/vm/aerospace-test/release/packages/cosmic-aerospace-0.1.0-1.opensuse.x86_64.rpm
 ```
 
 Each must pass the visual taskbar/start-orb pixel check, private-vs-stock session checks, clean uninstall (`packages.diff`/`paths.diff` empty), and `user-restore-ok`. Refresh pinned cloud-image checksums if an image rotated, and rebuild the baseline before rerunning smoke. Update `upstream.md` (patch counts, rows, highest-leverage asks) after patch changes; update the README support matrix only if supported families change. Commit as `aean <3682177+aean0x@users.noreply.github.com>`; use one PR per change and provide the smoke result paths and disk report.

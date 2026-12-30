@@ -2,7 +2,6 @@ id = "fedora"
 distro = "Fedora Linux 45 (COSMIC)"
 package_format = "rpm"
 package_arch = "x86_64"
-container_image = "localhost/fedora-builder:45"
 base_image = "docker.io/library/fedora:45"
 runtime_deps = [
   "avahi-libs",

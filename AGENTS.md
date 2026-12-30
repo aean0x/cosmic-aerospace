@@ -23,7 +23,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | change compositor glass, SSD frames, captions, animations, Peek, or shadows | `patches/cosmic-comp/` |
 | change the Superbar background or unified tray hover framing | `patches/cosmic-panel/` |
 | change COSMIC app header-bar behavior (SSD close-button hide) | `patches/cosmic-apps/` |
-| share Nix option tables, session vars, GTK settings, systemd user units, glass config fields, asset sources, or iced vendored patches | `nix/lib/common.nix`; `nix/lib/icon-aliases.nix`; `nix/lib/iced-patch.nix` |
+| share Nix option tables, session vars, GTK settings, systemd user units, glass config fields, asset sources, patch lists, or iced vendored patches | `nix/lib/common.nix`; `nix/lib/icon-aliases.nix`; `nix/lib/patches.nix`; `nix/lib/iced-patch.nix`; `nix/pkgs/aerospace-src.nix` |
 | wire theme tokens, activation, GTK/Qt/sound themes, or module options | `nix/modules/{nixos,home-manager}.nix`; `nix/lib/cosmic-config-writer.nix`; `nix/overlays.nix`; `nix/pkgs/{aero-applets,aero-glass-assets,atp-assets}.nix` |
 | generate/change GTK/Qt/Firefox CSS, theme RON, caption, orb, or icon assets | `assets/config/render-assets.py`; `assets/config/`; `assets/captions/`; `assets/orbs/`; `assets/icons/` |
 | look up Aero/DWM design constants and guardrails | `.agents/skills/aero-design-reference/SKILL.md` |
@@ -31,6 +31,7 @@ Before adding a helper, color/DWM math routine, panel widget, Nix config helper,
 | verify glass borders, GTK/browser titlebar seams, taskbar parity, or caption hover glows, or whether a frame has an Aero glass border at all (mathematical pixel checks, corner-anchored) | `scripts/stage2-visual-loop/glass_seam_verify.py` (`--check seam,taskbar-parity,caption-glow,glass-border,freshness`; tests: `scripts/stage2-visual-loop/test_glass_seam_verify.py`) |
 | re-film the product demo | `scripts/demo-video/` |
 | test distro VM installs or rebase COSMIC Epoch | `.omp/skills/distro-vm-testing/SKILL.md`; `.omp/skills/cosmic-rebase/SKILL.md` |
+| build portable release binaries/packages, run release checks, or push the Nix cache | `packaging/build-binaries.sh`; `packaging/build.py`; `packaging/check-release.sh`; `scripts/push-cache.sh`; `.github/workflows/release.yml` |
 
 ## Reuse & Lean Codebase Rules
 

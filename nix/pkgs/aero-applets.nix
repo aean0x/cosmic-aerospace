@@ -2,17 +2,9 @@
 
 let
   manifestData = builtins.fromTOML (builtins.readFile ../../packaging/manifest.toml);
-  patchData = builtins.fromTOML (builtins.readFile ../../packaging/patches.toml);
-  aeroApplets =
-    let found = builtins.filter (c: c.name == "aero-applets") patchData.components;
-    in if found == [ ] then throw "packaging/patches.toml: missing component aero-applets" else builtins.head found;
-  vendoredPatches = subdir:
-    map (p: ../../patches + "/${p}")
-      (lib.concatMap (v:
-        if v.project == "libcosmic" && (v.subdir or "") == subdir then (v.patches or [ ]) else [ ])
-        (aeroApplets.vendored or [ ]));
-  icedPatches = vendoredPatches "iced";
-  libcosmicPatches = vendoredPatches "";
+  patches = import ../lib/patches.nix { inherit lib; root = ../..; };
+  icedPatches = patches.vendoredPatches "aero-applets" "libcosmic" "iced";
+  libcosmicPatches = patches.vendoredPatches "aero-applets" "libcosmic" "";
 in
 rustPlatform.buildRustPackage {
   pname = "aerospace-applets";

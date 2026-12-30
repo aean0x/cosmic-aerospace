@@ -5,7 +5,7 @@ description: "Use when COSMIC Aerospace needs a real distro VM or cleanup: test 
 
 # Distro VM testing
 
-Use a VM for a COSMIC Epoch rebase; session/greetd, systemd or user-unit changes; package layout or dependency changes; and new distros. Do **not** use a VM for routine rebuilds: compile and package in the pinned project-local builder containers (`scripts/distro-install/build.sh <target>`). Scope is **x86_64 only**; never validate aarch64.
+Use a VM for a COSMIC Epoch rebase; session/greetd, systemd or user-unit changes; package layout or dependency changes; and new distros. Do **not** use a VM for routine releases: compile once on nix-pc with `packaging/build-binaries.sh` (Ubuntu 26.04 / glibc 2.43 container) and package with `scripts/distro-install/build.sh all` or CI. Scope is **x86_64 only**; never validate aarch64.
 
 ## Images and commands
 
@@ -31,18 +31,16 @@ Each image directory owns `fetch.sh`, `build.sh`, `image.conf`, and `set-session
 
 ## Package and smoke loop
 
-Build first, then smoke the exact artifact:
+Build the portable binaries once, package without compiling, then smoke the exact artifact:
 
 ```bash
-scripts/distro-install/build.sh pop-26.04     # packaging/dist/cosmic-aerospace_0.1.0_1_amd64.deb
-scripts/distro-install/build.sh arch          # ...-0.1.0-1-x86_64.pkg.tar.zst
-scripts/distro-install/build.sh fedora        # ...-0.1.0-1.fedora.x86_64.rpm
-scripts/distro-install/build.sh opensuse      # ...-0.1.0-1.opensuse.x86_64.rpm
-
+packaging/build-binaries.sh                   # one compile; draft release + release-manifest.json
+scripts/distro-install/build.sh all           # packages from the manifest tarball
+packaging/check-release.sh                    # lintian/rpmlint/namcap + per-family ldd containers
 scripts/distro-test-env/smoke-aerospace.sh <image> <package-file> [outdir]
 ```
 
-`build.sh` uses project-local rootless Podman (`scripts/distro-install/podman.sh`) and shared cargo cache. If the container prints `ALL BUILT` and then exits nonzero, the compile is done: run `build.sh <target> --skip-build` to stage/package from `target-<id>/release`; rebuild only if packaging actually needs new binaries. `--skip-build` is never a substitute for the first compile.
+`build-binaries.sh` builds the `aerospace-src` flake output in project-local rootless Podman, stages the `/usr/lib/aerospace` tree, and writes `packaging/release-manifest.json`. `build.py` verifies the tarball SHA-256 before nfpm packaging. Per-distro compile containers are retired; the release workflow packages only and never runs cargo or nix builds.
 
 `smoke-aerospace.sh` resets the VM, installs with the family's package manager (`dpkg`/apt, `pacman`, `dnf`, `zypper`), launches `/usr/lib/aerospace/bin/cosmic-aerospace-session`, verifies private comp/panel and app activation, records `aerospace-session.png`, launches private Files and Settings, switches to stock `start-cosmic`, records `stock-clean.png`, restores user state, uninstalls, and diffs package/path lists against baseline. It must end with `PASS`, empty `packages.diff` and `paths.diff`, `user-restore-ok`, and `visual: PASS` in `aerospace-visual.txt`.
 
@@ -69,7 +67,7 @@ scripts/distro-test-env/smoke-aerospace.sh <image> <package-file> [outdir]
 
 Run after the proof is saved, without rebooting or touching the live desktop/display-manager:
 
-1. Stop VMs (`$D <image> down` for each) and prune project-local Podman: stopped containers, dangling images, build cache. Keep the four pinned builder images only if the total is under ~6 GiB; otherwise prune all (`scripts/distro-install/podman.sh image prune -a -f`); they rebuild from the repo.
+1. Stop VMs (`$D <image> down` for each) and prune project-local Podman: stopped containers, dangling images, build cache, and the release-builder/check images (`scripts/distro-install/podman.sh image prune -a -f`); they rebuild from the repo.
 2. Keep small smoke logs and PNG proofs under `$VM_HOME/results/` (archive if over 50 MB). Delete `$VM_HOME/{cache,images,instances,packaging,containers,build,locks,shots,ssh}` and stray root proof files after moving the proof PNG into `results/`.
 3. Remove stale worktrees for merged `feat/distro-*` and `feat/distro-test-env` branches (`git worktree remove`/`git worktree prune`), but keep the main/current lane checkout usable and do not discard its untracked files.
 4. Run `nix-collect-garbage` for user profiles. Keep the newest 5 system generations: `nix-env --delete-generations +5 --profile /nix/var/nix/profiles/system`, then `nix-store --gc`. Do not run switch-to-configuration, rebuild boot entries, or reboot.

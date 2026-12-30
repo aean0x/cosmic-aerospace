@@ -17,6 +17,12 @@ clean:
 package target="pop-26.04":
     scripts/distro-install/build.sh {{target}}
 
+binaries:
+    packaging/build-binaries.sh
+
+cache-push:
+    scripts/push-cache.sh
+
 distro-gc:
     scripts/distro-test-env/distro-vm gc
 

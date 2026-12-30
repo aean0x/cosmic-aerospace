@@ -1,0 +1,117 @@
+name: Release packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Draft or published GitHub release tag with the release tarball
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package release asset (no compilation)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl ca-certificates zstd gnupg jq
+          packaging/install-nfpm.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Download and verify release tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_TAG"
+          name="$(jq -r .tarball packaging/release-manifest.json)"
+          expected="$(jq -r .sha256 packaging/release-manifest.json)"
+          mkdir -p dist
+          gh release download "$RELEASE_TAG" --pattern "$name" --dir dist
+          test -f "dist/$name" || { echo "release asset $name is missing from $RELEASE_TAG" >&2; exit 1; }
+          actual="$(sha256sum "dist/$name" | awk '{print $1}')"
+          if [ "$actual" != "$expected" ]; then
+            echo "sha256 mismatch for $name: expected $expected, got $actual" >&2
+            exit 1
+          fi
+      - name: Package .deb, .rpm and pacman files with nfpm
+        run: |
+          name="$(jq -r .tarball packaging/release-manifest.json)"
+          packaging/build.py package-all \
+            --manifest packaging/release-manifest.json \
+            --tarball "dist/$name" \
+            --out dist/packages
+      - name: Lintian, rpmlint, namcap and per-family ldd checks
+        run: |
+          packaging/check-release.sh \
+            --manifest packaging/release-manifest.json \
+            --packages dist/packages \
+            --log-dir dist/checks
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aerospace-packages
+          path: |
+            dist/packages/*
+            dist/checks/*
+
+  publish:
+    name: Sign and attach release packages
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Download package artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: aerospace-packages
+          path: dist
+      - name: Sign packages with repository release key
+        env:
+          RELEASE_GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.RELEASE_GPG_PASSPHRASE }}
+          RELEASE_GPG_KEY_ID: ${{ secrets.RELEASE_GPG_KEY_ID }}
+        run: |
+          if [ -z "${RELEASE_GPG_PRIVATE_KEY:-}" ]; then
+            echo "missing repository secret RELEASE_GPG_PRIVATE_KEY" >&2
+            exit 1
+          fi
+          packaging/sign-packages.sh dist/packages
+      - name: Attach packages and check logs to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_TAG"
+          files=(dist/packages/* dist/checks/*)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            gh release create "$RELEASE_TAG" --verify-tag \
+              --title "$RELEASE_TAG" \
+              --notes "COSMIC Aerospace packages and checks for $RELEASE_TAG" \
+              "${files[@]}"
+          else
+            echo "release $RELEASE_TAG does not exist" >&2
+            exit 1
+          fi

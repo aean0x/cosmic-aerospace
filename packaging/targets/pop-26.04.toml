@@ -2,7 +2,6 @@ id = "pop-26.04"
 distro = "Pop!_OS 26.04 LTS (COSMIC)"
 package_format = "deb"
 package_arch = "amd64"
-container_image = "localhost/pop-2604-builder:26.04"
 base_image = "docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 runtime_deps = [
   "cosmic-session",

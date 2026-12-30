@@ -1,16 +1,8 @@
 final: prev:
 let
-  patchData = builtins.fromTOML (builtins.readFile ../packaging/patches.toml);
+  patches = import ./lib/patches.nix { inherit (final) lib; root = ./..; };
   icedPatch = import ./lib/iced-patch.nix { inherit (final) lib; };
-  component = name:
-    let found = builtins.filter (c: c.name == name) patchData.components;
-    in if found == [ ] then throw "packaging/patches.toml: missing component ${name}" else builtins.head found;
-  mkPatchPath = rel: final.writeText (baseNameOf rel) (builtins.readFile (../patches + "/${rel}"));
-  componentPatches = name: map mkPatchPath ((component name).patches or [ ]);
-  vendoredPatches = comp: project: subdir:
-    final.lib.concatMap
-      (v: if v.project == project && (v.subdir or "") == subdir then map mkPatchPath ((v.patches or [ ])) else [ ])
-      ((component comp).vendored or [ ]);
+  inherit (patches) componentPatches vendoredPatches;
   patchVendoredLibcosmic = name: patches: pkg: pkg.overrideAttrs (old: {
     postConfigure = (old.postConfigure or "") + ''
       lc=$(find "$NIX_BUILD_TOP"/${name}-*-vendor -maxdepth 2 -type d -name 'libcosmic-*' | head -n 1)
@@ -34,6 +26,7 @@ in
   aero-glass-assets = final.callPackage ./pkgs/aero-glass-assets.nix { };
   atp-assets = final.callPackage ./pkgs/atp-assets.nix { };
   aero-applets = final.callPackage ./pkgs/aero-applets.nix { };
+  aerospace-src = final.callPackage ./pkgs/aerospace-src.nix { };
   openxplorer = final.callPackage ./pkgs/openxplorer.nix { };
 
   cosmic-comp = patchVendoredCrate "smithay" (vendoredPatches "cosmic-comp" "smithay" "")
