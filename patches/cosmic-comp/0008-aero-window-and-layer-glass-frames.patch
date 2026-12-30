@@ -1688,7 +1688,7 @@ new file mode 100644
 index 0000000..946b014
 --- /dev/null
 +++ b/src/shell/element/aero_frame.rs
-@@ -0,0 +1,995 @@
+@@ -0,0 +1,997 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +// Windows 7 Aero SSD/CSD window frame geometry, blur strip splitting, bevel rings,
 +// caption hover glow emission, CSD browser headerbar inspection, and CSD hover tracking
@@ -1701,12 +1701,13 @@ index 0000000..946b014
 +
 +use smithay::{
 +    backend::renderer::{
-+        Texture,
++        Renderer, Texture,
 +        element::{Id, Kind, texture::TextureRenderElement},
 +        gles::Uniform,
 +    },
 +    desktop::space::SpaceElement,
 +    utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
++    wayland::seat::WaylandFocus,
 +};
 +
 +use crate::{
