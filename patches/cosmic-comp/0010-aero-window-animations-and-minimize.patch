@@ -1398,7 +1398,7 @@ index 0000000..1e1051a
 +    }
 +}
 diff --git a/src/shell/layout/floating/mod.rs b/src/shell/layout/floating/mod.rs
-index da54445..4fd7ccf 100644
+index da54445..e08e8ce 100644
 --- a/src/shell/layout/floating/mod.rs
 +++ b/src/shell/layout/floating/mod.rs
 @@ -36,7 +36,7 @@ use crate::{
@@ -1781,22 +1781,7 @@ index da54445..4fd7ccf 100644
                  let (new_pos, new_size) = (new_geo.loc, new_geo.size);
                  element.set_tiled(true); // TODO: More fine grained?
                  element.set_maximized(false);
-@@ -1396,8 +1540,14 @@ impl FloatingLayout {
-             mapped.set_bounds(geometry.size.as_logical());
-             let prev = self.space.element_geometry(&mapped).map(RectExt::as_local);
- 
-+            let snapped = *mapped.floating_tiled.lock().unwrap();
-             let window_geometry = if mapped.is_maximized(true) {
-                 geometry
-+            } else if let Some(corners) = snapped {
-+                inset_csd_frame(
-+                    corners.relative_geometry(geometry.as_logical(), self.gaps()),
-+                    mapped.csd_frame_margins(),
-+                )
-             } else {
-                 prev.map(|mut rect| {
-                     if let Some(old_size) = old_output_size {
-@@ -1455,24 +1605,77 @@ impl FloatingLayout {
+@@ -1455,24 +1599,77 @@ impl FloatingLayout {
      }
  
      pub fn animations_going(&self) -> bool {
@@ -1883,7 +1868,7 @@ index da54445..4fd7ccf 100644
      pub fn shake(&mut self, mapped: &CosmicMapped) {
          if mapped.is_maximized(true) || mapped.is_fullscreen(true) {
              return;
-@@ -1533,6 +1736,9 @@ impl FloatingLayout {
+@@ -1533,6 +1730,9 @@ impl FloatingLayout {
                  .get(elem)
                  .map(|anim| (*anim.previous_geometry(), alpha * anim.alpha()))
                  .unwrap_or_else(|| (self.space.element_geometry(elem).unwrap().as_local(), alpha));
@@ -1893,7 +1878,7 @@ index da54445..4fd7ccf 100644
  
              let render_location = geometry.loc - elem.geometry().loc.as_local();
              elem.push_popup_render_elements(
-@@ -1586,6 +1792,9 @@ impl FloatingLayout {
+@@ -1586,6 +1786,9 @@ impl FloatingLayout {
                  .get(elem)
                  .map(|anim| (*anim.previous_geometry(), alpha * anim.alpha()))
                  .unwrap_or_else(|| (self.space.element_geometry(elem).unwrap().as_local(), alpha));
@@ -1903,7 +1888,7 @@ index da54445..4fd7ccf 100644
              let render_location = geometry.loc - elem.geometry().loc.as_local();
  
              let maybe_map = if let Some(anim) = self.animations.get(elem) {
-@@ -1598,12 +1807,13 @@ impl FloatingLayout {
+@@ -1598,12 +1801,13 @@ impl FloatingLayout {
                          .unwrap_or(geometry),
                      elem.floating_tiled.lock().unwrap().as_ref(),
                      self.gaps(),
@@ -1919,7 +1904,7 @@ index da54445..4fd7ccf 100644
                  };
  
                  Some(move |element| match element {
-@@ -1655,10 +1865,11 @@ impl FloatingLayout {
+@@ -1655,10 +1859,11 @@ impl FloatingLayout {
  
              if focused == Some(elem) && !elem.is_maximized(false) {
                  let active_window_hint = crate::theme::active_window_hint(theme);
@@ -1933,7 +1918,7 @@ index da54445..4fd7ccf 100644
                      resize_geometry.loc -= (18, 18).into();
                      resize_geometry.size += (36, 36).into();
  
-@@ -1681,7 +1892,7 @@ impl FloatingLayout {
+@@ -1681,7 +1886,7 @@ impl FloatingLayout {
                      let element = IndicatorShader::focus_element(
                          renderer,
                          Key::Window(Usage::FocusIndicator, elem.key()),
@@ -1942,7 +1927,7 @@ index da54445..4fd7ccf 100644
                          indicator_thickness,
                          radius,
                          alpha,
-@@ -1738,7 +1949,8 @@ impl FloatingLayout {
+@@ -1738,7 +1943,8 @@ impl FloatingLayout {
      pub fn snap_to_corner(&self, mapped: &CosmicMapped, corners: &TiledCorners) {
          *mapped.floating_tiled.lock().unwrap() = Some(*corners);
          mapped.set_tiled(true);
@@ -2132,10 +2117,10 @@ index 8092e6a..625cc82 100644
                          ease(
                              Linear,
 diff --git a/src/shell/mod.rs b/src/shell/mod.rs
-index 39d090b..69c960d 100644
+index ebe7359..1bfc78b 100644
 --- a/src/shell/mod.rs
 +++ b/src/shell/mod.rs
-@@ -2040,22 +2040,51 @@ impl Shell {
+@@ -2064,22 +2064,51 @@ impl Shell {
      }
  
      /// Close the focused keyboard focus target
@@ -2189,7 +2174,7 @@ index 39d090b..69c960d 100644
      pub fn refresh_active_space(&mut self, output: &Output) {
          if let Some(w) = self.workspaces.active_mut(output) {
              w.refresh()
-@@ -2450,6 +2479,16 @@ impl Shell {
+@@ -2474,6 +2503,16 @@ impl Shell {
                  seat.user_data()
                      .get::<crate::backend::render::cursor::CursorState>()
                      .is_some_and(|state| state.lock().unwrap().is_magnifying())
@@ -2206,7 +2191,7 @@ index 39d090b..69c960d 100644
              })
              || crate::backend::render::wayland::aero_popup_fade::is_popup_fade_animating()
              || crate::shell::element::aero_decorations::caption_glow_animating()
-@@ -2463,6 +2502,16 @@ impl Shell {
+@@ -2487,6 +2526,16 @@ impl Shell {
          for workspace in self.workspaces.spaces_mut() {
              clients.extend(workspace.update_animations());
          }
