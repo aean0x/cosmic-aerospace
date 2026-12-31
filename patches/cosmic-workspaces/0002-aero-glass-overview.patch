@@ -1,9 +1,9 @@
 diff --git a/src/aero.rs b/src/aero.rs
 new file mode 100644
-index 0000000..1ebf088
+index 0000000..927f1fe
 --- /dev/null
 +++ b/src/aero.rs
-@@ -0,0 +1,516 @@
+@@ -0,0 +1,523 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +// Windows 7 Aero glass overview styling isolated from upstream cosmic-workspaces files.
 +
@@ -20,12 +20,11 @@ index 0000000..1ebf088
 +pub(crate) const CARD_PAD: f32 = 6.0;
 +const CLOSE_BTN: f32 = 13.0;
 +
-+pub(crate) fn card_blur_radius(is_sidebar: bool, theme_radius: f32) -> CornerRadius {
-+    // Sidebar and window glass cards are both rounded (7 px outer bevel).
++pub(crate) fn card_blur_radius(is_sidebar: bool, theme_radius: f32, outer_radius: f32) -> CornerRadius {
 +    let r = if is_sidebar {
-+        theme_radius.max(7.0)
++        theme_radius.max(outer_radius)
 +    } else {
-+        7.0
++        outer_radius
 +    } as u32;
 +    CornerRadius {
 +        top_left: r,
@@ -94,10 +93,13 @@ index 0000000..1ebf088
 +    ))
 +}
 +
++const BEVEL_DARK_ALPHA: f32 = 0.62;
++const BEVEL_WHITE_ALPHA: f32 = 0.58;
++
 +/// Glass tint derived from the live COSMIC theme accent, using the same
 +/// stop curve as the Start menu and taskbar previews (aero-common dwm.rs).
-+fn theme_accent_rgb() -> [f32; 3] {
-+    let c = cosmic::theme::active().cosmic().accent_color();
++fn theme_accent_rgb(theme: &cosmic::Theme) -> [f32; 3] {
++    let c = theme.cosmic().accent_color();
 +    [c.red, c.green, c.blue]
 +}
 +
@@ -157,15 +159,15 @@ index 0000000..1ebf088
 +    ]
 +}
 +
-+fn glass_background() -> iced::Background {
++fn glass_background(theme: &cosmic::Theme) -> iced::Background {
 +    vgrad(
-+        &glass_stops(theme_accent_rgb())
++        &glass_stops(theme_accent_rgb(theme))
 +            .map(|(o, c)| (o, iced::Color::from_rgba(c[0], c[1], c[2], c[3]))),
 +    )
 +}
 +
-+fn lifted_background(lift: f32, alpha_add: f32, alpha_cap: f32) -> iced::Background {
-+    let stops = glass_stops(theme_accent_rgb());
++fn lifted_background(theme: &cosmic::Theme, lift: f32, alpha_add: f32, alpha_cap: f32) -> iced::Background {
++    let stops = glass_stops(theme_accent_rgb(theme));
 +    vgrad(&stops.map(|(o, c)| {
 +        (
 +            o,
@@ -179,13 +181,12 @@ index 0000000..1ebf088
 +    }))
 +}
 +
-+pub(crate) fn card_background(active: bool) -> iced::Background {
++pub(crate) fn card_background(theme: &cosmic::Theme, active: bool) -> iced::Background {
 +    if !active {
-+        return glass_background();
++        return glass_background(theme);
 +    }
-+    lifted_background(0.35, 0.05, 0.24)
++    lifted_background(theme, 0.35, 0.05, 0.24)
 +}
-+
 +fn glass_style(
 +    background: iced::Background,
 +    border: iced::Color,
@@ -206,22 +207,24 @@ index 0000000..1ebf088
 +/// 1 px white inner highlight inside a 1 px dark outer hairline bevel.
 +pub(crate) fn glass_frame<'a>(
 +    content: impl Into<cosmic::Element<'a, Msg>>,
-+    background: iced::Background,
++    active: bool,
 +    padding: f32,
 +) -> cosmic::Element<'a, Msg> {
 +    let inner = widget::container(content)
 +        .padding(padding)
-+        .class(cosmic::theme::Container::custom(move |_| {
-+            glass_style(background, iced::Color::from_rgba(1.0, 1.0, 1.0, 0.58), 6.0)
++        .class(cosmic::theme::Container::custom(move |theme| {
++            let r = theme.cosmic().corner_radii.radius_m[0];
++            glass_style(card_background(theme, active), iced::Color::from_rgba(1.0, 1.0, 1.0, BEVEL_WHITE_ALPHA), r)
 +        }));
 +    widget::container(inner)
 +        .padding(1)
-+        .class(cosmic::theme::Container::custom(|_| {
++        .class(cosmic::theme::Container::custom(|theme| {
++            let r = theme.cosmic().corner_radii.radius_m[0] + 1.0;
 +            cosmic::iced::widget::container::Style {
 +                border: Border {
-+                    color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.62),
++                    color: iced::Color::from_rgba(0.0, 0.0, 0.0, BEVEL_DARK_ALPHA),
 +                    width: 1.0,
-+                    radius: 7.0.into(),
++                    radius: r.into(),
 +                },
 +                shadow: Shadow::default(),
 +                ..Default::default()
@@ -239,11 +242,12 @@ index 0000000..1ebf088
 +        widget::container(content)
 +            .width(width)
 +            .height(height)
-+            .class(cosmic::theme::Container::custom(|_| {
++            .class(cosmic::theme::Container::custom(|theme| {
++                let r = theme.cosmic().corner_radii.radius_m[0];
 +                let mut style = glass_style(
-+                    glass_background(),
-+                    iced::Color::from_rgba(1.0, 1.0, 1.0, 0.58),
-+                    6.0,
++                    glass_background(theme),
++                    iced::Color::from_rgba(1.0, 1.0, 1.0, BEVEL_WHITE_ALPHA),
++                    r,
 +                );
 +                style.text_color = Some(iced::Color::WHITE);
 +                style.icon_color = Some(iced::Color::WHITE);
@@ -251,12 +255,13 @@ index 0000000..1ebf088
 +            })),
 +    )
 +    .padding(1)
-+    .class(cosmic::theme::Container::custom(|_| {
++    .class(cosmic::theme::Container::custom(|theme| {
++        let r = theme.cosmic().corner_radii.radius_m[0] + 1.0;
 +        cosmic::iced::widget::container::Style {
 +            border: Border {
-+                color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.62),
++                color: iced::Color::from_rgba(0.0, 0.0, 0.0, BEVEL_DARK_ALPHA),
 +                width: 1.0,
-+                radius: 7.0.into(),
++                radius: r.into(),
 +            },
 +            shadow: Shadow::default(),
 +            ..Default::default()
@@ -309,10 +314,11 @@ index 0000000..1ebf088
 +/// Aero glass inline rename field: dark translucent glass, 1 px light rim, crisp white text.
 +pub(crate) fn rename_input_style() -> cosmic::theme::TextInput {
 +    let appearance = |theme: &cosmic::Theme| {
-+        let c = theme.cosmic().accent_color();
++        let cosmic = theme.cosmic();
++        let c = cosmic.accent_color();
 +        cosmic::widget::text_input::Appearance {
 +            background: iced::Background::Color(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.45)),
-+            border_radius: 3.0.into(),
++            border_radius: cosmic.corner_radii.radius_s.into(),
 +            border_offset: None,
 +            border_width: 1.0,
 +            border_color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.65),
@@ -404,8 +410,8 @@ index 0000000..1ebf088
 +    .into()
 +}
 +
-+fn pin_glass_style(is_pinned: bool, hover: bool, pressed: bool) -> cosmic::widget::button::Style {
-+    let accent = theme_accent_rgb();
++fn pin_glass_style(theme: &cosmic::Theme, is_pinned: bool, hover: bool, pressed: bool) -> cosmic::widget::button::Style {
++    let accent = theme_accent_rgb(theme);
 +    let stops = glass_stops(accent);
 +    let tint = |c: [f32; 4], lift: f32, alpha: f32| {
 +        iced::Color::from_rgba(
@@ -449,7 +455,7 @@ index 0000000..1ebf088
 +        background: Some(bg),
 +        border_color: iced::Color::from_rgba(1.0, 1.0, 1.0, rim),
 +        border_width: 1.0,
-+        border_radius: 4.0.into(),
++        border_radius: (theme.cosmic().corner_radii.radius_s[0] + 1.0).into(),
 +        icon_color: Some(iced::Color::WHITE),
 +        text_color: Some(iced::Color::WHITE),
 +        ..cosmic::widget::button::Style::new()
@@ -465,21 +471,21 @@ index 0000000..1ebf088
 +    )
 +    .padding([3, 7])
 +    .class(cosmic::theme::Button::Custom {
-+        active: Box::new(move |_, _| pin_glass_style(is_pinned, false, false)),
-+        disabled: Box::new(move |_| pin_glass_style(is_pinned, false, false)),
-+        hovered: Box::new(move |_, _| pin_glass_style(is_pinned, true, false)),
-+        pressed: Box::new(move |_, _| pin_glass_style(is_pinned, false, true)),
++        active: Box::new(move |_, theme| pin_glass_style(theme, is_pinned, false, false)),
++        disabled: Box::new(move |theme| pin_glass_style(theme, is_pinned, false, false)),
++        hovered: Box::new(move |_, theme| pin_glass_style(theme, is_pinned, true, false)),
++        pressed: Box::new(move |_, theme| pin_glass_style(theme, is_pinned, false, true)),
 +    })
 +    .selected(workspace.is_pinned())
 +    .on_press(Msg::TogglePinned(workspace.handle().clone()));
 +    let framed = widget::container(button)
 +        .padding(1)
-+        .class(cosmic::theme::Container::custom(|_| {
++        .class(cosmic::theme::Container::custom(|theme| {
 +            cosmic::iced::widget::container::Style {
 +                border: Border {
-+                    color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.62),
++                    color: iced::Color::from_rgba(0.0, 0.0, 0.0, BEVEL_DARK_ALPHA),
 +                    width: 1.0,
-+                    radius: 5.0.into(),
++                    radius: (theme.cosmic().corner_radii.radius_s[0] + 2.0).into(),
 +                },
 +                shadow: Shadow::default(),
 +                ..Default::default()
@@ -497,11 +503,12 @@ index 0000000..1ebf088
 +}
 +
 +pub(crate) fn workspace_item_appearance(
++    theme: &cosmic::Theme,
 +    is_active: bool,
 +    hovered: bool,
 +) -> cosmic::widget::button::Style {
 +    let mut appearance = cosmic::widget::button::Style::new();
-+    appearance.border_radius = 6.0.into();
++    appearance.border_radius = theme.cosmic().corner_radii.radius_m.into();
 +    appearance.border_width = 1.0;
 +    appearance.border_color = if hovered {
 +        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.88)
@@ -511,17 +518,17 @@ index 0000000..1ebf088
 +        iced::Color::from_rgba(1.0, 1.0, 1.0, 0.42)
 +    };
 +    appearance.background = Some(if is_active {
-+        card_background(true)
++        card_background(theme, true)
 +    } else if hovered {
-+        lifted_background(0.18, 0.03, 0.22)
++        lifted_background(theme, 0.18, 0.03, 0.22)
 +    } else {
-+        glass_background()
++        glass_background(theme)
 +    });
 +    appearance.text_color = Some(iced::Color::WHITE);
 +    appearance
 +}
 diff --git a/src/main.rs b/src/main.rs
-index c954a98..34186cd 100644
+index c954a98..5ea437a 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -41,6 +41,7 @@ use std::process::Command;
@@ -532,7 +539,7 @@ index c954a98..34186cd 100644
  mod dbus;
  mod desktop_info;
  #[macro_use]
-@@ -519,21 +520,9 @@ impl App {
+@@ -519,21 +520,10 @@ impl App {
                          return None;
                      }
  
@@ -547,7 +554,8 @@ index c954a98..34186cd 100644
 -                        rects.push(*rect);
 -                        return None;
 -                    };
-+                    let rad = aero::card_blur_radius(id.toplevel_id.is_none(), rad[0]);
++                    let outer_r = active.cosmic().corner_radii.radius_m[0] + 1.0;
++                    let rad = aero::card_blur_radius(id.toplevel_id.is_none(), rad[0], outer_r);
  
 -                    Some(cosmic::surface::corner_radius::rounded_rect_strips(
 -                        *rect, rad,
@@ -557,7 +565,7 @@ index c954a98..34186cd 100644
                  .flatten()
                  .collect();
 diff --git a/src/view/mod.rs b/src/view/mod.rs
-index e260ab9..d057325 100644
+index e260ab9..759f8bd 100644
 --- a/src/view/mod.rs
 +++ b/src/view/mod.rs
 @@ -5,13 +5,12 @@ use cosmic::cctk::wayland_client::protocol::wl_output;
@@ -577,7 +585,7 @@ index e260ab9..d057325 100644
  use cosmic_comp_config::workspace::WorkspaceLayout;
  use std::collections::HashSet;
  
-@@ -163,81 +162,19 @@ pub(crate) fn layer_surface<'a>(
+@@ -163,59 +162,11 @@ pub(crate) fn layer_surface<'a>(
  }
  
  fn close_button(on_press: Msg) -> cosmic::Element<'static, Msg> {
@@ -639,8 +647,7 @@ index e260ab9..d057325 100644
  }
  
  fn workspace_item_appearance(
--    theme: &cosmic::Theme,
-+    _theme: &cosmic::Theme,
+@@ -223,21 +174,7 @@ fn workspace_item_appearance(
      is_active: bool,
      hovered: bool,
  ) -> cosmic::widget::button::Style {
@@ -659,7 +666,7 @@ index e260ab9..d057325 100644
 -        appearance.background = Some(iced::Background::Color(cosmic.button.base.into()));
 -    }
 -    appearance
-+    crate::aero::workspace_item_appearance(is_active, hovered)
++    crate::aero::workspace_item_appearance(theme, is_active, hovered)
  }
  
  /// Numbered workspaces are named by their index ("1", "2", ...) and shown as "Workspace N";
@@ -825,7 +832,7 @@ index e260ab9..d057325 100644
 +            Axis::Vertical,
 +            1, // Allocate width to match capture image
 +        ),
-+        crate::aero::card_background(active),
++        active,
 +        crate::aero::CARD_PAD,
 +    );
 +
