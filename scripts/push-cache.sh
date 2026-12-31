@@ -12,7 +12,7 @@ fi
 # Prefer the aerospace outputs in the deployed system closure so the cache
 # contains exactly the outputs a deploy switch used. Fall back to the flake
 # outputs when there is no deployed system (or none of its outputs are aerospace).
-AEROSPACE_RE='^/nix/store/[0-9a-z]+-(aero-applets|aerospace-applets|aerospace-glass-assets|aerospace-atp-assets|openxplorer-native|cosmic-comp|cosmic-panel|cosmic-workspaces-epoch|cosmic-settings|cosmic-files|aerospace-src)-[0-9]'
+AEROSPACE_RE='^/nix/store/[0-9a-z]+-(aero-applets|aerospace-applets|aerospace-glass-assets|aerospace-atp-assets|openxplorer-native|cosmic-[a-z0-9-]+|aerospace-src)-[0-9]'
 OUTPUTS=()
 if [ -e /run/current-system ]; then
   mapfile -t OUTPUTS < <(
