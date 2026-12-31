@@ -338,8 +338,64 @@ def _build_light_theme():
     }
     return full, builder
 
-def render_cosmic_theme(out_root):
-    for mode, (full, builder) in (("Light", _build_light_theme()), ("Dark", _build_upstream_dark_theme())):
+def _ron_field(ron_text, indent, key):
+    prefix = " " * indent + f'{key}: "'
+    for line in ron_text.splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix):].split('"', 1)[0]
+    raise ValueError(f"missing RON key {key!r} at indent {indent}")
+
+def _hex_to_css_color(h):
+    r, g, b, a = _hex_to_rgba(h)
+    if a >= 0.999:
+        return "#" + h.lstrip("#")[:6].lower()
+    return f"rgba({int(round(r * 255))}, {int(round(g * 255))}, {int(round(b * 255))}, {a:.2f})"
+
+def _gtk4_tokens_from_theme(full):
+    """Project a rendered CosmicTheme/v2 dict into GTK 4 @define-color tokens (same mapping as cosmic-theme gtk4_output.rs)."""
+    bg, pri, sec = full["background"], full["primary"], full["secondary"]
+    bg_base, bg_on, bg_div = (_hex_to_css_color(_ron_field(bg, 4, k)) for k in ("base", "on", "divider"))
+    card_base, card_on = (_hex_to_css_color(_ron_field(bg, 8, k)) for k in ("base", "on"))
+    pri_base, pri_on = (_hex_to_css_color(_ron_field(pri, 4, k)) for k in ("base", "on"))
+    sec_base, sec_on = (_hex_to_css_color(_ron_field(sec, 4, k)) for k in ("base", "on"))
+    lines = [
+        f"@define-color window_bg_color {bg_base};",
+        f"@define-color window_fg_color {bg_on};",
+        f"@define-color view_bg_color {pri_base};",
+        f"@define-color view_fg_color {pri_on};",
+        f"@define-color headerbar_bg_color {bg_base};",
+        f"@define-color headerbar_fg_color {bg_on};",
+        f"@define-color headerbar_border_color_color {bg_div};",
+        f"@define-color headerbar_backdrop_color {bg_base};",
+        f"@define-color sidebar_bg_color {pri_base};",
+        f"@define-color sidebar_fg_color {pri_on};",
+        f"@define-color secondary_sidebar_bg_color {sec_base};",
+        f"@define-color secondary_sidebar_fg_color {sec_on};",
+        f"@define-color card_bg_color {card_base};",
+        f"@define-color card_fg_color {card_on};",
+        f"@define-color dialog_bg_color {pri_base};",
+        f"@define-color dialog_fg_color {pri_on};",
+        f"@define-color popover_bg_color {card_base};",
+        f"@define-color popover_fg_color {card_on};",
+    ]
+    for prefix, comp_key in (
+        ("accent", "accent"),
+        ("destructive", "destructive"),
+        ("warning", "warning"),
+        ("success", "success"),
+        ("error", "destructive"),
+    ):
+        c_base = _hex_to_css_color(_ron_field(full[comp_key], 4, "base"))
+        c_on = _hex_to_css_color(_ron_field(full[comp_key], 4, "on"))
+        lines.append(f"@define-color {prefix}_color {c_base};")
+        lines.append(f"@define-color {prefix}_bg_color {c_base};")
+        lines.append(f"@define-color {prefix}_fg_color {c_on};")
+    return "\n".join(lines)
+
+def render_cosmic_theme(out_root, themes=None):
+    if themes is None:
+        themes = (("Light", _build_light_theme()), ("Dark", _build_upstream_dark_theme()))
+    for mode, (full, builder) in themes:
         for ns, files in ((f"com.system76.CosmicTheme.{mode}", full), (f"com.system76.CosmicTheme.{mode}.Builder", builder)):
             v2 = os.path.join(out_root, ns, "v2")
             os.makedirs(v2, exist_ok=True)
@@ -355,8 +411,20 @@ def _ron_rgba_palette(hexes):
     lines.append("]")
     return "\n".join(lines) + "\n"
 
-def render_supporting_configs(out_root):
-    """Emit shared accent palettes, GTK2/KDE color fragments, and fontconfig from the same theme tables."""
+def render_supporting_configs(out_root, light_full, dark_full):
+    """Emit shared accent palettes, GTK4 fallback tokens, GTK2/KDE color fragments, and fontconfig from the same theme tables."""
+    gtk4_fallback = (
+        "/* AERO-WIN7-GTK4-FALLBACK */\n"
+        "/* COSMIC Theme v2 GTK 4 named color fallback (exact cosmic-theme gtk4_output.rs mapping).\n"
+        " * Injected ahead of the Aero GTK 4 stylesheet only when a gtk-4.0 stylesheet lacks COSMIC's\n"
+        " * live export header so plain GTK 4 Default-theme apps never resolve surfaces to transparent. */\n"
+        + _gtk4_tokens_from_theme(light_full)
+        + "\n@media (prefers-color-scheme: dark) {\n"
+        + _indent(_gtk4_tokens_from_theme(dark_full), "  ")
+        + "\n}\n/* END AERO-WIN7-GTK4-FALLBACK */\n"
+    )
+    with open(os.path.join(out_root, "gtk4-cosmic-fallback.css"), "w", encoding="utf-8") as f:
+        f.write(gtk4_fallback)
     cs_dir = os.path.join(out_root, "cosmic-settings")
     os.makedirs(cs_dir, exist_ok=True)
     # Light swatches: default Aero Light accent (#3C7FB1) followed by the Light palette accent slots.
@@ -848,8 +916,9 @@ def main():
     with open(os.path.join(args.out, "caption-band.json"), "w", encoding="utf-8") as f:
         json.dump({k: band[k] for k in ("min_w", "max_w", "close_w", "height", "top_pad")}, f, indent=2)
         f.write("\n")
-    render_cosmic_theme(os.path.join(args.out, "cosmic-theme"))
-    render_supporting_configs(args.out)
+    themes = (("Light", _build_light_theme()), ("Dark", _build_upstream_dark_theme()))
+    render_cosmic_theme(os.path.join(args.out, "cosmic-theme"), themes)
+    render_supporting_configs(args.out, themes[0][1][0], themes[1][1][0])
     for name in CSS_QSS_FILES:
         with open(os.path.join(args.src, name), encoding="utf-8") as f:
             rendered = render_text(f.read(), args.captions_dir, band)
