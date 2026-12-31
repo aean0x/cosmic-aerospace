@@ -1,6 +1,6 @@
 # Upstream Patch Ledger
 
-Canonical ledger of all 22 upstream patches declared in `packaging/patches.toml` (applied via `nix/overlays.nix`, `nix/pkgs/aero-applets.nix`, and `packaging/build_inside.py`). For patch upkeep rules see [`patches/AGENTS.md`](patches/AGENTS.md); for exact line/hunk counts, fragility ratings, and ranked retirement impact see [`reference/patch-surface.md`](reference/patch-surface.md).
+Canonical ledger of all 23 upstream patches declared in `packaging/patches.toml` (applied via `nix/overlays.nix`, `nix/pkgs/aero-applets.nix`, and `packaging/build_inside.py`). For patch upkeep rules see [`patches/AGENTS.md`](patches/AGENTS.md); for exact line/hunk counts, fragility ratings, and ranked retirement impact see [`reference/patch-surface.md`](reference/patch-surface.md).
 
 ## Framing upstream proposals
 
@@ -8,7 +8,7 @@ Canonical ledger of all 22 upstream patches declared in `packaging/patches.toml`
 - **Submit `000*-upstream-*` patches directly as-is:** they carry zero Aero code or forward references and compile standalone against stock upstream.
 - **Drop patches on merge:** when upstream lands a fix or extension point, delete the patch file and remove it from `packaging/patches.toml`, this ledger, and `reference/patch-surface.md` in one commit.
 
-## Patch ledger (22 patches)
+## Patch ledger (23 patches)
 
 | Patch | Target | Purpose | Category | Upstream path | Difficulty |
 | --- | --- | --- | --- | --- | --- |
@@ -34,3 +34,4 @@ Canonical ledger of all 22 upstream patches declared in `packaging/patches.toml`
 | [cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd.patch](patches/cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd.patch) | `libcosmic` (vendored) | Hide `HeaderBar::on_close` when SSD disables minimize and maximize. | Behaviour tweak | Propose `show_close` / SSD-hide PR to `pop-os/libcosmic`. | low |
 | [cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch](patches/cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch) | `iced` (vendored) | Skip unchanged `tiny_skia`/`wgpu` presents, send partial damage rects, and deduplicate Wayland frame callbacks. | Perf bug fix | Upstream rendering/frame-pacing PRs to `pop-os/iced`. | high |
 | [cosmic-apps/0003-libcosmic-layer-live-settings-after-surface-creation.patch](patches/cosmic-apps/0003-libcosmic-layer-live-settings-after-surface-creation.patch) | `libcosmic` (vendored) | Chain `get_layer_surface` before `live_settings_task` so initial layer blur attaches. | Bug fix | Direct 1-line PR to `pop-os/libcosmic`. | low |
+| [cosmic-apps/0004-libcosmic-iced-tiny-skia-image-bounds.patch](patches/cosmic-apps/0004-libcosmic-iced-tiny-skia-image-bounds.patch) | `iced` (vendored) | Place tiny-skia raster images at exact subpixel layout bounds and clip images to their layout bounds. | Bug fix | Direct PR to `pop-os/iced`. | low |
