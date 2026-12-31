@@ -8,7 +8,9 @@ pub const DEFAULT_PREVIEW_THUMB_W: f32 = 200.0;
 pub const DEFAULT_PREVIEW_THUMB_H: f32 = 126.0;
 pub const MIN_PREVIEW_THUMB_W: f32 = 104.0;
 pub const MAX_PREVIEW_WINDOWS: usize = 12;
-pub const PREVIEW_SCREEN_MARGIN_PX: f32 = 32.0;
+/// Horizontal screen margin reserved around framed preview popups: both sides get
+/// `GLASS_LAYER_FRAME_PAD_PX` (8 px) + `DEFAULT_FLYOUT_EDGE_MARGIN_PX` (8 px).
+pub const PREVIEW_SCREEN_MARGIN_PX: f32 = 2.0 * (crate::config::GLASS_LAYER_FRAME_PAD_PX + crate::config::DEFAULT_FLYOUT_EDGE_MARGIN_PX) as f32;
 pub const PREVIEW_HEADER_H: f32 = 20.0;
 pub const PREVIEW_HEADER_SPACING: f32 = 5.0;
 pub const PREVIEW_CARD_PAD_H: f32 = 5.0;
@@ -44,8 +46,16 @@ fn layout_for_w(visible_count: usize, thumb_w: f32) -> PreviewLayout {
     PreviewLayout { visible_count, thumb_w, thumb_h, card_w, card_h, card_gap, popup_w, popup_h: card_h }
 }
 
-pub fn compute_preview_layout(window_count: usize, output_width: Option<u32>) -> PreviewLayout {
-    let (mut count, max_w) = (window_count.clamp(1, MAX_PREVIEW_WINDOWS), (output_width.unwrap_or(1920).max(480) as f32 - PREVIEW_SCREEN_MARGIN_PX).max(260.0));
+pub fn preview_screen_margin_px() -> f32 {
+    2.0 * (crate::config::GLASS_LAYER_FRAME_PAD_PX + crate::config::load_flyout_edge_margin()) as f32
+}
+
+pub fn compute_preview_layout_with_margin(
+    window_count: usize,
+    output_width: Option<u32>,
+    screen_margin_px: f32,
+) -> PreviewLayout {
+    let (mut count, max_w) = (window_count.clamp(1, MAX_PREVIEW_WINDOWS), (output_width.unwrap_or(1920).max(480) as f32 - screen_margin_px).max(260.0));
     let def = layout_for_w(count, DEFAULT_PREVIEW_THUMB_W);
     if def.popup_w <= max_w { return def; }
     while count > 1 && layout_for_w(count, MIN_PREVIEW_THUMB_W).popup_w > max_w { count -= 1; }
@@ -55,6 +65,10 @@ pub fn compute_preview_layout(window_count: usize, output_width: Option<u32>) ->
     let mut l = layout_for_w(count, tw);
     while l.popup_w > max_w && tw > MIN_PREVIEW_THUMB_W { tw -= 1.0; l = layout_for_w(count, tw); }
     l
+}
+
+pub fn compute_preview_layout(window_count: usize, output_width: Option<u32>) -> PreviewLayout {
+    compute_preview_layout_with_margin(window_count, output_width, preview_screen_margin_px())
 }
 
 pub fn downscale_rgba_fit(src: &[u8], sw: u32, sh: u32, mw: u32, mh: u32) -> Option<(u32, u32, Vec<u8>)> {

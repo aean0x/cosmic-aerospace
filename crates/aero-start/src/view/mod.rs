@@ -7,7 +7,7 @@ pub mod sidebar;
 
 use aero_common::color::aero_palette;
 use aero_common::prelude::*;
-use aero_common::ui::{bg_class, box_class, vgrad};
+use aero_common::ui::{bg_class, box_class};
 use cosmic::iced::ContentFit;
 use cosmic::iced::widget::scrollable::{Direction, Scrollbar, Viewport};
 use cosmic::widget::scrollable;
@@ -16,7 +16,7 @@ use crate::avatar::{AVATAR_OVERHANG_PX, AVATAR_OVERHANG_SIZE_PX};
 use crate::config::{COLUMN_DIVIDER_W, PowerRailAction, SIDEBAR_DIVIDER_W, SearchPosition};
 use crate::orb_bleed::BleedAnchor;
 use crate::power::PowerAction;
-use crate::theme::{AeroPalette, corner_glow_opacity, cosmic_menu_card_style, result_row_style, rgb8, theme_divider_hline};
+use crate::theme::{AeroPalette, cosmic_menu_card_style, result_row_style, rgb8, theme_divider_hline};
 
 pub(crate) fn power_action_icon<'a>(app: &AeroStart, a: PowerRailAction) -> Element<'a, Message> {
     widget::icon::icon(app.icons.power(a)).size(15).into()
@@ -89,19 +89,12 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
         row::with_children(vec![sidebar::view_sidebar(app, pal, g.sidebar_w), sdiv.into(), rcard.into()]).spacing(0).width(Length::Fill).height(Length::Fill).into()
     };
 
-    // Keep corner glow sprites at stable dimensions during sweep/resize so tiny_skia avoids per-frame CPU bilinear rescaling.
-    let (ga, gw, gh) = (corner_glow_opacity(pal.is_dark), app.corner_glow.tex_w.min(194.0), app.corner_glow.tex_h.min(175.0));
-    let gimg = |h: &image::Handle| image(h.clone()).width(Length::Fixed(gw)).height(Length::Fixed(gh)).content_fit(ContentFit::Fill).opacity(ga).into();
     // Stable ancestor container across compact, sweeping, and expanded states so iced's Tree::diff
-    // never resets text_input focus or scrollable state during animations.
+    // never resets text_input focus or scrollable state during animations. `cosmic-comp` renders the
+    // unified glass pane (blur, live accent tint, vertical sheen, and corner glow) behind our inset
+    // blur rect; keep the client glass fill transparent so the pane is never double-tinted.
     let body_el: Element<'_, Message> = container(main_body).width(Length::Fill).height(Length::Fill).padding(7).into();
-    let gc = stack(vec![
-        container(row::with_children(vec![gimg(&app.corner_glow.top_left), widget::space::horizontal().width(Length::Fill).into(), gimg(&app.corner_glow.top_right)]).width(Length::Fill).height(Length::Fixed(gh)))
-            .width(Length::Fill).height(Length::Fill).align_y(Vertical::Top).into(),
-        body_el,
-    ]).width(Length::Fill).height(Length::Fill);
-    let gbg = vgrad(&pal.glass_stops.map(|(o, c)| (o, Color::from_rgba(c[0], c[1], c[2], c[3]))));
-    let glass = container(container(gc).width(Length::Fill).height(Length::Fill).padding(0).class(box_class(Some(gbg), Color::from_rgba(1.0, 1.0, 1.0, 0.45), 1.0, [7.0, 7.0, 0.0, 0.0])))
+    let glass = container(container(body_el).width(Length::Fill).height(Length::Fill).padding(0).class(box_class(None, Color::from_rgba(1.0, 1.0, 1.0, 0.45), 1.0, [7.0, 7.0, 0.0, 0.0])))
         .width(Length::Fixed(mw)).height(Length::Fixed(mgh)).padding([1, 1, 0, 1]).class(box_class(None, Color::from_rgba(0.0, 0.0, 0.0, 0.62), 1.0, [8.0, 8.0, 0.0, 0.0]));
 
     let mut layers: Vec<Element<'_, Message>> = vec![container(glass).width(Length::Fixed(mw)).height(Length::Fixed(th)).padding(Padding::new(0.0).top(g.overhang_px as f32)).into()];

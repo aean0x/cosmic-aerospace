@@ -76,7 +76,7 @@ index 683a900..ffd1d94 100644
                          width: border_width,
 diff --git a/cosmic-panel-bin/src/space/aero_tray.rs b/cosmic-panel-bin/src/space/aero_tray.rs
 new file mode 100644
-index 0000000..21c00bf
+index 0000000..cbfe966
 --- /dev/null
 +++ b/cosmic-panel-bin/src/space/aero_tray.rs
 @@ -0,0 +1,453 @@
@@ -840,7 +840,7 @@ index 792a60c..08694e9 100644
                  if let Some(bg) = self.background_element.as_ref().map(|e| {
                      let pos = e.with_program(|p| p.logical_pos);
 diff --git a/cosmic-panel-bin/src/space/wrapper_space.rs b/cosmic-panel-bin/src/space/wrapper_space.rs
-index 1053e87..4ed0847 100644
+index 1053e87..63274c4 100644
 --- a/cosmic-panel-bin/src/space/wrapper_space.rs
 +++ b/cosmic-panel-bin/src/space/wrapper_space.rs
 @@ -89,6 +89,20 @@ fn space_focus<T>(space: &Space<T>, x: i32, y: i32) -> Option<SpaceFocus<T>>
@@ -876,15 +876,15 @@ index 1053e87..4ed0847 100644
  
          if bbox.contains((x as f64, y as f64)) {
              SpaceTarget::try_from(e.clone()).ok().map(|s| SpaceFocus {
-@@ -243,6 +262,8 @@ impl WrapperSpace for PanelSpace {
+@@ -240,6 +259,8 @@ impl WrapperSpace for PanelSpace {
+             c_wl_surface.clone(),
+             xdg_shell_state,
+         )?;
++        let start_corner_radius =
++            self.aero_start_popup_corner_radius(s_surface.wl_surface(), &c_popup);
          if parent.is_none() {
              self.layer.as_ref().unwrap().get_popup(c_popup.xdg_popup());
          }
-+        let start_corner_radius =
-+            self.aero_start_popup_corner_radius(s_surface.wl_surface(), &c_popup);
- 
-         let input_region = Region::new(compositor_state)?;
- 
 @@ -319,7 +340,7 @@ impl WrapperSpace for PanelSpace {
                  grab_forwarded: false,
                  pending_initial_commit: true,

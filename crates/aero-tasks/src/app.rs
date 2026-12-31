@@ -21,8 +21,6 @@ use cosmic::cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_h
 use cosmic::cosmic_config::ConfigGet;
 use cosmic::desktop::{DesktopEntryData, fde};
 use cosmic::iced::keyboard;
-use cosmic::iced::platform_specific::shell::commands::blur as wayland_blur;
-use cosmic::iced::{Point, Size};
 use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1;
 
 use crate::config::*;
@@ -604,7 +602,7 @@ impl AeroTasks {
                 let s = app.core.applet.get_popup_settings(app.core.main_window_id().unwrap(), id, Some((pw, ph)), None, None);
                 ui::configure_taskbar_popup(s, Limits::NONE.min_width(pw as f32).max_width(pw as f32).min_height(ph as f32).max_height(ph as f32), false, Rectangle { x: ax, y: 0, width: bw.max(30), height: bh }, TASKBAR_POPUP_GAP_PX, (Anchor::Top, Gravity::Top))
             }, None,
-        )).chain(wayland_blur::blur(id, Some(vec![Rectangle::new(Point::ORIGIN, Size::new(pw as f32, ph as f32))])).discard());
+        ));
         Task::batch([close, open])
     }
 

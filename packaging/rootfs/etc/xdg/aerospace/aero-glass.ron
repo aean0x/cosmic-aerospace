@@ -15,4 +15,5 @@
     reflection_path: "/usr/share/aerospace/reflection.png",
     corner_glow_active_path: "/usr/share/aerospace/framecornereffect.png",
     corner_glow_inactive_path: "/usr/share/aerospace/framecornereffect-unfocus.png",
+    flyout_edge_margin: 8,
 )

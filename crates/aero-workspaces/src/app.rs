@@ -4,8 +4,6 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use aero_common::glass_tile::{BLOOM_STEPS, CLICK_PEAK_GLOW, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba_ex, render_workspaces_icon_active_rgba, resting_glow, step_hover_glow};
-use cosmic::iced::platform_specific::shell::commands::blur as wayland_blur;
-use cosmic::iced::{Point, Size};
 use aero_common::prelude::*;
 use aero_common::preview_layout::{preview_card_colors, preview_card_visual, preview_close_button, preview_corner_overlay};
 use aero_common::workspace_preview::{POPOVER_CLOSE_GRACE_MS, WorkspacePopoverLayout, hover_open_delay_ms, workspace_popover_layout};
@@ -318,7 +316,6 @@ impl AeroWorkspaces {
         let bh = PanelMetrics::for_height(self.panel_height).bar_h.round() as i32;
         let bw = self.strip_width().round() as i32;
         let id = window::Id::unique();
-        let blur_rect = Rectangle::new(Point::ORIGIN, Size::new(pw as f32, ph as f32));
         let open = surface::surface_task(surface::action::app_popup(
             |_| surface::action::LiveSettings { blur: Some(false), ..Default::default() },
             move |app: &mut Self| {
@@ -326,7 +323,7 @@ impl AeroWorkspaces {
                 let s = app.core.applet.get_popup_settings(main, id, Some((pw, ph)), None, None);
                 ui::configure_taskbar_popup(s, Limits::NONE.min_width(pw as f32).max_width(pw as f32).min_height(ph as f32).max_height(ph as f32), false, Rectangle { x: 0, y: 0, width: bw.max(24), height: bh }, TASKBAR_POPUP_GAP_PX, (Anchor::Top, Gravity::Top))
             }, None,
-        )).chain(wayland_blur::blur(id, Some(vec![blur_rect])).discard());
+        ));
         Task::batch([close, open])
     }
 

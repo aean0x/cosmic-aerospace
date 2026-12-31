@@ -50,4 +50,4 @@ Durable engineering rules distilled from the Start menu rendering overhaul (PR #
 
 ## 6. Shared code
 
-- Put reusable animation, preview, glass, and capture code in `crates/aero-common` on first reuse: `animation` (ease-out cubic, width sweep, clock-driven `EasedTransition`), `preview_glass` (glass frame, accent, corner glow), `preview_layout` (preview layout, card visuals and colors, close button, RGBA downscale), and `screencopy` (foreign-toplevel thumbnail capture).
+- Put reusable animation, preview, glass, and capture code in `crates/aero-common` on first reuse: `animation` (ease-out cubic, width sweep, clock-driven `EasedTransition`), `config` (shared `com.aerospace.AeroGlass` keys and `DEFAULT_FLYOUT_EDGE_MARGIN_PX`), `preview_layout` (preview layout, card visuals and colors, close button, RGBA downscale), and `screencopy` (foreign-toplevel thumbnail capture).

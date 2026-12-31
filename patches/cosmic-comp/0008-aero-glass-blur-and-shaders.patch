@@ -978,10 +978,10 @@ index 87fdd2e..d34c0ed 100644
  }
 diff --git a/src/backend/render/wayland/aero_config.rs b/src/backend/render/wayland/aero_config.rs
 new file mode 100644
-index 0000000..b5fae00
+index 0000000..f0ac36b
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_config.rs
-@@ -0,0 +1,644 @@
+@@ -0,0 +1,661 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +use std::path::{Path, PathBuf};
@@ -999,6 +999,13 @@ index 0000000..b5fae00
 +
 +fn default_follow_cosmic_accent() -> bool {
 +    true
++}
++
++/// Default universal screen-edge margin (logical px) for framed flyouts (toasts, clock, popups).
++pub const DEFAULT_FLYOUT_EDGE_MARGIN: i32 = 8;
++
++fn default_flyout_edge_margin() -> i32 {
++    DEFAULT_FLYOUT_EDGE_MARGIN
 +}
 +
 +#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, CosmicConfigEntry)]
@@ -1025,6 +1032,9 @@ index 0000000..b5fae00
 +    /// decorations and get the compositor 8 px Aero glass rim with tabs in the titlebar.
 +    #[serde(default = "default_csd_glass_app_ids")]
 +    pub csd_glass_app_ids: Vec<String>,
++    /// Universal screen-edge margin (logical px, left and right) for framed flyouts.
++    #[serde(default = "default_flyout_edge_margin")]
++    pub flyout_edge_margin: i32,
 +}
 +
 +impl Default for AeroGlassConfig {
@@ -1049,6 +1059,7 @@ index 0000000..b5fae00
 +            corner_glow_active_path: format!("{base_dir}/framecornereffect.png"),
 +            corner_glow_inactive_path: format!("{base_dir}/framecornereffect-unfocus.png"),
 +            csd_glass_app_ids: default_csd_glass_app_ids(),
++            flyout_edge_margin: DEFAULT_FLYOUT_EDGE_MARGIN,
 +        }
 +    }
 +}
@@ -1623,6 +1634,12 @@ index 0000000..b5fae00
 +        ruby.saturation = 92.7;
 +        let ruby_vig = aero_panel_vignette_rgb(&ruby);
 +        assert!(ruby_vig[0] > ruby_vig[2], "non-blue preset vignette must follow preset hue");
++    }
++    #[test]
++    fn flyout_edge_margin_defaults_to_universal_8px() {
++        let cfg = AeroGlassConfig::default();
++        assert_eq!(cfg.flyout_edge_margin, DEFAULT_FLYOUT_EDGE_MARGIN);
++        assert_eq!(cfg.flyout_edge_margin, 8);
 +    }
 +
 +}
@@ -2612,18 +2629,21 @@ index 0000000..61ac837
 +    }
 +}
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
-index b8a7935..44f825e 100644
+index b8a7935..8f6f9ba 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
-@@ -1,6 +1,6 @@
+@@ -1,6 +1,9 @@
  use std::{
      borrow::{Borrow, BorrowMut},
 -    sync::{LazyLock, Mutex},
-+    sync::{Arc, LazyLock, Mutex},
++    sync::{
++        Arc, LazyLock, Mutex,
++        atomic::{AtomicU32, Ordering},
++    },
  };
  
  use glam::{Affine2, Mat3, Vec2};
-@@ -8,8 +8,8 @@ use smithay::{
+@@ -8,8 +11,8 @@ use smithay::{
      backend::{
          allocator::Fourcc,
          renderer::{
@@ -2634,7 +2654,14 @@ index b8a7935..44f825e 100644
              element::{Element, Id, Kind, RenderElement},
              gles::{
                  GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
-@@ -27,10 +27,24 @@ use smithay::{
+@@ -22,15 +25,30 @@ use smithay::{
+     utils::{
+         Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform, user_data::UserDataMap,
+     },
+-    wayland::compositor::SurfaceData,
++    reexports::wayland_server::protocol::wl_surface::WlSurface,
++    wayland::compositor::{SurfaceData, with_states},
+ };
  use tracing::trace;
  
  use crate::{
@@ -2660,7 +2687,7 @@ index b8a7935..44f825e 100644
  pub static BLUR_DOWNSAMPLE_SHADER: &str = include_str!("../shaders/blur_downsample.frag");
  pub static BLUR_UPSAMPLE_SHADER: &str = include_str!("../shaders/blur_upsample.frag");
  
-@@ -83,6 +97,7 @@ static BLUR_PARAMS: LazyLock<Vec<BlurParameters>> = LazyLock::new(|| {
+@@ -83,6 +101,7 @@ static BLUR_PARAMS: LazyLock<Vec<BlurParameters>> = LazyLock::new(|| {
  pub struct BlurShaders {
      down: GlesTexProgram,
      up: GlesTexProgram,
@@ -2668,7 +2695,7 @@ index b8a7935..44f825e 100644
  }
  
  impl BlurShaders {
-@@ -101,8 +116,33 @@ impl BlurShaders {
+@@ -101,8 +120,33 @@ impl BlurShaders {
                  UniformName::new("offset", UniformType::_1f),
              ],
          )?;
@@ -2703,7 +2730,7 @@ index b8a7935..44f825e 100644
      }
  
      pub fn get<R: AsGlowRenderer>(renderer: &R) -> Self {
-@@ -115,8 +155,63 @@ impl BlurShaders {
+@@ -115,8 +159,63 @@ impl BlurShaders {
      }
  }
  
@@ -2768,7 +2795,7 @@ index b8a7935..44f825e 100644
  #[derive(Debug)]
  pub struct BlurState {
      pub id: Id,
-@@ -126,6 +221,10 @@ pub struct BlurState {
+@@ -126,6 +225,13 @@ pub struct BlurState {
      pub passes: usize,
      pub region: Vec<Rectangle<i32, Logical>>,
      pub commit: CommitCounter,
@@ -2776,10 +2803,13 @@ index b8a7935..44f825e 100644
 +    pub aero_active: bool,
 +    pub aero_maximized: bool,
 +    pub aero_browser_frost_height: f32,
++    pub aero_popup_frame_glass: bool,
++    pub aero_corner_glow: bool,
++    pub aero_corner_glow_scale: f32,
  }
  
  unsafe impl Send for BlurState {}
-@@ -141,6 +240,10 @@ impl Default for BlurState {
+@@ -141,6 +247,13 @@ impl Default for BlurState {
              passes: 0,
              region: Vec::new(),
              commit: CommitCounter::default(),
@@ -2787,10 +2817,13 @@ index b8a7935..44f825e 100644
 +            aero_active: true,
 +            aero_maximized: false,
 +            aero_browser_frost_height: 0.0,
++            aero_popup_frame_glass: false,
++            aero_corner_glow: false,
++            aero_corner_glow_scale: 1.0,
          }
      }
  }
-@@ -151,8 +254,18 @@ pub struct BlurElement {
+@@ -151,15 +264,46 @@ pub struct BlurElement {
      src: Size<f64, Buffer>,
      extended_offset: Point<f64, Logical>,
      geometry: Rectangle<f64, Logical>,
@@ -2809,9 +2842,23 @@ index b8a7935..44f825e 100644
      region: Vec<Rectangle<i32, Logical>>,
      offset: f64,
      passes: usize,
-@@ -160,6 +273,13 @@ pub struct BlurElement {
+     uniforms: Vec<Uniform<'static>>,
  }
  
++struct SurfaceCornerGlowScale(AtomicU32);
++
++/// Record the theme-adjusted corner-glow scale for a surface before
++/// `BlurElement::from_surface` runs so `BlurElement::internal` dirty-tracks
++/// Light/Dark transitions cleanly with zero nested `with_states` locks.
++pub fn set_surface_corner_glow_scale(surface: &WlSurface, scale: f32) {
++    with_states(surface, |states| {
++        let cell = states
++            .data_map
++            .get_or_insert_threadsafe(|| SurfaceCornerGlowScale(AtomicU32::new(1.0_f32.to_bits())));
++        cell.0.store(scale.to_bits(), Ordering::Relaxed);
++    });
++}
++
  impl BlurElement {
 +    pub fn set_window_alpha(&mut self, alpha: f32, force_damage: bool) {
 +        self.aero_ctx.window_alpha = alpha.clamp(0.0, 1.0);
@@ -2823,7 +2870,7 @@ index b8a7935..44f825e 100644
      pub fn from_state<R: ImportAll + AsGlowRenderer>(
          renderer: &mut R,
          state: &mut BlurState,
-@@ -174,13 +294,39 @@ impl BlurElement {
+@@ -174,13 +318,39 @@ impl BlurElement {
              renderer,
              state,
              geometry,
@@ -2863,7 +2910,7 @@ index b8a7935..44f825e 100644
      pub fn from_surface<R: ImportAll + AsGlowRenderer>(
          renderer: &mut R,
          states: &SurfaceData,
-@@ -197,38 +343,78 @@ impl BlurElement {
+@@ -197,38 +367,101 @@ impl BlurElement {
          let state = states
              .data_map
              .get_or_insert_threadsafe::<Mutex<BlurState>, _>(Default::default);
@@ -2891,6 +2938,32 @@ index b8a7935..44f825e 100644
 +        let effective_region: &[Rectangle<i32, Logical>] = inset_region
 +            .as_ref()
 +            .map_or(region.as_slice(), |r| r.as_slice());
++
++        let is_self_glazed_popup = !is_panel && effective_region.len() == 1 && radii != [0; 4];
++        let aero_ctx = if is_self_glazed_popup {
++            let (cfg, _) = current_aero_config();
++            let corner_glow_scale = states
++                .data_map
++                .get::<SurfaceCornerGlowScale>()
++                .map_or(1.0, |c| f32::from_bits(c.0.load(Ordering::Relaxed)));
++            AeroContext {
++                active: true,
++                maximized: false,
++                is_panel_or_popup: false,
++                enable_corner_glow: cfg.enable_corner_glow,
++                window_alpha: 1.0,
++                glass_gradient: true,
++                popup_frame_glass: true,
++                browser_tab_frost_height: 0.0,
++                corner_glow_scale,
++                glow_frame_size: Some((blur_geometry.size.w as f32, blur_geometry.size.h as f32)),
++            }
++        } else {
++            AeroContext {
++                glass_gradient: is_panel,
++                ..AeroContext::default()
++            }
++        };
  
          Self::internal(
              renderer,
@@ -2903,10 +2976,7 @@ index b8a7935..44f825e 100644
              output_scale,
              radii,
              strength,
-+            AeroContext {
-+                glass_gradient: is_panel,
-+                ..AeroContext::default()
-+            },
++            aero_ctx,
          )
      }
  
@@ -2951,7 +3021,7 @@ index b8a7935..44f825e 100644
          let geo_scale = {
              let Scale { x, y } = geo.size / extended_geo.size;
              Affine2::from_scale(Vec2::new(x as f32, y as f32)).inverse()
-@@ -242,48 +428,157 @@ impl BlurElement {
+@@ -242,48 +475,171 @@ impl BlurElement {
          };
          let input_to_geo = Mat3::from(geo_scale * geo_translation);
  
@@ -2975,7 +3045,15 @@ index b8a7935..44f825e 100644
 -            ),
 -            Uniform::new("noise", UniformValue::_1f(NOISE)),
 +        let browser_chrome_h = sanitize_browser_chrome_height(aero_ctx.browser_tab_frost_height);
-+        let grad_stops = aero_glass_gradient_stops(&aero_cfg);
++        let mut grad_stops = aero_glass_gradient_stops(&aero_cfg);
++        if aero_ctx.popup_frame_glass {
++            // Win7 DWM 3-term colorization already tints the blur (49% blur / 51% tint+afterglow);
++            // keep the glass-pane vertical sheen light (0.12 / 0.15 / 0.18) so popups, toasts,
++            // previews, Alt-Tab, and the Start menu stay crisp, translucent Aero glass.
++            for stop in &mut grad_stops {
++                stop.1 *= 0.5;
++            }
++        }
 +        let strip_to_win = [
 +            (window_geometry.loc.x - full_window_geometry.loc.x) as f32,
 +            (window_geometry.loc.y - full_window_geometry.loc.y) as f32,
@@ -3116,7 +3194,10 @@ index b8a7935..44f825e 100644
 +            && state.aero_generation == aero_generation
 +            && state.aero_active == aero_ctx.active
 +            && state.aero_maximized == aero_ctx.maximized
-+            && state.aero_browser_frost_height.to_bits() == browser_chrome_h.to_bits());
++            && state.aero_browser_frost_height.to_bits() == browser_chrome_h.to_bits()
++            && state.aero_popup_frame_glass == aero_ctx.popup_frame_glass
++            && state.aero_corner_glow == aero_ctx.enable_corner_glow
++            && state.aero_corner_glow_scale.to_bits() == aero_ctx.corner_glow_scale.to_bits());
  
          state.renderer_id = Some(renderer_id);
 -        state.offset = params.offset;
@@ -3133,10 +3214,13 @@ index b8a7935..44f825e 100644
 +        state.aero_active = aero_ctx.active;
 +        state.aero_maximized = aero_ctx.maximized;
 +        state.aero_browser_frost_height = browser_chrome_h;
++        state.aero_popup_frame_glass = aero_ctx.popup_frame_glass;
++        state.aero_corner_glow = aero_ctx.enable_corner_glow;
++        state.aero_corner_glow_scale = aero_ctx.corner_glow_scale;
          if dirty {
              state.commit.increment();
          }
-@@ -293,9 +588,20 @@ impl BlurElement {
+@@ -293,9 +649,20 @@ impl BlurElement {
              commit: state.commit,
              src,
              geometry,
@@ -3159,7 +3243,7 @@ index b8a7935..44f825e 100644
              offset: state.offset,
              passes: state.passes,
              region: region
-@@ -353,7 +659,7 @@ impl Element for BlurElement {
+@@ -353,7 +720,7 @@ impl Element for BlurElement {
      }
  
      fn alpha(&self) -> f32 {
@@ -3168,7 +3252,7 @@ index b8a7935..44f825e 100644
      }
  
      fn kind(&self) -> Kind {
-@@ -377,55 +683,147 @@ where
+@@ -377,55 +744,147 @@ where
          cache: &UserDataMap,
      ) -> Result<(), <R>::Error> {
          let transform = frame.transformation();
@@ -3222,12 +3306,12 @@ index b8a7935..44f825e 100644
 +        if let Some(sz) = existing_main {
 +            cap_size.w = cap_size.w.max(sz.w);
 +            cap_size.h = cap_size.h.max(sz.h);
-+        }
+         }
+-        if texture_entry.is_none() {
 +        if let Some(sz) = existing_scratch {
 +            cap_size.w = cap_size.w.max(sz.w);
 +            cap_size.h = cap_size.h.max(sz.h);
-         }
--        if texture_entry.is_none() {
++        }
 +        let needs_alloc = |existing: Option<Size<i32, Buffer>>| {
 +            existing.is_none_or(|sz| sz != cap_size)
 +        };
@@ -3342,7 +3426,7 @@ index b8a7935..44f825e 100644
  
          Ok(())
      }
-@@ -460,21 +858,193 @@ where
+@@ -460,21 +919,193 @@ where
              return Err(R::from_gles_error(GlesError::BlitError));
          };
          let texture_ref = texture.lock().unwrap();
@@ -3543,7 +3627,7 @@ index b8a7935..44f825e 100644
          }
          Ok(())
      }
-@@ -486,25 +1056,29 @@ fn blit_from_active_fb(
+@@ -486,25 +1117,29 @@ fn blit_from_active_fb(
      dst: Rectangle<i32, Physical>,
      transform: Transform,
      to_texture: &mut GlesTexture,
@@ -3588,7 +3672,7 @@ index b8a7935..44f825e 100644
          // We need to copy to a temporary texture to do an actual
          // render pass with `render_texture_from_to` to do the rotation.
          // dst is in screen space, but we just want to do a 1:1 copy in
-@@ -536,7 +1110,7 @@ fn blit_from_active_fb(
+@@ -536,7 +1171,7 @@ fn blit_from_active_fb(
          let mut renderer = frame.renderer();
          let mut frame = renderer
              .as_mut()
@@ -3597,7 +3681,7 @@ index b8a7935..44f825e 100644
          frame.wait(&sync)?;
          Frame::render_texture_from_to(
              &mut frame,
-@@ -553,16 +1127,140 @@ fn blit_from_active_fb(
+@@ -553,16 +1188,140 @@ fn blit_from_active_fb(
          std::mem::drop(tmp_texture);
          frame.finish()
      } else {
@@ -3747,7 +3831,7 @@ index b8a7935..44f825e 100644
      }
  }
  
-@@ -570,47 +1268,43 @@ fn render_blur(
+@@ -570,47 +1329,43 @@ fn render_blur(
      renderer: &mut GlesRenderer,
      shaders: &BlurShaders,
      textures: &mut [&mut GlesTexture; 2],
@@ -3822,7 +3906,7 @@ index b8a7935..44f825e 100644
          frame.render_texture_from_to(
              src_tex,
              Rectangle::from_size(adjusted_tex_size.to_f64()),
-@@ -622,58 +1316,41 @@ fn render_blur(
+@@ -622,58 +1377,41 @@ fn render_blur(
              Some(&shaders.down),
              &[
                  Uniform::new("half_pixel", half_pixel),
@@ -3902,7 +3986,7 @@ index b8a7935..44f825e 100644
          frame.render_texture_from_to(
              src_tex,
              Rectangle::from_size(adjusted_tex_size.to_f64()),
-@@ -685,16 +1362,11 @@ fn render_blur(
+@@ -685,16 +1423,11 @@ fn render_blur(
              Some(&shaders.up),
              &[
                  Uniform::new("half_pixel", half_pixel),

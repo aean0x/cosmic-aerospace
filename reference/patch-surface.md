@@ -6,14 +6,14 @@ Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patch
 
 | Target repo | Patches (Before -> After) | Patch lines (Before -> After) | Hunks (Before -> After) | Upstream inline `+` lines (Before -> After) | Isolated new module `+` lines |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `cosmic-comp` | 30 -> **11** (-63.3%) | 18,082 -> **13,479** (-25.5%) | 542 -> **282** (-48.0%) | +7,774 -> **+3,857** (-50.4%) | +5,834 (10 files) |
+| `cosmic-comp` | 30 -> **11** (-63.3%) | 18,082 -> **13,613** (-24.7%) | 542 -> **281** (-48.2%) | +7,774 -> **+3,946** (-49.2%) | +5,869 (10 files) |
 | `cosmic-panel` | 7 -> **3** (-57.1%) | 1,662 -> **1,731** (+4.2%) | 62 -> **66** (+6.5%) | +835 -> **+469** (-43.8%) | +453 (1 file) |
-| `cosmic-workspaces` | 2 -> **2** (0%) | 1,150 -> **1,218** (+5.9%) | 27 -> **27** (0%) | +740 -> **+270** (-63.5%) | +515 (1 file) |
+| `cosmic-workspaces` | 2 -> **2** (0%) | 1,150 -> **1,219** (+6.0%) | 27 -> **27** (0%) | +740 -> **+270** (-63.5%) | +516 (1 file) |
 | `cosmic-apps` (`libcosmic`/`iced`) | 3 -> **3** | 541 -> **541** | 18 -> **18** | +286 -> **+286** | 0 |
 | `cosmic-applets` | 1 -> **1** | 100 -> **100** | 6 -> **6** | +38 -> **+38** | 0 |
 | `cosmic-notifications` | 1 -> **1** | 81 -> **81** | 6 -> **6** | +31 -> **+31** | 0 |
 | `smithay` | 1 -> **1** | 44 -> **44** | 4 -> **4** | +4 -> **+4** | 0 |
-| **Total** | **45 -> 22 (-51.1%)** | **21,660 -> 17,194 (-20.6%)** | **665 -> 409 (-38.5%)** | **+9,708 -> +4,955 (-49.0%)** | **+6,802 (12 files)** |
+| **Total** | **45 -> 22 (-51.1%)** | **21,660 -> 17,329 (-20.0%)** | **665 -> 408 (-38.6%)** | **+9,708 -> +5,044 (-48.0%)** | **+6,838 (12 files)** |
 
 Key structural wins:
 - **Zero self-churn and zero fuzz:** Eliminated ~4,650 lines of patch-on-patch rewrites (4 upstream files previously needed fuzz backups). All 22 patches pass `git apply --check --whitespace=error` and `patch --fuzz=0`.
@@ -40,8 +40,8 @@ Key structural wins:
 | `cosmic-comp/0005-upstream-dragged-windows-below-top-layer` | 58 | 4 | 1 (`+26/-0`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0006-upstream-hold-client-buffers-until-vblank` | 121 | 11 | 2 (`+32/-5`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0007-upstream-workarea-on-exclusive-zone-change` | 19 | 1 | 1 (`+5/-2`) | — | Low | Pure upstream PR |
-| `cosmic-comp/0008-aero-glass-blur-and-shaders` | 4,059 | 61 | 10 (`+1,413/-398`) | 3 (`+1,617`) | High | Isolated module + wait on blur hook |
-| `cosmic-comp/0009-aero-window-and-layer-glass-frames` | 5,180 | 106 | 13 (`+1,345/-353`) | 3 (`+2,390`) | High | Isolated module + wait on SSD/frame hook |
+| `cosmic-comp/0008-aero-glass-blur-and-shaders` | 4,143 | 60 | 10 (`+1,475/-399`) | 3 (`+1,634`) | High | Isolated module + wait on blur hook |
+| `cosmic-comp/0009-aero-window-and-layer-glass-frames` | 5,230 | 106 | 13 (`+1,372/-355`) | 3 (`+2,408`) | High | Isolated module + wait on SSD/frame hook |
 | `cosmic-comp/0010-aero-window-animations-and-minimize` | 2,300 | 60 | 12 (`+599/-131`) | 3 (`+998`) | Med | Isolated module + wait on anim/rect hook |
 | `cosmic-comp/0011-aero-peek` | 1,027 | 10 | 4 (`+88/-27`) | 1 (`+829`) | Low | Isolated module + propose peek protocol |
 | `smithay/0001-output-logical-size-ceil` | 44 | 4 | 2 (`+4/-4`) | — | Low | Pure upstream PR (`Smithay/smithay`) |
@@ -50,7 +50,7 @@ Key structural wins:
 | `cosmic-panel/0003-aero-exclusive-zone-height` | 171 | 10 | 1 (`+33/-44`) | — | Low | Direct panel sizing fix |
 | `cosmic-notifications/0001-honor-config-anchor` | 81 | 6 | 1 (`+31/-4`) | — | Low | Pure upstream PR |
 | `cosmic-workspaces/0001-upstream-inline-workspace-rename` | 361 | 19 | 5 (`+197/-7`) | — | Low | Pure upstream PR |
-| `cosmic-workspaces/0002-aero-glass-overview` | 857 | 8 | 2 (`+73/-174`) | 1 (`+515`) | Low | Isolated module + wait on overview tokens |
+| `cosmic-workspaces/0002-aero-glass-overview` | 858 | 8 | 2 (`+73/-174`) | 1 (`+516`) | Low | Isolated module + wait on overview tokens |
 | `cosmic-applets/0001-audio-middle-click-mute` | 100 | 6 | 1 (`+38/-11`) | — | Low | Pure upstream PR |
 | `cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd` | 10 | 1 | 1 (`+1/-0`) | — | Low | Pure upstream PR (`libcosmic`) |
 | `cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage` | 520 | 16 | 8 (`+284/-44`) | — | High | Pure upstream PR (`pop-os/iced`) |

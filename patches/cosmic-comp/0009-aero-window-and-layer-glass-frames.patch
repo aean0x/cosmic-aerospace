@@ -1,5 +1,5 @@
 diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
-index a884adc..16dcc71 100644
+index a884adc..b1d9343 100644
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
 @@ -16,7 +16,7 @@ use crate::{
@@ -32,7 +32,7 @@ index a884adc..16dcc71 100644
                      if large_inset_popup {
                          crate::backend::render::wayland::aero_popup_fade::note_popup_blur_rect(
                              popup.wl_surface(),
-@@ -956,12 +959,38 @@ where
+@@ -956,13 +959,49 @@ where
                  {
                      return std::ops::ControlFlow::Continue(());
                  }
@@ -70,43 +70,47 @@ index a884adc..16dcc71 100644
                              && inset_blur_rect.is_some()
 -                            && crate::backend::render::wayland::aero_config::aero_animations_enabled(),
 +                            && wayland::aero_config::aero_animations_enabled(),
++                    );
++                if !popup_framed && blur_strength > 0 {
++                    wayland::blur_effect::set_surface_corner_glow_scale(
++                        popup.wl_surface(),
++                        if theme.cosmic().is_dark {
++                            wayland::aero_layer_glass::DARK_CORNER_GLOW_SCALE
++                        } else {
++                            1.0
++                        },
                      );
++                }
                  push_render_elements_from_surface_tree(
                      renderer,
-@@ -973,11 +1002,12 @@ where
+                     popup.wl_surface(),
+@@ -973,11 +1012,12 @@ where
                      Scale::from(scale),
                      popup_alpha,
                      false,
 -                    radii,
 +                    render_radii,
                      None,
-                     blur_strength,
+-                    blur_strength,
++                    if popup_framed { 0 } else { blur_strength },
                      FRAME_TIME_FILTER,
                      &mut |mut elem| {
 +                        pushed_surface = true;
                          if (popup_alpha < 1.0 || fade_settled)
                              && let wayland::SurfaceRenderElement::Blur(blur) = &mut elem
                          {
-@@ -990,6 +1020,85 @@ where
+@@ -990,6 +1030,82 @@ where
                      },
                      None,
                  );
 +                if popup_framed && pushed_surface && popup_alpha > 0.001 {
-+                    let client_blurred = with_states(popup.wl_surface(), |states| {
-+                        states
-+                            .cached_state
-+                            .get::<ComputedBlurRegionCachedState>()
-+                            .current()
-+                            .blur_region
-+                            .is_some()
-+                    });
 +                    for elem in wayland::aero_layer_glass::glass_layer_elements(
 +                        renderer,
 +                        popup.wl_surface(),
 +                        local_geo.as_logical().to_f64(),
 +                        scale,
 +                        blur_strength,
-+                        client_blurred,
++                        popup_alpha,
 +                        theme.cosmic().is_dark,
 +                    ) {
 +                        let ws: WorkspaceRenderElement<R> = elem.into();
@@ -120,7 +124,12 @@ index a884adc..16dcc71 100644
 +                    && aero_enabled
 +                    && (shadow_blur_rect.is_some() || !large_inset_popup)
 +                    && let Some((mut shadow_geo, mut shadow_radii)) =
-+                        resolve_layer_popup_shadow(local_geo, surface_loc, shadow_blur_rect, radii)
++                        resolve_layer_popup_shadow(
++                            local_geo,
++                            surface_loc,
++                            if popup_framed { None } else { shadow_blur_rect },
++                            radii,
++                        )
 +                {
 +                    if popup_framed {
 +                        let pad = wayland::aero_layer_glass::GLASS_LAYER_FRAME_PAD;
@@ -173,7 +182,7 @@ index a884adc..16dcc71 100644
              }
              Stage::LayerSurface {
                  layer,
-@@ -1015,6 +1124,21 @@ where
+@@ -1015,6 +1131,23 @@ where
                      .map(|id| id.namespace_for_workspace(workspace_idx))
                      .unwrap_or(workspace_idx);
  
@@ -181,64 +190,87 @@ index a884adc..16dcc71 100644
 +                    layer.cached_state().exclusive_zone,
 +                    smithay::wayland::shell::wlr_layer::ExclusiveZone::Exclusive(n) if n > 0
 +                );
-+                let framed = wayland::aero_layer_glass::should_frame_layer(
-+                    matches!(layer.layer(), Layer::Top | Layer::Overlay),
-+                    reserves_exclusive_zone,
-+                    geometry.size,
-+                    output.geometry().size.as_logical(),
-+                );
++                let framed = blur_strength > 0
++                    && wayland::aero_layer_glass::should_frame_layer(
++                        matches!(layer.layer(), Layer::Top | Layer::Overlay),
++                        reserves_exclusive_zone,
++                        geometry.size,
++                        output.geometry().size.as_logical(),
++                    );
 +                let render_radii = if framed {
 +                    [wayland::aero_layer_glass::GLASS_LAYER_CONTENT_RADIUS; 4]
 +                } else {
 +                    radii
 +                };
++                let mut pushed_layer = false;
                  push_render_elements_from_surface_tree(
                      renderer,
                      layer.wl_surface(),
-@@ -1026,7 +1150,7 @@ where
+@@ -1026,11 +1159,12 @@ where
                      Scale::from(scale),
                      1.0,
                      false,
 -                    radii,
 +                    render_radii,
                      padded.to_f64(),
-                     blur_strength,
+-                    blur_strength,
++                    if framed { 0 } else { blur_strength },
                      FRAME_TIME_FILTER,
-@@ -1038,6 +1162,28 @@ where
+                     &mut |elem| {
++                        pushed_layer = true;
+                         elements.extend(
+                             crop_to_output(NamespacedElement::new(elem, namespace).into())
+                                 .map(Into::into),
+@@ -1038,6 +1172,43 @@ where
                      },
                      None,
                  );
-+                if framed {
-+                    let client_blurred = with_states(layer.wl_surface(), |states| {
-+                        states
-+                            .cached_state
-+                            .get::<ComputedBlurRegionCachedState>()
-+                            .current()
-+                            .blur_region
-+                            .is_some()
-+                    });
++                if framed && pushed_layer {
 +                    for elem in wayland::aero_layer_glass::glass_layer_elements(
 +                        renderer,
 +                        layer.wl_surface(),
 +                        geometry.to_f64(),
 +                        scale,
 +                        blur_strength,
-+                        client_blurred,
++                        1.0,
 +                        theme.cosmic().is_dark,
 +                    ) {
 +                        let ws: WorkspaceRenderElement<R> = elem.into();
 +                        elements.extend(crop_to_output(ws).map(Into::into));
 +                    }
++                    let pad = wayland::aero_layer_glass::GLASS_LAYER_FRAME_PAD;
++                    let radius = wayland::aero_layer_glass::GLASS_LAYER_FRAME_RADIUS;
++                    let local = geometry.as_local();
++                    let shadow_geo = Rectangle::new(
++                        local.loc - Point::from((pad, pad)),
++                        local.size + smithay::utils::Size::from((pad * 2, pad * 2)),
++                    );
++                    let (shadow_elem, shadow_hollow) = ShadowShader::popup_element_with_hollow(
++                        renderer,
++                        layer.wl_surface(),
++                        namespace,
++                        shadow_geo,
++                        [radius; 4],
++                        1.0,
++                        scale,
++                        theme.cosmic().is_dark,
++                    );
++                    let shadow_ws: WorkspaceRenderElement<R> =
++                        CosmicWindowRenderElement::<R>::Shadow(
++                            HollowPixelShaderElement::with_hollow(shadow_elem, shadow_hollow),
++                        )
++                        .into();
++                    elements.extend(crop_to_output(shadow_ws).map(Into::into));
 +                }
              }
              Stage::OverrideRedirect { surface, location } => {
                  if let Some(wl_surface) = surface.wl_surface() {
 diff --git a/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
 new file mode 100644
-index 0000000..159bd34
+index 0000000..0ecaca4
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_layer_glass.rs
-@@ -0,0 +1,410 @@
+@@ -0,0 +1,428 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +//! Universal Aero glass frames for floating layer-shell surfaces and layer popups,
@@ -281,16 +313,22 @@ index 0000000..159bd34
 +pub const GLASS_LAYER_FRAME_PAD: i32 = 8;
 +/// Visible gap (logical px) between a framed panel popup and the panel edge.
 +pub const GLASS_LAYER_PANEL_GAP: i32 = 7;
-+/// Visible gap (logical px) between a framed popup and non-exclusive screen edges.
-+pub const GLASS_LAYER_EDGE_GAP: i32 = 4;
 +/// Visible gap (logical px) between stacked framed layer popups.
 +pub const GLASS_LAYER_STACK_GAP: i32 = 4;
++
++/// Universal screen-edge margin (logical px, symmetric left and right) for framed flyouts,
++/// read live from `com.aerospace.AeroGlass` (`flyout_edge_margin`, default 8 px).
++pub fn flyout_edge_margin() -> i32 {
++    current_aero_config().0.flyout_edge_margin.max(0)
++}
 +pub const GLASS_LAYER_FRAME_RADIUS: u8 = 7;
 +/// Corner radius of the framed content area inside the rim.
 +pub const GLASS_LAYER_CONTENT_RADIUS: u8 = 6;
++/// Dark-theme corner-glow attenuation shared by framed flyouts and self-glazed popups.
++pub const DARK_CORNER_GLOW_SCALE: f32 = 0.7 / 0.8;
 +
 +fn glass_layer_size_ok(size: Size<i32, Logical>, output_size: Size<i32, Logical>) -> bool {
-+    size.w >= 48 && size.h >= 24 && size.w < output_size.w && size.h < output_size.h
++    size.w >= 48 && size.h >= 24 && !(size.w >= output_size.w && size.h >= output_size.h)
 +}
 +
 +/// Structural rule: every floating layer-shell surface on the Top/Overlay layers with no
@@ -310,6 +348,9 @@ index 0000000..159bd34
 +
 +/// A panel-parented popup that requests a nonzero protocol corner radius draws its own
 +/// glass (Start menu) and must not receive the universal compositor frame.
++/// Checks both committed (`current`) and uncommitted (`pending`) corner radii so
++/// `unconstrain_layer_popup` recognizes self-glazed popups immediately on `new_popup`
++/// before their first buffer commit.
 +pub fn is_self_glazed_panel_popup(
 +    parent_reserves_exclusive_zone: bool,
 +    surface: &WlSurface,
@@ -319,7 +360,15 @@ index 0000000..159bd34
 +        return false;
 +    }
 +    with_states(surface, |states| {
-+        surface_corners(states, size).is_some_and(|r| r != [0; 4])
++        if surface_corners(states, size).is_some_and(|r| r != [0; 4]) {
++            return true;
++        }
++        let mut guard = states
++            .cached_state
++            .get::<crate::wayland::protocols::corner_radius::CacheableCorners>();
++        guard.pending().0.is_some_and(|c| {
++            c.top_left > 0 || c.top_right > 0 || c.bottom_right > 0 || c.bottom_left > 0
++        })
 +    })
 +}
 +
@@ -376,8 +425,35 @@ index 0000000..159bd34
 +    }
 +    let pad = GLASS_LAYER_FRAME_PAD;
 +    let panel_gap = GLASS_LAYER_PANEL_GAP;
-+    let edge_gap = GLASS_LAYER_EDGE_GAP;
-+    let edge_or_panel = |at_panel: bool| {
++    let edge_gap = flyout_edge_margin();
++    let (left_inset, top_inset, right_inset, bottom_inset) = compute_framed_popup_insets(
++        work_area,
++        output_size,
++        parent_reserves_exclusive_zone,
++        pad,
++        panel_gap,
++        edge_gap,
++    );
++    relative.loc.x += left_inset;
++    relative.loc.y += top_inset;
++    relative.size.w = (relative.size.w - left_inset - right_inset).max(1);
++    relative.size.h = (relative.size.h - top_inset - bottom_inset).max(1);
++    true
++}
++
++/// Computes `(left, top, right, bottom)` work-area insets for a framed popup.
++/// Left and right non-panel screen edges always share the same universal `edge_gap`
++/// across every framed flyout (toasts, clock, clipboard, previews, tray menus).
++pub fn compute_framed_popup_insets(
++    work_area: Rectangle<i32, Logical>,
++    output_size: Size<i32, Logical>,
++    parent_reserves_exclusive_zone: bool,
++    pad: i32,
++    panel_gap: i32,
++    edge_gap: i32,
++) -> (i32, i32, i32, i32) {
++    let horiz = |at_panel: bool| pad + if at_panel { panel_gap } else { edge_gap };
++    let vert = |at_panel: bool| {
 +        pad + if at_panel {
 +            panel_gap
 +        } else if !parent_reserves_exclusive_zone {
@@ -386,15 +462,12 @@ index 0000000..159bd34
 +            0
 +        }
 +    };
-+    let left_inset = edge_or_panel(work_area.loc.x > 0);
-+    let top_inset = edge_or_panel(work_area.loc.y > 0);
-+    let right_inset = edge_or_panel(work_area.loc.x + work_area.size.w < output_size.w);
-+    let bottom_inset = edge_or_panel(work_area.loc.y + work_area.size.h < output_size.h);
-+    relative.loc.x += left_inset;
-+    relative.loc.y += top_inset;
-+    relative.size.w = (relative.size.w - left_inset - right_inset).max(1);
-+    relative.size.h = (relative.size.h - top_inset - bottom_inset).max(1);
-+    true
++    (
++        horiz(work_area.loc.x > 0),
++        vert(work_area.loc.y > 0),
++        horiz(work_area.loc.x + work_area.size.w < output_size.w),
++        vert(work_area.loc.y + work_area.size.h < output_size.h),
++    )
 +}
 +
 +/// Separates stacked framed popups and clamps outer frame bounds within `relative`.
@@ -481,36 +554,39 @@ index 0000000..159bd34
 +
 +#[derive(Debug)]
 +struct GlassLayerState {
-+    blur: Mutex<[BlurState; 5]>,
-+    border_ids: [Id; 3],
++    blur: Mutex<BlurState>,
++    border_ids: [Id; 2],
 +}
 +
 +impl Default for GlassLayerState {
 +    fn default() -> Self {
 +        Self {
-+            blur: Mutex::new(std::array::from_fn(|_| BlurState::default())),
++            blur: Mutex::new(BlurState::default()),
 +            border_ids: std::array::from_fn(|_| Id::new()),
 +        }
 +    }
 +}
 +
-+/// Render elements (front-to-back: borders, glass rim strips, optional content blur) for a
-+/// glass layer surface. `content` is the surface geometry in output-local logical pixels.
++/// Render elements (front-to-back: 1 px dark outer hairline, 1 px white inner bevel,
++/// and ONE unified full-pane blurred Aero glass backdrop with corner glow) for a framed
++/// layer surface or popup. `content` is the client surface geometry in output-local
++/// logical pixels; the glass pane extends `GLASS_LAYER_FRAME_PAD` (8 px) around it so
++/// the glass border pokes out behind the content and fills gaps between cards seamlessly.
 +pub fn glass_layer_elements<R>(
 +    renderer: &mut R,
 +    surface: &WlSurface,
 +    content: Rectangle<f64, Logical>,
 +    scale: f64,
 +    blur_strength: usize,
-+    client_blurred: bool,
++    alpha: f32,
 +    is_dark: bool,
 +) -> Vec<CosmicWindowRenderElement<R>>
 +where
 +    R: ImportAll + AsGlowRenderer,
 +    R::TextureId: Clone + 'static,
 +{
-+    let mut out = Vec::new();
-+    if content.size.w < 1.0 || content.size.h < 1.0 || blur_strength == 0 {
++    let mut out = Vec::with_capacity(3);
++    if content.size.w < 1.0 || content.size.h < 1.0 || blur_strength == 0 || alpha <= 0.001 {
 +        return out;
 +    }
 +    let (cfg, _) = current_aero_config();
@@ -519,7 +595,7 @@ index 0000000..159bd34
 +        content.loc - Point::from((pad, pad)),
 +        content.size + Size::from((pad * 2.0, pad * 2.0)),
 +    );
-+    let corner_glow_scale = if is_dark { 0.7 / 0.8 } else { 1.0 };
++    let corner_glow_scale = if is_dark { DARK_CORNER_GLOW_SCALE } else { 1.0 };
 +    let glow_frame_size = Some((outer.size.w as f32, outer.size.h as f32));
 +
 +    with_states(surface, |states| {
@@ -529,30 +605,20 @@ index 0000000..159bd34
 +        let state = states.data_map.get::<GlassLayerState>().unwrap();
 +
 +        let outer_i = outer.to_i32_round().as_local();
-+        let content_i = content.to_i32_round().as_local();
 +        let r = GLASS_LAYER_FRAME_RADIUS;
-+        let rings: [(Rectangle<i32, Local>, [u8; 4], f32, [f32; 3]); 3] = [
-+            (outer_i, [r; 4], 0.62, [0.0, 0.0, 0.0]),
++        let rings: [(Rectangle<i32, Local>, [u8; 4], f32, [f32; 3]); 2] = [
++            (outer_i, [r; 4], 0.62 * alpha, [0.0, 0.0, 0.0]),
 +            (
 +                Rectangle::new(
 +                    outer_i.loc + Point::from((1, 1)),
 +                    outer_i.size - Size::from((2, 2)),
 +                ),
 +                [r - 1; 4],
-+                0.58,
++                0.58 * alpha,
 +                [1.0, 1.0, 1.0],
 +            ),
-+            (
-+                Rectangle::new(
-+                    content_i.loc - Point::from((1, 1)),
-+                    content_i.size + Size::from((2, 2)),
-+                ),
-+                [0; 4],
-+                0.42,
-+                [0.0, 0.0, 0.0],
-+            ),
 +        ];
-+        for (idx, (geo, radii, alpha, color)) in rings.into_iter().enumerate() {
++        for (idx, (geo, radii, ring_alpha, color)) in rings.into_iter().enumerate() {
 +            if geo.size.w <= 2 || geo.size.h <= 2 {
 +                continue;
 +            }
@@ -563,7 +629,7 @@ index 0000000..159bd34
 +                    geo,
 +                    1,
 +                    radii,
-+                    alpha,
++                    ring_alpha,
 +                    scale,
 +                    color,
 +                ),
@@ -573,81 +639,65 @@ index 0000000..159bd34
 +            )));
 +        }
 +
-+        let tuck = 1.0;
-+        let top = Rectangle::new(outer.loc, Size::from((outer.size.w, pad + tuck)));
-+        let bottom = Rectangle::new(
-+            Point::from((outer.loc.x, content.loc.y + content.size.h - tuck)),
-+            Size::from((outer.size.w, pad + tuck)),
-+        );
-+        let side_h = (content.size.h - 2.0 * tuck).max(0.0);
-+        let left = Rectangle::new(
-+            Point::from((outer.loc.x, content.loc.y + tuck)),
-+            Size::from((pad + tuck, side_h)),
-+        );
-+        let right = Rectangle::new(
-+            Point::from((content.loc.x + content.size.w - tuck, content.loc.y + tuck)),
-+            Size::from((pad + tuck, side_h)),
-+        );
-+        let strips = [
-+            (top, [r, r, 0, 0], cfg.enable_corner_glow),
-+            (left, [0; 4], cfg.enable_corner_glow),
-+            (right, [0; 4], cfg.enable_corner_glow),
-+            (bottom, [0, 0, r, r], false),
-+        ];
-+        let mk_ctx = |enable_corner_glow| AeroContext {
-+            active: true,
-+            maximized: false,
-+            is_panel_or_popup: false,
-+            enable_corner_glow,
-+            window_alpha: 1.0,
-+            glass_gradient: true,
-+            popup_frame_glass: true,
-+            browser_tab_frost_height: 0.0,
-+            corner_glow_scale,
-+            glow_frame_size,
-+        };
-+        let mut blur_states = state.blur.lock().unwrap();
-+        for (idx, (strip, radii, glow)) in strips.into_iter().enumerate() {
-+            let region = [Rectangle::new(
-+                Point::from((-1, -1)),
-+                Size::from((
-+                    strip.size.w.ceil() as i32 + 2,
-+                    strip.size.h.ceil() as i32 + 2,
-+                )),
-+            )];
-+            if let Ok(Some(elem)) = BlurElement::from_aero_frame(
-+                renderer,
-+                &mut blur_states[idx],
-+                strip,
-+                outer,
-+                &region,
-+                scale,
-+                radii,
-+                blur_strength,
-+                mk_ctx(glow),
-+            ) {
-+                out.push(CosmicWindowRenderElement::FrameBlur(elem));
-+            }
-+        }
-+
-+        if !client_blurred {
-+            let region = [Rectangle::from_size(content.size.to_i32_round())];
-+            if let Ok(Some(elem)) = BlurElement::from_aero_frame(
-+                renderer,
-+                &mut blur_states[4],
-+                content,
-+                content,
-+                &region,
-+                scale,
-+                [GLASS_LAYER_CONTENT_RADIUS; 4],
-+                blur_strength,
-+                mk_ctx(false),
-+            ) {
-+                out.push(CosmicWindowRenderElement::FrameBlur(elem));
-+            }
++        let mut blur_state = state.blur.lock().unwrap();
++        let region = [Rectangle::from_size(outer.size.to_i32_round())];
++        if let Ok(Some(elem)) = BlurElement::from_aero_frame(
++            renderer,
++            &mut blur_state,
++            outer,
++            outer,
++            &region,
++            scale,
++            [r; 4],
++            blur_strength,
++            AeroContext {
++                active: true,
++                maximized: false,
++                is_panel_or_popup: false,
++                enable_corner_glow: cfg.enable_corner_glow,
++                window_alpha: alpha,
++                glass_gradient: true,
++                popup_frame_glass: true,
++                browser_tab_frost_height: 0.0,
++                corner_glow_scale,
++                glow_frame_size,
++            },
++        ) {
++            out.push(CosmicWindowRenderElement::FrameBlur(elem));
 +        }
 +    });
 +    out
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn universal_flyout_margin_is_symmetric_for_panel_and_toast_popups() {
++        let output = Size::from((1920, 1080));
++        let work_area = Rectangle::new(Point::from((0, 0)), Size::from((1920, 1040)));
++        let panel_insets = compute_framed_popup_insets(work_area, output, true, 8, 7, 8);
++        let toast_insets = compute_framed_popup_insets(work_area, output, false, 8, 7, 8);
++        // Left and right screen-edge insets are identical (8 pad + 8 margin = 16) for all flyouts.
++        assert_eq!(panel_insets.0, 16);
++        assert_eq!(panel_insets.2, 16);
++        assert_eq!(toast_insets.0, 16);
++        assert_eq!(toast_insets.2, 16);
++        // Bottom panel gap stays 8 pad + 7 panel gap = 15 for both.
++        assert_eq!(panel_insets.3, 15);
++        assert_eq!(toast_insets.3, 15);
++    }
++
++    #[test]
++    fn glass_layer_size_ok_allows_wide_floating_bars_and_excludes_fullscreen() {
++        let output = Size::from((1280, 720));
++        assert!(glass_layer_size_ok(Size::from((1280, 240)), output));
++        assert!(glass_layer_size_ok(Size::from((1406, 240)), output));
++        assert!(!glass_layer_size_ok(Size::from((1280, 720)), output));
++        assert!(!glass_layer_size_ok(Size::from((1920, 1080)), output));
++        assert!(!glass_layer_size_ok(Size::from((32, 32)), output));
++    }
 +}
 diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
 index 2ba99e2..86e9b80 100644
@@ -1685,7 +1735,7 @@ index 0000000..b566b3b
 +}
 diff --git a/src/shell/element/aero_frame.rs b/src/shell/element/aero_frame.rs
 new file mode 100644
-index 0000000..946b014
+index 0000000..9e4d326
 --- /dev/null
 +++ b/src/shell/element/aero_frame.rs
 @@ -0,0 +1,996 @@

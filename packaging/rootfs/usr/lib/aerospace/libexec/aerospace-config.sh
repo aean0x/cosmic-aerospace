@@ -255,6 +255,7 @@ write_config() {
   write_file "$ag/corner_glow_active_path" "\"$ASSETS/framecornereffect.png\""
   write_file "$ag/corner_glow_inactive_path" "\"$ASSETS/framecornereffect-unfocus.png\""
   write_file "$ag/csd_glass_app_ids" '["brave-browser", "brave-browser-beta", "brave-browser-nightly", "com.brave.browser", "io.github.ungoogled_software.ungoogled_chromium", "org.chromium.chromium", "com.google.chrome", "com.vivaldi.vivaldi", "com.microsoft.edge", "vivaldi", "vivaldi-stable", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "chromium", "chromium-browser", "google-chrome", "google-chrome-beta", "google-chrome-unstable", "firefox", "firefox-esr", "firefox-beta", "firefox-nightly", "firefox-devedition", "org.mozilla.firefox", "librewolf", "floorp", "zen", "zen-browser", "io.winspace.development", "io.winspace.development.native"]'
+  write_file "$ag/flyout_edge_margin" '8'
 
   seed_file_if_unset "$CFG/com.system76.CosmicComp/v1/edge_snap_threshold" '8'
   seed_file_if_unset "$CFG/com.system76.CosmicNotifications/v1/anchor" 'BottomRight'

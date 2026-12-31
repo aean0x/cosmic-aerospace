@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Windows 7 Aero Alt-Tab overlay: a centered `layer-shell` surface with exclusive keyboard grab,
-//! the shared Aero preview glass frame with compositor background blur, live thumbnails, and a
-//! per-window header row (small app icon + window title) matching the Superbar hover preview cards,
-//! inside a glossy accent-tinted selection frame. Only real windows are listed.
+//! live thumbnails, and a per-window header row (small app icon + window title) matching the
+//! Superbar hover preview cards inside a glossy accent-tinted selection frame. `cosmic-comp`
+//! renders the unified Aero glass pane, corner glow, bevels, and hollow drop shadow behind it.
 //!
 //! While the switcher is open, Aero Peek is live automatically: the keyboard-selected window stays
 //! solid while every other window is glassed out. Hovering a tile overrides the preview with that
@@ -14,10 +14,7 @@ use std::time::{Duration, Instant};
 use aero_common::peek::{send_peek_clear, send_peek_window};
 
 use aero_common::prelude::*;
-use aero_common::preview_glass::{preview_glass_accent, preview_glass_frame};
 use aero_common::preview_layout::{PREVIEW_HEADER_H, PREVIEW_HEADER_SPACING, PreviewCardVisual, preview_card_colors, preview_card_visual};
-use cosmic::iced::platform_specific::shell::commands::blur as wayland_blur;
-use cosmic::iced::{Point, Size};
 use cosmic::iced::keyboard::{self, Key, key::Named};
 use cosmic::iced::platform_specific::runtime::wayland::layer_surface::{IcedOutput, SctkLayerSurfaceSettings};
 use cosmic::iced::platform_specific::shell::commands::layer_surface::{Anchor, KeyboardInteractivity, Layer, destroy_layer_surface};
@@ -33,21 +30,16 @@ const TILE_W: f32 = THUMB_W + 2.0 * TILE_PAD + 2.0;
 const TILE_H: f32 = PREVIEW_HEADER_H + PREVIEW_HEADER_SPACING + THUMB_H + 2.0 * TILE_PAD + 2.0;
 const TILE_GAP: f32 = 6.0;
 const PER_ROW: usize = 7;
-const FRAME_PAD_H: f32 = 14.0;
-const FRAME_PAD_V: f32 = 10.0;
+const FRAME_PAD_H: f32 = 6.0;
+const FRAME_PAD_V: f32 = 4.0;
 /// Small app icon in each tile header, as on the Superbar hover preview cards.
 const HEADER_ICON: u16 = 16;
-/// Soft outer shadow margin around the glass frame.
-const SHADOW_PAD: f32 = 14.0;
-/// Dwell before hovering an Alt-Tab tile triggers Aero Peek on that window.
 const HOVER_PEEK_DELAY_MS: u64 = 200;
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Wayland(WaylandUpdate),
     Key(KeyEvent),
-    /// The overlay layer surface exists; safe to commit the compositor blur rect.
-    SurfaceReady(window::Id),
     Hover(Option<usize>),
     PeekDwellElapsed(u64),
     Click(usize),
@@ -56,7 +48,7 @@ pub enum Message {
 #[derive(Debug, Clone)]
 pub enum KeyEvent { Press(Key, keyboard::Modifiers), AltReleased }
 
-struct Overlay { id: window::Id, windows: Vec<String>, selected: usize, opened: Instant, blurred: bool }
+struct Overlay { id: window::Id, windows: Vec<String>, selected: usize, opened: Instant }
 
 
 /// Live Aero Peek session for the open Alt-Tab overlay.
@@ -162,9 +154,6 @@ pub struct AeroAltTab {
     peek_dwell_seq: u64,
     thumbnails: HashMap<String, image::Handle>,
     accent: [f32; 3],
-    follow_cosmic_accent: bool,
-    /// Blur rect (surface coordinates) of the open overlay's glass frame.
-    blur_rect: Option<(u32, u32)>,
 }
 
 type Sender = cosmic::cctk::sctk::reexports::calloop::channel::Sender<WaylandRequest>;
@@ -232,17 +221,14 @@ impl AeroAltTab {
         let id = window::Id::unique();
         let ids = windows.clone();
         let (w, h) = overlay_size(windows.len());
-        self.blur_rect = Some((w, h));
-        self.overlay = Some(Overlay { id, windows, selected, opened: Instant::now(), blurred: false });
+        self.overlay = Some(Overlay { id, windows, selected, opened: Instant::now() });
         self.hovered = None;
         self.peek = AltTabPeekState::default();
         self.peek_dwell_seq = self.peek_dwell_seq.wrapping_add(1);
         self.sync_peek();
         self.send(WaylandRequest::Capture(ids));
         surface::surface_task(surface::action::app_layer_shell::<Self>(
-            // Blur is requested explicitly once the layer surface exists (see `commit_blur`);
-            // libcosmic applies live-settings blur before creating the surface, which can log
-            // "Failed to find surface for blur action".
+            // `cosmic-comp` renders the single unified glass pane, corner glow, and hollow drop shadow.
             |_| surface::action::LiveSettings { blur: Some(false), ..Default::default() },
             move |_| SctkLayerSurfaceSettings {
                 id,
@@ -269,23 +255,9 @@ impl AeroAltTab {
         self.sync_peek();
     }
 
-    /// Compositor background blur behind the glass frame (inset by the transparent shadow margin),
-    /// committed once the overlay's `wl_surface` exists, like the Start menu popup.
-    fn commit_blur(&mut self) -> app::Task<Message> {
-        let Some(o) = self.overlay.as_mut() else { return Task::none() };
-        if o.blurred { return Task::none(); }
-        o.blurred = true;
-        let (w, h) = self.blur_rect.unwrap_or((0, 0));
-        let rect = Rectangle::new(
-            Point::new(SHADOW_PAD, SHADOW_PAD),
-            Size::new((w as f32 - 2.0 * SHADOW_PAD).max(1.0), (h as f32 - 2.0 * SHADOW_PAD).max(1.0)),
-        );
-        wayland_blur::blur(o.id, Some(vec![rect])).discard()
-    }
-
     fn close(&mut self) -> app::Task<Message> {
         match self.overlay.take() {
-            Some(o) => { self.end_peek(); self.blur_rect = None; destroy_layer_surface(o.id) }
+            Some(o) => { self.end_peek(); destroy_layer_surface(o.id) }
             None => Task::none(),
         }
     }
@@ -389,33 +361,31 @@ impl AeroAltTab {
     fn view_overlay(&self) -> Element<'_, Message> {
         let Some(o) = &self.overlay else { return widget::space::horizontal().into() };
         let rows = mru::row_lengths(o.windows.len(), PER_ROW);
-        let cols = rows.first().copied().unwrap_or(1).max(1);
         let mut grid = column::with_capacity(rows.len()).spacing(TILE_GAP).align_x(Horizontal::Center).height(Length::Fixed(rows.len() as f32 * (TILE_H + 2.0) + rows.len().saturating_sub(1) as f32 * TILE_GAP));
         let mut start = 0;
-        let nrows = rows.len();
         for len in rows {
             let mut r = row::with_capacity(len).spacing(TILE_GAP);
             for idx in start..start + len { r = r.push(self.tile(idx, &o.windows[idx], idx == o.selected)); }
             grid = grid.push(r);
             start += len;
         }
-        let content = container(grid).height(Length::Fixed(nrows as f32 * (TILE_H + 2.0) + nrows.saturating_sub(1) as f32 * TILE_GAP + 20.0)).align_x(Horizontal::Center);
-        let frame_w = 2.0 * FRAME_PAD_H + cols as f32 * (TILE_W + 2.0) + (cols.saturating_sub(1)) as f32 * TILE_GAP + 2.0;
-        let frame = preview_glass_frame(content, preview_glass_accent(self.follow_cosmic_accent, self.accent), Padding { top: FRAME_PAD_V, right: FRAME_PAD_H, bottom: FRAME_PAD_V + 4.0, left: FRAME_PAD_H }, frame_w, Some(overlay_size(o.windows.len()).1 as f32 - 2.0 * SHADOW_PAD));
-        container(frame).padding(SHADOW_PAD).class(ContainerClass::custom(|_| container::Style {
-            shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.38), offset: cosmic::iced::Vector::new(0.0, 4.0), blur_radius: 18.0 },
-            ..Default::default()
-        })).into()
+        container(grid)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(Padding { top: FRAME_PAD_V, right: FRAME_PAD_H, bottom: FRAME_PAD_V, left: FRAME_PAD_H })
+            .align_x(Horizontal::Center)
+            .align_y(Vertical::Center)
+            .into()
     }
 }
 
-/// Layer-surface size for `n` tiles: glass frame plus the soft outer shadow margin.
+/// Layer-surface content size for `n` tiles; `cosmic-comp` wraps the outer 8 px glass pane + shadow.
 fn overlay_size(n: usize) -> (u32, u32) {
     let rows = mru::row_lengths(n, PER_ROW);
     let cols = rows.first().copied().unwrap_or(1).max(1) as f32;
     let nrows = rows.len().max(1) as f32;
-    let w = 2.0 * FRAME_PAD_H + cols * (TILE_W + 2.0) + (cols - 1.0) * TILE_GAP + 2.0 + 2.0 * SHADOW_PAD;
-    let h = 2.0 * FRAME_PAD_V + 4.0 + nrows * (TILE_H + 2.0) + (nrows - 1.0) * TILE_GAP + 2.0 + 2.0 * SHADOW_PAD;
+    let w = 2.0 * FRAME_PAD_H + cols * (TILE_W + 2.0) + (cols - 1.0) * TILE_GAP;
+    let h = 2.0 * FRAME_PAD_V + nrows * (TILE_H + 2.0) + (nrows - 1.0) * TILE_GAP;
     (w.ceil() as u32, h.ceil() as u32)
 }
 
@@ -442,7 +412,7 @@ impl cosmic::Application for AeroAltTab {
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
         let accent = system_accent_rgb(cosmic::theme::active().cosmic());
         let locales = cosmic::desktop::fde::get_languages_from_env();
-        (Self { core, tx: None, windows: HashMap::new(), locales, icon_names: HashMap::new(), icon_handles: HashMap::new(), mru: Mru::default(), focused: None, overlay: None, hovered: None, peek: AltTabPeekState::default(), peek_dwell_seq: 0, thumbnails: HashMap::new(), accent, follow_cosmic_accent: load_follow_cosmic_accent(), blur_rect: None }, Task::none())
+        (Self { core, tx: None, windows: HashMap::new(), locales, icon_names: HashMap::new(), icon_handles: HashMap::new(), mru: Mru::default(), focused: None, overlay: None, hovered: None, peek: AltTabPeekState::default(), peek_dwell_seq: 0, thumbnails: HashMap::new(), accent }, Task::none())
     }
 
     fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
@@ -457,10 +427,9 @@ impl cosmic::Application for AeroAltTab {
     fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             wayland::subscription().map(Message::Wayland),
-            cosmic::iced::event::listen_with(|ev, _, id| match ev {
+            cosmic::iced::event::listen_with(|ev, _, _| match ev {
                 Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => Some(Message::Key(KeyEvent::Press(key, modifiers))),
                 Event::Keyboard(keyboard::Event::KeyReleased { key: Key::Named(Named::Alt), .. }) => Some(Message::Key(KeyEvent::AltReleased)),
-                Event::Window(window::Event::Opened { .. }) => Some(Message::SurfaceReady(id)),
                 Event::Mouse(mouse::Event::CursorLeft) => Some(Message::Hover(None)),
                 _ => None,
             }),
@@ -518,9 +487,6 @@ impl cosmic::Application for AeroAltTab {
                         _ => {}
                     },
                 }
-            }
-            Message::SurfaceReady(id) => {
-                if self.overlay.as_ref().is_some_and(|o| o.id == id) { return self.commit_blur(); }
             }
             Message::Hover(Some(idx)) if self.overlay.is_some() => {
                 if self.hovered != Some(idx) {

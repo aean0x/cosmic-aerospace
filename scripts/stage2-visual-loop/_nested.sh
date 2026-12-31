@@ -20,7 +20,7 @@ seed_ron() { mkdir -p "$XDG_CONFIG_HOME/cosmic/$(dirname "$1")"; printf '%s\n' "
 
 seed_aero_glass() {
   local a="$1" fl="${2:-false}" h="${3:-210.0}" s="${4:-54.0}" b="${5:-98.8}" i="${6:-107}" r="${7:-50}" o="${8:-false}"
-  for kv in "enabled:true" "follow_cosmic_accent:$fl" "hue:$h" "saturation:$s" "brightness:$b" "intensity:$i" "reflection_intensity:$r" "translate_reflection:true" "enable_corner_glow:true" "opaque_maximized:$o" "enable_transparency:true" "basic_colorization:false" "noise:0.015" "reflection_path:\"$a/reflection.png\"" "corner_glow_active_path:\"$a/framecornereffect.png\"" "corner_glow_inactive_path:\"$a/framecornereffect-unfocus.png\""; do
+  for kv in "enabled:true" "follow_cosmic_accent:$fl" "hue:$h" "saturation:$s" "brightness:$b" "intensity:$i" "reflection_intensity:$r" "translate_reflection:true" "enable_corner_glow:true" "opaque_maximized:$o" "enable_transparency:true" "basic_colorization:false" "noise:0.015" "flyout_edge_margin:8" "reflection_path:\"$a/reflection.png\"" "corner_glow_active_path:\"$a/framecornereffect.png\"" "corner_glow_inactive_path:\"$a/framecornereffect-unfocus.png\""; do
     seed_ron "com.aerospace.AeroGlass/v1/${kv%%:*}" "${kv#*:}"
   done
 }

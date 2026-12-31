@@ -85,6 +85,7 @@ in
     { k = "corner_glow_active_path"; v = ''"${assetsDir}/framecornereffect.png"''; }
     { k = "corner_glow_inactive_path"; v = ''"${assetsDir}/framecornereffect-unfocus.png"''; }
     { k = "csd_glass_app_ids"; v = ''["brave-browser", "brave-browser-beta", "brave-browser-nightly", "com.brave.browser", "io.github.ungoogled_software.ungoogled_chromium", "org.chromium.chromium", "com.google.chrome", "com.vivaldi.vivaldi", "com.microsoft.edge", "vivaldi", "vivaldi-stable", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "chromium", "chromium-browser", "google-chrome", "google-chrome-beta", "google-chrome-unstable", "firefox", "firefox-esr", "firefox-beta", "firefox-nightly", "firefox-devedition", "org.mozilla.firefox", "librewolf", "floorp", "zen", "zen-browser", "io.winspace.development", "io.winspace.development.native"]''; }
+    { k = "flyout_edge_margin"; v = toString cfg.glass.flyoutEdgeMargin; }
   ];
 
   mkOptions = { lib, cfg, isNixos }:
@@ -132,6 +133,7 @@ in
         translateReflection = boolOpt true "Enable horizontal screen-space parallax shift on reflection.png.";
         enableCornerGlow = boolOpt true "Enable mirrored framecornereffect.png corner shine on glass windows.";
         opaqueMaximized = boolOpt false "Use opaque darkened Windows 7 colorization on maximized windows.";
+        flyoutEdgeMargin = opt (lib.types.ints.between 0 64) 8 "Universal logical screen-edge margin (left and right, px) for framed flyouts (toasts, clock, popups).";
       };
       fonts = {
         enable = boolOpt true "Configure Segoe UI, Cascadia Mono, and FreeType/fontconfig hinting.";
