@@ -307,7 +307,8 @@ write_config() {
   fi
   write_default_file_manager
   write_openxplorer_settings
-  : >"$XDG_CFG/aerospace-seeded-v26"
+  : >"$XDG_CFG/aerospace-seeded-v25"
+  : >"$XDG_CFG/aerospace-openxplorer-v1"
 }
 
 write_default_file_manager() {
@@ -370,6 +371,12 @@ with open(os.path.join(cfg, "settings.lock"), "a+", encoding="utf-8") as lock:
             os.unlink(tmp)
         raise
 PY
+}
+
+seed_openxplorer() {
+  write_default_file_manager
+  write_openxplorer_settings
+  : >"$XDG_CFG/aerospace-openxplorer-v1"
 }
 
 qt_icon_restore() {
@@ -456,9 +463,10 @@ play_sound() {
 
 case "${1:-}" in
   write) write_config ;;
+  seed-openxplorer) seed_openxplorer ;;
   qt-icon-restore) qt_icon_restore ;;
   flatpak-theme) flatpak_theme ;;
   play-sound) shift; play_sound "${1:-desktop-login}" ;;
   restore) restore_user_state ;;
-  *) echo "usage: aerospace-config.sh write|qt-icon-restore|flatpak-theme|play-sound <event>|restore" >&2; exit 2 ;;
+  *) echo "usage: aerospace-config.sh write|seed-openxplorer|qt-icon-restore|flatpak-theme|play-sound <event>|restore" >&2; exit 2 ;;
 esac

@@ -14,9 +14,14 @@ let
     set -euo pipefail
     "${writer.migrateLegacyConfigScript}"
     XDG="''${XDG_CONFIG_HOME:-$HOME/.config}"; OLD_NS="aerotheme""cosmic"
-    if [ -f "$XDG/aerospace-seeded-v26" ] || [ -f "$XDG/$OLD_NS-seeded-v26" ]; then exit 0; fi
-    "${writer.writeCosmicConfigScript}"
-    touch "$XDG/aerospace-seeded-v26"
+    if [ ! -f "$XDG/aerospace-seeded-v25" ] && [ ! -f "$XDG/$OLD_NS-seeded-v25" ]; then
+      "${writer.writeCosmicConfigScript}"
+      touch "$XDG/aerospace-seeded-v25" "$XDG/aerospace-openxplorer-v1"
+    elif [ ! -f "$XDG/aerospace-openxplorer-v1" ]; then
+      "${writer.writeDefaultFileManagerScript}"
+      "${writer.writeOpenxplorerSettingsScript}"
+      touch "$XDG/aerospace-openxplorer-v1"
+    fi
   '';
   greeterActive = cfg.greeter.enable && config.services.displayManager.cosmic-greeter.enable;
   userUnits = common.mkUserSystemd { inherit lib pkgs cfg writer; isNixos = true; };
