@@ -102,6 +102,7 @@ pub enum Message {
     PanelHeight(u32),
     HideChanged(bool),
     ToggleHideInactive,
+    NewWorkspace,
     Hover(Option<usize>),
     Move(f32),
     Activate(usize),
@@ -241,7 +242,7 @@ impl AeroWorkspaces {
         if !hs.is_empty() { self.send(WaylandRequest::Capture(hs)); }
     }
 
-    fn menu_height(&self) -> u32 { 2 * MENU_PAD + MENU_ROW_H }
+    fn menu_height(&self) -> u32 { 2 * MENU_PAD + 2 * MENU_ROW_H }
 
     fn close_menu(&mut self) -> app::Task<Message> {
         ui::destroy_popup(self.context_menu.take().map(|m| m.id))
@@ -279,6 +280,7 @@ impl AeroWorkspaces {
         let mut rows: Vec<Element<'_, Message>> = Vec::new();
         let check = if self.hide_inactive { "☑ " } else { "☐ " };
         rows.push(self.menu_row(format!("{check}Hide Inactive"), Message::ToggleHideInactive, false));
+        rows.push(self.menu_row("New Workspace".into(), Message::NewWorkspace, false));
         container(column::with_children(rows)).width(Length::Fill).height(Length::Fill).padding(MENU_PAD as u16)
             .class(popup_card_class()).into()
     }
@@ -528,6 +530,12 @@ impl cosmic::Application for AeroWorkspaces {
                 self.hovered = None;
                 let close_menu = if self.context_menu.is_some() { self.close_menu() } else { Task::none() };
                 return Task::batch([close_menu, self.close_popover()]);
+            }
+            Message::NewWorkspace => {
+                let close_menu = if self.context_menu.is_some() { self.close_menu() } else { Task::none() };
+                let close_preview = self.close_popover();
+                self.send(WaylandRequest::CreateWorkspace);
+                return Task::batch([close_menu, close_preview]);
             }
             Message::OpenMenu => {
                 let p = *POINTER.lock().unwrap_or_else(|e| e.into_inner());

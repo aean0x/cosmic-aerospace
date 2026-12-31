@@ -1,16 +1,15 @@
 diff --git a/src/aero.rs b/src/aero.rs
 new file mode 100644
-index 0000000..927f1fe
+index 0000000..15d64f6
 --- /dev/null
 +++ b/src/aero.rs
-@@ -0,0 +1,523 @@
+@@ -0,0 +1,497 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +// Windows 7 Aero glass overview styling isolated from upstream cosmic-workspaces files.
 +
 +use cosmic::cctk::cosmic_protocols::workspace::v2::client::zcosmic_workspace_handle_v2;
 +use cosmic::iced::core::Shadow;
 +use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit};
-+use cosmic::iced::runtime::platform_specific::wayland::CornerRadius;
 +use cosmic::iced::{self, Alignment, Border, Length};
 +use cosmic::widget;
 +
@@ -19,20 +18,6 @@ index 0000000..927f1fe
 +pub(crate) const HEADER_H: f32 = 20.0;
 +pub(crate) const CARD_PAD: f32 = 6.0;
 +const CLOSE_BTN: f32 = 13.0;
-+
-+pub(crate) fn card_blur_radius(is_sidebar: bool, theme_radius: f32, outer_radius: f32) -> CornerRadius {
-+    let r = if is_sidebar {
-+        theme_radius.max(outer_radius)
-+    } else {
-+        outer_radius
-+    } as u32;
-+    CornerRadius {
-+        top_left: r,
-+        top_right: r,
-+        bottom_left: r,
-+        bottom_right: r,
-+    }
-+}
 +
 +/// Rounded-rect blur strips that tile the card without overlapping.
 +pub(crate) fn blur_strips(rect: iced::Rectangle, radius: u32) -> Vec<iced::Rectangle> {
@@ -233,41 +218,30 @@ index 0000000..927f1fe
 +        .into()
 +}
 +
-+pub(crate) fn sidebar_frame<'a>(
-+    content: impl Into<cosmic::Element<'a, Msg>>,
-+    width: Length,
-+    height: Length,
-+) -> cosmic::Element<'a, Msg> {
-+    widget::container(
-+        widget::container(content)
-+            .width(width)
-+            .height(height)
-+            .class(cosmic::theme::Container::custom(|theme| {
-+                let r = theme.cosmic().corner_radii.radius_m[0];
-+                let mut style = glass_style(
-+                    glass_background(theme),
-+                    iced::Color::from_rgba(1.0, 1.0, 1.0, BEVEL_WHITE_ALPHA),
-+                    r,
-+                );
-+                style.text_color = Some(iced::Color::WHITE);
-+                style.icon_color = Some(iced::Color::WHITE);
-+                style
-+            })),
-+    )
-+    .padding(1)
-+    .class(cosmic::theme::Container::custom(|theme| {
-+        let r = theme.cosmic().corner_radii.radius_m[0] + 1.0;
-+        cosmic::iced::widget::container::Style {
-+            border: Border {
-+                color: iced::Color::from_rgba(0.0, 0.0, 0.0, BEVEL_DARK_ALPHA),
-+                width: 1.0,
-+                radius: r.into(),
-+            },
-+            shadow: Shadow::default(),
-+            ..Default::default()
-+        }
-+    }))
-+    .into()
++/// Large glass-styled `+` card at the end of the workspace list; matches a workspace
++/// entry's card footprint and asks the compositor to create a new workspace.
++pub(crate) fn new_workspace_button() -> cosmic::Element<'static, Msg> {
++    let plus = widget::text::text("+")
++        .size(48.0)
++        .font(segoe_font())
++        .class(cosmic::theme::Text::Color(iced::Color::WHITE));
++    let content = widget::container(plus)
++        .width(Length::Fixed(224.0))
++        .height(Length::Fixed(154.0))
++        .align_x(Alignment::Center)
++        .align_y(Alignment::Center)
++        .max_width(224.0)
++        .max_height(154.0);
++    widget::button::custom(content)
++        .class(cosmic::theme::Button::Custom {
++            active: Box::new(|_, theme| workspace_item_appearance(theme, false, false)),
++            disabled: Box::new(|theme| workspace_item_appearance(theme, false, false)),
++            hovered: Box::new(|_, theme| workspace_item_appearance(theme, false, true)),
++            pressed: Box::new(|_, theme| workspace_item_appearance(theme, false, true)),
++        })
++        .padding(8)
++        .on_press(Msg::NewWorkspace)
++        .into()
 +}
 +
 +fn shadow_text(
@@ -527,8 +501,37 @@ index 0000000..927f1fe
 +    appearance.text_color = Some(iced::Color::WHITE);
 +    appearance
 +}
+diff --git a/src/backend/mod.rs b/src/backend/mod.rs
+index 54a23e9..ba63129 100644
+--- a/src/backend/mod.rs
++++ b/src/backend/mod.rs
+@@ -98,4 +98,5 @@ pub enum Cmd {
+     ActivateWorkspace(ExtWorkspaceHandleV1),
+     SetWorkspacePinned(ExtWorkspaceHandleV1, bool),
+     RenameWorkspace(ExtWorkspaceHandleV1, String),
++    CreateWorkspace,
+ }
+diff --git a/src/backend/wayland/mod.rs b/src/backend/wayland/mod.rs
+index f82a61d..d8137bc 100644
+--- a/src/backend/wayland/mod.rs
++++ b/src/backend/wayland/mod.rs
+@@ -155,6 +155,14 @@ impl AppData {
+                     workspace_manager.commit();
+                 }
+             }
++            Cmd::CreateWorkspace => {
++                if let Ok(workspace_manager) = self.workspace_state.workspace_manager().get()
++                    && let Some(group) = self.workspace_state.workspace_groups().next()
++                {
++                    group.handle.create_workspace(String::new());
++                    workspace_manager.commit();
++                }
++            }
+             Cmd::SetWorkspacePinned(workspace_handle, pinned) => {
+                 if let Ok(workspace_manager) = self.workspace_state.workspace_manager().get()
+                     && let Some(cosmic_workspace) = self
 diff --git a/src/main.rs b/src/main.rs
-index c954a98..5ea437a 100644
+index c954a98..148ee87 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -41,6 +41,7 @@ use std::process::Command;
@@ -539,7 +542,119 @@ index c954a98..5ea437a 100644
  mod dbus;
  mod desktop_info;
  #[macro_use]
-@@ -519,21 +520,10 @@ impl App {
+@@ -279,6 +280,13 @@ impl App {
+ 
+     fn create_surface(&mut self, output: wl_output::WlOutput) -> Task<cosmic::Action<Msg>> {
+         let id = SurfaceId::unique();
++        // Span the full output, including the taskbar exclusive zone, so the sidebar glass
++        // rail reaches the bottom edge of the screen behind the taskbar.
++        let surface_size = self
++            .outputs
++            .iter()
++            .find(|o| o.handle == output)
++            .map(|o| (o.width.max(1) as u32, o.height.max(1) as u32));
+         self.layer_surfaces.insert(
+             id,
+             LayerSurface {
+@@ -296,7 +304,7 @@ impl App {
+                 keyboard_interactivity: KeyboardInteractivity::Exclusive,
+                 namespace: "cosmic-workspace-overview".into(),
+                 layer: Layer::Top,
+-                size: Some((None, None)),
++                size: Some(surface_size.map_or((None, None), |(w, h)| (Some(w), Some(h)))),
+                 output: IcedOutput::Output(output.clone()),
+                 anchor: Anchor::all(),
+                 ..Default::default()
+@@ -441,43 +449,41 @@ impl App {
+         };
+ 
+         let mut regions = iced::Padding::ZERO;
+-        // TODO: If compositor supports overlap notify, also use that?
+-        // Or otherwise verify the panel is actually running.
++        // The overview layer surface spans the full output, so reserve every panel
++        // region (exclusive-zone panels included) for the desktop content.
+         for config in self.panel_configs.values().flatten() {
+-            if config.autohide_enabled() && !config.exclusive_zone {
+-                let dimention_constraints = config.get_dimensions(
+-                    Some((output.width as u32, output.height as u32)),
+-                    None,
+-                    Some(config.get_effective_anchor_gap()),
+-                    config.padding_override.unwrap_or(0),
+-                );
+-                let size =
+-                    config.size.get_applet_icon_size_with_padding(true) + u32::from(config.margin);
+-                match config.anchor {
+-                    PanelAnchor::Left => {
+-                        let size = dimention_constraints.0.map_or(size, |constraints| {
+-                            size.clamp(constraints.start, constraints.end)
+-                        });
+-                        regions.left += size as f32;
+-                    }
+-                    PanelAnchor::Right => {
+-                        let size = dimention_constraints.0.map_or(size, |constraints| {
+-                            size.clamp(constraints.start, constraints.end)
+-                        });
+-                        regions.right += size as f32;
+-                    }
+-                    PanelAnchor::Top => {
+-                        let size = dimention_constraints.1.map_or(size, |constraints| {
+-                            size.clamp(constraints.start, constraints.end)
+-                        });
+-                        regions.top += size as f32;
+-                    }
+-                    PanelAnchor::Bottom => {
+-                        let size = dimention_constraints.1.map_or(size, |constraints| {
+-                            size.clamp(constraints.start, constraints.end)
+-                        });
+-                        regions.bottom += size as f32;
+-                    }
++            let dimention_constraints = config.get_dimensions(
++                Some((output.width as u32, output.height as u32)),
++                None,
++                Some(config.get_effective_anchor_gap()),
++                config.padding_override.unwrap_or(0),
++            );
++            let size =
++                config.size.get_applet_icon_size_with_padding(true) + u32::from(config.margin);
++            match config.anchor {
++                PanelAnchor::Left => {
++                    let size = dimention_constraints.0.map_or(size, |constraints| {
++                        size.clamp(constraints.start, constraints.end)
++                    });
++                    regions.left += size as f32;
++                }
++                PanelAnchor::Right => {
++                    let size = dimention_constraints.0.map_or(size, |constraints| {
++                        size.clamp(constraints.start, constraints.end)
++                    });
++                    regions.right += size as f32;
++                }
++                PanelAnchor::Top => {
++                    let size = dimention_constraints.1.map_or(size, |constraints| {
++                        size.clamp(constraints.start, constraints.end)
++                    });
++                    regions.top += size as f32;
++                }
++                PanelAnchor::Bottom => {
++                    let size = dimention_constraints.1.map_or(size, |constraints| {
++                        size.clamp(constraints.start, constraints.end)
++                    });
++                    regions.bottom += size as f32;
+                 }
+             }
+         }
+@@ -494,10 +500,6 @@ impl App {
+                 .any(|w| w.handle().id() == workspace_handle)
+         }) {
+             let active = cosmic::theme::active();
+-            let rad = active
+-                .cosmic()
+-                .radius_s()
+-                .map(|x| if x < 4.0 { x } else { x + 8.0 });
+ 
+             let mut rects = Vec::new();
+             let mut strips: Vec<Rectangle> = self
+@@ -519,21 +521,8 @@ impl App {
                          return None;
                      }
  
@@ -554,18 +669,34 @@ index c954a98..5ea437a 100644
 -                        rects.push(*rect);
 -                        return None;
 -                    };
-+                    let outer_r = active.cosmic().corner_radii.radius_m[0] + 1.0;
-+                    let rad = aero::card_blur_radius(id.toplevel_id.is_none(), rad[0], outer_r);
- 
+-
 -                    Some(cosmic::surface::corner_radius::rounded_rect_strips(
 -                        *rect, rad,
 -                    ))
-+                    Some(aero::blur_strips(*rect, rad.top_left))
++                    let outer_r = active.cosmic().corner_radii.radius_m[0] + 1.0;
++                    Some(aero::blur_strips(*rect, outer_r as u32))
                  })
                  .flatten()
                  .collect();
+@@ -957,15 +946,7 @@ impl Application for App {
+                 }
+             }
+             Msg::NewWorkspace => {
+-                /*
+-                if let WorkspaceAmount::Static(n) = &mut self.conf.workspace_config.workspace_amount
+-                {
+-                    *n += 1;
+-                    self.conf
+-                        .cosmic_comp_config
+-                        .set("workspaces", &self.conf.workspace_config);
+-                }
+-                */
++                self.send_wayland_cmd(backend::Cmd::CreateWorkspace);
+             }
+             Msg::Config(c) => {
+                 self.conf.config = c;
 diff --git a/src/view/mod.rs b/src/view/mod.rs
-index e260ab9..759f8bd 100644
+index e260ab9..b968dca 100644
 --- a/src/view/mod.rs
 +++ b/src/view/mod.rs
 @@ -5,13 +5,12 @@ use cosmic::cctk::wayland_client::protocol::wl_output;
@@ -585,7 +716,67 @@ index e260ab9..759f8bd 100644
  use cosmic_comp_config::workspace::WorkspaceLayout;
  use std::collections::HashSet;
  
-@@ -163,59 +162,11 @@ pub(crate) fn layer_surface<'a>(
+@@ -92,6 +91,7 @@ pub(crate) fn layer_surface<'a>(
+         .flat_map(|t| &t.info.workspace)
+         .collect::<HashSet<_>>();
+     let layout = app.conf.workspace_config.workspace_layout;
++    let panel_regions = app.panel_regions(&surface.output);
+     // track this rectangle
+     let sidebar = workspaces_sidebar(
+         app.workspaces.for_output(&surface.output),
+@@ -100,10 +100,9 @@ pub(crate) fn layer_surface<'a>(
+         layout,
+         app.drop_target.as_ref(),
+         drag_workspace,
+-        window_id,
+-        rectangle_track,
+         app.rename.as_ref().map(|(h, t)| (h, t.as_str())),
+         app.rename_generation,
++        panel_regions.bottom,
+     );
+     let toplevels = toplevel_previews(
+         app.toplevels.0.iter().filter(|i| {
+@@ -137,6 +136,20 @@ pub(crate) fn layer_surface<'a>(
+         // Shouldn't happen, but no drag destination if no active workspace found for output
+         cosmic::Element::from(toplevels)
+     };
++    // Keep the sidebar glass rail running to the bottom edge behind the taskbar;
++    // only the window previews and sidebar entries stay above the panel region.
++    let toplevels: cosmic::Element<'_, Msg> = widget::container(toplevels)
++        .padding(iced::Padding {
++            top: 0.0,
++            right: 0.0,
++            bottom: if layout == WorkspaceLayout::Vertical {
++                panel_regions.bottom
++            } else {
++                0.0
++            },
++            left: 0.0,
++        })
++        .into();
+     let container = match layout {
+         WorkspaceLayout::Vertical => widget::layer_container(
+             row![sidebar, toplevels]
+@@ -152,8 +165,16 @@ pub(crate) fn layer_surface<'a>(
+         ),
+     };
+ 
+-    let panel_regions = app.panel_regions(&surface.output);
+-    let container = widget::container(container).padding(panel_regions);
++    let outer_padding = match layout {
++        WorkspaceLayout::Vertical => iced::Padding {
++            top: panel_regions.top,
++            right: panel_regions.right,
++            bottom: 0.0,
++            left: panel_regions.left,
++        },
++        WorkspaceLayout::Horizontal => panel_regions,
++    };
++    let container = widget::container(container).padding(outer_padding);
+ 
+     let output = surface.output.clone();
+ 
+@@ -163,59 +184,11 @@ pub(crate) fn layer_surface<'a>(
  }
  
  fn close_button(on_press: Msg) -> cosmic::Element<'static, Msg> {
@@ -647,7 +838,7 @@ index e260ab9..759f8bd 100644
  }
  
  fn workspace_item_appearance(
-@@ -223,21 +174,7 @@ fn workspace_item_appearance(
+@@ -223,21 +196,7 @@ fn workspace_item_appearance(
      is_active: bool,
      hovered: bool,
  ) -> cosmic::widget::button::Style {
@@ -670,7 +861,7 @@ index e260ab9..759f8bd 100644
  }
  
  /// Numbered workspaces are named by their index ("1", "2", ...) and shown as "Workspace N";
-@@ -259,15 +196,16 @@ fn workspace_label<'a>(
+@@ -259,15 +218,16 @@ fn workspace_label<'a>(
          return widget::text_input("", text)
              .id(crate::RENAME_INPUT_ID.clone())
              .size(14.0)
@@ -689,10 +880,52 @@ index e260ab9..759f8bd 100644
      let can_rename = workspace
          .info
          .cosmic_capabilities
-@@ -574,29 +512,7 @@ fn workspaces_sidebar<'a>(
-                 widget_id: None,
-                 workspaces_id: None,
-             },
+@@ -499,10 +459,9 @@ fn workspaces_sidebar<'a>(
+     layout: WorkspaceLayout,
+     drop_target: Option<&DropTarget>,
+     drag_workspace: Option<&'a backend::ExtWorkspaceHandleV1>,
+-    window_id: window::Id,
+-    rectangle_track: &rectangle_tracker::RectangleTracker<RectId>,
+     rename: Option<(&'a backend::ExtWorkspaceHandleV1, &'a str)>,
+     rename_generation: u64,
++    panel_bottom: f32,
+ ) -> cosmic::Element<'a, Msg> {
+     let mut sidebar_entries = Vec::new();
+     for workspace in workspaces {
+@@ -559,48 +518,39 @@ fn workspaces_sidebar<'a>(
+             rename_generation,
+         ));
+     }
+-    let (axis, width, height) = match layout {
+-        WorkspaceLayout::Vertical => (Axis::Vertical, Length::Shrink, Length::Fill),
+-        WorkspaceLayout::Horizontal => (Axis::Horizontal, Length::Fill, Length::Shrink),
++    sidebar_entries.push(crate::aero::new_workspace_button());
++    let axis = match layout {
++        WorkspaceLayout::Vertical => Axis::Vertical,
++        WorkspaceLayout::Horizontal => Axis::Horizontal,
++    };
++    let extend_to_bottom = layout == WorkspaceLayout::Vertical;
++    let entries_padding = if extend_to_bottom {
++        iced::Padding {
++            top: 8.0,
++            right: 8.0,
++            bottom: 8.0 + panel_bottom + 8.0,
++            left: 8.0,
++        }
++    } else {
++        iced::Padding::from(8.0)
+     };
+     let sidebar_entries_container =
+-        widget::container(crate::widgets::workspace_bar(sidebar_entries, axis)).padding(8.0);
+-
+-    widget::container(
+-        rectangle_track.container(
+-            RectId {
+-                id: window_id,
+-                toplevel_id: None,
+-                widget_id: None,
+-                workspaces_id: None,
+-            },
 -            widget::container(sidebar_entries_container)
 -                .width(width)
 -                .height(height)
@@ -716,11 +949,30 @@ index e260ab9..759f8bd 100644
 -                        snap: true,
 -                    }
 -                })),
-+            crate::aero::sidebar_frame(sidebar_entries_container, width, height),
-         ),
-     )
-     .padding(8)
-@@ -609,83 +525,77 @@ fn toplevel_preview(
+-        ),
+-    )
+-    .padding(8)
+-    .into()
++        widget::container(crate::widgets::workspace_bar(sidebar_entries, axis))
++            .padding(entries_padding);
++
++    let outer_padding = if extend_to_bottom {
++        iced::Padding {
++            top: 8.0,
++            right: 8.0,
++            bottom: 0.0,
++            left: 8.0,
++        }
++    } else {
++        iced::Padding::from(8.0)
++    };
++    widget::container(sidebar_entries_container)
++        .padding(outer_padding)
++        .into()
+ }
+ 
+ fn toplevel_preview(
+@@ -609,83 +559,77 @@ fn toplevel_preview(
      window_id: window::Id,
      rectangle_track: &rectangle_tracker::RectangleTracker<RectId>,
  ) -> cosmic::Element<'static, Msg> {

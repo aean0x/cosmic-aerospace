@@ -13,6 +13,7 @@ let
   seedScript = pkgs.writeShellScript "aerospace-seed-config" ''
     set -euo pipefail
     "${writer.migrateLegacyConfigScript}"
+    "${writer.writeOpenxplorerSettingsScript}"
     XDG="''${XDG_CONFIG_HOME:-$HOME/.config}"; OLD_NS="aerotheme""cosmic"
     if [ -f "$XDG/aerospace-seeded-v25" ] || [ -f "$XDG/$OLD_NS-seeded-v25" ]; then exit 0; fi
     "${writer.writeCosmicConfigScript}"
@@ -61,7 +62,7 @@ in
     ] ++ common.mkCommonSessionVars { inherit lib cfg assetsDir; });
 
     environment.etc = lib.mkMerge [
-      { "xdg/aerospace/aero-glass.ron".text = aeroGlassRon; }
+      { "xdg/aerospace/aero-glass.ron".text = aeroGlassRon; "xdg/mimeapps.list".text = lib.mkDefault "[Default Applications]\ninode/directory=io.winspace.Development.desktop;\n"; }
       (lib.mkIf cfg.clients.gtk.enable {
         "xdg/gtk-3.0/settings.ini".text = common.mkGtkSettingsIni { inherit lib cfg; decorationLayout = ":minimize,maximize,close"; };
         "xdg/gtk-4.0/settings.ini".text = common.mkGtkSettingsIni { inherit lib cfg; decorationLayout = ""; };

@@ -15,6 +15,8 @@ in
   config = lib.mkIf cfg.enable {
     fonts.fontconfig.enable = lib.mkIf cfg.fonts.enable (lib.mkDefault false);
     home.activation.aerospaceConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''run "${writer.writeCosmicConfigScript}"'';
+    home.activation.aerospaceDefaultFileManager = lib.hm.dag.entryAfter [ "writeBoundary" ] ''run "${writer.writeDefaultFileManagerScript}"'';
+    home.activation.aerospaceOpenxplorerSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''run "${writer.writeOpenxplorerSettingsScript}"'';
     home.activation.aerospaceFlatpakTheme = lib.hm.dag.entryAfter [ "writeBoundary" "aerospaceConfig" ] ''run "${writer.writeFlatpakThemeScript}"'';
     dconf.settings = lib.mkIf cfg.clients.gtk.enable {
       "org/gnome/desktop/wm/preferences".button-layout = lib.mkDefault ":minimize,maximize,close";

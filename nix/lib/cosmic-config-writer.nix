@@ -46,6 +46,17 @@ let
     }
   '';
 
+  shSetIniKey = ''
+    set_ini_key() {
+      local file="$1" sec="[$2]" k="$3" v="$4"; mkdir -p "$(dirname "$file")"; if [ -L "$file" ]; then rm -f "$file"; fi; touch "$file"
+      ${pkgs.gawk}/bin/awk -v sec="$sec" -v k="$k" -v v="$v" '
+        BEGIN{in_s=0;done=0;found=0}
+        /^\[.*\]$/{if(in_s&&!done){print k "=" v;done=1} in_s=($0==sec);if(in_s)found=1;print;next}
+        {if(in_s&&index($0,k "=")==1){if(!done){print k "=" v;done=1} next} print}
+        END{if(!found){if(NR>0)print "";print sec;print k "=" v} else if(in_s&&!done)print k "=" v}
+      ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+    }
+  '';
   shHelpers = ''
     write_file() { mkdir -p "$(dirname "$1")"; if [ -L "$1" ]; then rm -f "$1"; fi; printf '%s\n' "$2" > "$1"; }
     seed_file_if_unset() {
@@ -69,15 +80,7 @@ let
       install -m 0644 "${accentPaletteLightRon}" "$CFG/com.system76.CosmicSettings/v1/accent_palette_light"
       install -m 0644 "${accentPaletteDarkRon}" "$CFG/com.system76.CosmicSettings/v1/accent_palette_dark"
     }
-    set_ini_key() {
-      local file="$1" sec="[$2]" k="$3" v="$4"; mkdir -p "$(dirname "$file")"; if [ -L "$file" ]; then rm -f "$file"; fi; touch "$file"
-      ${pkgs.gawk}/bin/awk -v sec="$sec" -v k="$k" -v v="$v" '
-        BEGIN{in_s=0;done=0;found=0}
-        /^\[.*\]$/{if(in_s&&!done){print k "=" v;done=1} in_s=($0==sec);if(in_s)found=1;print;next}
-        {if(in_s&&index($0,k "=")==1){if(!done){print k "=" v;done=1} next} print}
-        END{if(!found){if(NR>0)print "";print sec;print k "=" v} else if(in_s&&!done)print k "=" v}
-      ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
-    }
+    ${shSetIniKey}
     apply_ini_file() {
       local dst="$1" src="$2" sec="" line k v
       while IFS= read -r line || [ -n "$line" ]; do
@@ -163,6 +166,14 @@ let
     rm -rf "$qt_tmp"
   '';
 
+  openxplorerPreferenceDefaults = {
+    contextMenu = "win10";
+    classicMenuChosen = true;
+    nameColumnWindowsWidth = true;
+    allowLinuxNameCharacters = true;
+    desktopFont = true;
+    linuxFileManagerCommands = true;
+  };
   greeterWrites = [
     [ "com.system76.CosmicTheme.Mode/v1/auto_switch" "false" ] [ "com.system76.CosmicTheme.Mode/v1/is_dark" "false" ]
     [ "com.system76.CosmicComp/v1/active_hint" "false" ] [ "com.system76.CosmicComp/v1/cursor_size" "Some(${toString cfg.cursorSize})" ]
@@ -312,6 +323,49 @@ let
     if command -v pw-play >/dev/null 2>&1; then for ext in oga ogg wav; do c="${atpSoundsDir}/$THEME/stereo/$EV.$ext"; if [ -f "$c" ]; then pw-play --media-role=Notification "$c" >/dev/null 2>&1 || true; exit 0; fi; done; fi
   '';
 
+  writeOpenxplorerSettingsScript = pkgs.writeShellScript "aerospace-openxplorer-settings" ''
+    set -euo pipefail
+    export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.jq pkgs.util-linux ]}:$PATH"
+    CFG="''${XDG_CONFIG_HOME:-$HOME/.config}/winspace"
+    file="$CFG/settings.json"
+    defaults=${sq (builtins.toJSON openxplorerPreferenceDefaults)}
+    if [ ! -d "$CFG" ]; then mkdir -m 700 "$CFG"; fi
+    if [ -L "$file" ] || [ -L "$CFG/settings.lock" ]; then exit 0; fi
+    exec 9>>"$CFG/settings.lock"
+    flock 9
+    if [ -s "$file" ]; then
+      if ! jq -e 'type == "object" and ((has("preferences") | not) or (.preferences | type == "object"))' "$file" >/dev/null 2>&1; then
+        echo "aerospace: $file is not a valid settings object; leaving it unchanged" >&2
+        exit 0
+      fi
+      if ! jq -e --argjson d "$defaults" '(.preferences // {}) as $p | (($d | keys) - ($p | keys)) | length > 0' "$file" >/dev/null; then
+        exit 0
+      fi
+      tmp="$(mktemp "$CFG/.settings.XXXXXX")"
+      trap 'rm -f "$tmp"' EXIT
+      jq --argjson d "$defaults" '.preferences = ($d + (.preferences // {}))' "$file" > "$tmp"
+    else
+      tmp="$(mktemp "$CFG/.settings.XXXXXX")"
+      trap 'rm -f "$tmp"' EXIT
+      jq -n --argjson d "$defaults" '{version: 2, pins: [], shares: [], hiddenQuick: [], quickOrder: [], recent: [], preferences: $d}' > "$tmp"
+    fi
+    chmod 600 "$tmp"
+    mv "$tmp" "$file"
+    trap - EXIT
+  '';
+  writeDefaultFileManagerScript = pkgs.writeShellScript "aerospace-default-file-manager" ''
+    set -euo pipefail; export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.gawk ]}:$PATH"
+    XDG_CFG="''${XDG_CONFIG_HOME:-$HOME/.config}"
+    ${shSetIniKey}
+    for f in "$XDG_CFG/cosmic-mimeapps.list" "$XDG_CFG/mimeapps.list"; do
+      if [ -f "$f" ] && ${pkgs.gawk}/bin/awk -v m="inode/directory" '
+        /^\[/ { sec=$0 }
+        sec=="[Default Applications]" && index($0, m "=")==1 { found=1 }
+        END { exit !found }
+      ' "$f"; then exit 0; fi
+    done
+    set_ini_key "$XDG_CFG/mimeapps.list" "Default Applications" "inode/directory" "io.winspace.Development.desktop"
+  '';
   writeFlatpakThemeScript = pkgs.writeShellScript "aerospace-flatpak-theme" ''
     set -euo pipefail
     export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gnugrep pkgs.diffutils ]}:$PATH"
@@ -423,4 +477,4 @@ let
     ${lib.concatMapStringsSep "\n    " (p: ''write_file "$CFG/${builtins.elemAt p 0}" ${sq (builtins.elemAt p 1)}'') greeterWrites}
   '';
 in
-{ inherit cosmicThemeV2Src migrateLegacyConfigScript writeCosmicConfigScript writeGreeterConfigScript qtIconRestoreScript playSessionSoundScript writeFlatpakThemeScript; }
+  { inherit cosmicThemeV2Src migrateLegacyConfigScript writeCosmicConfigScript writeGreeterConfigScript qtIconRestoreScript playSessionSoundScript writeDefaultFileManagerScript writeOpenxplorerSettingsScript writeFlatpakThemeScript; }
