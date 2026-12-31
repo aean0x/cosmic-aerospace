@@ -109,7 +109,7 @@ impl AeroClipboard {
             column::with_children(rows).spacing(2).width(Length::Fill).into()
         };
         let list: Element<'_, Message> = if ordered.len() > 8 {
-            widget::scrollable(list).width(Length::Fill).height(Length::Fixed(LIST_MAX_H)).into()
+            ui::scrollable_list(list).width(Length::Fill).height(Length::Fixed(LIST_MAX_H)).into()
         } else { list };
         // Fixed content height: the header, divider and card padding add 38 px around the list.
         let card_h = if ordered.len() > 8 { LIST_MAX_H } else if ordered.is_empty() { 48.0 } else { list_h } + 38.0;

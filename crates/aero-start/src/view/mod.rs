@@ -9,8 +9,7 @@ use aero_common::color::aero_palette;
 use aero_common::prelude::*;
 use aero_common::ui::{bg_class, box_class};
 use cosmic::iced::ContentFit;
-use cosmic::iced::widget::scrollable::{Direction, Scrollbar, Viewport};
-use cosmic::widget::scrollable;
+use cosmic::iced::widget::scrollable::{Scrollbar, Viewport};
 use crate::app::{ActionMenu, AeroStart, Message, ScrollPane};
 use crate::avatar::{AVATAR_OVERHANG_PX, AVATAR_OVERHANG_SIZE_PX};
 use crate::config::{COLUMN_DIVIDER_W, PowerRailAction, SIDEBAR_DIVIDER_W, SearchPosition};
@@ -22,7 +21,7 @@ pub(crate) fn power_action_icon<'a>(app: &AeroStart, a: PowerRailAction) -> Elem
     widget::icon::icon(app.icons.power(a)).size(15).into()
 }
 pub(crate) fn pane_scroll<'a>(app: &AeroStart, pane: ScrollPane, bar: Scrollbar, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    let mut sc = scrollable(content).id(app.scroll_id(pane)).direction(Direction::Vertical(bar)).width(Length::Fill).height(Length::Fill);
+    let mut sc = ui::scrollable_list_with(content, bar).id(app.scroll_id(pane)).width(Length::Fill).height(Length::Fill);
     if !app.is_surface_resizing() { sc = sc.on_scroll(move |v: Viewport| Message::ScrollChanged(pane, v.absolute_offset().y, v.bounds().height)); }
     sc.into()
 }
