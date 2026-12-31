@@ -177,18 +177,18 @@ pub fn tray_hover_handle(w: u32, h: u32, pressed: bool) -> image::Handle {
 pub enum TrayPointerEvent { Move, Leave, LeftPress { ignored: bool }, LeftRelease }
 
 /// Shared tray applet pointer and unhandled-left-press subscription for `listen_with`.
-pub fn tray_pointer_subscription<M: Send + 'static>(map: fn(window::Id, TrayPointerEvent) -> M) -> cosmic::iced::Subscription<M> {
-    cosmic::iced::event::listen_with(move |ev, status, id| match ev {
+pub fn tray_pointer_subscription() -> cosmic::iced::Subscription<(window::Id, TrayPointerEvent)> {
+    cosmic::iced::event::listen_with(|ev, status, id| match ev {
         cosmic::iced::Event::Mouse(cosmic::iced::mouse::Event::CursorEntered | cosmic::iced::mouse::Event::CursorMoved { .. }) => {
-            Some(map(id, TrayPointerEvent::Move))
+            Some((id, TrayPointerEvent::Move))
         }
         cosmic::iced::Event::Mouse(cosmic::iced::mouse::Event::CursorLeft)
-        | cosmic::iced::Event::Window(window::Event::Unfocused) => Some(map(id, TrayPointerEvent::Leave)),
+        | cosmic::iced::Event::Window(window::Event::Unfocused) => Some((id, TrayPointerEvent::Leave)),
         cosmic::iced::Event::Mouse(cosmic::iced::mouse::Event::ButtonPressed(cosmic::iced::mouse::Button::Left)) => {
-            Some(map(id, TrayPointerEvent::LeftPress { ignored: status == cosmic::iced::event::Status::Ignored }))
+            Some((id, TrayPointerEvent::LeftPress { ignored: status == cosmic::iced::event::Status::Ignored }))
         }
         cosmic::iced::Event::Mouse(cosmic::iced::mouse::Event::ButtonReleased(cosmic::iced::mouse::Button::Left)) => {
-            Some(map(id, TrayPointerEvent::LeftRelease))
+            Some((id, TrayPointerEvent::LeftRelease))
         }
         _ => None,
     })

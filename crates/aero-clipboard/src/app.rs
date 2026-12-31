@@ -147,7 +147,7 @@ impl cosmic::Application for AeroClipboard {
         let mut subs = vec![
             watch::subscription().map(Message::Clip),
             panel_size_subscription().map(Message::PanelHeightChanged),
-            ui::tray_pointer_subscription(Message::TrayPointer),
+            ui::tray_pointer_subscription().map(|(id, ev)| Message::TrayPointer(id, ev)),
         ];
         if self.popup.is_some() {
             subs.push(cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::Tick));

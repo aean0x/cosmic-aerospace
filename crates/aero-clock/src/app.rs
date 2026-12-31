@@ -307,7 +307,7 @@ impl cosmic::Application for AeroClock {
                 .map(|u| Message::TimeConfigChanged(u.config)),
             NotificationsDndWatch::subscription(notifications::CONFIG_ID).map(Message::DndChanged),
             notifications::subscription().map(Message::NotificationEvent),
-            ui::tray_pointer_subscription(Message::TrayPointer),
+            ui::tray_pointer_subscription().map(|(id, ev)| Message::TrayPointer(id, ev)),
         ])
     }
 
