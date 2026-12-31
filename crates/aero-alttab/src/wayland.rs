@@ -25,9 +25,8 @@ use futures::{SinkExt, channel::mpsc};
 use crate::ipc;
 use crate::mru::Dir;
 
-/// Thumbnail capture bounds for Alt-Tab tiles (captured once per open, downscaled by the shared capturer).
-pub const ALTTAB_THUMB_W: u32 = 320;
-pub const ALTTAB_THUMB_H: u32 = 200;
+/// Thumbnail capture bounds for Alt-Tab tiles (shared with Workspaces previews).
+pub use aero_common::preview_layout::{PREVIEW_CAPTURE_H as ALTTAB_THUMB_H, PREVIEW_CAPTURE_W as ALTTAB_THUMB_W};
 
 #[derive(Debug, Clone)]
 pub struct WinInfo { pub id: String, pub app_id: String, pub title: String, pub activated: bool, }

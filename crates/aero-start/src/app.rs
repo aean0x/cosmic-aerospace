@@ -40,7 +40,7 @@ use crate::orb_bleed::*;
 use crate::places::*;
 use crate::power::*;
 use crate::recent_files::*;
-use crate::theme::{COGWHEEL_SVG, SEARCH_GLASS_DARK_SVG, SEARCH_GLASS_LIGHT_SVG};
+use crate::theme::{COGWHEEL_SVG, SEARCH_GLASS_SVG};
 use crate::view::{view_context_menu_popup, view_start_menu};
 
 define_config_watch!(StartSettingsTriggerWatch, "open_settings_nonce", u64, |c| c.get::<u64>("open_settings_nonce").unwrap_or(0));
@@ -128,8 +128,7 @@ pub struct IconCache {
     pub default_app: widget::icon::Handle,
     pub default_avatar: widget::icon::Handle,
     pub clear_recent: widget::icon::Handle,
-    pub search_glass_light: widget::icon::Handle,
-    pub search_glass_dark: widget::icon::Handle,
+    pub search_glass: widget::icon::Handle,
 }
 impl IconCache {
     pub fn new() -> Self {
@@ -150,17 +149,13 @@ impl IconCache {
             default_app: aero_common::icons::icon_handle("application-x-executable", 32, &[]),
             default_avatar: widget::icon::from_name("avatar-default-symbolic").size(48).handle(),
             clear_recent: widget::icon::from_name("edit-clear-all-symbolic").size(16).handle(),
-            search_glass_light: widget::icon::from_svg_bytes(SEARCH_GLASS_LIGHT_SVG),
-            search_glass_dark: widget::icon::from_svg_bytes(SEARCH_GLASS_DARK_SVG),
+            search_glass: widget::icon::from_svg_bytes(SEARCH_GLASS_SVG).symbolic(true),
         }
     }
     pub fn category(&self, id: CategoryId) -> widget::icon::Handle {
         self.categories.get(&id).cloned().unwrap_or_else(|| self.default_app.clone())
     }
     pub fn power(&self, a: PowerRailAction) -> widget::icon::Handle { self.power[a as usize].clone() }
-    pub fn search_glass(&self, is_dark: bool) -> widget::icon::Handle {
-        if is_dark { self.search_glass_dark.clone() } else { self.search_glass_light.clone() }
-    }
 }
 
 fn resolve_shortcut_icons(shortcuts: &[ResolvedShortcut], catalog: &Catalog, default_app: &widget::icon::Handle) -> Vec<widget::icon::Handle> {
@@ -586,8 +581,9 @@ impl AeroStart {
         let (w, h, id) = (232u32, (8 + if menu.title.is_empty() { 0 } else { 28 } + menu.items.len() as u32 * 29).clamp(36, 480), window::Id::unique());
         self.action_menu = Some(menu); self.context_popup = Some(id); self.sync_cursor_track();
         let (ax, ay) = (origin.x.round().max(0.0) as i32, origin.y.round().max(0.0) as i32);
+        let r = live_system_theme().cosmic().corner_radii.radius_m[0].round() as u32;
         let open = surface::surface_task(surface::action::app_popup(
-            |_| surface::action::LiveSettings { corners: Some(CornerRadius { top_left: 6, top_right: 6, bottom_right: 6, bottom_left: 6 }), ..Default::default() },
+            move |_| surface::action::LiveSettings { corners: Some(CornerRadius { top_left: r, top_right: r, bottom_right: r, bottom_left: r }), ..Default::default() },
             move |app: &mut Self| { app.context_popup = Some(id); ui::anchored_popup_settings(parent, id, w, h, ax, ay) },
             Some(Box::new(|app: &Self| Element::from(view_context_menu_popup(app)).map(cosmic::Action::App))),
         ));

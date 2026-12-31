@@ -3,11 +3,16 @@
 //! Used by the Superbar task grouping previews; reuse for Alt-Tab and workspace overview cards.
 use std::sync::LazyLock;
 use crate::prelude::*;
-use crate::ui;
+use crate::{dwm, ui};
 pub const DEFAULT_PREVIEW_THUMB_W: f32 = 200.0;
 pub const DEFAULT_PREVIEW_THUMB_H: f32 = 126.0;
 pub const MIN_PREVIEW_THUMB_W: f32 = 104.0;
 pub const MAX_PREVIEW_WINDOWS: usize = 12;
+/// Shared screencopy thumbnail capture bounds across Alt-Tab and Workspaces previews.
+pub const PREVIEW_CAPTURE_W: u32 = 320;
+pub const PREVIEW_CAPTURE_H: u32 = 200;
+/// Shared translucent dark backing behind live window/workspace thumbnails.
+pub const PREVIEW_THUMB_FRAME_BG: Color = Color::from_rgba(0.03, 0.08, 0.14, 0.45);
 /// Horizontal screen margin reserved around framed preview popups: both sides get
 /// `GLASS_LAYER_FRAME_PAD_PX` (8 px) + `DEFAULT_FLYOUT_EDGE_MARGIN_PX` (8 px).
 pub const PREVIEW_SCREEN_MARGIN_PX: f32 = 2.0 * (crate::config::GLASS_LAYER_FRAME_PAD_PX + crate::config::DEFAULT_FLYOUT_EDGE_MARGIN_PX) as f32;
@@ -150,14 +155,59 @@ pub fn preview_corner_overlay<'a, M: 'a>(child: impl Into<Element<'a, M>>, w: f3
     container(child).width(Length::Fixed(w)).height(Length::Fixed(h)).padding(pad)
         .align_x(if right { Horizontal::Right } else { Horizontal::Left }).align_y(Vertical::Top).into()
 }
+/// Shared thumbnail inner frame backed by `PREVIEW_THUMB_FRAME_BG` with live `radius_xs`.
+pub fn preview_thumb_frame_class(border_color: Color) -> ContainerClass<'static> {
+    ContainerClass::custom(move |t| {
+        let r = t.cosmic().corner_radii.radius_xs[0];
+        ui::box_style(Some(Background::Color(PREVIEW_THUMB_FRAME_BG)), border_color, PREVIEW_THUMB_FRAME_BORDER, r)
+    })
+}
+
+/// Shared white-on-glass header title for Superbar and Alt-Tab preview cards.
+pub fn preview_header_title<'a, M: 'a>(title: String) -> Element<'a, M> {
+    ui::shadow_txt1(title, 11.5, false, (1.0, 1.0), 0.65, true)
+}
 
 /// Preview card fill, border, and thumbnail-frame border for each card visual state.
-pub fn preview_card_colors(v: PreviewCardVisual) -> (Background, Color, Color) {
+/// `Active` and `ActiveHovered` inherit from the live COSMIC accent via `dwm::accent_shade`;
+/// `Normal` and `Hovered` stay neutral white glass.
+pub fn preview_card_colors(v: PreviewCardVisual, accent_rgb: [f32; 3]) -> (Background, Color, Color) {
     match v {
-        PreviewCardVisual::ActiveHovered => (ui::vgrad(&[(0.0, Color::from_rgba(0.96, 0.99, 1.0, 0.42)), (0.48, Color::from_rgba(0.68, 0.86, 1.0, 0.25)), (1.0, Color::from_rgba(0.58, 0.81, 0.98, 0.33))]), Color::from_rgba(0.74, 0.90, 1.0, 0.95), Color::from_rgba(0.76, 0.91, 1.0, 0.84)),
-        PreviewCardVisual::Active => (ui::vgrad(&[(0.0, Color::from_rgba(0.90, 0.96, 1.0, 0.34)), (0.48, Color::from_rgba(0.55, 0.80, 1.0, 0.18)), (1.0, Color::from_rgba(0.45, 0.74, 0.98, 0.26))]), Color::from_rgba(0.56, 0.80, 1.0, 0.86), Color::from_rgba(0.66, 0.86, 1.0, 0.72)),
-        PreviewCardVisual::Hovered => (ui::vgrad(&[(0.0, Color::from_rgba(0.94, 0.95, 0.96, 0.28)), (0.48, Color::from_rgba(0.75, 0.78, 0.81, 0.17)), (1.0, Color::from_rgba(0.66, 0.69, 0.73, 0.23))]), Color::from_rgba(0.84, 0.86, 0.89, 0.82), Color::from_rgba(0.88, 0.90, 0.92, 0.66)),
-        PreviewCardVisual::Normal => (ui::vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.07)), (1.0, Color::from_rgba(0.88, 0.94, 1.0, 0.03))]), Color::from_rgba(1.0, 1.0, 1.0, 0.16), Color::from_rgba(1.0, 1.0, 1.0, 0.36)),
+        PreviewCardVisual::ActiveHovered => (
+            ui::vgrad(&[
+                (0.0, dwm::accent_shade(Color::WHITE, accent_rgb, 0.12, 0.42)),
+                (0.48, dwm::accent_shade(Color::WHITE, accent_rgb, 0.56, 0.25)),
+                (1.0, dwm::accent_shade(Color::WHITE, accent_rgb, 0.72, 0.33)),
+            ]),
+            dwm::accent_shade(Color::WHITE, accent_rgb, 0.46, 0.95),
+            dwm::accent_shade(Color::WHITE, accent_rgb, 0.42, 0.84),
+        ),
+        PreviewCardVisual::Active => (
+            ui::vgrad(&[
+                (0.0, dwm::accent_shade(Color::WHITE, accent_rgb, 0.20, 0.34)),
+                (0.48, dwm::accent_shade(Color::WHITE, accent_rgb, 0.70, 0.18)),
+                (1.0, dwm::accent_shade(Color::WHITE, accent_rgb, 0.84, 0.26)),
+            ]),
+            dwm::accent_shade(Color::WHITE, accent_rgb, 0.68, 0.86),
+            dwm::accent_shade(Color::WHITE, accent_rgb, 0.56, 0.72),
+        ),
+        PreviewCardVisual::Hovered => (
+            ui::vgrad(&[
+                (0.0, Color::from_rgba(0.94, 0.95, 0.96, 0.28)),
+                (0.48, Color::from_rgba(0.75, 0.78, 0.81, 0.17)),
+                (1.0, Color::from_rgba(0.66, 0.69, 0.73, 0.23)),
+            ]),
+            Color::from_rgba(0.84, 0.86, 0.89, 0.82),
+            Color::from_rgba(0.88, 0.90, 0.92, 0.66),
+        ),
+        PreviewCardVisual::Normal => (
+            ui::vgrad(&[
+                (0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.07)),
+                (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.03)),
+            ]),
+            Color::from_rgba(1.0, 1.0, 1.0, 0.16),
+            Color::from_rgba(1.0, 1.0, 1.0, AERO_BEVEL_WHITE_ALPHA),
+        ),
     }
 }
 
@@ -166,9 +216,12 @@ mod card_style_tests {
     use super::*;
     #[test]
     fn preview_card_colors_give_each_state_a_distinct_look() {
+        let accent = crate::color::SKY_GLASS_PRESET.rgb_f32();
         let states = [PreviewCardVisual::Normal, PreviewCardVisual::Active, PreviewCardVisual::Hovered, PreviewCardVisual::ActiveHovered];
-        let colors: Vec<_> = states.iter().map(|&v| preview_card_colors(v)).collect();
+        let colors: Vec<_> = states.iter().map(|&v| preview_card_colors(v, accent)).collect();
         for i in 0..colors.len() { for j in i + 1..colors.len() { assert_ne!(colors[i], colors[j], "states {i} and {j} must look different"); } }
+        assert_ne!(preview_card_colors(PreviewCardVisual::Active, accent), preview_card_colors(PreviewCardVisual::Active, [0.18, 0.55, 0.23]));
+        assert_eq!(preview_card_colors(PreviewCardVisual::Normal, accent), preview_card_colors(PreviewCardVisual::Normal, [0.18, 0.55, 0.23]));
     }
     #[test]
     fn downscale_rejects_empty_or_short_sources_and_never_upscales() {

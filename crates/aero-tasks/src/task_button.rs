@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
-use aero_common::color::{SKY_GLASS_PRESET, aero_palette};
+use aero_common::color::aero_palette;
 use aero_common::prelude::*;
 use aero_common::radial_glow::{HOT_TRACK_X_STEPS, render_hot_track_rgba, render_tile_glass_glow_rgba};
 use aero_common::ui::{bg_class, box_class, mix8, rgba8, vgrad};
@@ -54,6 +54,7 @@ pub struct ButtonSpec {
     pub right_neighbor_active: bool, pub grouped_sliver: bool,
     pub hovered: bool, pub hover_glow: Option<(f32, f32)>,
     pub launching: bool, pub flash_intensity: f32, pub urgent_intensity: f32, pub is_dragging: bool,
+    pub accent_rgb: [f32; 3],
 }
 
 impl ButtonSpec {
@@ -62,6 +63,7 @@ impl ButtonSpec {
         group_idx: usize, tile_pos: TilePosition, anchor_x: f32, btn_width: f32, from_w: f32,
         pm: &PanelMetrics, label: Option<String>, active: bool,
         left_neighbor_active: bool, right_neighbor_active: bool, grouped_sliver: bool,
+        accent_rgb: [f32; 3],
     ) -> Self {
         Self {
             group_idx, win_idx: None, tile_pos, anchor_x: anchor_x.round() as i32,
@@ -69,6 +71,7 @@ impl ButtonSpec {
             interactive: false, icon_size: pm.task_icon_size, label_font_size: pm.task_label_font_size,
             label, running: true, active, left_neighbor_active, right_neighbor_active, grouped_sliver,
             hovered: false, hover_glow: None, launching: false, flash_intensity: 0.0, urgent_intensity: 0.0, is_dragging: false,
+            accent_rgb,
         }
     }
 }
@@ -85,19 +88,20 @@ fn hot_glow(w: u32, h: u32, cx: f32, rgb: [u8; 3]) -> image::Handle {
         render_hot_track_rgba(w, h, f32::from(cq) / xs, rgb, 1.0)
     })
 }
-fn running_bg() -> Background { vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.22)), (0.48, mix8(SKY_GLASS_PRESET.rgb, WHITE, 0.68, 0.12)), (1.0, mix8(SKY_GLASS_PRESET.rgb, BLACK, 0.74, 0.18))]) }
+fn accent_u8(accent_rgb: [f32; 3]) -> [u8; 3] { rgb_f32_to_u8(glass_tone_rgb(accent_rgb)) }
+fn running_bg(accent: [u8; 3]) -> Background { vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.22)), (0.48, mix8(accent, WHITE, 0.68, 0.12)), (1.0, mix8(accent, BLACK, 0.74, 0.18))]) }
 fn urgent_outer() -> Color { mix8(aero_palette::ATTENTION_PUMPKIN_RGB, BLACK, 0.52, 0.76) }
 fn urgent_bevel(a: f32) -> Color { mix8(aero_palette::ATTENTION_PUMPKIN_RGB, WHITE, 0.62, a) }
-fn drag_outer() -> Color { mix8(SKY_GLASS_PRESET.rgb, WHITE, 0.58, 0.92) }
-fn drag_shadow() -> Shadow { Shadow { color: mix8(SKY_GLASS_PRESET.rgb, WHITE, 0.45, 0.54), offset: Vector::new(0.0, 0.0), blur_radius: 6.0 } }
+fn drag_outer(accent: [u8; 3]) -> Color { mix8(accent, WHITE, 0.58, 0.92) }
+fn drag_shadow(accent: [u8; 3]) -> Shadow { Shadow { color: mix8(accent, WHITE, 0.45, 0.54), offset: Vector::new(0.0, 0.0), blur_radius: 6.0 } }
 
-fn pill_bg(s: &ButtonSpec) -> Option<Background> {
-    let (sky, pump) = (SKY_GLASS_PRESET.rgb, aero_palette::ATTENTION_PUMPKIN_RGB);
-    if s.is_dragging { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.84)), (0.45, mix8(sky, WHITE, 0.78, 0.58)), (1.0, mix8(sky, WHITE, 0.56, 0.62))])) }
+fn pill_bg(s: &ButtonSpec, accent: [u8; 3]) -> Option<Background> {
+    let pump = aero_palette::ATTENTION_PUMPKIN_RGB;
+    if s.is_dragging { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.84)), (0.45, mix8(accent, WHITE, 0.78, 0.58)), (1.0, mix8(accent, WHITE, 0.56, 0.62))])) }
     else if s.urgent_intensity > 0.01 && !s.active { let u = s.urgent_intensity.clamp(0.0, 1.0); Some(vgrad(&[(0.0, mix8(pump, WHITE, 0.36, 0.42 + 0.46 * u)), (0.45, rgba8(pump, 0.40 + 0.44 * u)), (1.0, mix8(pump, WHITE, 0.14, 0.42 + 0.42 * u))])) }
-    else if s.active { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.48)), (0.48, mix8(sky, WHITE, 0.74, 0.26)), (1.0, mix8(sky, WHITE, 0.56, 0.34))])) }
-    else if s.launching || (!s.running && (s.hovered || s.flash_intensity > 0.01)) { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.42)), (0.45, mix8(sky, WHITE, 0.76, 0.22)), (1.0, mix8(sky, WHITE, 0.58, 0.26))])) }
-    else if s.running { Some(running_bg()) } else { None }
+    else if s.active { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.48)), (0.48, mix8(accent, WHITE, 0.74, 0.26)), (1.0, mix8(accent, WHITE, 0.56, 0.34))])) }
+    else if s.launching || (!s.running && (s.hovered || s.flash_intensity > 0.01)) { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.42)), (0.45, mix8(accent, WHITE, 0.76, 0.22)), (1.0, mix8(accent, WHITE, 0.58, 0.26))])) }
+    else if s.running { Some(running_bg(accent)) } else { None }
 }
 fn place<'a>(el: impl Into<Element<'a, Message>>, w: f32, h: f32, ax: Horizontal, ay: Vertical) -> Element<'a, Message> {
     container(el).width(Length::Fixed(w)).height(Length::Fixed(h)).align_x(ax).align_y(ay).into()
@@ -123,8 +127,9 @@ fn view_task_button_inner<'a>(icon_handle: widget::icon::Handle, dominant_rgb: [
     if bw < 0.5 {
         return widget::space::horizontal().width(Length::Fixed(bw)).height(Length::Fixed(bh)).into();
     }
+    let accent = accent_u8(spec.accent_rgb);
     let use_sliver = spec.grouped_sliver && bw >= sw + 16.0;
-    let (mw, bg) = (if use_sliver { (bw - sw).max(16.0) } else { bw }, pill_bg(&spec));
+    let (mw, bg) = (if use_sliver { (bw - sw).max(16.0) } else { bw }, pill_bg(&spec, accent));
     let content_w = spec.content_width.map_or(mw, |cw| if use_sliver { (cw - sw).max(16.0) } else { cw }).max(mw);
     let is_clipped = spec.content_width.is_some() && mw + 0.25 < content_w;
 
@@ -158,11 +163,11 @@ fn view_task_button_inner<'a>(icon_handle: widget::icon::Handle, dominant_rgb: [
         inner_content
     };
 
-    let outer_c = if drag { drag_outer() } else if urgent { urgent_outer() } else { Color::from_rgba(0.0, 0.0, 0.0, 0.58) };
+    let outer_c = if drag { drag_outer(accent) } else if urgent { urgent_outer() } else { Color::from_rgba(0.0, 0.0, 0.0, AERO_PANEL_OUTER_BORDER_ALPHA) };
     let base = container(widget::space::horizontal()).width(Length::Fixed(mw)).height(Length::Fixed(bh))
-        .class(ContainerClass::custom(move |_| container::Style {
-            background: bg, border: Border { color: outer_c, width: if show_glass && tp == TilePosition::Single { 1.0 } else { 0.0 }, radius: tp.radius(2.0) },
-            shadow: if drag && tp == TilePosition::Single { drag_shadow() } else { Shadow::default() }, ..Default::default()
+        .class(ContainerClass::custom(move |t| container::Style {
+            background: bg, border: Border { color: outer_c, width: if show_glass && tp == TilePosition::Single { 1.0 } else { 0.0 }, radius: tp.radius(t.cosmic().corner_radii.radius_xs[0]) },
+            shadow: if drag && tp == TilePosition::Single { drag_shadow(accent) } else { Shadow::default() }, ..Default::default()
         }));
     let mut layers: Vec<Element<'a, Message>> = vec![base.into()];
     let (wu, hu) = ((content_w.round() as u32).max(1), (bh.round() as u32).max(1));
@@ -190,7 +195,7 @@ fn view_task_button_inner<'a>(icon_handle: widget::icon::Handle, dominant_rgb: [
         }
     }
     if flash {
-        layers.push(image(hot_glow(wu, hu, 0.5, SKY_GLASS_PRESET.rgb)).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).opacity((spec.flash_intensity * 0.96).clamp(0.0, 1.0)).into());
+        layers.push(image(hot_glow(wu, hu, 0.5, accent)).width(Length::Fixed(mw)).height(Length::Fixed(bh)).content_fit(ContentFit::Fill).opacity((spec.flash_intensity * 0.96).clamp(0.0, 1.0)).into());
     }
 
     if show_glass && tp == TilePosition::Single {
@@ -217,11 +222,11 @@ fn view_task_button_inner<'a>(icon_handle: widget::icon::Handle, dominant_rgb: [
     let pill = stack(layers).width(Length::Fixed(mw)).height(Length::Fixed(bh));
 
     let button: Element<'a, Message> = if use_sliver {
-        let (ih, sb) = ((bh - 2.0).max(1.0), if drag { drag_outer() } else { Color::from_rgba(0.0, 0.0, 0.0, 0.58) });
+        let (ih, sb) = ((bh - 2.0).max(1.0), if drag { drag_outer(accent) } else { Color::from_rgba(0.0, 0.0, 0.0, AERO_PANEL_OUTER_BORDER_ALPHA) });
         let sbc = if drag { Color::from_rgba(1.0, 1.0, 1.0, 0.94) } else if urgent { urgent_bevel(0.65 + 0.25 * spec.urgent_intensity) } else { Color::from_rgba(1.0, 1.0, 1.0, if active { 0.80 } else { 0.46 }) };
         let bev = container(widget::space::horizontal()).width(Length::Fixed((sw - 3.0).max(1.0))).height(Length::Fixed((bh - 4.0).max(1.0))).class(box_class(None, sbc, 1.0, [0.0, 1.0, 1.0, 0.0]));
         let mid = row::with_children(vec![
-            stack(vec![bar(sw - 1.0, ih, bg.unwrap_or_else(running_bg)), place(bev, sw - 1.0, ih, Horizontal::Center, Vertical::Center)]).width(Length::Fixed(sw - 1.0)).height(Length::Fixed(ih)).into(),
+            stack(vec![bar(sw - 1.0, ih, bg.unwrap_or_else(|| running_bg(accent))), place(bev, sw - 1.0, ih, Horizontal::Center, Vertical::Center)]).width(Length::Fixed(sw - 1.0)).height(Length::Fixed(ih)).into(),
             container(widget::space::horizontal()).width(Length::Fixed(1.0)).height(Length::Fixed(ih)).class(bg_class(sb)).into(),
         ]).spacing(0).width(Length::Fixed(sw)).height(Length::Fixed(ih));
         let hb = || container(widget::space::horizontal()).width(Length::Fixed(sw)).height(Length::Fixed(1.0)).class(bg_class(sb)).into();
@@ -239,12 +244,13 @@ fn view_task_button_inner<'a>(icon_handle: widget::icon::Handle, dominant_rgb: [
         .on_scroll(move |delta| Message::ScrollGroup { group_idx: gi, delta }).into()
 }
 
-pub fn wrap_shared_group_frame<'a>(tiles: Vec<Element<'a, Message>>, total_w: f32, h: f32, any_active: bool, any_urgent: bool, drag: bool) -> Element<'a, Message> {
-    let oc = if drag { drag_outer() } else if any_urgent { urgent_outer() } else { Color::from_rgba(0.0, 0.0, 0.0, 0.58) };
+pub fn wrap_shared_group_frame<'a>(tiles: Vec<Element<'a, Message>>, total_w: f32, h: f32, any_active: bool, any_urgent: bool, drag: bool, accent_rgb: [f32; 3]) -> Element<'a, Message> {
+    let accent = accent_u8(accent_rgb);
+    let oc = if drag { drag_outer(accent) } else if any_urgent { urgent_outer() } else { Color::from_rgba(0.0, 0.0, 0.0, AERO_PANEL_OUTER_BORDER_ALPHA) };
     let bc = if drag { Color::from_rgba(1.0, 1.0, 1.0, 0.94) } else if any_urgent { urgent_bevel(0.80) } else { Color::from_rgba(1.0, 1.0, 1.0, if any_active { 0.56 } else { 0.46 }) };
     let bev = container(widget::space::horizontal()).width(Length::Fixed((total_w - 2.0).max(1.0))).height(Length::Fixed((h - 2.0).max(1.0))).class(box_class(None, bc, 1.0, 1.0));
     let outer = container(widget::space::horizontal()).width(Length::Fixed(total_w)).height(Length::Fixed(h))
-        .class(ContainerClass::custom(move |_| container::Style { border: Border { color: oc, width: 1.0, radius: Radius::from(2.0) }, shadow: if drag { drag_shadow() } else { Shadow::default() }, ..Default::default() }));
+        .class(ContainerClass::custom(move |t| container::Style { border: Border { color: oc, width: 1.0, radius: Radius::from(t.cosmic().corner_radii.radius_xs[0]) }, shadow: if drag { drag_shadow(accent) } else { Shadow::default() }, ..Default::default() }));
     stack(vec![row::with_children(tiles).spacing(0).align_y(Vertical::Center).into(), place(bev, total_w, h, Horizontal::Center, Vertical::Center), outer.into()]).width(Length::Fixed(total_w)).height(Length::Fixed(h)).into()
 }
 

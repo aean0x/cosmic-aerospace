@@ -8,25 +8,16 @@ impl GlassColorPreset {
 }
 pub const SKY_GLASS_PRESET: GlassColorPreset = GlassColorPreset { rgb: [0x74, 0xB8, 0xFC] };
 
+/// Deliberate Windows 7 Aero control and urgent-glow constants that are not provided by
+/// `CosmicTheme/v2`. Neutral surfaces, text, dividers, and accent-bearing interactive states
+/// live in `crate::theme::PopupColors` and `crate::dwm::accent_shade`.
 pub mod aero_palette {
-    pub const SURFACE_CHROME_TINT_RGB: [u8; 3] = [0xF1, 0xF4, 0xFA];
-    pub const DIVIDER_GROUPBOX_RGB: [u8; 3] = [0xCD, 0xD7, 0xDB];
-    pub const AERO_NAVY_HEADING_RGB: [u8; 3] = [0x00, 0x33, 0x99];
-    pub const TEXT_CONTROL_RGB: [u8; 3] = [0x22, 0x22, 0x22];
-    pub const TEXT_DISABLED_RGB: [u8; 3] = [0x83, 0x83, 0x83];
+    /// Win7 `aero.msstyles` neutral 45%-split control rest gradient stops (top, mid, bottom).
     pub const CONTROL_REST_STOPS_RGB: ([u8; 3], [u8; 3], [u8; 3]) = ([0xF2, 0xF2, 0xF2], [0xEB, 0xEB, 0xEB], [0xCF, 0xCF, 0xCF]);
+    /// Win7 `aero.msstyles` neutral control rest border.
     pub const CONTROL_REST_BORDER_RGB: [u8; 3] = [0x8E, 0x8F, 0x8F];
-    pub const CONTROL_HOVER_STOPS_RGB: ([u8; 3], [u8; 3], [u8; 3]) = ([0xEA, 0xF6, 0xFD], [0xBE, 0xE6, 0xFD], [0xA7, 0xD9, 0xF5]);
-    pub const CONTROL_HOVER_BORDER_RGB: [u8; 3] = [0x3C, 0x7F, 0xB1];
-    pub const CONTROL_PRESSED_STOPS_RGB: ([u8; 3], [u8; 3], [u8; 3], [u8; 3]) = ([0xE5, 0xF4, 0xFC], [0xC4, 0xE5, 0xF6], [0x98, 0xD1, 0xEF], [0x68, 0xB3, 0xDB]);
-    pub const CONTROL_PRESSED_BORDER_RGB: [u8; 3] = [0x6D, 0x91, 0xAB];
-    pub const CONTROL_FOCUS_RING_RGB: [u8; 3] = [0x98, 0xD1, 0xEF];
-    pub const LIST_HOVER_FILL_RGB: [u8; 3] = [0xE6, 0xEC, 0xF5];
-    pub const LIST_HOVER_BORDER_RGB: [u8; 3] = [0xAA, 0xDD, 0xFA];
+    /// Win7 DWM Superbar urgent/flashing window attention orange (`#FF9C00`).
     pub const ATTENTION_PUMPKIN_RGB: [u8; 3] = [0xFF, 0x9C, 0x00];
-    pub const CARD_BORDER_RGB: [u8; 3] = [0x4B, 0x64, 0x78];
-    pub const LIGHT_DIVIDER_RGB: [u8; 3] = [0xD6, 0xE5, 0xF5];
-    pub const CARD_TITLE_RGB: [u8; 3] = [0x13, 0x28, 0x3D];
 }
 
 struct AppClassSpec {

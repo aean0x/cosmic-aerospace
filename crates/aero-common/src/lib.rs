@@ -32,11 +32,12 @@ pub mod prelude {
     pub use crate::config::{DEFAULT_FLYOUT_EDGE_MARGIN_PX, load_flyout_edge_margin, load_follow_cosmic_accent};
     pub use crate::context_menu::{context_menu_item, segoe_ui, segoe_ui_semibold, win7_context_menu};
     pub use crate::theme::{
-        PopupColors, inner_card_class, is_active_dark, live_system_theme, popup_action_btn_class,
+        AERO_BEVEL_DARK_ALPHA, AERO_BEVEL_WHITE_ALPHA, AERO_PANEL_OUTER_BORDER_ALPHA, PopupColors,
+        inner_card_class, is_active_dark, live_system_theme, popup_action_btn_class,
         popup_card_class, popup_card_class_with_shadow, popup_row_btn_class, sync_live_theme_task,
         theme_hline,
     };
-    pub use crate::dwm::system_accent_rgb;
+    pub use crate::dwm::{accent_shade, glass_tone_rgb, mix_color, rgb_f32_to_u8, system_accent_rgb};
     pub use crate::panel::{PanelMetrics, TASKBAR_POPUP_GAP_PX, panel_height_px, panel_size_subscription};
     pub use crate::ui;
 }

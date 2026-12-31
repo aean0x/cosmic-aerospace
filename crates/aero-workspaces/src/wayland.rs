@@ -174,7 +174,7 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
                     let Some(shm) = st.shm.as_ref() else { return };
                     for ws in list {
                         let (mut tx, cap) = (st.tx.clone(), ThumbnailCapturer { qh: st.qh.clone(), conn: st.conn.clone(), wl_shm: shm.wl_shm().clone(), capturer: st.screencopy.capturer().clone() });
-                        std::thread::spawn(move || if let Some((width, height, rgba)) = cap.capture_workspace(ws.clone(), 320, 200) {
+                        std::thread::spawn(move || if let Some((width, height, rgba)) = cap.capture_workspace(ws.clone(), aero_common::preview_layout::PREVIEW_CAPTURE_W, aero_common::preview_layout::PREVIEW_CAPTURE_H) {
                             let _ = futures::executor::block_on(tx.send(WaylandUpdate::Preview { workspace: ws, width, height, rgba: Arc::from(rgba) }));
                         });
                     }

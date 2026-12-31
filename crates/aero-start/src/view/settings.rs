@@ -116,7 +116,7 @@ fn view_shortcut_editor(app: &AeroStart, p: AeroPalette) -> Option<Element<'_, M
     fields.push(field_row("Icon", shortcut_text_input("Icon name or file path (optional)", &ed.icon, ShortcutAction::SetIcon, p), p));
 
     if let Some(err) = ed.error {
-        fields.push(ui::txt(err, 11.0, Color::from_rgb8(0xD9, 0x38, 0x38), true));
+        fields.push(ui::txt(err, 11.0, p.destructive, true));
     }
     let save_lbl = if ed.editing_idx.is_some() { "Save Changes" } else { "Add Shortcut" };
     fields.push(row::with_children(vec![

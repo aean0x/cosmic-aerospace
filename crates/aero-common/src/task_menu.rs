@@ -160,7 +160,7 @@ impl<M: Clone + 'static> TaskMenu<M> {
         let card = container(content)
             .width(Length::Fill)
             .padding(MENU_CARD_PAD)
-            .class(aero_theme::popup_card_class(6.0));
+            .class(aero_theme::popup_card_class());
         widget::autosize::autosize(card, id)
             .limits(
                 Limits::NONE
