@@ -92,14 +92,18 @@ fn render_notification_puck_rgba(core_px: f32, glow_px: f32, scale: f32) -> Vec<
     }
     out
 }
+/// Core diameters for [small, large] icons. The halo reaches PUCK_GLOW_PX beyond each edge.
+const PUCK_CORE_PX: [f32; 2] = [4.0, 4.8];
+const PUCK_GLOW_PX: f32 = 2.8;
+fn puck_core_px(small_icons: bool) -> f32 { PUCK_CORE_PX[usize::from(!small_icons)] }
+fn puck_side_px(small_icons: bool) -> f32 { puck_core_px(small_icons) + PUCK_GLOW_PX * 2.0 }
 fn notification_puck_handle(small_icons: bool) -> image::Handle {
     static HANDLES: LazyLock<[image::Handle; 2]> = LazyLock::new(|| {
         let build = |core: f32| {
-            let (glow, scale) = (2.0, 4.0);
-            let side = (((core + glow * 2.0) * scale).round() as u32).max(1);
-            image::Handle::from_rgba(side, side, render_notification_puck_rgba(core, glow, scale))
+            let side = (((core + PUCK_GLOW_PX * 2.0) * 4.0).round() as u32).max(1);
+            image::Handle::from_rgba(side, side, render_notification_puck_rgba(core, PUCK_GLOW_PX, 4.0))
         };
-        [build(4.0), build(4.8)]
+        [build(PUCK_CORE_PX[0]), build(PUCK_CORE_PX[1])]
     });
     HANDLES[usize::from(!small_icons)].clone()
 }
@@ -225,8 +229,8 @@ impl AeroClock {
     }
 
     fn notification_puck(pm: &PanelMetrics) -> Element<'static, Message> {
-        // 40% of the old 10/12 px puck, as a solid white bitmap with a subtle 2 px glow.
-        let side = if pm.small_icons { 8.0 } else { 8.8 };
+        // 40% of the old 10/12 px puck, with a subtle radial halo.
+        let side = puck_side_px(pm.small_icons);
         image(notification_puck_handle(pm.small_icons))
             .width(Length::Fixed(side)).height(Length::Fixed(side))
             .filter_method(image::FilterMethod::Linear).into()
@@ -401,8 +405,11 @@ impl cosmic::Application for AeroClock {
             ui::centered(content)
         } else {
             let base = container(content).width(Length::Fill).height(Length::Fill).align_x(Horizontal::Center).align_y(Vertical::Center);
+            // Larger halo shifts the core inward; trim right padding and add top padding to keep it
+            // slightly lower than before without moving it left.
             let puck = container(Self::notification_puck(&pm)).width(Length::Fill).height(Length::Fill)
-                .align_x(Horizontal::Right).align_y(Vertical::Top).padding(Padding::new(0.0).right(2.0).top(1.0));
+                .align_x(Horizontal::Right).align_y(Vertical::Top)
+                .padding(Padding::new(0.0).right(2.0 - (PUCK_GLOW_PX - 2.0)).top(2.0));
             stack(vec![base.into(), puck.into()]).width(Length::Fill).height(Length::Fill).into()
         };
         let btn = widget::button::custom(button_content)
@@ -447,12 +454,13 @@ mod tests {
     }
     #[test]
     fn notification_puck_bitmap_is_white_with_subtle_glow() {
-        let buf = render_notification_puck_rgba(4.8, 2.0, 4.0);
-        let side = ((4.8_f32 + 2.0 * 2.0) * 4.0).round() as usize;
+        let core = PUCK_CORE_PX[1];
+        let buf = render_notification_puck_rgba(core, PUCK_GLOW_PX, 4.0);
+        let side = (puck_side_px(false) * 4.0).round() as usize;
         assert_eq!(buf.len(), side * side * 4);
         let center = ((side / 2) * side + side / 2) * 4;
         assert_eq!(&buf[center..center + 4], &[255, 255, 255, 255]);
-        let glow_x = (side as f32 * 0.5 + 4.8 * 2.0 + 4.0) as usize;
+        let glow_x = (side as f32 * 0.5 + (core * 0.5 + PUCK_GLOW_PX * 0.5) * 4.0) as usize;
         let glow_a = buf[((side / 2) * side + glow_x) * 4 + 3];
         assert!(glow_a > 5 && glow_a < 80, "glow alpha {glow_a}");
         assert_eq!(buf[((side - 1) * side + side - 1) * 4 + 3], 0);
