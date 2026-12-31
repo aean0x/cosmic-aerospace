@@ -736,10 +736,10 @@ index 496fa07..615f5dd 100644
      pub fn apply_cursor_hint(
 diff --git a/src/shell/element/aero_decorations.rs b/src/shell/element/aero_decorations.rs
 new file mode 100644
-index 0000000..fca5775
+index 0000000..ff76caf
 --- /dev/null
 +++ b/src/shell/element/aero_decorations.rs
-@@ -0,0 +1,1045 @@
+@@ -0,0 +1,1070 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +use std::collections::HashMap;
@@ -754,6 +754,7 @@ index 0000000..fca5775
 +use cosmic::iced::{Color, ContentFit, Font, Length};
 +use cosmic::theme::Button as ButtonClass;
 +use cosmic::widget::{self, container, mouse_area, row};
++use smithay::utils::{Buffer, Logical, Rectangle, Size};
 +use super::window::{CosmicWindowInternal, Message, SSD_HEIGHT, SSD_HEIGHT_MAXIMIZED};
 +
 +
@@ -973,6 +974,17 @@ index 0000000..fca5775
 +        self.min_w + self.max_w + self.close_w
 +    }
 +
++    /// Shared logical `(width, height)` for one Win7 Aero caption button across SSD and CSD.
++    #[inline]
++    pub const fn button_size(self, kind: CaptionKind) -> (f64, f64) {
++        let w = match kind {
++            CaptionKind::Minimize => self.min_w,
++            CaptionKind::Maximize | CaptionKind::Restore => self.max_w,
++            CaptionKind::Close => self.close_w,
++        };
++        (w, self.height)
++    }
++
 +    fn is_valid(self) -> bool {
 +        self.min_w.is_finite()
 +            && self.max_w.is_finite()
@@ -1021,6 +1033,14 @@ index 0000000..fca5775
 +#[inline]
 +pub fn caption_band() -> CaptionBand {
 +    *CAPTION_BAND
++}
++
++/// Full-texture source rect (for `TextureRenderElement::from_static_texture` with `scale = 1`)
++/// matching SSD's `ContentFit::Fill` so 2x HiDPI caption PNGs (58x40 / 54x40 / 96x40) map
++/// their entire image into the logical button box instead of cropping the top-left 1x quarter.
++#[inline]
++pub fn caption_sprite_full_src(tex_size: Size<i32, Buffer>) -> Rectangle<f64, Logical> {
++    Rectangle::from_size(Size::from((tex_size.w as f64, tex_size.h as f64)))
 +}
 +
 +#[inline]
@@ -1395,7 +1415,6 @@ index 0000000..fca5775
 +    let left_inset: u16 = if maximized { 6 } else { 9 };
 +    let caption_inset: u16 = caption_inset(maximized) as u16;
 +    let band = caption_band();
-+    let button_h: f32 = band.height as f32;
 +    let app_id = win.window.app_id();
 +    let icon_name = aero_icon_name(&app_id);
 +    let icon_widget: cosmic::Element<'static, Message> =
@@ -1497,11 +1516,14 @@ index 0000000..fca5775
 +    } else {
 +        CaptionKind::Maximize
 +    };
++    let (min_w, min_h) = band.button_size(CaptionKind::Minimize);
++    let (max_w, max_h) = band.button_size(max_kind);
++    let (close_w, close_h) = band.button_size(CaptionKind::Close);
 +    let buttons: Vec<cosmic::Element<'static, Message>> = vec![
 +        caption_button(
 +            CaptionKind::Minimize,
-+            band.min_w as f32,
-+            button_h,
++            min_w as f32,
++            min_h as f32,
 +            focused,
 +            hovered_caption == Some(CaptionKind::Minimize),
 +            pressed_caption == Some(CaptionKind::Minimize),
@@ -1509,8 +1531,8 @@ index 0000000..fca5775
 +        ),
 +        caption_button(
 +            max_kind,
-+            band.max_w as f32,
-+            button_h,
++            max_w as f32,
++            max_h as f32,
 +            focused,
 +            hovered_caption == Some(max_kind),
 +            pressed_caption == Some(max_kind),
@@ -1518,8 +1540,8 @@ index 0000000..fca5775
 +        ),
 +        caption_button(
 +            CaptionKind::Close,
-+            band.close_w as f32,
-+            button_h,
++            close_w as f32,
++            close_h as f32,
 +            focused,
 +            hovered_caption == Some(CaptionKind::Close),
 +            pressed_caption == Some(CaptionKind::Close),
@@ -1738,18 +1760,21 @@ index 0000000..fca5775
 +    maximized: bool,
 +) -> [(CaptionKind, f64, f64, f64, f64); 3] {
 +    let band = caption_band();
-+    let close_left = client_w - band.close_w;
-+    let max_left = close_left - band.max_w;
-+    let min_left = max_left - band.min_w;
 +    let mid_kind = if maximized {
 +        CaptionKind::Restore
 +    } else {
 +        CaptionKind::Maximize
 +    };
++    let (min_w, min_h) = band.button_size(CaptionKind::Minimize);
++    let (max_w, max_h) = band.button_size(mid_kind);
++    let (close_w, close_h) = band.button_size(CaptionKind::Close);
++    let close_left = client_w - close_w;
++    let max_left = close_left - max_w;
++    let min_left = max_left - min_w;
 +    [
-+        (CaptionKind::Minimize, min_left, band.top_pad, band.min_w, band.height),
-+        (mid_kind, max_left, band.top_pad, band.max_w, band.height),
-+        (CaptionKind::Close, close_left, band.top_pad, band.close_w, band.height),
++        (CaptionKind::Minimize, min_left, band.top_pad, min_w, min_h),
++        (mid_kind, max_left, band.top_pad, max_w, max_h),
++        (CaptionKind::Close, close_left, band.top_pad, close_w, close_h),
 +    ]
 +}
 +
@@ -1787,10 +1812,10 @@ index 0000000..fca5775
 +}
 diff --git a/src/shell/element/aero_frame.rs b/src/shell/element/aero_frame.rs
 new file mode 100644
-index 0000000..3c48d10
+index 0000000..5798415
 --- /dev/null
 +++ b/src/shell/element/aero_frame.rs
-@@ -0,0 +1,990 @@
+@@ -0,0 +1,1008 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +// Windows 7 Aero SSD/CSD window frame geometry, blur strip splitting, bevel rings,
 +// caption hover glow emission, CSD browser headerbar inspection, and CSD hover tracking
@@ -2062,7 +2087,7 @@ index 0000000..3c48d10
 +        (
 +            to_log(x1 - right_w_px, y_top_end, right_w_px, side_h_px),
 +            [0; 4],
-+            enable_top_side_corner_glow,
++            false,
 +        ),
 +        (
 +            to_log(x0, y_bot_start, win_phys.size.w, y1 - y_bot_start),
@@ -2300,7 +2325,7 @@ index 0000000..3c48d10
 +            1,
 +            Transform::Normal,
 +            Some((progress * alpha).clamp(0.0, 1.0)),
-+            None,
++            Some(aero_decorations::caption_sprite_full_src(tsize)),
 +            Some(Size::<i32, Logical>::from((
 +                gw.round() as i32,
 +                gh.round() as i32,
@@ -2385,7 +2410,7 @@ index 0000000..3c48d10
 +            1,
 +            Transform::Normal,
 +            Some(alpha.clamp(0.0, 1.0)),
-+            None,
++            Some(aero_decorations::caption_sprite_full_src(tex.size())),
 +            Some(Size::<i32, Logical>::from((
 +                bw.round() as i32,
 +                bh.round() as i32,
@@ -2615,6 +2640,24 @@ index 0000000..3c48d10
 +        assert_eq!(hit_test_csd_caption(1260.0, 0.0, 1280.0, true), Some(CaptionKind::Close));
 +        assert_eq!(hit_test_csd_caption(1220.0, 10.0, 1280.0, true), Some(CaptionKind::Restore));
 +        assert_eq!(hit_test_csd_caption(1220.0, 21.0, 1280.0, true), None);
++    }
++
++    #[test]
++    fn csd_caption_sprites_use_full_texture_src_and_match_ssd_sizes() {
++        use aero_decorations::{CaptionKind, caption_band, caption_sprite_full_src, csd_caption_button_rects};
++        use smithay::utils::Buffer;
++
++        let band = caption_band();
++        let rects = csd_caption_button_rects(800.0, false);
++        for (kind, _, _, w, h) in rects {
++            assert_eq!((w, h), band.button_size(kind));
++        }
++        // 2x HiDPI PNGs (58x40 / 54x40 / 96x40) must sample the full buffer, not 1x quarter.
++        for (pw, ph) in [(58, 40), (54, 40), (96, 40)] {
++            let src = caption_sprite_full_src(Size::<i32, Buffer>::from((pw, ph)));
++            assert_eq!(src.loc, Point::from((0.0, 0.0)));
++            assert_eq!(src.size, Size::from((pw as f64, ph as f64)));
++        }
 +    }
 +
 +    #[test]
