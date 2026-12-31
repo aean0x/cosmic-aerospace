@@ -44,7 +44,7 @@ Before adding a helper, color/DWM routine, panel widget, Nix helper, or shader c
 
 ## Reuse & Lean Codebase Rules
 
-1. **Where a change goes (lowest-level-first):** solve a visual or behavioral requirement once at the lowest shared layer in this order: (a) theme/CSS/config/asset (`assets/config/`, `assets/shaders/`, `nix/lib/cosmic-config-writer.nix`), (b) shared Rust substrate (`crates/aero-common/`), (c) isolated Aero module behind a minimal hook in `patches/` (follow `patches/AGENTS.md`). Never add per-app special cases or forks.
+1. **Where a change goes (lowest-level-first):** solve a visual, behavioral, or timing requirement once at the lowest shared layer in this order: (a) theme/CSS/config/asset (`assets/config/`, `assets/shaders/`, `nix/lib/cosmic-config-writer.nix`), (b) shared Rust substrate and constants (`crates/aero-common/`), (c) isolated Aero module behind a one-line hook in `patches/` (follow `patches/AGENTS.md`). Never add per-app special cases, duplicate constants, or forks.
 2. **Rule of One for substrate, Rule of Three for domain logic:** put UI/theme primitives, I/O watchers, Wayland subscriptions, and test harnesses in the shared library on first write; keep feature-specific logic local until 2–3 callers prove the seam.
 3. **Data over boilerplate & delete on arrival:** express 3+ same-shape entries as one data table + loop, and delete dead flags, superseded paths, and unused helpers in the same change.
 4. **Design & performance precedence:** load `.agents/skills/aero-design-reference/SKILL.md` and `reference/FLUENT_AERO_DESIGN.md` before any visual/shader/CSS/UI edit, and `reference/PERFORMANCE_GUIDE.md` before any rendering/redraw/animation/blur/shadow edit.

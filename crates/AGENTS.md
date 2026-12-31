@@ -17,7 +17,7 @@ Read root `AGENTS.md`, `reference/PERFORMANCE_GUIDE.md`, and `.agents/skills/aer
 
 ## Crate invariants
 
-1. **Reuse `aero-common` first:** Never duplicate DWM colorization, accent parsing, tracing setup (`aero_common::init_tracing!()` is enforced by `scripts/proofread.sh` Gate 7), tray hover slots, pointer subscriptions, context menus, glow, Peek/minimize IPC, easing, preview cards, or screencopy in an individual applet.
+1. **Reuse `aero-common` first:** Never duplicate DWM colorization, accent parsing, tracing setup (`aero_common::init_tracing!()` is enforced by `scripts/proofread.sh` Gate 7), tray hover slots, pointer subscriptions, context menus, glow, Peek/minimize IPC, easing, preview cards/hover-delay constants, or screencopy in an individual applet; when two applets share a timing or geometry value, import the constant from `aero-common`.
 2. **Submit popup content only:** `cosmic-comp` draws one unified Aero glass pane (blurred backdrop, corner glow, bevels, hollow drop shadow) behind every floating Top/Overlay layer surface (`aero-alttab`, launcher, OSD) and depth-1 layer popup (toasts, clock, clipboard, previews, tray menus). Self-glazed popups (Start menu) opt out of external padding with a nonzero protocol corner radius and share the same compositor glass-pane shader on their inset blur rect.
 3. **Inherit COSMIC tokens & follow `PERFORMANCE_GUIDE.md`:** Never hardcode DPI/scale, context-menu surface/text colors, or fixed blue tint; use `wgpu` for animated/resized surfaces (except `aero-tasks` static-opacity partial-damage path).
 
