@@ -15,6 +15,40 @@ use cosmic::iced::{time, window};
 
 use crate::wayland::{self, WaylandRequest, WaylandUpdate, WorkspaceEntry};
 
+const WORKSPACE_OVERLAY_BUS_NAME: &str = "com.system76.CosmicWorkspaces";
+const WORKSPACE_OVERLAY_OBJECT_PATH: &str = "/com/system76/CosmicWorkspaces";
+
+async fn request_workspace_overlay_show() -> Result<(), zbus::Error> {
+    let conn = zbus::Connection::session().await?;
+    let proxy = zbus::Proxy::new(
+        &conn,
+        WORKSPACE_OVERLAY_BUS_NAME,
+        WORKSPACE_OVERLAY_OBJECT_PATH,
+        WORKSPACE_OVERLAY_BUS_NAME,
+    )
+    .await?;
+    proxy.call::<_, _, ()>("Show", &()).await
+}
+
+/// Show the running COSMIC workspace overlay through its D-Bus interface, launching the
+/// session service first when it is not yet on the bus.
+async fn show_workspace_overlay() {
+    if request_workspace_overlay_show().await.is_ok() {
+        return;
+    }
+    if let Err(e) = aero_common::process::spawn_and_reap(&mut std::process::Command::new("cosmic-workspaces")) {
+        tracing::warn!("aero-workspaces: failed to start cosmic-workspaces: {e}");
+        return;
+    }
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if request_workspace_overlay_show().await.is_ok() {
+            return;
+        }
+    }
+    tracing::warn!("aero-workspaces: cosmic-workspaces did not expose Show on the session bus");
+}
+
 pub const CONFIG_ID: &str = "com.aerospace.AeroWorkspaces";
 const HIDE_KEY: &str = "hide_inactive";
 /// Logical tile geometry on the 40 px Superbar (mockup Option A: 28 px tiles, 3 px gaps).
@@ -112,7 +146,6 @@ pub enum Message {
     BodyHover(bool),
     /// Pointer moved over the collapsed icon: engage hover if the enter was missed.
     BodyMotion,
-    CollapsedPress,
     HoverOpenElapsed(Instant),
     CloseGraceElapsed(u64),
     PopupPointer(window::Id, bool),
@@ -124,9 +157,10 @@ pub enum Message {
     OpenMenu,
     /// Pointer left the applet surface (Wayland leave): clear every hover state.
     SurfaceLeft(window::Id),
-    /// Overflow icon pressed: open the COSMIC workspace switcher.
-    OpenSwitcher,
+    /// Left click on the applet body: open the full-screen workspace overlay.
+    OpenOverlay,
     CaptureTick,
+    Ignore,
 }
 
 /// Right-click menu popup owned by the applet.
@@ -353,7 +387,7 @@ impl AeroWorkspaces {
             .on_enter(Message::Hover(Some(idx)))
             .on_move(move |_| Message::Hover(Some(idx)))
             .on_exit(Message::Hover(if self.hovered == Some(idx) { None } else { self.hovered }))
-            .on_press(Message::Activate(idx))
+            .on_press(Message::OpenOverlay)
             .into()
     }
 
@@ -372,7 +406,7 @@ impl AeroWorkspaces {
             // the expanded strip already opens its preview from motion via Message::Move.
             .on_move(|_| Message::BodyMotion)
             .on_exit(Message::BodyHover(false))
-            .on_press(if self.overflow() { Message::OpenSwitcher } else { Message::CollapsedPress })
+            .on_press(Message::OpenOverlay)
             .into()
     }
 
@@ -556,13 +590,13 @@ impl cosmic::Application for AeroWorkspaces {
                     if !self.body_hovered { return self.schedule_close(); }
                 }
             }
-            Message::OpenSwitcher => {
+            Message::OpenOverlay => {
                 self.pending_open = None;
+                self.hovered = None;
+                self.collapsed_hovered = false;
                 let close = self.close_popover();
-                if let Err(e) = aero_common::process::spawn_and_reap(&mut std::process::Command::new("cosmic-workspaces")) {
-                    tracing::warn!("aero-workspaces: failed to open cosmic-workspaces: {e}");
-                }
-                return close;
+                let open = Task::perform(show_workspace_overlay(), |()| cosmic::Action::App(Message::Ignore));
+                return Task::batch([close, open]);
             }
             Message::Move(pos) => {
                 let idx = pos.floor().max(0.0) as usize;
@@ -613,11 +647,6 @@ impl cosmic::Application for AeroWorkspaces {
                 }
                 if !self.popup_hovered { return self.schedule_close(); }
             }
-            Message::CollapsedPress => {
-                self.pending_open = None;
-                if self.popover.is_some() { return self.close_popover(); }
-                return self.open_popover();
-            }
             Message::HoverOpenElapsed(now) => {
                 if let Some(t0) = self.pending_open && self.body_hovered && now.duration_since(t0).as_millis() as u64 >= hover_open_delay_ms(self.icon_mode()) {
                     self.pending_open = None;
@@ -652,6 +681,7 @@ impl cosmic::Application for AeroWorkspaces {
                 if self.popover.is_some() { self.request_captures(); }
             }
             Message::CaptureTick => if self.popover.is_some() { self.request_captures(); },
+            Message::Ignore => {}
         }
         app::Task::none()
     }
@@ -673,6 +703,7 @@ impl cosmic::Application for AeroWorkspaces {
             mouse_area(padded).on_move(move |pt| Message::Move((pt.x - EXPANDED_PAD_X) / stride))
                 .on_enter(Message::BodyHover(true))
                 .on_exit(Message::BodyHover(false))
+                .on_press(Message::OpenOverlay)
                 .into()
         };
         *MAIN_WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = self.core.main_window_id();
