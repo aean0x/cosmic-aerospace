@@ -13,7 +13,7 @@ rustPlatform.buildRustPackage {
     root = ../..;
     fileset = lib.fileset.difference (lib.fileset.unions [ ../../Cargo.toml ../../Cargo.lock ../../crates ]) ../../crates/AGENTS.md;
   };
-  cargoHash = "sha256-enbYd3b6GuIHT0Ua47x1gqSVpPgykqXL33tf3OBrre4=";
+  cargoHash = "sha256-MWFXoOBnWdTb/bUnpQ9IOFsoghShn/QaEIyaimIxzRg=";
   nativeBuildInputs = [ pkg-config libcosmicAppHook ];
   postConfigure = ''
     ${(import ../lib/iced-patch.nix { inherit lib; }).applyIcedPatches icedPatches}
