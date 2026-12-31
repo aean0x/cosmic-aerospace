@@ -16,7 +16,7 @@ Every upstream patch series (`cosmic-comp`, `cosmic-panel`, `cosmic-workspaces`,
 Single source of truth: `packaging/patches.toml` (`nix/lib/patches.nix`, `nix/overlays.nix`, `nix/pkgs/aerospace-src.nix`, and `packaging/build_inside.py` all read it). Never hardcode patch lists in Nix.
 
 1. **Replay in a clean temp checkout:** Clone the pinned upstream `epoch-*` tag from `packaging/patches.toml` (or copy the Nix `-source` store path) into `/tmp`, commit the clean base, and apply existing patches one commit per patch. See `.omp/skills/nix-cosmic-comp-patch-series-regen/SKILL.md` for sequential series regeneration.
-2. **Edit and re-diff cleanly:** Edit the Rust source at the target commit, amend, cherry-pick subsequent commits if needed, and regenerate patches with `git diff` (using `git add -N` for new isolated files). Never hand-edit hunk headers or touch `Cargo.toml`/`Cargo.lock`.
+2. **Edit and re-diff cleanly:** Always start from current `origin/dev`'s patch files (never overwrite a patch from a stale branch copy) and check `git diff origin/dev -- patches/` before pushing. Edit the Rust source at the target commit, amend, cherry-pick subsequent commits if needed, and regenerate patches with `git diff` (using `git add -N` for new isolated files). Never hand-edit hunk headers or touch `Cargo.toml`/`Cargo.lock`.
 3. **Prove zero-fuzz replay on a fresh base:** Run both checks on every patch in order against a fresh upstream checkout:
    ```bash
    git apply --check --whitespace=error patches/<repo>/00*.patch
