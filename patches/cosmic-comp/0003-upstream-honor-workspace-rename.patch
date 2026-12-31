@@ -1,5 +1,5 @@
 diff --git a/src/shell/mod.rs b/src/shell/mod.rs
-index c22313e..5ec68e6 100644
+index c22313e..f9eabfb 100644
 --- a/src/shell/mod.rs
 +++ b/src/shell/mod.rs
 @@ -425,7 +425,8 @@ fn create_workspace(
@@ -38,7 +38,7 @@ index c22313e..5ec68e6 100644
 +        let workspace = set.workspaces.last_mut()?;
 +        if let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) {
 +            workspace.name = Some(name.to_string());
-+            workspace_state.set_workspace_name(&workspace.handle, workspace.name.clone().unwrap_or_default());
++            workspace_state.set_workspace_name(&workspace.handle, name);
 +        }
 +        workspace.pinned = true;
 +        if workspace.id.is_none() {
@@ -54,32 +54,22 @@ index c22313e..5ec68e6 100644
          let pinned_workspaces: Vec<PinnedWorkspace> = self
              .sets
 diff --git a/src/wayland/handlers/workspace.rs b/src/wayland/handlers/workspace.rs
-index fc5c835..61c25b2 100644
+index fc5c835..c21f510 100644
 --- a/src/wayland/handlers/workspace.rs
 +++ b/src/wayland/handlers/workspace.rs
-@@ -108,6 +108,54 @@ impl WorkspaceHandler for State {
+@@ -108,6 +108,44 @@ impl WorkspaceHandler for State {
                          true,
                      );
                  }
 +                Request::Create { in_group, name } => {
 +                    let mut shell = self.common.shell.write();
 +                    let mut update = self.common.workspace_state.update();
-+                    let Some(handle) = shell
++                    if shell
 +                        .workspaces
 +                        .create_workspace_in_group(in_group, Some(&name), &mut update)
-+                    else {
++                        .is_none()
++                    {
 +                        continue;
-+                    };
-+                    // A workspace the user explicitly asked for persists through dynamic
-+                    // empty-workspace pruning instead of vanishing on the next window event.
-+                    if let Some(workspace) = shell.workspaces.space_for_handle_mut(&handle) {
-+                        workspace.pinned = true;
-+                        if workspace.id.is_none() {
-+                            let id = crate::shell::random_workspace_id();
-+                            let _ = update.set_id(&handle, &id);
-+                            workspace.id = Some(id);
-+                        }
-+                        update.add_workspace_state(&handle, WState::Pinned);
 +                    }
 +                    drop(update);
 +                    shell.workspaces.persist(&self.common.config);
