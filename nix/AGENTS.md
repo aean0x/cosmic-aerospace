@@ -24,7 +24,7 @@ Read root `AGENTS.md` and `.agents/skills/aero-design-reference/SKILL.md` before
 2. **Writable COSMIC `/v2/` configs:** Deploy `CosmicTheme/v2` via `home.activation` + `apply_theme_global` so COSMIC Settings can still read/write user preferences.
 3. **Strict Chromium GTK3 CSD scoping:** Scope Chromium/Brave headerbar CSS to `.header-bar` in `gtk-3.0` only, excluded from `gtk-4.0`, without breaking native GTK3/GTK4 CSD apps.
 4. **Track new files before eval:** Stage (`git add`) new files under `assets/`, `patches/`, or `nix/` before running `nix flake check --no-build`.
-5. **Single default table & distro parity:** Put shared config/app default tables in `nix/lib/common.nix`, run one-time user seeding inside `writeCosmicConfigScript` with an `aerospace-seeded-v*` stamp bump (never unconditional pre-stamp `seedScript` runs), and mirror every user-config or mimeapps change in `packaging/rootfs/usr/lib/aerospace/libexec/aerospace-config.sh`.
+5. **Single default table & distro parity:** Put shared config/app default tables in `nix/lib/common.nix`, guard destructive COSMIC seeding in `writeCosmicConfigScript` behind `aerospace-seeded-v*`, guard additive non-destructive app/mimeapps seeders with their own stamp (never re-triggering destructive COSMIC seeding or running tools unconditionally on every login), and mirror every user-config or mimeapps change in `packaging/rootfs/usr/lib/aerospace/libexec/aerospace-config.sh`.
 
 ## Verify
 
