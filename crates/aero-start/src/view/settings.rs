@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use aero_common::prelude::*;
 use aero_common::tasks_config::CombineMode;
-use cosmic::widget::{scrollable, text_input};
+use cosmic::widget::text_input;
 use crate::app::{AeroStart, Message, SettingChange, ShortcutAction, ShortcutKindTab};
 use crate::config::{BuiltinPlace, MenuSizePreset, SearchPosition};
 use crate::theme::*;
@@ -208,7 +208,7 @@ pub fn view_settings(app: &AeroStart, p: AeroPalette, mgh: f32) -> Element<'_, M
         ("Profile picture above the menu", "Let your profile picture overlap the top edge of the Start menu.", app.config.avatar_overhang, SettingChange::AvatarOverhang),
     ] { srows.push(toggle(l, Some(d), on, Message::Setting(sc), p)); }
     let shortcuts = view_shortcuts_card(app, p);
-    let body = scrollable(column::with_children(vec![taskbar, card("Start Menu", None, srows, p), shortcuts]).spacing(10).padding([2, 8, 4, 2])).width(Length::Fill).height(Length::Fill);
+    let body = ui::scrollable_list(column::with_children(vec![taskbar, card("Start Menu", None, srows, p), shortcuts]).spacing(10).padding([2, 8, 4, 2])).width(Length::Fill).height(Length::Fill);
     let ftr = container(row::with_children(vec![
         widget::text::text("Tip: drag the top-right corner in two-column view to adjust height, or drag the sidebar divider.").size(10.5).font(ui::font(false)).class(cosmic::theme::Text::Color(p.text_secondary)).width(Length::Fill).into(),
         pill_btn("Reset to defaults", false, false, Message::Setting(SettingChange::ResetDefaults), p),

@@ -12,11 +12,13 @@ use cosmic::iced::border::Radius;
 use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
 use cosmic::iced::gradient::{ColorStop, Linear};
 use cosmic::iced::platform_specific::runtime::wayland::popup::{SctkPopupSettings, SctkPositioner};
+use cosmic::iced::widget::scrollable::{Direction, Scrollbar, Scrollable};
 use cosmic::iced::widget::{image, stack};
 use cosmic::iced::{Background, Border, Color, Gradient, Length, Limits, Padding, Radians, Rectangle, Vector, window};
 use cosmic::theme::{Button as ButtonClass, Container as ContainerClass};
 use cosmic::widget::button::Style as ButtonStyle;
 use cosmic::widget::{self, container};
+use cosmic::{Renderer, Theme};
 
 use crate::context_menu::{segoe_ui, segoe_ui_semibold};
 
@@ -80,6 +82,21 @@ pub fn shadow_txt1<'a, M: 'a>(s: String, size: f32, semibold: bool, off: (f32, f
     if fill { sh = sh.width(Length::Fill); }
     let st = stack(vec![sh.into(), txt1(s, size, Color::WHITE, semibold, fill)]);
     if fill { st.width(Length::Fill).into() } else { st.into() }
+}
+
+pub fn list_scrollbar() -> Scrollbar {
+    Scrollbar::new().width(8).scroller_width(8).padding(8)
+}
+
+/// Standard vertical list scrollbar that reserves its width when visible.
+pub fn scrollable_list<'a, M>(content: impl Into<Element<'a, M>>) -> Scrollable<'a, M, Theme, Renderer> {
+    scrollable_list_with(content, list_scrollbar())
+}
+
+/// Scrollable list with a custom scrollbar; explicit spacing makes iced reserve the bar width
+/// as right-side padding only while the scrollbar is visible.
+pub fn scrollable_list_with<'a, M>(content: impl Into<Element<'a, M>>, bar: Scrollbar) -> Scrollable<'a, M, Theme, Renderer> {
+    widget::scrollable(content).direction(Direction::Vertical(bar.spacing(0.0)))
 }
 
 pub fn hline<'a, M: 'a>(c: Color) -> Element<'a, M> {
