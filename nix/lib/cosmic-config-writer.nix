@@ -9,6 +9,7 @@ let
   gtkCsdGlassCss = "${assetsDir}/gtk-aero-csd-glass.css";
   firefoxUserChromeCss = "${assetsDir}/firefox-aero-userChrome.css";
   gtk4AeroSsdCss = "${assetsDir}/gtk4-aero-ssd.css";
+  gtk4CosmicFallbackCss = "${assetsDir}/gtk4-cosmic-fallback.css";
   atpShareDir = builtins.dirOf atpSoundsDir;
   win7AeroThemeDir = "${builtins.dirOf assetsDir}/themes/Win7Aero";
   fontconfigConfFile = "${assetsDir}/fontconfig/99-aerospace.conf";
@@ -106,17 +107,42 @@ let
   shSyncGtkCss = ''
     for t in "$XDG_CFG"/gtk-{3,4}.0/cosmic/{light,dark}.css "$XDG_CFG"/gtk-{3,4}.0/gtk.css; do
       [ -f "$t" ] || continue; rt="$(readlink -f "$t" 2>/dev/null || printf '%s' "$t")"
-      if grep -qE 'AERO-WIN7-(CSD-GLASS|SCROLLBARS|CSD-NATIVE|GTK4-SSD|GTK3-PALETTE)' "$rt"; then
-        ${pkgs.gawk}/bin/awk '/\/\* AERO-WIN7-(CSD-GLASS|SCROLLBARS|CSD-NATIVE|GTK4-SSD|GTK3-PALETTE) \*\//{s=1;next}/\/\* END AERO-WIN7-(CSD-GLASS|SCROLLBARS|CSD-NATIVE|GTK4-SSD|GTK3-PALETTE) \*\//{s=0;next}!s' "$rt" > "$rt.tmp" && mv "$rt.tmp" "$rt"
+      if grep -qE 'AERO-WIN7-(CSD-GLASS|SCROLLBARS|CSD-NATIVE|GTK4-SSD|GTK4-FALLBACK|GTK3-PALETTE)' "$rt"; then
+        ${pkgs.gawk}/bin/awk '/\/\* AERO-WIN7-(CSD-GLASS|SCROLLBARS|CSD-NATIVE|GTK4-SSD|GTK4-FALLBACK|GTK3-PALETTE) \*\//{s=1;next}/\/\* END AERO-WIN7-(CSD-GLASS|SCROLLBARS|CSD-NATIVE|GTK4-SSD|GTK4-FALLBACK|GTK3-PALETTE) \*\//{s=0;next}!s' "$rt" > "$rt.tmp" && mv "$rt.tmp" "$rt"
       fi
     done
+    # If apply_theme_global is on and gtk-4.0/gtk.css is a broken link or empty after stripping
+    # Aero blocks, link it to COSMIC's live theme export so GTK 4 apps inherit live COSMIC tokens.
+    if grep -q true "$XDG_CFG/cosmic/com.system76.CosmicTk/v1/apply_theme_global" 2>/dev/null; then
+      gtk4_live="$XDG_CFG/gtk-4.0/cosmic/light.css"
+      if grep -q true "$XDG_CFG/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark" 2>/dev/null; then
+        gtk4_live="$XDG_CFG/gtk-4.0/cosmic/dark.css"
+      fi
+      if [ -f "$gtk4_live" ]; then
+        if [ -L "$XDG_CFG/gtk-4.0/gtk.css" ] && [ ! -e "$XDG_CFG/gtk-4.0/gtk.css" ]; then
+          ln -sfn "$gtk4_live" "$XDG_CFG/gtk-4.0/gtk.css"
+        elif [ ! -L "$XDG_CFG/gtk-4.0/gtk.css" ] && { [ ! -e "$XDG_CFG/gtk-4.0/gtk.css" ] || ! grep -q '[^[:space:]]' "$XDG_CFG/gtk-4.0/gtk.css"; }; then
+          ln -sfn "$gtk4_live" "$XDG_CFG/gtk-4.0/gtk.css"
+        fi
+      fi
+    fi
     inject_css() {
       mkdir -p "$XDG_CFG/$1"; if [ ! -e "$XDG_CFG/$1/gtk.css" ]; then : > "$XDG_CFG/$1/gtk.css"; fi
       for t in "$XDG_CFG/$1/gtk.css" "$XDG_CFG/$1/cosmic/light.css" "$XDG_CFG/$1/cosmic/dark.css"; do
         [ -f "$t" ] || continue; rt="$(readlink -f "$t" 2>/dev/null || printf '%s' "$t")"
-        if [ -w "$rt" ] && ! grep -q "$2" "$rt"; then printf '\n' >> "$rt"; cat "$3" >> "$rt"; fi
+        if [ -w "$rt" ] && ! grep -qF "/* $2 */" "$rt"; then printf '\n' >> "$rt"; cat "$3" >> "$rt"; fi
       done
     }
+    # Plain GTK 4 Default-theme apps do not define @window_bg_color / @view_bg_color /
+    # @card_bg_color / @window_fg_color; ensure any gtk-4.0 target without COSMIC's live
+    # export header gets the CosmicTheme/v2 fallback tokens ahead of AERO-WIN7-GTK4-SSD.
+    mkdir -p "$XDG_CFG/gtk-4.0"; if [ ! -e "$XDG_CFG/gtk-4.0/gtk.css" ]; then : > "$XDG_CFG/gtk-4.0/gtk.css"; fi
+    for t in "$XDG_CFG/gtk-4.0/gtk.css" "$XDG_CFG/gtk-4.0/cosmic/light.css" "$XDG_CFG/gtk-4.0/cosmic/dark.css"; do
+      [ -f "$t" ] || continue; rt="$(readlink -f "$t" 2>/dev/null || printf '%s' "$t")"
+      if [ -w "$rt" ] && ! grep -qE '^[[:space:]]*@define-color[[:space:]]+window_bg_color\b' "$rt"; then
+        printf '\n' >> "$rt"; cat "${gtk4CosmicFallbackCss}" >> "$rt"
+      fi
+    done
     # GTK 3 palette lives inside the Win7Aero theme (PRIORITY_THEME=200) so apps with
     # their own themes (e.g. GIMP 3 at PRIORITY_APPLICATION=600) are never overridden
     # at PRIORITY_USER=800; the strip loop above purges any legacy user-CSS palette block.
