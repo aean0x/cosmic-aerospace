@@ -166,14 +166,6 @@ let
     rm -rf "$qt_tmp"
   '';
 
-  openxplorerPreferenceDefaults = {
-    contextMenu = "win10";
-    classicMenuChosen = true;
-    nameColumnWindowsWidth = true;
-    allowLinuxNameCharacters = true;
-    desktopFont = true;
-    linuxFileManagerCommands = true;
-  };
   greeterWrites = [
     [ "com.system76.CosmicTheme.Mode/v1/auto_switch" "false" ] [ "com.system76.CosmicTheme.Mode/v1/is_dark" "false" ]
     [ "com.system76.CosmicComp/v1/active_hint" "false" ] [ "com.system76.CosmicComp/v1/cursor_size" "Some(${toString cfg.cursorSize})" ]
@@ -306,6 +298,8 @@ let
       gsettings set org.gnome.desktop.interface cursor-size ${toString cfg.cursorSize} 2>/dev/null || true
       ${lib.optionalString cfg.sounds.enable ''gsettings set org.gnome.desktop.sound event-sounds true 2>/dev/null || true''}
     fi
+    "${writeDefaultFileManagerScript}"
+    "${writeOpenxplorerSettingsScript}"
   '';
 
   qtIconRestoreScript = pkgs.writeShellScript "aerospace-qt-icon-restore" ''
@@ -328,7 +322,7 @@ let
     export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.jq pkgs.util-linux ]}:$PATH"
     CFG="''${XDG_CONFIG_HOME:-$HOME/.config}/winspace"
     file="$CFG/settings.json"
-    defaults=${sq (builtins.toJSON openxplorerPreferenceDefaults)}
+    defaults=${sq (builtins.toJSON common.openxplorerPreferenceDefaults)}
     if [ ! -d "$CFG" ]; then mkdir -m 700 "$CFG"; fi
     if [ -L "$file" ] || [ -L "$CFG/settings.lock" ]; then exit 0; fi
     exec 9>>"$CFG/settings.lock"

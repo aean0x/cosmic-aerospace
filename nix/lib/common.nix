@@ -59,6 +59,14 @@ let
 in
 {
   inherit glassPresets assetPath themeNames fonts accentWatchPaths gtkSettings fontconfigConf;
+  openxplorerPreferenceDefaults = {
+    contextMenu = "win10";
+    classicMenuChosen = true;
+    nameColumnWindowsWidth = true;
+    allowLinuxNameCharacters = true;
+    desktopFont = true;
+    linuxFileManagerCommands = true;
+  };
   mkAssetDirs = pkgs: {
     assetsDir = if pkgs ? aero-glass-assets then "${pkgs.aero-glass-assets}/share/aerospace" else "/run/current-system/sw/share/aerospace";
     atpSoundsDir = if pkgs ? atp-assets then "${pkgs.atp-assets}/share/sounds" else "/run/current-system/sw/share/sounds";

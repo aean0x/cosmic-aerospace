@@ -364,12 +364,7 @@ impl AeroWorkspaces {
             .width(Length::Fixed(px)).height(Length::Fixed(px)).filter_method(FilterMethod::Linear);
         let slot_w = px + 12.0;
         let body = container(icon).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).align_x(Horizontal::Center).align_y(Vertical::Center);
-        let content: Element<'a, Message> = if self.collapsed_hovered || self.popover.is_some() {
-            // Same light side borders and bottom underglow as the tray applets on hover.
-            let glow = image(ui::tray_hover_handle(slot_w.round() as u32, bar_h.round() as u32, false))
-                .width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).filter_method(FilterMethod::Nearest);
-            stack(vec![glow.into(), body.into()]).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).into()
-        } else { body.into() };
+        let content = ui::tray_hover_slot(slot_w, bar_h, self.collapsed_hovered || self.popover.is_some(), false, body);
         mouse_area(content)
             .on_enter(Message::BodyHover(true))
             // Pointer motion over the collapsed icon also counts as hover: the panel can deliver

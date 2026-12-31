@@ -1,5 +1,5 @@
 diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
-index a884adc..557418a 100644
+index a884adc..2076c23 100644
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
 @@ -16,7 +16,7 @@ use crate::{
@@ -182,7 +182,7 @@ index a884adc..557418a 100644
              }
              Stage::LayerSurface {
                  layer,
-@@ -1015,6 +1131,26 @@ where
+@@ -1015,6 +1131,24 @@ where
                      .map(|id| id.namespace_for_workspace(workspace_idx))
                      .unwrap_or(workspace_idx);
  
@@ -190,15 +190,13 @@ index a884adc..557418a 100644
 +                    layer.cached_state().exclusive_zone,
 +                    smithay::wayland::shell::wlr_layer::ExclusiveZone::Exclusive(n) if n > 0
 +                );
-+                let full_output_overview = layer.namespace()
-+                    == crate::utils::quirks::WORKSPACE_OVERVIEW_NAMESPACE;
 +                let framed = blur_strength > 0
 +                    && wayland::aero_layer_glass::should_frame_layer(
 +                        matches!(layer.layer(), Layer::Top | Layer::Overlay),
 +                        reserves_exclusive_zone,
 +                        geometry.size,
 +                        output.geometry().size.as_logical(),
-+                        full_output_overview,
++                        layer.namespace(),
 +                    );
 +                let render_radii = if framed {
 +                    [wayland::aero_layer_glass::GLASS_LAYER_CONTENT_RADIUS; 4]
@@ -209,7 +207,7 @@ index a884adc..557418a 100644
                  push_render_elements_from_surface_tree(
                      renderer,
                      layer.wl_surface(),
-@@ -1026,11 +1162,12 @@ where
+@@ -1026,11 +1160,12 @@ where
                      Scale::from(scale),
                      1.0,
                      false,
@@ -224,7 +222,7 @@ index a884adc..557418a 100644
                          elements.extend(
                              crop_to_output(NamespacedElement::new(elem, namespace).into())
                                  .map(Into::into),
-@@ -1038,6 +1175,43 @@ where
+@@ -1038,6 +1173,43 @@ where
                      },
                      None,
                  );
@@ -270,7 +268,7 @@ index a884adc..557418a 100644
                  if let Some(wl_surface) = surface.wl_surface() {
 diff --git a/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
 new file mode 100644
-index 0000000..ef3113f
+index 0000000..c96c9c3
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_layer_glass.rs
 @@ -0,0 +1,455 @@
@@ -344,13 +342,13 @@ index 0000000..ef3113f
 +    reserves_exclusive_zone: bool,
 +    size: Size<i32, Logical>,
 +    output_size: Size<i32, Logical>,
-+    full_output_overview: bool,
++    namespace: &str,
 +) -> bool {
 +    let (cfg, _) = current_aero_config();
 +    if !cfg.enabled || !top_or_overlay || reserves_exclusive_zone {
 +        return false;
 +    }
-+    if full_output_overview {
++    if namespace == crate::utils::quirks::WORKSPACE_OVERVIEW_NAMESPACE {
 +        size.w >= 48 && size.h >= 24
 +    } else {
 +        glass_layer_size_ok(size, output_size)
@@ -718,14 +716,14 @@ index 0000000..ef3113f
 +            false,
 +            Size::from((1280, 720)),
 +            output,
-+            true
++            crate::utils::quirks::WORKSPACE_OVERVIEW_NAMESPACE,
 +        ));
 +        assert!(!should_frame_layer(
 +            true,
 +            false,
 +            Size::from((1280, 720)),
 +            output,
-+            false
++            "",
 +        ));
 +    }
 +}

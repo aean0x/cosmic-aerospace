@@ -41,7 +41,7 @@ Key structural wins:
 | `cosmic-comp/0006-upstream-hold-client-buffers-until-vblank` | 121 | 11 | 2 (`+32/-5`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0007-upstream-workarea-on-exclusive-zone-change` | 19 | 1 | 1 (`+5/-2`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0008-aero-glass-blur-and-shaders` | 4,248 | 60 | 10 (`+1,477/-399`) | 3 (`+1,737`) | High | Isolated module + wait on blur hook |
-| `cosmic-comp/0009-aero-window-and-layer-glass-frames` | 5,510 | 105 | 14 (`+1,514/-362`) | 3 (`+2,533`) | High | Isolated module + wait on SSD/frame hook |
+| `cosmic-comp/0009-aero-window-and-layer-glass-frames` | 5,508 | 105 | 14 (`+1,512/-362`) | 3 (`+2,533`) | High | Isolated module + wait on SSD/frame hook |
 | `cosmic-comp/0010-aero-window-animations-and-minimize` | 2,300 | 60 | 12 (`+599/-131`) | 3 (`+998`) | Med | Isolated module + wait on anim/rect hook |
 | `cosmic-comp/0011-aero-peek` | 1,027 | 10 | 4 (`+88/-27`) | 1 (`+829`) | Low | Isolated module + propose peek protocol |
 | `smithay/0001-output-logical-size-ceil` | 44 | 4 | 2 (`+4/-4`) | — | Low | Pure upstream PR (`Smithay/smithay`) |
@@ -50,7 +50,7 @@ Key structural wins:
 | `cosmic-panel/0003-aero-exclusive-zone-height` | 171 | 10 | 1 (`+33/-44`) | — | Low | Direct panel sizing fix |
 | `cosmic-notifications/0001-honor-config-anchor` | 81 | 6 | 1 (`+31/-4`) | — | Low | Pure upstream PR |
 | `cosmic-workspaces/0001-upstream-inline-workspace-rename` | 361 | 19 | 5 (`+197/-7`) | — | Low | Pure upstream PR |
-| `cosmic-workspaces/0002-aero-glass-overview` | 1,117 | 21 | 4 (`+181/-247`) | 1 (`+497`) | Low | Isolated module + wait on overview tokens |
+| `cosmic-workspaces/0002-aero-glass-overview` | 1,060 | 19 | 4 (`+109/-252`) | 1 (`+525`) | Low | Isolated module + wait on overview tokens |
 | `cosmic-applets/0001-audio-middle-click-mute` | 100 | 6 | 1 (`+38/-11`) | — | Low | Pure upstream PR |
 | `cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd` | 10 | 1 | 1 (`+1/-0`) | — | Low | Pure upstream PR (`libcosmic`) |
 | `cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage` | 520 | 16 | 8 (`+284/-44`) | — | High | Pure upstream PR (`pop-os/iced`) |

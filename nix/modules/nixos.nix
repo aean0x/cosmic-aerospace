@@ -13,11 +13,10 @@ let
   seedScript = pkgs.writeShellScript "aerospace-seed-config" ''
     set -euo pipefail
     "${writer.migrateLegacyConfigScript}"
-    "${writer.writeOpenxplorerSettingsScript}"
     XDG="''${XDG_CONFIG_HOME:-$HOME/.config}"; OLD_NS="aerotheme""cosmic"
-    if [ -f "$XDG/aerospace-seeded-v25" ] || [ -f "$XDG/$OLD_NS-seeded-v25" ]; then exit 0; fi
+    if [ -f "$XDG/aerospace-seeded-v26" ] || [ -f "$XDG/$OLD_NS-seeded-v26" ]; then exit 0; fi
     "${writer.writeCosmicConfigScript}"
-    touch "$XDG/aerospace-seeded-v25"
+    touch "$XDG/aerospace-seeded-v26"
   '';
   greeterActive = cfg.greeter.enable && config.services.displayManager.cosmic-greeter.enable;
   userUnits = common.mkUserSystemd { inherit lib pkgs cfg writer; isNixos = true; };

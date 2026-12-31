@@ -172,3 +172,36 @@ pub fn tray_hover_handle(w: u32, h: u32, pressed: bool) -> image::Handle {
     static CACHE: LazyLock<TrayHoverCache> = LazyLock::new(|| Mutex::new(HashMap::new()));
     cached_rgba(&CACHE, (w, h, pressed), 32, w, h, || crate::radial_glow::render_tray_widget_hover_rgba(w, h, pressed, 1.0))
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayPointerEvent { Move, Leave, LeftPress { ignored: bool }, LeftRelease }
+
+/// Shared tray applet pointer and unhandled-left-press subscription for `listen_with`.
+pub fn tray_pointer_subscription<M: Send + 'static>(map: fn(window::Id, TrayPointerEvent) -> M) -> cosmic::iced::Subscription<M> {
+    cosmic::iced::event::listen_with(move |ev, status, id| match ev {
+        cosmic::iced::Event::Mouse(cosmic::iced::mouse::Event::CursorEntered | cosmic::iced::mouse::Event::CursorMoved { .. }) => {
+            Some(map(id, TrayPointerEvent::Move))
+        }
+        cosmic::iced::Event::Mouse(cosmic::iced::mouse::Event::CursorLeft)
+        | cosmic::iced::Event::Window(window::Event::Unfocused) => Some(map(id, TrayPointerEvent::Leave)),
+        cosmic::iced::Event::Mouse(cosmic::iced::mouse::Event::ButtonPressed(cosmic::iced::mouse::Button::Left)) => {
+            Some(map(id, TrayPointerEvent::LeftPress { ignored: status == cosmic::iced::event::Status::Ignored }))
+        }
+        cosmic::iced::Event::Mouse(cosmic::iced::mouse::Event::ButtonReleased(cosmic::iced::mouse::Button::Left)) => {
+            Some(map(id, TrayPointerEvent::LeftRelease))
+        }
+        _ => None,
+    })
+}
+
+/// Invariant tray slot stack so iced's Tree::diff never resets button press state
+/// across hover/press/open transitions when the glow replaces the spacer.
+pub fn tray_hover_slot<'a, M: 'a>(slot_w: f32, bar_h: f32, active: bool, pressed: bool, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    let bg: Element<'a, M> = if active || pressed {
+        image(tray_hover_handle(slot_w.round().max(1.0) as u32, bar_h.round().max(1.0) as u32, pressed))
+            .width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).filter_method(image::FilterMethod::Nearest).into()
+    } else {
+        widget::space::horizontal().width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).into()
+    };
+    stack(vec![bg, content.into()]).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).into()
+}

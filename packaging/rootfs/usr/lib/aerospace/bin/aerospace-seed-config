@@ -1,5 +1,5 @@
 #!/bin/sh
 set -e
 XDG_CFG="${XDG_CONFIG_HOME:-$HOME/.config/aerospace}"
-if [ -f "$XDG_CFG/aerospace-seeded-v25" ]; then exit 0; fi
+if [ -f "$XDG_CFG/aerospace-seeded-v26" ]; then exit 0; fi
 exec /usr/lib/aerospace/libexec/aerospace-config.sh write

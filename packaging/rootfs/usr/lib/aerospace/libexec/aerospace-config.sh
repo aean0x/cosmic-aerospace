@@ -305,7 +305,71 @@ write_config() {
     gsettings set org.gnome.desktop.interface cursor-size 24 2>/dev/null || true
     gsettings set org.gnome.desktop.sound event-sounds true 2>/dev/null || true
   fi
-  : >"$XDG_CFG/aerospace-seeded-v25"
+  write_default_file_manager
+  write_openxplorer_settings
+  : >"$XDG_CFG/aerospace-seeded-v26"
+}
+
+write_default_file_manager() {
+  local f
+  for f in "$XDG_CFG/cosmic-mimeapps.list" "$XDG_CFG/mimeapps.list"; do
+    if [ -f "$f" ] && "$AWK" -v m="inode/directory" '
+      /^\[/ { sec=$0 }
+      sec=="[Default Applications]" && index($0, m "=")==1 { found=1 }
+      END { exit !found }
+    ' "$f"; then
+      return 0
+    fi
+  done
+  set_ini_key "$XDG_CFG/mimeapps.list" "Default Applications" "inode/directory" "io.winspace.Development.desktop"
+}
+
+write_openxplorer_settings() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  local cfg="$XDG_CFG/winspace" file="$XDG_CFG/winspace/settings.json"
+  [ -d "$cfg" ] || mkdir -m 700 "$cfg"
+  if [ -L "$file" ] || [ -L "$cfg/settings.lock" ]; then return 0; fi
+  python3 - "$cfg" "$file" <<'PY'
+import fcntl, json, os, sys, tempfile
+cfg, path = sys.argv[1], sys.argv[2]
+defaults = {
+    "contextMenu": "win10",
+    "classicMenuChosen": True,
+    "nameColumnWindowsWidth": True,
+    "allowLinuxNameCharacters": True,
+    "desktopFont": True,
+    "linuxFileManagerCommands": True,
+}
+with open(os.path.join(cfg, "settings.lock"), "a+", encoding="utf-8") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        with open(path, "r", encoding="utf-8") as f:
+            try:
+                data = json.load(f)
+            except Exception:
+                print(f"aerospace: {path} is not valid JSON; leaving it unchanged", file=sys.stderr)
+                sys.exit(0)
+        if not isinstance(data, dict) or ("preferences" in data and not isinstance(data["preferences"], dict)):
+            print(f"aerospace: {path} is not a valid settings object; leaving it unchanged", file=sys.stderr)
+            sys.exit(0)
+        prefs = data.get("preferences") or {}
+        if not (set(defaults) - set(prefs)):
+            sys.exit(0)
+        data["preferences"] = {**defaults, **prefs}
+    else:
+        data = {"version": 2, "pins": [], "shares": [], "hiddenQuick": [], "quickOrder": [], "recent": [], "preferences": defaults}
+    fd, tmp = tempfile.mkstemp(prefix=".settings.", dir=cfg)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+PY
 }
 
 qt_icon_restore() {
