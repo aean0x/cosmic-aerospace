@@ -225,7 +225,7 @@ impl AeroClock {
                 .height(Length::Fixed(list_h.clamp(36.0, 220.0)));
             rows.push(list.into());
         }
-        container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill).padding([6, 4, 6, 4]).into()
+        container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill).padding([8, 10, 8, 10]).into()
     }
 
     fn notification_puck(pm: &PanelMetrics) -> Element<'static, Message> {

@@ -35,7 +35,7 @@ Use for an interactive nested COSMIC Aerospace session (visible in the host sess
 - Entry and warm-up: enter the task edge and send a second tiny motion (winit/cosmic-comp may deliver only `CursorEntered` on surface entry). Capture immediately for the warm-up frame and after ~300 ms for settled.
 - Tracking and gap transfer: sample inside the task, then each side of the 2 px group gap. The group gap should match the adjacent task's edge state, with transfer at the gap center line.
 - Cool-down: leave the taskbar and capture immediately, then after ~300 ms for baseline.
-- Task previews open around 275 ms of hover. Keep total hover time below that when testing glow-only states, or expect the preview popup.
+- Task previews open after 250 ms of hover. Keep total hover time below that when testing glow-only states, or expect the preview popup.
 - Measure target crops with PIL luminance or per-column difference metrics; screenshots alone can hide small motion.
 
 ## Traps

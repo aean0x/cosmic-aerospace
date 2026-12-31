@@ -29,6 +29,7 @@ use crate::hover::{
 };
 use crate::reorder::*;
 use crate::task_button::{ButtonSpec, TilePosition, view_task_button, view_task_button_parts, wrap_shared_group_frame};
+use aero_common::workspace_preview::PREVIEW_HOVER_OPEN_MS;
 use aero_common::preview_layout::*;
 use crate::urgency::{UrgencyTracker, WindowObservation, WindowStateFlags};
 use crate::wayland::{WaylandRequest, WaylandUpdate};
@@ -36,7 +37,6 @@ use crate::wayland::{WaylandRequest, WaylandUpdate};
 static LEFT_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
 
 static TASK_MENU_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("aero-tasks-task-menu-autosize"));
-const HOVER_DELAY_MS: u64 = 275;
 const CLOSE_GRACE_MS: u64 = 220;
 const DRAG_THRESHOLD_PX: f32 = 6.0;
 const GROUP_GAP: f32 = 2.0;
@@ -620,7 +620,7 @@ impl AeroTasks {
         if self.preview_popup.is_some() { return self.open_preview(gi); }
         self.hover_gen = self.hover_gen.wrapping_add(1);
         let token = self.hover_gen; self.pending_preview_gen = Some(token);
-        Task::perform(async { tokio::time::sleep(Duration::from_millis(HOVER_DELAY_MS)).await }, move |_| cosmic::Action::App(Message::PreviewDelayElapsed { group_idx: gi, token }))
+        Task::perform(async { tokio::time::sleep(Duration::from_millis(PREVIEW_HOVER_OPEN_MS)).await }, move |_| cosmic::Action::App(Message::PreviewDelayElapsed { group_idx: gi, token }))
     }
 
     fn schedule_close(&mut self) -> app::Task<Message> {

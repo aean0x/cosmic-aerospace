@@ -36,7 +36,7 @@ Durable engineering rules distilled from the Start menu rendering overhaul (PR #
 
 - Blur scratch buffers are grow-only. Keep fixed-capacity main and scratch FBOs sized to the largest rect seen, and render only the active subrect through a viewport/UV correction (`input_to_geo` scaled by capacity over active size). Resizing per frame caused reallocation churn; after the change, blur FBO reallocations during drags and drawer sweeps were 0 on GPU and `llvmpipe`.
 - Cap blur on software GL. When `GL_RENDERER` is llvmpipe, softpipe, or swrast, use at most 2 passes and an extended radius of at most 20.
-- Any offscreen pass must restore the outer target. `render_blur` renders through temporary frames that bind texture targets with `EGL_NO_SURFACE` and leave blend and scissor disabled. Save the outer framebuffer, viewport, and scissor box, rebind the outer EGL draw/read surface and framebuffer afterwards, and restore viewport, scissor, scissor test, blend, and blend func (`patches/cosmic-comp/0008-aero-glass-blur-and-shaders.patch`). Missing this made popup content vanish whenever the blur rect changed every frame.
+- Any offscreen pass must restore the outer target. `render_blur` renders through temporary frames that bind texture targets with `EGL_NO_SURFACE` and leave blend and scissor disabled. Save the outer framebuffer, viewport, and scissor box, rebind the outer EGL draw/read surface and framebuffer afterwards, and restore viewport, scissor, scissor test, blend, and blend func (`patches/cosmic-comp/0009-aero-glass-blur-and-shaders.patch`). Missing this made popup content vanish whenever the blur rect changed every frame.
 - Never draw a full-surface shadow before the inset blur rect arrives. Suppress the oversized shadow only during the bounded initial blur wait, and only for large xdg popups on the top or overlay layer, so legitimate large popups keep their shadows. Reuse cached shadow element `Id`s and update geometry and uniforms in place so damage tracking stays stable.
 - Keep fade bookkeeping bounded: prune dead weak surface references from `seen_blur`.
 
@@ -44,7 +44,7 @@ Durable engineering rules distilled from the Start menu rendering overhaul (PR #
 
 - Measure on the GPU and on the `llvmpipe` fallback, before and after, in an isolated nested session. Report visual FPS (frames whose pixels changed), client draw p50/p95, CPU, dropped frames, and open latency. Client commit rate alone hides frozen output.
 - Record the environment, scenarios, and which runs were skipped, as in [BENCHMARKS.md](BENCHMARKS.md).
-- Capture rapid frame strips (open, close, slow and fast resize, every width transition, typing and refocus) and inspect every frame. The GL/EGL restore bug (now in `cosmic-comp/0008`) was caught by frame strips, not by counters.
+- Capture rapid frame strips (open, close, slow and fast resize, every width transition, typing and refocus) and inspect every frame. The GL/EGL restore bug (now in `cosmic-comp/0009`) was caught by frame strips, not by counters.
 - Treat intermittent artifacts as real until a strip rules them out. Check compositor logs for `EGL_BAD_SURFACE` and separate capture artifacts from runtime bugs.
 - A change is done only when tests pass and neither renderer nor any inspected strip regresses.
 

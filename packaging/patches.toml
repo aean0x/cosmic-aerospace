@@ -12,10 +12,11 @@ patches = [
   "cosmic-comp/0005-upstream-dragged-windows-below-top-layer.patch",
   "cosmic-comp/0006-upstream-hold-client-buffers-until-vblank.patch",
   "cosmic-comp/0007-upstream-workarea-on-exclusive-zone-change.patch",
-  "cosmic-comp/0008-aero-glass-blur-and-shaders.patch",
-  "cosmic-comp/0009-aero-window-and-layer-glass-frames.patch",
-  "cosmic-comp/0010-aero-window-animations-and-minimize.patch",
-  "cosmic-comp/0011-aero-peek.patch",
+  "cosmic-comp/0008-upstream-xwayland-xcursor-theme.patch",
+  "cosmic-comp/0009-aero-glass-blur-and-shaders.patch",
+  "cosmic-comp/0010-aero-window-and-layer-glass-frames.patch",
+  "cosmic-comp/0011-aero-window-animations-and-minimize.patch",
+  "cosmic-comp/0012-aero-peek.patch",
 ]
 vendored = [
   { project = "smithay", subdir = "", patches = ["smithay/0001-output-logical-size-ceil.patch"] },
