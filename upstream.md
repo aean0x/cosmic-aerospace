@@ -1,6 +1,6 @@
 # Upstream Patch Ledger
 
-Canonical ledger of all 23 upstream patches declared in `packaging/patches.toml` (applied via `nix/overlays.nix`, `nix/pkgs/aero-applets.nix`, and `packaging/build_inside.py`). For patch upkeep rules see [`patches/AGENTS.md`](patches/AGENTS.md); for exact line/hunk counts, fragility ratings, and ranked retirement impact see [`reference/patch-surface.md`](reference/patch-surface.md).
+Canonical ledger of all 24 upstream patches declared in `packaging/patches.toml` (applied via `nix/overlays.nix`, `nix/pkgs/aero-applets.nix`, and `packaging/build_inside.py`). For patch upkeep rules see [`patches/AGENTS.md`](patches/AGENTS.md); for exact line/hunk counts, fragility ratings, and ranked retirement impact see [`reference/patch-surface.md`](reference/patch-surface.md).
 
 ## Framing upstream proposals
 
@@ -8,7 +8,7 @@ Canonical ledger of all 23 upstream patches declared in `packaging/patches.toml`
 - **Submit `000*-upstream-*` patches directly as-is:** they carry zero Aero code or forward references and compile standalone against stock upstream.
 - **Drop patches on merge:** when upstream lands a fix or extension point, delete the patch file and remove it from `packaging/patches.toml`, this ledger, and `reference/patch-surface.md` in one commit.
 
-## Patch ledger (23 patches)
+## Patch ledger (24 patches)
 
 | Patch | Target | Purpose | Category | Upstream path | Difficulty |
 | --- | --- | --- | --- | --- | --- |

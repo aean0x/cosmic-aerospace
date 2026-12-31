@@ -1,9 +1,9 @@
 diff --git a/src/aero.rs b/src/aero.rs
 new file mode 100644
-index 0000000..c5c15bb
+index 0000000..9d3701e
 --- /dev/null
 +++ b/src/aero.rs
-@@ -0,0 +1,525 @@
+@@ -0,0 +1,539 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +// Windows 7 Aero glass overview styling isolated from upstream cosmic-workspaces files.
 +
@@ -412,6 +412,20 @@ index 0000000..c5c15bb
 +    .into()
 +}
 +
++/// Overlay the workspace close button in the top-right corner of a preview image.
++pub(crate) fn workspace_close_overlay(
++    image: impl Into<cosmic::Element<'static, Msg>>,
++    handle: crate::backend::ExtWorkspaceHandleV1,
++) -> cosmic::iced::widget::Stack<'static, Msg> {
++    let close_overlay = widget::container(close_button(Msg::CloseWorkspace(handle)))
++        .width(Length::Fill)
++        .height(Length::Fill)
++        .padding(4)
++        .align_x(Alignment::End)
++        .align_y(Alignment::Start);
++    cosmic::iced::widget::stack![image.into(), close_overlay]
++}
++
 +fn pin_glass_style(theme: &cosmic::Theme, is_pinned: bool, hover: bool, pressed: bool) -> cosmic::widget::button::Style {
 +    let accent = theme_accent_rgb(theme);
 +    let stops = glass_stops(accent);
@@ -796,7 +810,7 @@ index c954a98..4080118 100644
              Msg::Config(c) => {
                  self.conf.config = c;
 diff --git a/src/view/mod.rs b/src/view/mod.rs
-index e260ab9..5306b77 100644
+index e260ab9..4ff44aa 100644
 --- a/src/view/mod.rs
 +++ b/src/view/mod.rs
 @@ -5,13 +5,12 @@ use cosmic::cctk::wayland_client::protocol::wl_output;
@@ -945,26 +959,17 @@ index e260ab9..5306b77 100644
                  .max_height(126.0)
                  .max_width(224.0),
              126.0,
-@@ -350,6 +288,18 @@ fn workspace_item_with_rename<'a>(
+@@ -350,6 +288,9 @@ fn workspace_item_with_rename<'a>(
          )
      };
  
-+    // Close button sits inside the workspace picture, top-right. The live capture is a
-+    // subsurface; keep it below the parent surface so the button draws above it.
-+    let close_overlay = widget::container(close_button(Msg::CloseWorkspace(
-+        workspace.handle().clone(),
-+    )))
-+    .width(Length::Fill)
-+    .height(Length::Fill)
-+    .padding(4)
-+    .align_x(Alignment::End)
-+    .align_y(Alignment::Start);
-+    let mut image = cosmic::iced::widget::stack![image, close_overlay];
++    // Live capture is a subsurface (z = -1) so the top-right close button draws above it.
++    let mut image = crate::aero::workspace_close_overlay(image, workspace.handle().clone());
 +
      let workspace_footer = row![
          widget::space::horizontal().width(Length::Fixed(32.0)),
          workspace_label(workspace, rename, rename_generation),
-@@ -499,8 +449,8 @@ fn workspaces_sidebar<'a>(
+@@ -499,8 +440,8 @@ fn workspaces_sidebar<'a>(
      layout: WorkspaceLayout,
      drop_target: Option<&DropTarget>,
      drag_workspace: Option<&'a backend::ExtWorkspaceHandleV1>,
@@ -975,7 +980,7 @@ index e260ab9..5306b77 100644
      rename: Option<(&'a backend::ExtWorkspaceHandleV1, &'a str)>,
      rename_generation: u64,
  ) -> cosmic::Element<'a, Msg> {
-@@ -559,48 +509,16 @@ fn workspaces_sidebar<'a>(
+@@ -559,48 +500,16 @@ fn workspaces_sidebar<'a>(
              rename_generation,
          ));
      }
@@ -1031,7 +1036,7 @@ index e260ab9..5306b77 100644
  }
  
  fn toplevel_preview(
-@@ -609,83 +527,77 @@ fn toplevel_preview(
+@@ -609,83 +518,77 @@ fn toplevel_preview(
      window_id: window::Id,
      rectangle_track: &rectangle_tracker::RectangleTracker<RectId>,
  ) -> cosmic::Element<'static, Msg> {
@@ -1175,7 +1180,7 @@ index e260ab9..5306b77 100644
  }
  
  fn toplevel_previews_entry<'a>(
-@@ -744,7 +656,7 @@ fn toplevel_previews<'a>(
+@@ -744,7 +647,7 @@ fn toplevel_previews<'a>(
      .into()
  }
  
@@ -1184,7 +1189,7 @@ index e260ab9..5306b77 100644
      if let Some(image) = image {
          #[cfg(feature = "no-subsurfaces")]
          {
-@@ -756,6 +668,7 @@ fn capture_image(image: Option<&CaptureImage>, alpha: f32) -> cosmic::Element<'s
+@@ -756,6 +659,7 @@ fn capture_image(image: Option<&CaptureImage>, alpha: f32) -> cosmic::Element<'s
              Subsurface::new(image.wl_buffer.clone())
                  .alpha(alpha)
                  .transform(image.transform)

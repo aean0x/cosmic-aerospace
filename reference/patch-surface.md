@@ -8,12 +8,12 @@ Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patch
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `cosmic-comp` | 30 -> **12** (-60.0%) | 18,082 -> **13,965** (-22.8%) | 542 -> **280** (-48.3%) | +7,774 -> **+4,083** (-47.5%) | +6,070 (10 files) |
 | `cosmic-panel` | 7 -> **3** (-57.1%) | 1,662 -> **1,731** (+4.2%) | 62 -> **66** (+6.5%) | +835 -> **+469** (-43.8%) | +453 (1 file) |
-| `cosmic-workspaces` | 2 -> **2** (0%) | 1,150 -> **1,219** (+6.0%) | 27 -> **27** (0%) | +740 -> **+270** (-63.5%) | +516 (1 file) |
+| `cosmic-workspaces` | 2 -> **2** (0%) | 1,150 -> **1,560** (+35.7%) | 27 -> **45** (+66.7%) | +740 -> **+335** (-54.7%) | +539 (1 file) |
 | `cosmic-apps` (`libcosmic`/`iced`) | 3 -> **4** | 541 -> **682** | 18 -> **23** | +286 -> **+346** | 0 |
 | `cosmic-applets` | 1 -> **1** | 100 -> **100** | 6 -> **6** | +38 -> **+38** | 0 |
 | `cosmic-notifications` | 1 -> **1** | 81 -> **81** | 6 -> **6** | +31 -> **+31** | 0 |
 | `smithay` | 1 -> **1** | 44 -> **44** | 4 -> **4** | +4 -> **+4** | 0 |
-| **Total** | **45 -> 24 (-46.7%)** | **21,660 -> 17,822 (-17.7%)** | **665 -> 412 (-38.0%)** | **+9,708 -> +5,241 (-46.0%)** | **+7,039 (12 files)** |
+| **Total** | **45 -> 24 (-46.7%)** | **21,660 -> 18,163 (-16.1%)** | **665 -> 430 (-35.3%)** | **+9,708 -> +5,306 (-45.3%)** | **+7,062 (12 files)** |
 
 Key structural wins:
 - **Zero self-churn and zero fuzz:** Eliminated ~4,650 lines of patch-on-patch rewrites (4 upstream files previously needed fuzz backups). All 24 patches pass `git apply --check --whitespace=error` and `patch --fuzz=0`.
@@ -27,7 +27,7 @@ Key structural wins:
   - `cosmic-comp/src/wayland/handlers/xdg_shell/popup.rs`: `+136` -> **`+38`** (-98L; extracted into `aero_layer_glass.rs`).
   - `cosmic-comp/src/backend/render/shadow.rs`: `+390` -> **`+300`** (-90L; extracted popup shadow resolver + tests into `aero_shaders.rs`).
   - `cosmic-panel`: consolidated 5 upstream fixes into `0001` and isolated 453 lines into `space/aero_tray.rs` (`0002`, inline `-47.8%`).
-  - `cosmic-workspaces`: reordered pure upstream rename (`0001`) ahead of Aero overview (`0002`), dropped dead rustfmt hunk, and isolated 515 lines into `src/aero.rs` (inline `-63.5%`).
+  - `cosmic-workspaces`: reordered pure upstream rename (`0001`) ahead of Aero overview (`0002`), dropped dead rustfmt hunk, and isolated 539 lines into `src/aero.rs`.
 
 ## Per-patch metrics & fragility audit (24 patches)
 
@@ -51,7 +51,7 @@ Key structural wins:
 | `cosmic-panel/0003-aero-exclusive-zone-height` | 171 | 10 | 1 (`+33/-44`) | — | Low | Direct panel sizing fix |
 | `cosmic-notifications/0001-honor-config-anchor` | 81 | 6 | 1 (`+31/-4`) | — | Low | Pure upstream PR |
 | `cosmic-workspaces/0001-upstream-inline-workspace-rename` | 361 | 19 | 5 (`+197/-7`) | — | Low | Pure upstream PR |
-| `cosmic-workspaces/0002-aero-glass-overview` | 1,194 | 26 | 5 (`+147/-284`) | 1 (`+525`) | Low | Isolated module + wait on overview tokens |
+| `cosmic-workspaces/0002-aero-glass-overview` | 1,199 | 26 | 5 (`+138/-284`) | 1 (`+539`) | Low | Isolated module + wait on overview tokens |
 | `cosmic-applets/0001-audio-middle-click-mute` | 100 | 6 | 1 (`+38/-11`) | — | Low | Pure upstream PR |
 | `cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd` | 10 | 1 | 1 (`+1/-0`) | — | Low | Pure upstream PR (`libcosmic`) |
 | `cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage` | 520 | 16 | 8 (`+284/-44`) | — | High | Pure upstream PR (`pop-os/iced`) |

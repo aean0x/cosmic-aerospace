@@ -10,9 +10,10 @@ use crate::preview_layout::{
 
 /// Workspace preview cards are 20 % smaller than the `aero-tasks` window preview cards.
 pub const WORKSPACE_PREVIEW_SCALE: f32 = 0.80;
-/// Hover dwell before the popover opens: collapsed icon vs. uncollapsed tile strip.
-pub const COLLAPSED_HOVER_OPEN_MS: u64 = 250;
-pub const UNCOLLAPSED_HOVER_OPEN_MS: u64 = 250;
+/// Shared hover dwell before taskbar and workspace preview popovers open.
+pub const PREVIEW_HOVER_OPEN_MS: u64 = 250;
+pub const COLLAPSED_HOVER_OPEN_MS: u64 = PREVIEW_HOVER_OPEN_MS;
+pub const UNCOLLAPSED_HOVER_OPEN_MS: u64 = PREVIEW_HOVER_OPEN_MS;
 /// Grace period after the pointer leaves the applet and the popover before it closes.
 pub const POPOVER_CLOSE_GRACE_MS: u64 = 300;
 
