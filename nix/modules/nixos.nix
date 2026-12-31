@@ -59,6 +59,12 @@ in
     xdg.icons.fallbackCursorThemes = lib.mkDefault [ common.themeNames.cursor "Cosmic" ];
     qt = lib.mkIf cfg.clients.qt.enable { enable = lib.mkDefault true; };
 
+    # 32-bit Wine dlopen()s libXcursor.so.1 from the steam-run FHS. extraLibraries
+    # feeds multiPkgs, so Steam and steam-run get both 64-bit and 32-bit Xcursor.
+    programs.steam.package = lib.mkIf config.programs.steam.enable (lib.mkDefault (pkgs.steam.override {
+      extraLibraries = p: [ p.libXcursor ];
+    }));
+
     environment.sessionVariables = lib.mkMerge ([
       { XCURSOR_THEME = lib.mkDefault common.themeNames.cursor; XCURSOR_SIZE = lib.mkDefault (toString cfg.cursorSize); AERO_GLASS_ASSETS_DIR = assetsDir; }
       (lib.mkIf cfg.clients.firefox.enable { MOZ_ENABLE_WAYLAND = lib.mkDefault "1"; })

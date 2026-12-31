@@ -36,7 +36,7 @@ use crate::wayland::{WaylandRequest, WaylandUpdate};
 static LEFT_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
 
 static TASK_MENU_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("aero-tasks-task-menu-autosize"));
-const HOVER_DELAY_MS: u64 = 275;
+const HOVER_DELAY_MS: u64 = 250;
 const CLOSE_GRACE_MS: u64 = 220;
 const DRAG_THRESHOLD_PX: f32 = 6.0;
 const GROUP_GAP: f32 = 2.0;

@@ -11,7 +11,7 @@ use crate::preview_layout::{
 /// Workspace preview cards are 20 % smaller than the `aero-tasks` window preview cards.
 pub const WORKSPACE_PREVIEW_SCALE: f32 = 0.80;
 /// Hover dwell before the popover opens: collapsed icon vs. uncollapsed tile strip.
-pub const COLLAPSED_HOVER_OPEN_MS: u64 = 200;
+pub const COLLAPSED_HOVER_OPEN_MS: u64 = 250;
 pub const UNCOLLAPSED_HOVER_OPEN_MS: u64 = 250;
 /// Grace period after the pointer leaves the applet and the popover before it closes.
 pub const POPOVER_CLOSE_GRACE_MS: u64 = 300;
@@ -87,7 +87,7 @@ mod tests {
         assert!((l.card_w - l.thumb_w - (l.card_h - l.thumb_h)).abs() < 0.01);
     }
     #[test]
-    fn hover_open_delays_are_200ms_collapsed_and_250ms_uncollapsed() {
-        assert_eq!((hover_open_delay_ms(true), hover_open_delay_ms(false)), (200, 250));
+    fn hover_open_delays_are_250ms_for_both_modes() {
+        assert_eq!((hover_open_delay_ms(true), hover_open_delay_ms(false)), (250, 250));
     }
 }

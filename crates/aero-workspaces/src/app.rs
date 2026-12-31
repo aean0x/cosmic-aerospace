@@ -355,7 +355,7 @@ impl AeroWorkspaces {
         Task::batch([close, open])
     }
 
-    /// Schedule opening the preview popover after the mode's hover dwell (200 ms collapsed, 250 ms not).
+    /// Schedule opening the preview popover after the 250 ms hover dwell.
     fn schedule_open(&mut self) -> app::Task<Message> {
         if self.popover.is_some() || self.pending_open.is_some() { return Task::none(); }
         self.pending_open = Some(Instant::now());

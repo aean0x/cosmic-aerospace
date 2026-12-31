@@ -1,0 +1,22 @@
+diff --git a/src/xwayland.rs b/src/xwayland.rs
+index 193c493..5a553b8 100644
+--- a/src/xwayland.rs
++++ b/src/xwayland.rs
+@@ -733,7 +733,7 @@ impl Common {
+                 }
+             }
+         };
+-        let (_, cursor_size) = load_cursor_env(self.config.cosmic_conf.cursor_size);
++        let (cursor_theme, cursor_size) = load_cursor_env(self.config.cosmic_conf.cursor_size);
+ 
+         // compare with current scale
+         if let Some(xwayland) = self.xwayland_state.as_mut() {
+@@ -788,7 +788,7 @@ impl Common {
+             if xwayland
+                 .xrdb_thread
+                 .send((
+-                    cosmic::icon_theme::default(),
++                    cursor_theme,
+                     (new_scale * cursor_size as f64).round() as u32,
+                 ))
+                 .is_err()
