@@ -26,7 +26,7 @@ Before adding a helper, color/DWM routine, panel widget, Nix helper, or shader c
 
 | When you need to... | Use |
 | --- | --- |
-| compute Win7 DWM colorization, glass tint, or accent conversions | `crates/aero-common/src/{dwm,color}.rs`; `nix/lib/glass-presets.nix` |
+| compute Win7 DWM colorization, glass tint, shared accent shading, or accent conversions | `crates/aero-common/src/{dwm,color}.rs`; `nix/lib/glass-presets.nix` |
 | read/write applet config, taskbar settings, pins, or panel layout | `crates/aero-common/src/{config,tasks_config,pins,panel}.rs` |
 | render context menus, radial hover glow, or Aero Peek / minimize IPC | `crates/aero-common/src/{context_menu,radial_glow,peek,minimize}.rs` |
 | build or style the stock-shaped taskbar right-click menu | `crates/aero-common/src/task_menu.rs` |
