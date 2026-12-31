@@ -160,6 +160,7 @@ pub struct AeroTasks {
     reorder_anims: HashMap<String, ReorderSnapAnim>, settling_key: Option<String>,
     task_anims: TaskAnimState<ExtForeignToplevelHandleV1>, last_scroll_at: Option<Instant>,
     minimize_rects: HashMap<String, ButtonRect>, layout_dirty: bool, has_custom_panel_applets: bool,
+    accent: [f32; 3],
 }
 
 fn window_observation(w: &ToplevelInfo) -> WindowObservation<ExtWorkspaceHandleV1> {
@@ -176,11 +177,11 @@ fn window_observation(w: &ToplevelInfo) -> WindowObservation<ExtWorkspaceHandleV
     }
 }
 
-fn render_closing_group<'a>(gh: &'a ClosingGroupGhost, pm: &PanelMetrics, sx: f32, now: Instant) -> Option<(f32, f32, Element<'a, Message>)> {
+fn render_closing_group<'a>(gh: &'a ClosingGroupGhost, pm: &PanelMetrics, sx: f32, now: Instant, accent: [f32; 3]) -> Option<(f32, f32, Element<'a, Message>)> {
     if !gh.anim.is_active(now) { return None; }
     let w = gh.anim.current_width(now);
     let gap_px = GROUP_GAP * gh.anim.gap_factor(now);
-    let sp = ButtonSpec::ghost(0, TilePosition::Single, sx, w, gh.from_w, pm, gh.label.clone(), gh.was_active, false, false, gh.grouped_sliver);
+    let sp = ButtonSpec::ghost(0, TilePosition::Single, sx, w, gh.from_w, pm, gh.label.clone(), gh.was_active, false, false, gh.grouped_sliver, accent);
     Some((w, gap_px, view_task_button_parts(gh.icon_name.as_str(), gh.dominant_rgb, sp)))
 }
 
@@ -738,16 +739,16 @@ impl AeroTasks {
         let fb_sz = if l.thumb_w < 140.0 { 36 } else { 48 };
         let cards: Vec<_> = vis.into_iter().take(l.visible_count).map(|(_, w)| {
             let title = if w.title.is_empty() { g.display_name.clone() } else { w.title.clone() };
-            let (bg, bc, tc) = preview_card_colors(preview_card_visual(TaskGroup::window_is_active(w), self.hovered_preview_win.as_ref() == Some(&w.foreign_toplevel)));
-            let hdr = container(row::with_children(vec![widget::icon::icon(g.menu_icon_handle()).size(16).into(), ui::shadow_txt1(title, 11.5, false, (1.0, 1.0), 0.65, true)]).spacing(5).align_y(Vertical::Center))
+            let (bg, bc, tc) = preview_card_colors(preview_card_visual(TaskGroup::window_is_active(w), self.hovered_preview_win.as_ref() == Some(&w.foreign_toplevel)), self.accent);
+            let hdr = container(row::with_children(vec![widget::icon::icon(g.menu_icon_handle()).size(16).into(), preview_header_title(title)]).spacing(PREVIEW_HEADER_SPACING).align_y(Vertical::Center))
                 .width(Length::Fill).height(Length::Fixed(PREVIEW_HEADER_H)).align_y(Vertical::Center);
             let media: Element<'_, Message> = if let Some(h) = self.thumbnails.get(&w.foreign_toplevel) { image(h.clone()).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).into() }
                 else { container(widget::icon::icon(aero_common::icons::icon_handle(g.icon_name.as_str(), fb_sz, &["application-x-executable"])).size(fb_sz)).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)).align_x(Horizontal::Center).align_y(Vertical::Center).into() };
             let cov = preview_corner_overlay(preview_close_button(Message::CloseWindow(w.foreign_toplevel.clone())), l.thumb_w, l.thumb_h, true);
             let tf = container(stack(vec![media, cov.into()]).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)))
-                .padding(1).class(ui::box_class(Some(Background::Color(Color::from_rgba(0.03, 0.08, 0.14, 0.45))), tc, 1.0, 2.0));
+                .padding(1).class(preview_thumb_frame_class(tc));
             mouse_area(container(column::with_children(vec![hdr.into(), tf.into()]).spacing(PREVIEW_HEADER_SPACING))
-                .width(Length::Fixed(l.card_w)).height(Length::Fixed(l.card_h)).padding(5)
+                .width(Length::Fixed(l.card_w)).height(Length::Fixed(l.card_h)).padding(PREVIEW_CARD_PAD_H)
                 .class(ContainerClass::custom(move |_| container::Style { background: Some(bg), border: Border { color: bc, width: 1.0, radius: Radius::from(4.0) }, shadow: Shadow::default(), ..Default::default() })))
                 .on_enter(Message::PeekCardEnter { handle: w.foreign_toplevel.clone(), identifier: w.identifier.clone(), app_id: w.app_id.clone(), title: w.title.clone() })
                 .on_exit(Message::PeekCardExit(w.foreign_toplevel.clone()))
@@ -1041,10 +1042,17 @@ impl cosmic::Application for AeroTasks {
             last_pointer_x: None, drag_state: None, reorder_anims: HashMap::new(), settling_key: None,
             task_anims: TaskAnimState::default(), last_scroll_at: None,
             minimize_rects: HashMap::new(), layout_dirty: true, has_custom_panel_applets: panel_has_custom_center_or_trailing_left_applets(),
+            accent: system_accent_rgb(live_system_theme().cosmic()),
         }, sync_live_theme_task())
     }
-    fn system_theme_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::Theme) -> app::Task<Message> { Task::none() }
-    fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> { Task::none() }
+    fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
+        self.accent = system_accent_rgb(t);
+        Task::none()
+    }
+    fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
+        self.accent = system_accent_rgb(live_system_theme().cosmic());
+        Task::none()
+    }
     fn on_close_requested(&self, id: window::Id) -> Option<Message> { Some(Message::PopupClosed(id)) }
     fn on_escape(&mut self) -> app::Task<Message> { Task::batch([self.close_task_menu(), self.close_preview()]) }
     fn style(&self) -> Option<cosmic::iced::theme::Style> { Some(cosmic::applet::style()) }
@@ -1117,7 +1125,7 @@ impl cosmic::Application for AeroTasks {
         let mut push_closing = |limit: usize, rendered: &mut Vec<_>, cur_x: &mut f32, last_gap_px: &mut f32| {
             while cg_idx < closing_groups.len() && closing_groups[cg_idx].group_pos <= limit {
                 let gh = &closing_groups[cg_idx];
-                if let Some((w, gap_px, el)) = render_closing_group(gh, &pm, *cur_x, now) {
+                if let Some((w, gap_px, el)) = render_closing_group(gh, &pm, *cur_x, now, self.accent) {
                     rendered.push((None, gh.app_key.as_str(), *cur_x, w, gap_px, el));
                     *cur_x += w + gap_px;
                     *last_gap_px = gap_px;
@@ -1145,7 +1153,7 @@ impl cosmic::Application for AeroTasks {
                 left_neighbor_active: false, right_neighbor_active: false, grouped_sliver: false,
                 hovered: !suppress && self.hovered == Some(si),
                 hover_glow: (!suppress).then(|| self.hover_glows.sample(si, now)).flatten(),
-                launching: lnch, flash_intensity: fl, urgent_intensity: urg, is_dragging: drag,
+                launching: lnch, flash_intensity: fl, urgent_intensity: urg, is_dragging: drag, accent_rgb: self.accent,
             };
 
             let anim_dims = |steady: f32| match group_anim {
@@ -1212,7 +1220,7 @@ impl cosmic::Application for AeroTasks {
                             (w, 1.0, view_task_button(g, mk(si - 1, Some(wi), TilePosition::Single, sx, w, cw, None, lbl, true, active, urg)))
                         }
                         VTile::Ghost { gh, w } => {
-                            let sp = ButtonSpec::ghost(gi, TilePosition::Single, sx, w, gh.from_w, &pm, Some(gh.label.clone()), gh.was_active, false, false, false);
+                            let sp = ButtonSpec::ghost(gi, TilePosition::Single, sx, w, gh.from_w, &pm, Some(gh.label.clone()), gh.was_active, false, false, false, self.accent);
                             (w, 1.0, view_task_button(g, sp))
                         }
                     }
@@ -1234,13 +1242,13 @@ impl cosmic::Application for AeroTasks {
                                 view_task_button(g, sp)
                             }
                             VTile::Ghost { gh, w } => {
-                                let sp = ButtonSpec::ghost(gi, tp, tile_x, w, gh.from_w, &pm, Some(gh.label.clone()), gh.was_active, l_act, r_act, false);
+                                let sp = ButtonSpec::ghost(gi, tp, tile_x, w, gh.from_w, &pm, Some(gh.label.clone()), gh.was_active, l_act, r_act, false, self.accent);
                                 tile_x += w; total_w += w;
                                 view_task_button(g, sp)
                             }
                         }
                     }).collect();
-                    (total_w, 1.0, wrap_shared_group_frame(tiles, total_w, pm.bar_h, any_active, any_urgent, drag))
+                    (total_w, 1.0, wrap_shared_group_frame(tiles, total_w, pm.bar_h, any_active, any_urgent, drag, self.accent))
                 }
             };
             let gap_px = GROUP_GAP * gap_factor;

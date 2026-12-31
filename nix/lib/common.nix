@@ -7,9 +7,19 @@ let
     cursor = "Win7OS-cursors";
     sound = "Windows 7";
   };
+  fonts = {
+    ui = "Segoe UI";
+    mono = "Cascadia Mono";
+  };
   accentWatchPaths = [
     "%h/.config/cosmic/com.system76.CosmicTheme.Light/v2/accent"
+    "%h/.config/cosmic/com.system76.CosmicTheme.Light/v2/background"
+    "%h/.config/cosmic/com.system76.CosmicTheme.Light/v2/primary"
+    "%h/.config/cosmic/com.system76.CosmicTheme.Light/v2/button"
     "%h/.config/cosmic/com.system76.CosmicTheme.Dark/v2/accent"
+    "%h/.config/cosmic/com.system76.CosmicTheme.Dark/v2/background"
+    "%h/.config/cosmic/com.system76.CosmicTheme.Dark/v2/primary"
+    "%h/.config/cosmic/com.system76.CosmicTheme.Dark/v2/button"
     "%h/.config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"
   ];
   gtkSettings = { lib, cfg, decorationLayout }: [
@@ -34,10 +44,10 @@ let
     <?xml version="1.0"?>
     <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
     <fontconfig>
-      <alias><family>Consolas</family><prefer><family>Cascadia Mono</family><family>Liberation Mono</family></prefer></alias>
-      <alias><family>Calibri</family><prefer><family>Carlito</family><family>Segoe UI</family></prefer></alias>
-      <alias><family>Selawik</family><prefer><family>Segoe UI</family></prefer></alias>
-      <alias><family>Segoe UI</family><default><family>sans-serif</family></default></alias>
+      <alias><family>Consolas</family><prefer><family>${fonts.mono}</family><family>Liberation Mono</family></prefer></alias>
+      <alias><family>Calibri</family><prefer><family>Carlito</family><family>${fonts.ui}</family></prefer></alias>
+      <alias><family>Selawik</family><prefer><family>${fonts.ui}</family></prefer></alias>
+      <alias><family>${fonts.ui}</family><default><family>sans-serif</family></default></alias>
       <!-- FreeType hinting clips ascenders on sub-13px glyphs at fractional scales. -->
       <match target="font">
         <test qual="any" name="pixelsize" compare="less"><double>13</double></test>
@@ -48,8 +58,7 @@ let
   '';
 in
 {
-  inherit glassPresets assetPath themeNames accentWatchPaths gtkSettings fontconfigConf;
-
+  inherit glassPresets assetPath themeNames fonts accentWatchPaths gtkSettings fontconfigConf;
   mkAssetDirs = pkgs: {
     assetsDir = if pkgs ? aero-glass-assets then "${pkgs.aero-glass-assets}/share/aerospace" else "/run/current-system/sw/share/aerospace";
     atpSoundsDir = if pkgs ? atp-assets then "${pkgs.atp-assets}/share/sounds" else "/run/current-system/sw/share/sounds";

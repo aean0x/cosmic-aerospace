@@ -10,8 +10,14 @@ use cosmic::Element;
 use cosmic::iced::{Background, Border, Color, Length, Shadow, Vector};
 use cosmic::theme::{Button as ButtonClass, Container as ContainerClass};
 use cosmic::widget::{self, container};
+use crate::{dwm, ui};
 
-use crate::ui;
+/// Win7 Aero glass outer dark hairline alpha (matches `cosmic-comp` and `cosmic-panel`).
+pub const AERO_BEVEL_DARK_ALPHA: f32 = 0.62;
+/// Win7 Aero glass inner white bevel alpha (shared across glass frames, thumbnails, and show-desktop).
+pub const AERO_BEVEL_WHITE_ALPHA: f32 = 0.36;
+/// Win7 Superbar task-button outer border dark alpha.
+pub const AERO_PANEL_OUTER_BORDER_ALPHA: f32 = 0.58;
 
 /// Loads the live COSMIC system theme without pinning `prefer_dark`, so
 /// `libcosmic` keeps delivering live `SystemThemeModeChange` updates.
@@ -30,13 +36,18 @@ pub fn is_active_dark() -> bool {
     cosmic::theme::active().cosmic().is_dark
 }
 
-/// Unified popup/applet surface colors derived directly from a live
-/// `cosmic::cosmic_theme::Theme`. Reads `c.background(true)` (`transparent_background`
-/// in `CosmicTheme/v2`), the same container slot stock COSMIC applets paint via
-/// `cosmic::applet::popup_container`.
+/// Unified popup/applet surface colors and live radii derived directly from
+/// `cosmic::cosmic_theme::Theme`. Neutral surfaces, dividers, and text stay on the
+/// theme's own neutrals (`background(true)`, `primary(true)`, `secondary(true)`),
+/// while accent-bearing states (hover, selection, press, focus) inherit from the
+/// live COSMIC accent via `dwm::accent_shade`.
 #[derive(Debug, Clone, Copy)]
 pub struct PopupColors {
     pub is_dark: bool,
+    pub accent_rgb: [f32; 3],
+    pub accent: Color,
+    pub destructive: Color,
+    pub warning: Color,
     pub bg: Color,
     pub border: Color,
     pub divider: Color,
@@ -47,57 +58,60 @@ pub struct PopupColors {
     pub link_hover: Color,
     pub card_bg: Color,
     pub card_border: Color,
+    pub secondary_bg: Color,
     pub hover_bg: Color,
+    pub selected_bg: Color,
     pub pressed_bg: Color,
     pub hover_border: Color,
+    pub focus_border: Color,
+    pub radius_xs: f32,
+    pub radius_s: f32,
+    pub radius_m: f32,
 }
 
 impl PopupColors {
     pub fn from_cosmic(c: &cosmic::cosmic_theme::Theme) -> Self {
         let bg_c = c.background(true);
         let prim_c = c.primary(true);
+        let sec_c = c.secondary(true);
         let bg = Color::from(bg_c.base);
         let divider = Color::from(bg_c.divider);
         let text = Color::from(bg_c.on);
-        let text_muted = Color::from_rgba(
-            text.r,
-            text.g,
-            text.b,
-            if c.is_dark { 0.65 } else { 0.58 },
-        );
+        let text_muted = Color::from(bg_c.component.on_disabled);
+        let accent_rgb = dwm::system_accent_rgb(c);
         let accent = Color::from(c.accent_color());
-        let heading = if c.is_dark {
-            Color::from_rgba(
-                (accent.r + 0.24).min(1.0),
-                (accent.g + 0.24).min(1.0),
-                (accent.b + 0.24).min(1.0),
-                1.0,
-            )
+        let link = Color::from(c.link_button.on);
+        let link_hover = Color::from(c.accent.hover);
+        let (h_str, s_str, p_str, hb_str, fb_str) = if c.is_dark {
+            (0.16, 0.28, 0.38, 0.55, 0.85)
         } else {
-            ui::rgb8(crate::color::aero_palette::AERO_NAVY_HEADING_RGB)
+            (0.14, 0.24, 0.36, 0.45, 0.80)
         };
-        let link = if c.is_dark { heading } else { accent };
-        let link_hover = Color::from_rgba(
-            (link.r + 0.16).min(1.0),
-            (link.g + 0.16).min(1.0),
-            (link.b + 0.16).min(1.0),
-            1.0,
-        );
         Self {
             is_dark: c.is_dark,
+            accent_rgb,
+            accent,
+            destructive: Color::from(c.destructive_color()),
+            warning: Color::from(c.warning_color()),
             bg,
             border: divider,
             divider,
             text,
             text_muted,
-            heading,
+            heading: link,
             link,
             link_hover,
             card_bg: Color::from(prim_c.base),
             card_border: Color::from(prim_c.divider),
-            hover_bg: Color::from(bg_c.component.hover),
-            pressed_bg: Color::from(bg_c.component.pressed),
-            hover_border: Color::from(bg_c.component.border),
+            secondary_bg: Color::from(sec_c.base),
+            hover_bg: dwm::accent_shade(bg, accent_rgb, h_str, 1.0),
+            selected_bg: dwm::accent_shade(bg, accent_rgb, s_str, 1.0),
+            pressed_bg: dwm::accent_shade(bg, accent_rgb, p_str, 1.0),
+            hover_border: dwm::accent_shade(bg, accent_rgb, hb_str, 1.0),
+            focus_border: dwm::accent_shade(bg, accent_rgb, fb_str, 1.0),
+            radius_xs: c.corner_radii.radius_xs[0],
+            radius_s: c.corner_radii.radius_s[0],
+            radius_m: c.corner_radii.radius_m[0],
         }
     }
 
@@ -124,18 +138,18 @@ impl PopupColors {
     }
 }
 
-pub fn popup_card_class(radius: f32) -> ContainerClass<'static> {
-    popup_card_class_with_shadow(radius, None)
+pub fn popup_card_class() -> ContainerClass<'static> {
+    popup_card_class_with_shadow(None)
 }
 
-pub fn popup_card_class_with_shadow(radius: f32, shadow_blur: Option<f32>) -> ContainerClass<'static> {
+pub fn popup_card_class_with_shadow(shadow_blur: Option<f32>) -> ContainerClass<'static> {
     ContainerClass::custom(move |t| {
         let p = PopupColors::from_theme(t);
         container::Style {
             background: Some(Background::Color(p.bg)),
             text_color: Some(p.text),
             icon_color: Some(p.text),
-            border: Border { color: p.border, width: 1.0, radius: radius.into() },
+            border: Border { color: p.border, width: 1.0, radius: p.radius_m.into() },
             shadow: shadow_blur.map_or_else(Shadow::default, |blur_radius| Shadow {
                 color: Color::from_rgba(0.0, 0.0, 0.0, if p.is_dark { 0.56 } else { 0.42 }),
                 offset: Vector::new(0.0, 4.0),
@@ -146,14 +160,14 @@ pub fn popup_card_class_with_shadow(radius: f32, shadow_blur: Option<f32>) -> Co
     })
 }
 
-pub fn inner_card_class(radius: f32) -> ContainerClass<'static> {
-    ContainerClass::custom(move |t| {
+pub fn inner_card_class() -> ContainerClass<'static> {
+    ContainerClass::custom(|t| {
         let p = PopupColors::from_theme(t);
         container::Style {
             background: Some(Background::Color(p.card_bg)),
             text_color: Some(p.text),
             icon_color: Some(p.text),
-            border: Border { color: p.card_border, width: 1.0, radius: radius.into() },
+            border: Border { color: p.card_border, width: 1.0, radius: p.radius_s.into() },
             ..Default::default()
         }
     })
@@ -170,46 +184,46 @@ pub fn theme_hline<'a, M: 'a>() -> Element<'a, M> {
         .into()
 }
 
-pub fn popup_row_btn_class(radius: f32) -> ButtonClass {
+pub fn popup_row_btn_class() -> ButtonClass {
     ButtonClass::Custom {
-        active: Box::new(move |_, t| {
+        active: Box::new(|_, t| {
             let p = PopupColors::from_theme(t);
-            ui::btn_style(None, Color::TRANSPARENT, 0.0, radius, Some(p.text))
+            ui::btn_style(None, Color::TRANSPARENT, 0.0, p.radius_s, Some(p.text))
         }),
-        disabled: Box::new(move |t| {
+        disabled: Box::new(|t| {
             let p = PopupColors::from_theme(t);
-            ui::btn_style(None, Color::TRANSPARENT, 0.0, radius, Some(p.text_muted))
+            ui::btn_style(None, Color::TRANSPARENT, 0.0, p.radius_s, Some(p.text_muted))
         }),
-        hovered: Box::new(move |_, t| {
+        hovered: Box::new(|_, t| {
             let p = PopupColors::from_theme(t);
-            ui::btn_style(Some(Background::Color(p.hover_bg)), p.hover_border, 1.0, radius, Some(p.text))
+            ui::btn_style(Some(Background::Color(p.hover_bg)), p.hover_border, 1.0, p.radius_s, Some(p.text))
         }),
-        pressed: Box::new(move |_, t| {
+        pressed: Box::new(|_, t| {
             let p = PopupColors::from_theme(t);
-            ui::btn_style(Some(Background::Color(p.pressed_bg)), p.hover_border, 1.0, radius, Some(p.text))
+            ui::btn_style(Some(Background::Color(p.pressed_bg)), p.hover_border, 1.0, p.radius_s, Some(p.text))
         }),
     }
 }
 
-pub fn popup_action_btn_class(active_state: bool, radius: f32) -> ButtonClass {
+pub fn popup_action_btn_class(active_state: bool) -> ButtonClass {
     ButtonClass::Custom {
         active: Box::new(move |_, t| {
             let p = PopupColors::from_theme(t);
             let fg = if active_state { p.link } else { p.text_muted };
-            ui::btn_style(None, Color::TRANSPARENT, 0.0, radius, Some(fg))
+            ui::btn_style(None, Color::TRANSPARENT, 0.0, p.radius_s, Some(fg))
         }),
-        disabled: Box::new(move |t| {
+        disabled: Box::new(|t| {
             let p = PopupColors::from_theme(t);
-            ui::btn_style(None, Color::TRANSPARENT, 0.0, radius, Some(p.text_muted))
+            ui::btn_style(None, Color::TRANSPARENT, 0.0, p.radius_s, Some(p.text_muted))
         }),
         hovered: Box::new(move |_, t| {
             let p = PopupColors::from_theme(t);
             let fg = if active_state { p.link_hover } else { p.text };
-            ui::btn_style(Some(Background::Color(p.hover_bg)), p.hover_border, 1.0, radius, Some(fg))
+            ui::btn_style(Some(Background::Color(p.hover_bg)), p.hover_border, 1.0, p.radius_s, Some(fg))
         }),
-        pressed: Box::new(move |_, t| {
+        pressed: Box::new(|_, t| {
             let p = PopupColors::from_theme(t);
-            ui::btn_style(Some(Background::Color(p.pressed_bg)), p.hover_border, 1.0, radius, Some(p.text))
+            ui::btn_style(Some(Background::Color(p.pressed_bg)), p.hover_border, 1.0, p.radius_s, Some(p.text))
         }),
     }
 }
@@ -227,5 +241,7 @@ mod tests {
         let luma = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
         assert!(luma(light.bg) > luma(dark.bg), "light popup bg must be brighter than dark");
         assert!(luma(dark.text) > luma(light.text), "dark popup text must be brighter than light");
+        assert_ne!(light.hover_bg, light.bg, "hover state carries accent tint");
+        assert_ne!(dark.hover_bg, dark.bg, "dark hover state carries accent tint");
     }
 }

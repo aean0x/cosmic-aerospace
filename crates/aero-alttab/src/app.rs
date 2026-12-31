@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use aero_common::peek::{send_peek_clear, send_peek_window};
 
 use aero_common::prelude::*;
-use aero_common::preview_layout::{PREVIEW_HEADER_H, PREVIEW_HEADER_SPACING, PreviewCardVisual, preview_card_colors, preview_card_visual};
+use aero_common::preview_layout::{PREVIEW_HEADER_H, PREVIEW_HEADER_SPACING, PreviewCardVisual, preview_card_colors, preview_card_visual, preview_header_title, preview_thumb_frame_class};
 use cosmic::iced::keyboard::{self, Key, key::Named};
 use cosmic::iced::platform_specific::runtime::wayland::layer_surface::{IcedOutput, SctkLayerSurfaceSettings};
 use cosmic::iced::platform_specific::shell::commands::layer_surface::{Anchor, KeyboardInteractivity, Layer, destroy_layer_surface};
@@ -316,17 +316,15 @@ impl AeroAltTab {
     /// Glossy Aero glass selection frame matching the Superbar preview cards, tinted with the live accent.
     fn tile_frame<'a>(&self, content: Element<'a, Message>, selected: bool, hovered: bool) -> Element<'a, Message> {
         let visual = if selected { preview_card_visual(true, hovered) } else if hovered { PreviewCardVisual::Hovered } else { PreviewCardVisual::Normal };
-        let (bg, border, _) = preview_card_colors(visual);
+        let (bg, border, _) = preview_card_colors(visual, self.accent);
         let accent = self.accent;
         let tinted = matches!(visual, PreviewCardVisual::Active | PreviewCardVisual::ActiveHovered);
-        let bg = if tinted { accent_glass(accent, if hovered { 0.40 } else { 0.32 }) } else { bg };
-        let border = if tinted { lighten(accent, 0.55, 0.92) } else { border };
         let inner = container(content).width(Length::Fixed(TILE_W - 2.0)).height(Length::Fixed(TILE_H - 2.0)).padding(TILE_PAD)
             .align_x(Horizontal::Center).align_y(Vertical::Center)
             .class(ContainerClass::custom(move |_| container::Style {
                 background: Some(bg),
                 border: Border { color: border, width: 1.0, radius: Radius::from(4.0) },
-                shadow: if tinted { Shadow { color: lighten(accent, 0.35, 0.55), offset: cosmic::iced::Vector::new(0.0, 0.0), blur_radius: 9.0 } } else { Shadow::default() },
+                shadow: if tinted { Shadow { color: accent_shade(Color::WHITE, accent, 0.65, 0.55), offset: cosmic::iced::Vector::new(0.0, 0.0), blur_radius: 9.0 } } else { Shadow::default() },
                 ..Default::default()
             }));
         // 1 px outer bevel line, as on the preview cards' crisp glass edge.
@@ -341,15 +339,15 @@ impl AeroAltTab {
         let hovered = self.hovered == Some(idx);
         let hdr = container(row::with_children(vec![
             self.icon_for(id, HEADER_ICON),
-            ui::shadow_txt1(self.title_of(id), 11.5, false, (1.0, 1.0), 0.65, true),
-        ]).spacing(5).align_y(Vertical::Center))
+            preview_header_title(self.title_of(id)),
+        ]).spacing(PREVIEW_HEADER_SPACING).align_y(Vertical::Center))
             .width(Length::Fixed(THUMB_W + 2.0)).height(Length::Fixed(PREVIEW_HEADER_H)).align_y(Vertical::Center);
         let media: Element<'_, Message> = if let Some(h) = self.thumbnails.get(id) {
             image(h.clone()).content_fit(cosmic::iced::ContentFit::Contain).width(Length::Fixed(THUMB_W)).height(Length::Fixed(THUMB_H)).into()
         } else {
             container(self.icon_for(id, 48)).width(Length::Fixed(THUMB_W)).height(Length::Fixed(THUMB_H)).align_x(Horizontal::Center).align_y(Vertical::Center).into()
         };
-        let framed = container(media).padding(1).class(ui::box_class(Some(Background::Color(Color::from_rgba(0.03, 0.08, 0.14, 0.45))), Color::from_rgba(1.0, 1.0, 1.0, 0.36), 1.0, 2.0));
+        let framed = container(media).padding(1).class(preview_thumb_frame_class(Color::from_rgba(1.0, 1.0, 1.0, AERO_BEVEL_WHITE_ALPHA)));
         let body = column::with_children(vec![hdr.into(), framed.into()]).spacing(PREVIEW_HEADER_SPACING).align_x(Horizontal::Center);
         mouse_area(container(self.tile_frame(body.into(), selected, hovered)).height(Length::Fixed(TILE_H + 2.0)).width(Length::Fixed(TILE_W + 2.0)))
             .on_enter(Message::Hover(Some(idx)))
@@ -387,17 +385,6 @@ fn overlay_size(n: usize) -> (u32, u32) {
     let w = 2.0 * FRAME_PAD_H + cols * (TILE_W + 2.0) + (cols - 1.0) * TILE_GAP;
     let h = 2.0 * FRAME_PAD_V + nrows * (TILE_H + 2.0) + (nrows - 1.0) * TILE_GAP;
     (w.ceil() as u32, h.ceil() as u32)
-}
-
-fn lighten(c: [f32; 3], t: f32, a: f32) -> Color { Color::from_rgba(c[0] + (1.0 - c[0]) * t, c[1] + (1.0 - c[1]) * t, c[2] + (1.0 - c[2]) * t, a) }
-
-/// Vertical glossy Aero glass gradient derived from the live accent (specular top, saturated base).
-fn accent_glass(c: [f32; 3], alpha: f32) -> Background {
-    ui::vgrad(&[
-        (0.0, Color::from_rgba(c[0] + (1.0 - c[0]) * 0.85, c[1] + (1.0 - c[1]) * 0.85, c[2] + (1.0 - c[2]) * 0.85, alpha + 0.08)),
-        (0.48, Color::from_rgba(c[0] + (1.0 - c[0]) * 0.35, c[1] + (1.0 - c[1]) * 0.35, c[2] + (1.0 - c[2]) * 0.35, alpha * 0.6)),
-        (1.0, Color::from_rgba(c[0], c[1], c[2], alpha)),
-    ])
 }
 
 impl cosmic::Application for AeroAltTab {

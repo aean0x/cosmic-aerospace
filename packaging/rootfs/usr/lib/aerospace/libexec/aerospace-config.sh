@@ -83,34 +83,10 @@ install_theme_v2() {
 
 install_accent_palettes() {
   mkdir -p "$CFG/com.system76.CosmicSettings/v1"
-  rm -f "$CFG/com.system76.CosmicSettings/v1/accent_palette_light" \
-        "$CFG/com.system76.CosmicSettings/v1/accent_palette_dark"
-  cat >"$CFG/com.system76.CosmicSettings/v1/accent_palette_light" <<'RON'
-[
-    (red: 0.23529412, green: 0.49803922, blue: 0.69411765, alpha: 1.0),
-    (red: 0.00000000, green: 0.27450980, blue: 0.67843137, alpha: 1.0),
-    (red: 0.05490196, green: 0.51764706, blue: 0.54901961, alpha: 1.0),
-    (red: 0.07843137, green: 0.54117647, blue: 0.00000000, alpha: 1.0),
-    (red: 0.78431373, green: 0.42745098, blue: 0.00000000, alpha: 1.0),
-    (red: 0.76078431, green: 0.11764706, blue: 0.11764706, alpha: 1.0),
-    (red: 0.76862745, green: 0.08627451, blue: 0.43137255, alpha: 1.0),
-    (red: 0.43137255, green: 0.23137255, blue: 0.63137255, alpha: 1.0),
-    (red: 0.33333333, green: 0.38431373, blue: 0.43921569, alpha: 1.0),
-]
-RON
-  cat >"$CFG/com.system76.CosmicSettings/v1/accent_palette_dark" <<'RON'
-[
-    (red: 0.22745098, green: 0.62745098, blue: 1.00000000, alpha: 1.0),
-    (red: 0.45490196, green: 0.72156863, blue: 0.98823529, alpha: 1.0),
-    (red: 0.19607843, green: 0.80392157, blue: 0.80392157, alpha: 1.0),
-    (red: 0.27058824, green: 0.84705882, blue: 0.32941176, alpha: 1.0),
-    (red: 0.98039216, green: 0.86274510, blue: 0.05490196, alpha: 1.0),
-    (red: 1.00000000, green: 0.61176471, blue: 0.00000000, alpha: 1.0),
-    (red: 0.93333333, green: 0.42745098, blue: 0.33725490, alpha: 1.0),
-    (red: 1.00000000, green: 0.36078431, blue: 0.67843137, alpha: 1.0),
-    (red: 0.70196078, green: 0.53333333, blue: 1.00000000, alpha: 1.0),
-]
-RON
+  for k in accent_palette_light accent_palette_dark; do
+    [ ! -L "$CFG/com.system76.CosmicSettings/v1/$k" ] || rm -f "$CFG/com.system76.CosmicSettings/v1/$k"
+    install -m 0644 "$ASSETS/cosmic-settings/$k" "$CFG/com.system76.CosmicSettings/v1/$k"
+  done
 }
 
 set_ini_key() {
@@ -389,21 +365,7 @@ flatpak_theme() {
   fi
   deref_store_links "$fonts_dst"
   mkdir -p "$XDG_CFG/fontconfig/conf.d"
-  cat >"$XDG_CFG/fontconfig/conf.d/99-aerospace.conf" <<'XML'
-<?xml version="1.0"?>
-<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
-<fontconfig>
-  <alias><family>Consolas</family><prefer><family>Cascadia Mono</family><family>Liberation Mono</family></prefer></alias>
-  <alias><family>Calibri</family><prefer><family>Carlito</family><family>Segoe UI</family></prefer></alias>
-  <alias><family>Selawik</family><prefer><family>Segoe UI</family></prefer></alias>
-  <alias><family>Segoe UI</family><default><family>sans-serif</family></default></alias>
-  <match target="font">
-    <test qual="any" name="pixelsize" compare="less"><double>13</double></test>
-    <edit name="hinting" mode="assign"><bool>false</bool></edit>
-    <edit name="hintstyle" mode="assign"><const>hintnone</const></edit>
-  </match>
-</fontconfig>
-XML
+  install -m 0644 "$ASSETS/fontconfig/99-aerospace.conf" "$XDG_CFG/fontconfig/conf.d/99-aerospace.conf"
   if command -v flatpak >/dev/null 2>&1; then
     flatpak override --user --filesystem=xdg-data/icons:ro \
       --env=XCURSOR_THEME=Win7OS-cursors --env=XCURSOR_SIZE=24 \

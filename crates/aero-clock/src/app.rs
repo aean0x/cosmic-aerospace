@@ -194,7 +194,7 @@ impl AeroClock {
             .padding([2, 2]).on_press(Message::DismissNotification(n.id)).class(cosmic::theme::Button::Text);
         container(row::with_children(vec![click, close.into()]).spacing(4).align_y(Vertical::Center).width(Length::Fill))
             .width(Length::Fill).padding([5, 6])
-            .class(inner_card_class(3.0))
+            .class(inner_card_class())
             .into()
     }
 
@@ -202,10 +202,9 @@ impl AeroClock {
         let mut rows: Vec<Element<'_, Message>> = Vec::new();
         let mut header_items: Vec<Element<'_, Message>> = vec![ui::txt("Notifications", 12.5, p.heading, true), widget::space::horizontal().width(Length::Fill).into()];
         if !self.notifications.is_empty() {
-            let (link, link_hover) = (p.link, p.link_hover);
-            let clear = widget::button::custom(ui::txt("Clear all", 11.5, link, false))
+            let clear = widget::button::custom(ui::txt("Clear all", 11.5, p.link, false))
                 .padding([1, 4]).on_press(Message::ClearNotifications)
-                .class(ui::btn_class(move |hov, _| ui::btn_style(None, Color::TRANSPARENT, 0.0, 2.0, Some(if hov { link_hover } else { link }))));
+                .class(popup_action_btn_class(true));
             header_items.push(clear.into());
         }
         rows.push(row::with_children(header_items).width(Length::Fill).align_y(Vertical::Center).into());
@@ -246,7 +245,7 @@ impl AeroClock {
         ];
         let card = container(column::with_children(parts).spacing(4).width(Length::Fill))
             .width(Length::Fill).height(Length::Shrink).padding([8, 2, 6, 2])
-            .class(popup_card_class(6.0));
+            .class(popup_card_class());
         widget::autosize::autosize(card, CLOCK_POPUP_AUTOSIZE_ID.clone())
             .limits(Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(POPUP_MAX_H)).into()
     }

@@ -47,6 +47,7 @@ pub struct AeroShowDesktop {
     panel_height: u32,
     corner_hovered: bool,
     corner_pressed: bool,
+    accent: [f32; 3],
 }
 
 impl AeroShowDesktop {
@@ -102,7 +103,16 @@ impl cosmic::Application for AeroShowDesktop {
             panel_height: panel_height_px(),
             corner_hovered: false,
             corner_pressed: false,
-        }, Task::none())
+            accent: system_accent_rgb(live_system_theme().cosmic()),
+        }, sync_live_theme_task())
+    }
+    fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
+        self.accent = system_accent_rgb(t);
+        Task::none()
+    }
+    fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
+        self.accent = system_accent_rgb(live_system_theme().cosmic());
+        Task::none()
     }
     fn style(&self) -> Option<cosmic::iced::theme::Style> { Some(cosmic::applet::style()) }
     fn subscription(&self) -> Subscription<Message> {
@@ -178,16 +188,16 @@ impl cosmic::Application for AeroShowDesktop {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let (pm, active) = (PanelMetrics::for_height(self.panel_height), self.peek.showing_desktop || self.peek.peeking);
+        let (pm, active, accent) = (PanelMetrics::for_height(self.panel_height), self.peek.showing_desktop || self.peek.peeking, self.accent);
         let (corner_hovered, corner_pressed) = (self.corner_hovered, self.corner_pressed);
         let inner = container(space::horizontal().width(Length::Fill))
             .width(Length::Fixed((pm.show_desktop_w - 2.0).max(8.0))).height(Length::Fixed((pm.bar_h - 2.0).max(16.0)))
-            .class(ui::box_class(None, Color::from_rgba(1.0, 1.0, 1.0, 0.36), 1.0, 0.0));
+            .class(ui::box_class(None, Color::from_rgba(1.0, 1.0, 1.0, AERO_BEVEL_WHITE_ALPHA), 1.0, 0.0));
         let btn = widget::button::custom(inner).width(Length::Fixed(pm.show_desktop_w)).height(Length::Fixed(pm.bar_h)).padding(1)
             .class(ui::btn_class(move |hovered, pressed| {
                 let (hovered, pressed) = (hovered || corner_hovered, pressed || corner_pressed);
                 let bg = if pressed { ui::lgrad(PI * 0.75, &[(0.0, Color::from_rgba(0.55, 0.62, 0.68, 0.58)), (1.0, Color::from_rgba(0.88, 0.92, 0.95, 0.42))]) }
-                    else if hovered || active { ui::lgrad(PI * 0.80, &[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.48)), (0.45, Color::from_rgba(0.75, 0.90, 1.0, 0.26)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.38))]) }
+                    else if hovered || active { ui::lgrad(PI * 0.80, &[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.48)), (0.45, accent_shade(Color::WHITE, accent, 0.40, 0.26)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.38))]) }
                     else { ui::lgrad(PI * 0.80, &[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.22)), (0.40, Color::from_rgba(0.05, 0.15, 0.28, 0.18)), (0.75, Color::from_rgba(0.04, 0.12, 0.24, 0.22)), (1.0, Color::from_rgba(0.90, 0.96, 1.0, 0.14))]) };
                 ui::btn_style(Some(bg), Color::from_rgba(0.0, 0.0, 0.0, 0.50), 1.0, 0.0, None)
             }))

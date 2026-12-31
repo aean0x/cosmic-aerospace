@@ -1,35 +1,9 @@
 /* AERO-WIN7-SCROLLBARS */
-/* Windows 7 Aero+ North Star color tokens, control grammar & classic scrollbars (16px V / 17px H) for GTK3 & GTK4 */
-@define-color window_bg_color #f0f0f0;
-@define-color window_fg_color #000000;
-@define-color view_bg_color #ffffff;
-@define-color view_fg_color #000000;
-@define-color headerbar_bg_color #f0f0f0;
-@define-color headerbar_fg_color #000000;
-@define-color card_bg_color #ffffff;
-@define-color card_fg_color #000000;
-@define-color popover_bg_color #f7f7f7;
-@define-color popover_fg_color #000000;
-@define-color dialog_bg_color #f0f0f0;
-@define-color dialog_fg_color #000000;
-@define-color accent_bg_color #3c7fb1;
-@define-color accent_color #0066cc;
-@define-color accent_fg_color #ffffff;
-@define-color success_bg_color #0bd82c;
-@define-color success_color #0bd82c;
-@define-color success_fg_color #000000;
-@define-color warning_bg_color #ff9c00;
-@define-color warning_color #ff9c00;
-@define-color warning_fg_color #000000;
-@define-color destructive_bg_color #d54f36;
-@define-color destructive_color #d54f36;
-@define-color destructive_fg_color #ffffff;
-@define-color error_bg_color #d54f36;
-@define-color error_color #d54f36;
-@define-color error_fg_color #ffffff;
-@define-color theme_selected_bg_color #cce4fc;
-@define-color theme_selected_fg_color #000000;
-@define-color borders #cdd7db;
+/* Windows 7 Aero control grammar & classic scrollbars (16px V / 17px H) for GTK3 & GTK4.
+ * Inherits all base surfaces, semantic colors, and live accent from COSMIC Theme v2 / adw-gtk3
+ * named tokens (@window_bg_color, @view_bg_color, @window_fg_color, @popover_bg_color, @borders,
+ * @accent_bg_color, @accent_color, @accent_fg_color, @success_bg_color, @warning_bg_color,
+ * @error_bg_color). Accent-bearing interactive states derive via mix()/alpha() over @accent_bg_color. */
 
 selection,
 selection:focus,
@@ -42,9 +16,9 @@ spinbutton > text > selection,
 searchentry selection,
 textview text selection,
 label selection {
-  background-color: #3c7fb1;
+  background-color: @accent_bg_color;
   background-image: none;
-  color: #ffffff;
+  color: @accent_fg_color;
 }
 
 selection:backdrop,
@@ -57,19 +31,19 @@ spinbutton > text > selection:backdrop,
 searchentry selection:backdrop,
 textview text selection:backdrop,
 label selection:backdrop {
-  background-color: #cce4fc;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.24);
   background-image: none;
-  color: #000000;
+  color: @view_fg_color;
 }
 
 treeview.view,
 columnview {
-  background-color: #ffffff;
-  color: #000000;
+  background-color: @view_bg_color;
+  color: @view_fg_color;
 }
 
 treeview.view:nth-child(even) {
-  background-color: #f7f7f7;
+  background-color: mix(@view_bg_color, @window_bg_color, 0.5);
 }
 
 row:hover,
@@ -77,10 +51,10 @@ listview > row:hover,
 treeview.view:hover,
 modelbutton:hover,
 menuitem:hover {
-  background-color: #e6ecf5;
-  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.6), rgba(230, 236, 245, 0.8) 90%, rgba(255, 255, 255, 0.8));
-  box-shadow: inset 0 0 0 1px #aaddfa;
-  color: #000000;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.10);
+  background-image: linear-gradient(to bottom, alpha(@view_bg_color, 0.6), alpha(mix(@view_bg_color, @accent_bg_color, 0.10), 0.8) 90%, alpha(@view_bg_color, 0.8));
+  box-shadow: inset 0 0 0 1px mix(@view_bg_color, @accent_bg_color, 0.42);
+  color: @view_fg_color;
 }
 
 row:selected,
@@ -93,10 +67,10 @@ treeview.view row:selected,
 flowbox > flowboxchild:selected,
 gridview > child:selected,
 iconview:selected {
-  background-color: #cce4fc;
-  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.6), rgba(204, 228, 252, 0.9) 90%, rgba(255, 255, 255, 0.8));
-  box-shadow: inset 0 0 0 1px #aaddfa;
-  color: #000000;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.24);
+  background-image: linear-gradient(to bottom, alpha(@view_bg_color, 0.6), alpha(mix(@view_bg_color, @accent_bg_color, 0.24), 0.9) 90%, alpha(@view_bg_color, 0.8));
+  box-shadow: inset 0 0 0 1px mix(@view_bg_color, @accent_bg_color, 0.42);
+  color: @view_fg_color;
 }
 
 row:selected:hover,
@@ -106,10 +80,10 @@ treeview.view row:selected:hover,
 flowbox > flowboxchild:selected:hover,
 gridview > child:selected:hover,
 iconview:selected:hover {
-  background-color: #bee6fd;
-  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.6), rgba(190, 230, 253, 0.95) 90%, rgba(255, 255, 255, 0.85));
-  box-shadow: inset 0 0 0 1px #8cc8f2;
-  color: #000000;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.30);
+  background-image: linear-gradient(to bottom, alpha(@view_bg_color, 0.6), alpha(mix(@view_bg_color, @accent_bg_color, 0.30), 0.95) 90%, alpha(@view_bg_color, 0.85));
+  box-shadow: inset 0 0 0 1px mix(@view_bg_color, @accent_bg_color, 0.56);
+  color: @view_fg_color;
 }
 
 row:selected:backdrop,
@@ -119,58 +93,58 @@ treeview.view row:selected:backdrop,
 flowbox > flowboxchild:selected:backdrop,
 gridview > child:selected:backdrop,
 iconview:selected:backdrop {
-  background-color: #e6ecf5;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.10);
   background-image: none;
-  box-shadow: inset 0 0 0 1px #cdd7db;
-  color: #000000;
+  box-shadow: inset 0 0 0 1px @borders;
+  color: @view_fg_color;
 }
 
 link,
 *:link {
-  color: #0066cc;
+  color: @accent_color;
 }
 
 link:hover,
 *:link:hover {
-  color: #3399ff;
+  color: mix(@accent_color, @view_bg_color, 0.22);
 }
 
 tooltip,
 tooltip.background {
-  background-color: #ebebeb;
-  background-image: linear-gradient(to bottom, #ffffff, #ebebeb);
-  color: #000000;
-  border: 1px solid rgba(0, 0, 0, 0.4);
+  background-color: @popover_bg_color;
+  background-image: linear-gradient(to bottom, @view_bg_color, @window_bg_color);
+  color: @popover_fg_color;
+  border: 1px solid alpha(@window_fg_color, 0.4);
   border-radius: 3px;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.22);
 }
 
 tooltip label,
 tooltip.background label {
-  color: #000000;
+  color: @popover_fg_color;
 }
 
 entry,
 spinbutton,
 combobox button {
   border-radius: 2px;
-  border-color: #abadb3 #dbdfe6 #e3e9ef #e2e3ea;
+  border-color: mix(@window_bg_color, @window_fg_color, 0.30) @borders mix(@window_bg_color, @borders, 0.5) mix(@window_bg_color, @borders, 0.5);
 }
 
 entry:hover,
 spinbutton:hover {
-  border-color: #5794bf #b7d5ea #c7e2f1 #c5daed;
+  border-color: mix(@window_bg_color, @accent_bg_color, 0.78) mix(@view_bg_color, @accent_bg_color, 0.36) mix(@view_bg_color, @accent_bg_color, 0.28) mix(@view_bg_color, @accent_bg_color, 0.30);
 }
 
 entry:focus,
 spinbutton:focus {
-  border-color: #3d7bad #a4c9e3 #b7d9ed #b5cfe7;
+  border-color: @accent_bg_color mix(@view_bg_color, @accent_bg_color, 0.46) mix(@view_bg_color, @accent_bg_color, 0.36) mix(@view_bg_color, @accent_bg_color, 0.38);
 }
 
 entry:disabled,
 spinbutton:disabled {
-  border-color: #afafaf;
-  background-color: #f0f0f0;
+  border-color: mix(@window_bg_color, @window_fg_color, 0.28);
+  background-color: @window_bg_color;
 }
 
 /* Push Buttons (45% split-gloss, excluding headerbar/titlebar/flat/circular/semantic buttons) */
@@ -178,11 +152,11 @@ spinbutton:disabled {
   min-height: 23px;
   padding: 2px 10px;
   border-radius: 3px;
-  border: 1px solid #8e8f8f;
-  background-color: #ebebeb;
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
+  background-color: mix(@window_bg_color, @window_fg_color, 0.02);
   background-image: @GTK_REST@;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
-  color: #222222;
+  box-shadow: inset 0 0 0 1px alpha(@view_bg_color, 0.8);
+  color: mix(@window_fg_color, @view_bg_color, 0.13);
 }
 
 .dialog-action-box @BTN@,
@@ -192,39 +166,39 @@ messagedialog .dialog-action-box @BTN@ {
 }
 
 @BTN@:hover {
-  background-color: #bee6fd;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.30);
   background-image: @GTK_HOVER@;
-  border-color: #3c7fb1;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
-  color: #000000;
+  border-color: @accent_bg_color;
+  box-shadow: inset 0 0 0 1px alpha(@view_bg_color, 0.8);
+  color: @window_fg_color;
 }
 
 @BTN@:focus,
 button.default:not(.flat):not(.circular):not(.titlebutton):not(.link):not(.disclosure-button):not(.color):not(.suggested-action):not(.destructive-action) {
-  background-color: #bee6fd;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.30);
   background-image: @GTK_HOVER@;
-  border-color: #5586a3;
-  box-shadow: inset 0 0 0 2px #98d1ef;
+  border-color: mix(@window_bg_color, @accent_bg_color, 0.85);
+  box-shadow: inset 0 0 0 2px mix(@view_bg_color, @accent_bg_color, 0.52);
   outline-style: none;
-  color: #000000;
+  color: @window_fg_color;
 }
 
 @BTN@:active,
 @BTN@:checked,
 @BTN@:focus:active {
-  background-color: #98d1ef;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.52);
   background-image: @GTK_PRESS@;
-  border-color: #6d91ab;
+  border-color: mix(@window_bg_color, @accent_bg_color, 0.72);
   box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.2), inset -1px 1px 0 rgba(0, 0, 0, 0.1);
-  color: #000000;
+  color: @window_fg_color;
 }
 
 @BTN@:disabled {
-  background-color: #f4f4f4;
+  background-color: mix(@window_bg_color, @view_bg_color, 0.25);
   background-image: none;
-  border-color: #adb2b5;
+  border-color: mix(@window_bg_color, @window_fg_color, 0.28);
   box-shadow: none;
-  color: #838383;
+  color: alpha(@window_fg_color, 0.49);
 }
 
 spinbutton @BTN@ {
@@ -243,55 +217,55 @@ headerbar @BTN@:not(.raised),
   background-image: none;
   border-color: transparent;
   box-shadow: none;
-  color: #000000;
+  color: @headerbar_fg_color;
 }
 
 headerbar @BTN@:not(.raised):hover,
 .titlebar @BTN@:not(.raised):hover {
-  background-color: rgba(234, 246, 253, 0.85);
+  background-color: alpha(mix(@view_bg_color, @accent_bg_color, 0.12), 0.85);
   background-image: @GTK_HOVER@;
-  border-color: #3c7fb1;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
-  color: #000000;
+  border-color: @accent_bg_color;
+  box-shadow: inset 0 0 0 1px alpha(@view_bg_color, 0.8);
+  color: @headerbar_fg_color;
 }
 
 headerbar @BTN@:not(.raised):active,
 headerbar @BTN@:not(.raised):checked,
 .titlebar @BTN@:not(.raised):active,
 .titlebar @BTN@:not(.raised):checked {
-  background-color: #98d1ef;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.52);
   background-image: @GTK_PRESS@;
-  border-color: #6d91ab;
+  border-color: mix(@window_bg_color, @accent_bg_color, 0.72);
   box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.2), inset -1px 1px 0 rgba(0, 0, 0, 0.1);
-  color: #000000;
+  color: @headerbar_fg_color;
 }
 
 /* Tabs (split-gloss unselected, seamless selected merged into panel) */
 notebook > header {
-  background-color: #f0f0f0;
-  border-color: #8e8f8f;
+  background-color: @window_bg_color;
+  border-color: mix(@window_bg_color, @window_fg_color, 0.41);
 }
 
 notebook > header.top {
-  border-bottom: 1px solid #8e8f8f;
+  border-bottom: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
 }
 
 notebook > header.bottom {
-  border-top: 1px solid #8e8f8f;
+  border-top: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
 }
 
 notebook > header.left {
-  border-right: 1px solid #8e8f8f;
+  border-right: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
 }
 
 notebook > header.right {
-  border-left: 1px solid #8e8f8f;
+  border-left: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
 }
 
 notebook > stack:not(:only-child) {
-  background-color: #ffffff;
-  color: #000000;
-  border: 1px solid #8e8f8f;
+  background-color: @view_bg_color;
+  color: @view_fg_color;
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
 }
 
 notebook > header.top + stack:not(:only-child) {
@@ -301,11 +275,11 @@ notebook > header.top + stack:not(:only-child) {
 notebook > header > tabs > tab {
   border-radius: 0;
   padding: 2px 8px;
-  border: 1px solid #8e8f8f;
-  background-color: #ebebeb;
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
+  background-color: mix(@window_bg_color, @window_fg_color, 0.02);
   background-image: @GTK_REST@;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
-  color: #222222;
+  box-shadow: inset 0 0 0 1px alpha(@view_bg_color, 0.8);
+  color: mix(@window_fg_color, @view_bg_color, 0.13);
 }
 
 notebook > header.top > tabs > tab {
@@ -319,19 +293,19 @@ notebook > header.bottom > tabs > tab {
 }
 
 notebook > header > tabs > tab:hover {
-  background-color: #bee6fd;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.30);
   background-image: @GTK_HOVER@;
-  border-color: #3c7fb1;
-  color: #000000;
+  border-color: @accent_bg_color;
+  color: @window_fg_color;
 }
 
 notebook > header > tabs > tab:checked,
 notebook > header > tabs > tab:checked:hover {
-  background-color: #ffffff;
+  background-color: @view_bg_color;
   background-image: none;
-  border-color: #8e8f8f;
+  border-color: mix(@window_bg_color, @window_fg_color, 0.41);
   box-shadow: none;
-  color: #000000;
+  color: @view_fg_color;
 }
 
 notebook > header.top > tabs > tab:checked,
@@ -339,7 +313,7 @@ notebook > header.top > tabs > tab:checked:hover {
   margin-top: 0;
   margin-bottom: -1px;
   padding-bottom: 4px;
-  border-bottom: 1px solid #ffffff;
+  border-bottom: 1px solid @view_bg_color;
 }
 
 notebook > header.bottom > tabs > tab:checked,
@@ -347,7 +321,7 @@ notebook > header.bottom > tabs > tab:checked:hover {
   margin-bottom: 0;
   margin-top: -1px;
   padding-top: 4px;
-  border-top: 1px solid #ffffff;
+  border-top: 1px solid @view_bg_color;
 }
 
 notebook > header.left > tabs > tab:checked,
@@ -355,7 +329,7 @@ notebook > header.left > tabs > tab:checked:hover {
   margin-left: 0;
   margin-right: -1px;
   padding-right: 10px;
-  border-right: 1px solid #ffffff;
+  border-right: 1px solid @view_bg_color;
 }
 
 notebook > header.right > tabs > tab:checked,
@@ -363,7 +337,7 @@ notebook > header.right > tabs > tab:checked:hover {
   margin-right: 0;
   margin-left: -1px;
   padding-left: 10px;
-  border-left: 1px solid #ffffff;
+  border-left: 1px solid @view_bg_color;
 }
 
 notebook > header > tabs > tab @BTN@ {
@@ -376,69 +350,69 @@ notebook > header > tabs > tab @BTN@ {
   box-shadow: none;
 }
 
-/* Progress Bars (15px height, 3px radius, glass trough, #0BD82C glossy green fill) */
+/* Progress Bars (15px height, 3px radius, glass trough, semantic @success_bg_color fill) */
 progressbar text {
-  color: #000000;
+  color: @window_fg_color;
 }
 
 progressbar.horizontal trough {
   min-height: 13px;
   border-radius: 3px;
-  border: 1px solid #8e8f8f;
-  background-color: #dddddd;
-  background-image: linear-gradient(to bottom, rgba(243, 243, 243, 0.69) 0%, rgba(252, 252, 252, 0.69) 20%, rgba(219, 219, 219, 0.69) 45%, rgba(202, 202, 202, 0.69) 75%, rgba(213, 213, 213, 0.69) 100%);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
+  background-color: mix(@window_bg_color, @window_fg_color, 0.08);
+  background-image: linear-gradient(to bottom, alpha(@view_bg_color, 0.69) 0%, alpha(@view_bg_color, 0.78) 20%, alpha(@window_bg_color, 0.69) 45%, alpha(mix(@window_bg_color, @window_fg_color, 0.14), 0.69) 75%, alpha(mix(@window_bg_color, @window_fg_color, 0.10), 0.69) 100%);
+  box-shadow: inset 0 0 0 1px alpha(@view_bg_color, 0.55);
   padding: 0;
 }
 
 progressbar.vertical trough {
   min-width: 13px;
   border-radius: 3px;
-  border: 1px solid #8e8f8f;
-  background-color: #dddddd;
-  background-image: linear-gradient(to right, rgba(243, 243, 243, 0.69) 0%, rgba(252, 252, 252, 0.69) 20%, rgba(219, 219, 219, 0.69) 45%, rgba(202, 202, 202, 0.69) 75%, rgba(213, 213, 213, 0.69) 100%);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
+  background-color: mix(@window_bg_color, @window_fg_color, 0.08);
+  background-image: linear-gradient(to right, alpha(@view_bg_color, 0.69) 0%, alpha(@view_bg_color, 0.78) 20%, alpha(@window_bg_color, 0.69) 45%, alpha(mix(@window_bg_color, @window_fg_color, 0.14), 0.69) 75%, alpha(mix(@window_bg_color, @window_fg_color, 0.10), 0.69) 100%);
+  box-shadow: inset 0 0 0 1px alpha(@view_bg_color, 0.55);
   padding: 0;
 }
 
 progressbar.horizontal progress {
   min-height: 13px;
   border-radius: 2px;
-  background-color: #0bd82c;
-  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.35) 45%, rgba(0, 0, 0, 0.05) 46%, rgba(11, 216, 44, 0) 80%, rgba(255, 255, 255, 0.33) 100%);
+  background-color: @success_bg_color;
+  background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.35) 45%, rgba(0, 0, 0, 0.05) 46%, alpha(@success_bg_color, 0) 80%, rgba(255, 255, 255, 0.33) 100%);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
 }
 
 progressbar.vertical progress {
   min-width: 13px;
   border-radius: 2px;
-  background-color: #0bd82c;
-  background-image: linear-gradient(to right, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.35) 45%, rgba(0, 0, 0, 0.05) 46%, rgba(11, 216, 44, 0) 80%, rgba(255, 255, 255, 0.33) 100%);
+  background-color: @success_bg_color;
+  background-image: linear-gradient(to right, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.35) 45%, rgba(0, 0, 0, 0.05) 46%, alpha(@success_bg_color, 0) 80%, rgba(255, 255, 255, 0.33) 100%);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
 }
 
 progressbar.warning progress {
-  background-color: #e6df1b;
+  background-color: @warning_bg_color;
 }
 
 progressbar.error progress {
-  background-color: #ef0000;
+  background-color: @error_bg_color;
 }
 
-/* Menubars & Toolbars (cool-blue split-gloss strip) */
+/* Menubars & Toolbars (accent-shifted split-gloss strip) */
 menubar,
 toolbar,
 .toolbar {
-  background-color: #f1f4fa;
-  background-image: linear-gradient(to bottom, #ffffff 0%, #ffffff 20%, #f1f4fa 25%, #f1f4fa 43%, #d4dbee 48%, #e6eaf6 100%);
-  border-bottom: 1px solid #cdd7db;
-  color: #000000;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.05);
+  background-image: linear-gradient(to bottom, @view_bg_color 0%, @view_bg_color 20%, mix(@view_bg_color, @accent_bg_color, 0.05) 25%, mix(@view_bg_color, @accent_bg_color, 0.05) 43%, mix(@window_bg_color, @accent_bg_color, 0.14) 48%, mix(@window_bg_color, @accent_bg_color, 0.08) 100%);
+  border-bottom: 1px solid @borders;
+  color: @window_fg_color;
   padding: 1px 4px;
 }
 
 menubar > menuitem,
 menubar > item {
-  color: #000000;
+  color: @window_fg_color;
   padding: 3px 8px;
   border-radius: 2px;
 }
@@ -449,10 +423,10 @@ menubar > menuitem:selected,
 menubar > item:hover,
 menubar > item:active,
 menubar > item:selected {
-  background-color: #3399ff;
+  background-color: @accent_bg_color;
   background-image: none;
   box-shadow: none;
-  color: #ffffff;
+  color: @accent_fg_color;
 }
 
 toolbar @BTN@:not(.raised),
@@ -464,27 +438,27 @@ toolbar @BTN@:not(.raised),
   background-image: none;
   border-color: transparent;
   box-shadow: none;
-  color: #000000;
+  color: @window_fg_color;
 }
 
 toolbar @BTN@:not(.raised):hover,
 .toolbar @BTN@:not(.raised):hover {
-  background-color: #bee6fd;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.30);
   background-image: @GTK_HOVER@;
-  border-color: #3c7fb1;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
-  color: #000000;
+  border-color: @accent_bg_color;
+  box-shadow: inset 0 0 0 1px alpha(@view_bg_color, 0.8);
+  color: @window_fg_color;
 }
 
 toolbar @BTN@:not(.raised):active,
 toolbar @BTN@:not(.raised):checked,
 .toolbar @BTN@:not(.raised):active,
 .toolbar @BTN@:not(.raised):checked {
-  background-color: #98d1ef;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.52);
   background-image: @GTK_PRESS@;
-  border-color: #6d91ab;
+  border-color: mix(@window_bg_color, @accent_bg_color, 0.72);
   box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.2), inset -1px 1px 0 rgba(0, 0, 0, 0.1);
-  color: #000000;
+  color: @window_fg_color;
 }
 
 /* ListView / TreeView / ColumnView Column Headers */
@@ -494,13 +468,13 @@ columnview > header > @BTN@ {
   min-height: 20px;
   padding: 0 6px;
   border-radius: 0;
-  border: 0 solid #d7d7d7;
+  border: 0 solid @borders;
   border-right-width: 1px;
   border-bottom-width: 1px;
-  background-color: #f0f0f0;
-  background-image: linear-gradient(to bottom, #ffffff 0%, #ffffff 45%, #fafafa 45%, #f0f0f0 100%);
+  background-color: @window_bg_color;
+  background-image: linear-gradient(to bottom, @view_bg_color 0%, @view_bg_color 45%, mix(@view_bg_color, @window_bg_color, 0.3) 45%, @window_bg_color 100%);
   box-shadow: none;
-  color: #000000;
+  color: @window_fg_color;
 }
 
 treeview.view header @BTN@:hover,
@@ -509,23 +483,23 @@ treeview.view header @BTN@.sorted,
 columnview > header > @BTN@:hover,
 columnview > header > @BTN@:active,
 columnview > header > @BTN@.sorted {
-  border-color: #a7d8f5;
-  background-color: #d9eaf5;
-  background-image: linear-gradient(to bottom, #f3f9fc 0%, #f3f9fc 45%, #e4f0f8 45%, #d9eaf5 100%);
+  border-color: mix(@view_bg_color, @accent_bg_color, 0.42);
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.18);
+  background-image: linear-gradient(to bottom, mix(@view_bg_color, @accent_bg_color, 0.08) 0%, mix(@view_bg_color, @accent_bg_color, 0.08) 45%, mix(@view_bg_color, @accent_bg_color, 0.14) 45%, mix(@view_bg_color, @accent_bg_color, 0.20) 100%);
   box-shadow: none;
-  color: #000000;
+  color: @window_fg_color;
 }
 
 scrollbar {
-  background-color: #f0f0f0;
-  border: 1px solid #cdd7db;
+  background-color: @window_bg_color;
+  border: 1px solid @borders;
   margin: 0;
   padding: 0;
   transition: none;
 }
 
 scrollbar trough {
-  background-color: #f0f0f0;
+  background-color: @window_bg_color;
   border: none;
   margin: 0;
   padding: 1px;
@@ -533,12 +507,12 @@ scrollbar trough {
 
 scrollbar.vertical trough {
   min-width: 14px;
-  background-image: linear-gradient(to right, #e5e5e5 0%, #f0f0f0 20%);
+  background-image: linear-gradient(to right, mix(@window_bg_color, @window_fg_color, 0.05) 0%, @window_bg_color 20%);
 }
 
 scrollbar.horizontal trough {
   min-height: 15px;
-  background-image: linear-gradient(to bottom, #e5e5e5 0%, #f0f0f0 20%);
+  background-image: linear-gradient(to bottom, mix(@window_bg_color, @window_fg_color, 0.05) 0%, @window_bg_color 20%);
 }
 
 scrollbar slider {
@@ -546,9 +520,9 @@ scrollbar slider {
   min-height: 13px;
   margin: 0;
   border-radius: 3px;
-  border: 1px solid #8e8f8f;
-  background-image: linear-gradient(to right, #f2f2f2 0%, #f2f2f2 45%, #ebebeb 45%, #cfcfcf 100%);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
+  background-image: linear-gradient(to right, mix(@window_bg_color, @view_bg_color, 0.15) 0%, mix(@window_bg_color, @view_bg_color, 0.15) 45%, mix(@window_bg_color, @window_fg_color, 0.02) 45%, mix(@window_bg_color, @window_fg_color, 0.14) 100%);
+  box-shadow: inset 0 0 0 1px alpha(@view_bg_color, 0.8);
 }
 
 scrollbar.horizontal slider {
@@ -556,22 +530,22 @@ scrollbar.horizontal slider {
 }
 
 scrollbar slider:hover {
-  border-color: #3c7fb1;
-  background-image: linear-gradient(to right, #eaf6fd 0%, #eaf6fd 45%, #bee6fd 45%, #bee6fd 100%);
+  border-color: @accent_bg_color;
+  background-image: linear-gradient(to right, mix(@view_bg_color, @accent_bg_color, 0.12) 0%, mix(@view_bg_color, @accent_bg_color, 0.12) 45%, mix(@view_bg_color, @accent_bg_color, 0.30) 45%, mix(@view_bg_color, @accent_bg_color, 0.30) 100%);
 }
 
 scrollbar.horizontal slider:hover {
-  background-image: linear-gradient(to bottom, #eaf6fd 0%, #eaf6fd 45%, #bee6fd 45%, #bee6fd 100%);
+  background-image: linear-gradient(to bottom, mix(@view_bg_color, @accent_bg_color, 0.12) 0%, mix(@view_bg_color, @accent_bg_color, 0.12) 45%, mix(@view_bg_color, @accent_bg_color, 0.30) 45%, mix(@view_bg_color, @accent_bg_color, 0.30) 100%);
 }
 
 scrollbar slider:active {
-  border-color: #6d91ab;
+  border-color: mix(@window_bg_color, @accent_bg_color, 0.72);
   box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.2), inset -1px 1px 0 rgba(0, 0, 0, 0.1);
-  background-image: linear-gradient(to right, #c4e5f6 0%, #c4e5f6 45%, #98d1ef 45%, #98d1ef 100%);
+  background-image: linear-gradient(to right, mix(@view_bg_color, @accent_bg_color, 0.32) 0%, mix(@view_bg_color, @accent_bg_color, 0.32) 45%, mix(@view_bg_color, @accent_bg_color, 0.52) 45%, mix(@view_bg_color, @accent_bg_color, 0.52) 100%);
 }
 
 scrollbar.horizontal slider:active {
-  background-image: linear-gradient(to bottom, #c4e5f6 0%, #c4e5f6 45%, #98d1ef 45%, #98d1ef 100%);
+  background-image: linear-gradient(to bottom, mix(@view_bg_color, @accent_bg_color, 0.32) 0%, mix(@view_bg_color, @accent_bg_color, 0.32) 45%, mix(@view_bg_color, @accent_bg_color, 0.52) 45%, mix(@view_bg_color, @accent_bg_color, 0.52) 100%);
 }
 
 scrollbar.vertical slider {
@@ -582,16 +556,16 @@ scrollbar.horizontal slider {
   min-width: 32px;
 }
 
-/* Checkboxes & Radio Buttons (Win7 Aero bevel indicators) */
+/* Checkboxes & Radio Buttons (Win7 Aero bevel indicators, accent-derived checked/hover) */
 checkbutton check,
 radiobutton radio {
   min-width: 13px;
   min-height: 13px;
-  border: 1px solid #707070;
-  background-color: #ffffff;
-  background-image: linear-gradient(135deg, #dcdcdc 0%, #f4f4f4 35%, #ffffff 100%);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
-  color: #ffffff;
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.53);
+  background-color: @view_bg_color;
+  background-image: linear-gradient(135deg, mix(@window_bg_color, @window_fg_color, 0.08) 0%, mix(@window_bg_color, @view_bg_color, 0.25) 35%, @view_bg_color 100%);
+  box-shadow: inset 0 0 0 1px alpha(@view_bg_color, 0.8);
+  color: @accent_fg_color;
 }
 
 checkbutton check {
@@ -604,35 +578,35 @@ radiobutton radio {
 
 checkbutton:hover check,
 radiobutton:hover radio {
-  border-color: #3c7fb1;
-  background-color: #eef8fe;
-  background-image: linear-gradient(135deg, #d9effc 0%, #eef8fe 40%, #ffffff 100%);
+  border-color: @accent_bg_color;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.10);
+  background-image: linear-gradient(135deg, mix(@view_bg_color, @accent_bg_color, 0.20) 0%, mix(@view_bg_color, @accent_bg_color, 0.10) 40%, @view_bg_color 100%);
 }
 
 checkbutton check:checked,
 checkbutton check:indeterminate,
 radiobutton radio:checked,
 radiobutton radio:indeterminate {
-  border-color: #3c7fb1;
-  background-color: #3c7fb1;
-  background-image: linear-gradient(to bottom, #7cc4ea 0%, #4f97c8 45%, #3c7fb1 46%, #2b6696 100%);
+  border-color: @accent_bg_color;
+  background-color: @accent_bg_color;
+  background-image: linear-gradient(to bottom, mix(@view_bg_color, @accent_bg_color, 0.65) 0%, mix(@view_bg_color, @accent_bg_color, 0.88) 45%, @accent_bg_color 46%, mix(@accent_bg_color, @window_fg_color, 0.22) 100%);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
-  color: #ffffff;
+  color: @accent_fg_color;
 }
 
 checkbutton:hover check:checked,
 radiobutton:hover radio:checked {
-  border-color: #2c628b;
-  background-image: linear-gradient(to bottom, #90d0f0 0%, #5fa6d6 45%, #468bc0 46%, #3272a6 100%);
+  border-color: mix(@accent_bg_color, @window_fg_color, 0.22);
+  background-image: linear-gradient(to bottom, mix(@view_bg_color, @accent_bg_color, 0.55) 0%, mix(@view_bg_color, @accent_bg_color, 0.80) 45%, mix(@view_bg_color, @accent_bg_color, 0.92) 46%, mix(@accent_bg_color, @window_fg_color, 0.14) 100%);
 }
 
 checkbutton check:disabled,
 radiobutton radio:disabled {
-  border-color: #adb2b5;
-  background-color: #f0f0f0;
+  border-color: mix(@window_bg_color, @window_fg_color, 0.28);
+  background-color: @window_bg_color;
   background-image: none;
   box-shadow: none;
-  color: #838383;
+  color: alpha(@window_fg_color, 0.49);
 }
 
 /* Switches (compact Win7 Aero toggle track + metallic thumb) */
@@ -640,25 +614,25 @@ switch {
   min-width: 38px;
   min-height: 18px;
   border-radius: 3px;
-  border: 1px solid #8e8f8f;
-  background-color: #e6e6e6;
-  background-image: linear-gradient(to bottom, #dbdbdb 0%, #f2f2f2 100%);
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
+  background-color: mix(@window_bg_color, @window_fg_color, 0.04);
+  background-image: linear-gradient(to bottom, mix(@window_bg_color, @window_fg_color, 0.08) 0%, mix(@window_bg_color, @view_bg_color, 0.15) 100%);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
-  color: #000000;
+  color: @window_fg_color;
 }
 
 switch:checked {
-  border-color: #3c7fb1;
-  background-color: #3c7fb1;
-  background-image: linear-gradient(to bottom, #68b3db 0%, #3c7fb1 100%);
-  color: #ffffff;
+  border-color: @accent_bg_color;
+  background-color: @accent_bg_color;
+  background-image: linear-gradient(to bottom, mix(@view_bg_color, @accent_bg_color, 0.72) 0%, @accent_bg_color 100%);
+  color: @accent_fg_color;
 }
 
 switch:disabled {
-  border-color: #adb2b5;
-  background-color: #f0f0f0;
+  border-color: mix(@window_bg_color, @window_fg_color, 0.28);
+  background-color: @window_bg_color;
   background-image: none;
-  color: #838383;
+  color: alpha(@window_fg_color, 0.49);
 }
 
 switch slider {
@@ -666,29 +640,29 @@ switch slider {
   min-height: 16px;
   margin: 0;
   border-radius: 2px;
-  border: 1px solid #8e8f8f;
-  background-color: #ebebeb;
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
+  background-color: mix(@window_bg_color, @window_fg_color, 0.02);
   background-image: @GTK_REST46@;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
+  box-shadow: inset 0 0 0 1px alpha(@view_bg_color, 0.8);
 }
 
 switch:hover slider {
-  border-color: #3c7fb1;
+  border-color: @accent_bg_color;
   background-image: @GTK_HOVER46@;
 }
 
 switch:disabled slider {
-  border-color: #adb2b5;
-  background-color: #f4f4f4;
+  border-color: mix(@window_bg_color, @window_fg_color, 0.28);
+  background-color: mix(@window_bg_color, @view_bg_color, 0.25);
   background-image: none;
   box-shadow: none;
 }
 
 /* Scales / Sliders (recessed Aero trough + metallic/glass thumb) */
 scale trough {
-  border: 1px solid #b0b6ba;
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.26);
   border-radius: 2px;
-  background-color: #e7eaea;
+  background-color: mix(@window_bg_color, @window_fg_color, 0.03);
   background-image: none;
 }
 
@@ -701,18 +675,18 @@ scale.vertical trough {
 }
 
 scale highlight {
-  border: 1px solid #3c7fb1;
+  border: 1px solid @accent_bg_color;
   border-radius: 2px;
-  background-color: #3c7fb1;
-  background-image: linear-gradient(to bottom, #68b3db 0%, #3c7fb1 100%);
+  background-color: @accent_bg_color;
+  background-image: linear-gradient(to bottom, mix(@view_bg_color, @accent_bg_color, 0.72) 0%, @accent_bg_color 100%);
 }
 
 scale slider {
-  border: 1px solid #8e8f8f;
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.41);
   border-radius: 2px;
-  background-color: #ebebeb;
+  background-color: mix(@window_bg_color, @window_fg_color, 0.02);
   background-image: @GTK_REST46@;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
+  box-shadow: inset 0 0 0 1px alpha(@view_bg_color, 0.8);
 }
 
 scale.horizontal slider {
@@ -728,30 +702,30 @@ scale.vertical slider {
 }
 
 scale slider:hover {
-  border-color: #3c7fb1;
+  border-color: @accent_bg_color;
   background-image: @GTK_HOVER46@;
 }
 
 scale slider:active {
-  border-color: #6d91ab;
-  background-image: linear-gradient(to bottom, #c4e5f6 0%, #98d1ef 50%, #68b3db 100%);
+  border-color: mix(@window_bg_color, @accent_bg_color, 0.72);
+  background-image: linear-gradient(to bottom, mix(@view_bg_color, @accent_bg_color, 0.32) 0%, mix(@view_bg_color, @accent_bg_color, 0.52) 50%, mix(@view_bg_color, @accent_bg_color, 0.72) 100%);
 }
 
 scale slider:disabled {
-  border-color: #adb2b5;
-  background-color: #f4f4f4;
+  border-color: mix(@window_bg_color, @window_fg_color, 0.28);
+  background-color: mix(@window_bg_color, @view_bg_color, 0.25);
   background-image: none;
   box-shadow: none;
 }
 
-/* Menus & Popovers (Win7 Aero crisp frame, borders, separators & gutters) */
+/* Menus & Popovers (Win7 Aero crisp frame, borders, separators & accent hover) */
 menu,
 .menu,
 .context-menu {
-  background-color: #f0f0f0;
-  background-image: linear-gradient(to bottom, #fbfbfb 0%, #f0f0f0 100%);
-  color: #000000;
-  border: 1px solid #979797;
+  background-color: @window_bg_color;
+  background-image: linear-gradient(to bottom, @view_bg_color 0%, @window_bg_color 100%);
+  color: @window_fg_color;
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.37);
   border-radius: 0;
   padding: 2px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
@@ -765,23 +739,23 @@ menu menuitem,
   margin: 1px 0;
   border: 1px solid transparent;
   border-radius: 2px;
-  color: #000000;
+  color: @window_fg_color;
 }
 
 menu menuitem:hover,
 .menu menuitem:hover,
 .context-menu menuitem:hover {
-  background-color: #e5f3fb;
-  background-image: linear-gradient(to bottom, #f5fafe 0%, #e5f3fb 50%, #cbe8f6 100%);
-  border-color: #7da2ce;
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.14);
+  background-image: linear-gradient(to bottom, mix(@view_bg_color, @accent_bg_color, 0.08) 0%, mix(@view_bg_color, @accent_bg_color, 0.14) 50%, mix(@view_bg_color, @accent_bg_color, 0.24) 100%);
+  border-color: mix(@view_bg_color, @accent_bg_color, 0.56);
   box-shadow: none;
-  color: #000000;
+  color: @window_fg_color;
 }
 
 menu menuitem:disabled,
 .menu menuitem:disabled,
 .context-menu menuitem:disabled {
-  color: #838383;
+  color: alpha(@window_fg_color, 0.49);
 }
 
 menu separator,
@@ -790,15 +764,15 @@ menu separator,
 popover separator {
   min-height: 1px;
   margin: 3px 4px;
-  background-color: #d7d7d7;
-  border-bottom: 1px solid #ffffff;
+  background-color: @borders;
+  border-bottom: 1px solid @view_bg_color;
 }
 
 popover > contents {
-  background-color: #f7f7f7;
-  background-image: linear-gradient(to bottom, #fbfbfb 0%, #f0f0f0 100%);
-  color: #000000;
-  border: 1px solid #979797;
+  background-color: @popover_bg_color;
+  background-image: linear-gradient(to bottom, @view_bg_color 0%, @window_bg_color 100%);
+  color: @popover_fg_color;
+  border: 1px solid mix(@window_bg_color, @window_fg_color, 0.37);
   border-radius: 3px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
 }

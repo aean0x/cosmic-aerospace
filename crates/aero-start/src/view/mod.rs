@@ -5,7 +5,6 @@ pub mod search_bar;
 pub mod settings;
 pub mod sidebar;
 
-use aero_common::color::aero_palette;
 use aero_common::prelude::*;
 use aero_common::ui::{bg_class, box_class};
 use cosmic::iced::ContentFit;
@@ -15,8 +14,7 @@ use crate::avatar::{AVATAR_OVERHANG_PX, AVATAR_OVERHANG_SIZE_PX};
 use crate::config::{COLUMN_DIVIDER_W, PowerRailAction, SIDEBAR_DIVIDER_W, SearchPosition};
 use crate::orb_bleed::BleedAnchor;
 use crate::power::PowerAction;
-use crate::theme::{AeroPalette, result_row_style, rgb8};
-
+use crate::theme::{AeroPalette, result_row_style};
 pub(crate) fn power_action_icon<'a>(app: &AeroStart, a: PowerRailAction) -> Element<'a, Message> {
     widget::icon::icon(app.icons.power(a)).size(15).into()
 }
@@ -38,7 +36,10 @@ pub(crate) fn view_avatar_tile(app: &AeroStart, frame_sz: f32, inner_sz: f32, fb
     } else {
         container(widget::icon::icon(app.icons.default_avatar.clone()).size((inner_sz * fb_ratio).round() as u16))
             .width(Length::Fixed(inner_sz)).height(Length::Fixed(inner_sz)).align_x(Horizontal::Center).align_y(Vertical::Center)
-            .class(box_class(Some(Background::Color(rgb8(aero_palette::LIST_HOVER_FILL_RGB))), Color::from_rgba(1.0, 1.0, 1.0, 0.7), 1.0, 3.0)).into()
+            .class(ContainerClass::custom(|t| {
+                let p = PopupColors::from_theme(t);
+                ui::box_style(Some(Background::Color(p.card_bg)), Color::from_rgba(1.0, 1.0, 1.0, 0.7), 1.0, p.radius_s)
+            })).into()
     };
     let mut ls: Vec<Element<'_, Message>> = vec![container(inner).width(Length::Fixed(frame_sz)).height(Length::Fixed(frame_sz)).align_x(Horizontal::Center).align_y(Vertical::Center).into()];
     if let Some(f) = &app.avatar.frame { ls.push(image(f.clone()).width(Length::Fixed(frame_sz)).height(Length::Fixed(frame_sz)).into()); }
@@ -94,7 +95,7 @@ pub fn view_start_menu(app: &AeroStart) -> Element<'_, Message> {
     // blur rect; keep the client glass fill transparent so the pane is never double-tinted.
     let body_el: Element<'_, Message> = container(main_body).width(Length::Fill).height(Length::Fill).padding(7).into();
     let glass = container(container(body_el).width(Length::Fill).height(Length::Fill).padding(0).class(box_class(None, Color::from_rgba(1.0, 1.0, 1.0, 0.45), 1.0, [7.0, 7.0, 0.0, 0.0])))
-        .width(Length::Fixed(mw)).height(Length::Fixed(mgh)).padding([1, 1, 0, 1]).class(box_class(None, Color::from_rgba(0.0, 0.0, 0.0, 0.62), 1.0, [8.0, 8.0, 0.0, 0.0]));
+        .width(Length::Fixed(mw)).height(Length::Fixed(mgh)).padding([1, 1, 0, 1]).class(box_class(None, Color::from_rgba(0.0, 0.0, 0.0, AERO_BEVEL_DARK_ALPHA), 1.0, [8.0, 8.0, 0.0, 0.0]));
 
     let mut layers: Vec<Element<'_, Message>> = vec![container(glass).width(Length::Fixed(mw)).height(Length::Fixed(th)).padding(Padding::new(0.0).top(g.overhang_px as f32)).into()];
     if app.config.avatar_overhang && !app.customizer_open {
@@ -153,7 +154,7 @@ fn view_power_overflow<'a>(app: &AeroStart, acts: &[PowerRailAction], sel: usize
         widget::button::custom(row::with_children(vec![power_action_icon(app, a), ui::txt(a.label(), 12.0, p.text_primary, false)]).spacing(8).align_y(Vertical::Center))
             .width(Length::Fill).padding([6, 10]).class(result_row_style(p, i == sel)).on_press(power_action_message(a)).into()
     }).collect();
-    let card = container(column::with_children(rows).spacing(1)).width(Length::Fixed(164.0)).padding(4).class(popup_card_class_with_shadow(6.0, Some(12.0)));
+    let card = container(column::with_children(rows).spacing(1)).width(Length::Fixed(164.0)).padding(4).class(popup_card_class_with_shadow(Some(12.0)));
     let bg = mouse_area(container(widget::space::horizontal().width(Length::Fill)).width(Length::Fixed(mw)).height(Length::Fixed(th)).class(bg_class(Color::TRANSPARENT))).on_press(Message::ClosePowerOverflow).on_right_press(Message::ClosePowerOverflow);
     stack(vec![bg.into(), container(card).width(Length::Fixed(mw)).height(Length::Fixed(th)).align_x(Horizontal::Left).align_y(Vertical::Bottom).padding(Padding::new(0.0).bottom(42.0).left(10.0)).into()]).width(Length::Fixed(mw)).height(Length::Fixed(th)).into()
 }
@@ -173,7 +174,7 @@ fn action_menu_rows<'a>(m: &'a ActionMenu, p: AeroPalette, popup: bool) -> Vec<E
 }
 
 fn view_action_overlay<'a>(m: &'a ActionMenu, p: AeroPalette, mw: f32, th: f32) -> Element<'a, Message> {
-    let card = container(column::with_children(action_menu_rows(m, p, false)).spacing(1)).width(Length::Fixed(240.0)).padding(4).class(popup_card_class_with_shadow(6.0, Some(14.0)));
+    let card = container(column::with_children(action_menu_rows(m, p, false)).spacing(1)).width(Length::Fixed(240.0)).padding(4).class(popup_card_class_with_shadow(Some(14.0)));
     let bg = mouse_area(container(widget::space::horizontal().width(Length::Fill)).width(Length::Fixed(mw)).height(Length::Fixed(th)).class(bg_class(Color::from_rgba(0.0, 0.0, 0.0, 0.14)))).on_press(Message::CloseActionMenu).on_right_press(Message::CloseActionMenu);
     stack(vec![bg.into(), container(card).width(Length::Fixed(mw)).height(Length::Fixed(th)).align_x(Horizontal::Center).align_y(Vertical::Center).into()]).width(Length::Fixed(mw)).height(Length::Fixed(th)).into()
 }
@@ -181,5 +182,5 @@ fn view_action_overlay<'a>(m: &'a ActionMenu, p: AeroPalette, mw: f32, th: f32) 
 pub fn view_context_menu_popup(app: &AeroStart) -> Element<'_, Message> {
     let p = AeroPalette::resolve(app.is_dark, app.follow_cosmic_accent.then_some(app.system_accent_rgb));
     let Some(m) = &app.action_menu else { return container(widget::space::horizontal().width(Length::Fixed(1.0))).width(Length::Fixed(1.0)).height(Length::Fixed(1.0)).into() };
-    container(column::with_children(action_menu_rows(m, p, true)).spacing(1)).width(Length::Fill).height(Length::Fill).padding(4).class(popup_card_class(6.0)).into()
+    container(column::with_children(action_menu_rows(m, p, true)).spacing(1)).width(Length::Fill).height(Length::Fill).padding(4).class(popup_card_class()).into()
 }

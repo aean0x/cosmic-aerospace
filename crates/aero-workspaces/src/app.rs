@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use aero_common::glass_tile::{BLOOM_STEPS, CLICK_PEAK_GLOW, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba_ex, render_workspaces_icon_active_rgba, resting_glow, step_hover_glow};
 use aero_common::prelude::*;
-use aero_common::preview_layout::{preview_card_colors, preview_card_visual, preview_close_button, preview_corner_overlay};
+use aero_common::preview_layout::{preview_card_colors, preview_card_visual, preview_close_button, preview_corner_overlay, preview_thumb_frame_class};
 use aero_common::workspace_preview::{POPOVER_CLOSE_GRACE_MS, WorkspacePopoverLayout, hover_open_delay_ms, workspace_popover_layout};
 use aero_common::{define_config_watch, write_atomic};
 use cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::ExtWorkspaceHandleV1;
@@ -280,7 +280,7 @@ impl AeroWorkspaces {
         let check = if self.hide_inactive { "☑ " } else { "☐ " };
         rows.push(self.menu_row(format!("{check}Hide Inactive"), Message::ToggleHideInactive, false));
         container(column::with_children(rows)).width(Length::Fill).height(Length::Fill).padding(MENU_PAD as u16)
-            .class(popup_card_class(6.0)).into()
+            .class(popup_card_class()).into()
     }
 
     fn close_popover(&mut self) -> app::Task<Message> {
@@ -411,7 +411,7 @@ impl AeroWorkspaces {
                 }
                 container(stack(layers).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)))
                     .width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h))
-                    .class(ui::box_class(Some(ui::vgrad(&[(0.0, Color::from_rgba(0.55, 0.75, 0.95, 0.55)), (1.0, Color::from_rgba(0.20, 0.40, 0.66, 0.55))])), Color::TRANSPARENT, 0.0, 1.0)).into()
+                    .class(ui::box_class(Some(ui::vgrad(&[(0.0, accent_shade(Color::WHITE, self.tint, 0.55, 0.55)), (1.0, accent_shade(Color::BLACK, self.tint, 0.65, 0.55))])), Color::TRANSPARENT, 0.0, 1.0)).into()
             }
         };
         // No header bar: the workspace number (top-left) and the shared small red [x] (top-right) overlay the frame.
@@ -420,16 +420,17 @@ impl AeroWorkspaces {
         if ws.is_some() { layers.push(preview_corner_overlay(preview_close_button(Message::CloseWorkspace(idx)), l.thumb_w, l.thumb_h, true)); }
         // Activity / urgency shades the preview card border orange; other states share preview_card_colors.
         let (bg, border, tc) = if attention {
+            let warn = PopupColors::active().warning;
             (
-                ui::vgrad(&[(0.0, Color::from_rgba(1.0, 0.86, 0.62, 0.30)), (1.0, Color::from_rgba(1.0, 0.62, 0.22, 0.26))]),
-                Color::from_rgba(1.0, 0.58, 0.12, 0.95),
-                Color::from_rgba(1.0, 1.0, 1.0, 0.36),
+                ui::vgrad(&[(0.0, mix_color(Color::WHITE, warn, 0.62, 0.30)), (1.0, mix_color(Color::BLACK, warn, 0.85, 0.26))]),
+                Color::from_rgba(warn.r, warn.g, warn.b, 0.95),
+                Color::from_rgba(1.0, 1.0, 1.0, AERO_BEVEL_WHITE_ALPHA),
             )
         } else {
-            preview_card_colors(preview_card_visual(active, hovered))
+            preview_card_colors(preview_card_visual(active, hovered), self.tint)
         };
         let tf = container(stack(layers).width(Length::Fixed(l.thumb_w)).height(Length::Fixed(l.thumb_h)))
-            .padding(1).class(ui::box_class(Some(Background::Color(Color::from_rgba(0.03, 0.08, 0.14, 0.45))), tc, 1.0, 2.0));
+            .padding(1).class(preview_thumb_frame_class(tc));
         let card = container(tf)
             .width(Length::Fixed(l.card_w)).height(Length::Fixed(l.card_h)).padding(4)
             .class(ContainerClass::custom(move |_| container::Style { background: Some(bg), border: Border { color: border, width: if attention { 1.5 } else { 1.0 }, radius: Radius::from(4.0) }, shadow: Shadow::default(), ..Default::default() }));

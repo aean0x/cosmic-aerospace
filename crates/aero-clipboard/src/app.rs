@@ -60,7 +60,7 @@ impl AeroClipboard {
         let color = if active { p.link } else { p.text_muted };
         widget::button::custom(ui::txt(label, 11.5, color, active))
             .padding([1, 6])
-            .class(popup_action_btn_class(active, 3.0))
+            .class(popup_action_btn_class(active))
             .on_press(msg)
             .into()
     }
@@ -76,7 +76,7 @@ impl AeroClipboard {
         let text_col = column::with_children(vec![body.into(), meta.into()]).spacing(1).width(Length::Fill);
         let click = widget::button::custom(text_col)
             .width(Length::Fill).padding([3, 4])
-            .class(popup_row_btn_class(3.0))
+            .class(popup_row_btn_class())
             .on_press(Message::Copy(e.id));
         row::with_children(vec![
             click.into(),
@@ -108,7 +108,7 @@ impl AeroClipboard {
         let card_h = if ordered.len() > 8 { LIST_MAX_H } else if ordered.is_empty() { 48.0 } else { list_h } + 38.0;
         let card = container(column::with_children(vec![header.into(), theme_hline(), list.into()]).spacing(4).width(Length::Fill))
             .width(Length::Fill).height(Length::Fixed(card_h)).padding([6, 4, 6, 4])
-            .class(popup_card_class(6.0));
+            .class(popup_card_class());
         widget::autosize::autosize(card, POPUP_AUTOSIZE_ID.clone())
             .limits(Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(POPUP_MAX_H)).into()
     }

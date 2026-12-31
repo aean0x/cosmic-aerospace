@@ -292,10 +292,10 @@ index fb951aa..b7c31f4 100644
              previous_layer: Arc::new(Mutex::new(None)),
              #[cfg(feature = "debug")]
 diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
-index b82c813..7aa9673 100644
+index 690d597..be2c836 100644
 --- a/src/shell/element/window.rs
 +++ b/src/shell/element/window.rs
-@@ -1139,7 +1139,16 @@ impl Program for CosmicWindowInternal {
+@@ -1151,7 +1151,16 @@ impl Program for CosmicWindowInternal {
                      });
                  }
              }
@@ -315,7 +315,7 @@ index b82c813..7aa9673 100644
                      && let Some(surface) = self.window.wl_surface().map(Cow::into_owned)
 diff --git a/src/shell/grabs/aero_snap.rs b/src/shell/grabs/aero_snap.rs
 new file mode 100644
-index 0000000..f69aa2a
+index 0000000..4b6c19e
 --- /dev/null
 +++ b/src/shell/grabs/aero_snap.rs
 @@ -0,0 +1,341 @@
@@ -339,7 +339,7 @@ index 0000000..f69aa2a
 +pub const AERO_SNAP_PREVIEW_IN_DURATION: Duration = Duration::from_millis(160);
 +pub const AERO_SNAP_PREVIEW_OUT_DURATION: Duration = Duration::from_millis(125);
 +const AERO_SNAP_PREVIEW_START_SCALE: f64 = 0.94;
-+pub(crate) const AERO_SNAP_PREVIEW_RADIUS: [u8; 4] = [7, 7, 6, 6];
++pub(crate) const AERO_SNAP_PREVIEW_RADIUS: [u8; 4] = crate::shell::element::aero_frame::AERO_CSD_RADII;
 +pub(crate) const AERO_SNAP_PREVIEW_EDGE_INSET: i32 = 4;
 +
 +/// Computes the ripple/expand-in rectangle for an Aero Snap preview at visibility `v in [0, 1]`.

@@ -3,17 +3,15 @@ use std::time::Duration;
 use aero_common::color::{SKY_GLASS_PRESET, aero_palette};
 use aero_common::dwm::glass_overlay_stops;
 use aero_common::prelude::*;
-pub use aero_common::ui::{rgb8, rgba8 as rgb8_rgba};
-use aero_common::ui::{box_style, btn_class, btn_style, vgrad};
+use aero_common::ui::{box_style, btn_class, btn_style, rgb8, vgrad};
 use cosmic::iced::Vector;
 use cosmic::theme::TextInput as TextInputClass;
 use cosmic::widget::button::Style as ButtonStyle;
 use crate::app::Message;
 
 pub const COGWHEEL_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6.8 1.4h2.4l.4 1.8a5.1 5.1 0 0 1 1.2.5l1.6-1 1.7 1.7-1 1.6c.2.4.4.8.5 1.2l1.8.4v2.4l-1.8.4c-.1.4-.3.8-.5 1.2l1 1.6-1.7 1.7-1.6-1c-.4.2-.8.4-1.2.5l-.4 1.8H6.8l-.4-1.8a5.1 5.1 0 0 1-1.2-.5l-1.6 1-1.7-1.7 1-1.6a5.1 5.1 0 0 1-.5-1.2L.6 9.2V6.8l1.8-.4c.1-.4.3-.8.5-1.2l-1-1.6 1.7-1.7 1.6 1c.4-.2.8-.4 1.2-.5l.4-1.8ZM8 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2Z" fill="#eef5fc" fill-rule="evenodd" stroke="#18222c" stroke-opacity="0.45" stroke-width="0.65" stroke-linejoin="round"/></svg>"##;
-pub const SEARCH_GLASS_LIGHT_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="10" cy="6.5" r="4" fill="#74B8FC" fill-opacity="0.28" stroke="#3C7FB1" stroke-width="1.6"/><path d="M7 9.5L2.5 14" stroke="#2C628B" stroke-width="2" stroke-linecap="round"/></svg>"##;
-pub const SEARCH_GLASS_DARK_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="10" cy="6.5" r="4" fill="#74B8FC" fill-opacity="0.22" stroke="#88C4F8" stroke-width="1.6"/><path d="M7 9.5L2.5 14" stroke="#A4D2FB" stroke-width="2" stroke-linecap="round"/></svg>"##;
-
+/// Symbolic search glyph colored from the live COSMIC accent via `Svg::custom`.
+pub const SEARCH_GLASS_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="10" cy="6.5" r="4" fill="#ffffff" fill-opacity="0.24" stroke="#ffffff" stroke-width="1.6"/><path d="M7 9.5L2.5 14" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/></svg>"##;
 
 #[derive(Debug, Clone, Copy)]
 pub struct AeroPalette {
@@ -21,73 +19,89 @@ pub struct AeroPalette {
     pub col2_bg: Color, pub col3_bg: Color, pub search_well_bg: Color, pub input_bg: Color,
     pub input_border_rest: Color, pub input_border_focus: Color, pub divider: Color,
     pub text_primary: Color, pub text_secondary: Color, pub text_disabled: Color,
-    pub heading: Color, pub card_dark_border: Color, pub card_white_halo: Color,
+    pub heading: Color, pub destructive: Color,
+    pub hover_bg: Color, pub selected_bg: Color, pub pressed_bg: Color, pub hover_border: Color,
+    pub card_dark_border: Color, pub card_white_halo: Color,
+    pub radius_xs: f32, pub radius_s: f32, pub radius_m: f32,
 }
 impl AeroPalette {
     pub fn resolve(is_dark: bool, glass_accent: Option<[f32; 3]>) -> Self {
-        let (gs, ar) = (glass_overlay_stops(glass_accent), glass_accent.unwrap_or_else(|| SKY_GLASS_PRESET.rgb_f32()));
         let pc = PopupColors::for_mode(is_dark);
-        let pick = |d: Color, l: Color| if is_dark { d } else { l };
+        let ar = glass_accent.unwrap_or_else(|| SKY_GLASS_PRESET.rgb_f32());
+        let gs = glass_overlay_stops(glass_accent);
+        let (h_str, s_str, p_str, hb_str, fb_str) = if is_dark {
+            (0.16, 0.28, 0.38, 0.55, 0.85)
+        } else {
+            (0.14, 0.24, 0.36, 0.45, 0.80)
+        };
         Self {
             is_dark, glass_stops: gs, accent_rgb: ar,
             col2_bg: pc.card_bg,
             col3_bg: pc.bg,
             search_well_bg: pc.card_bg,
-            input_bg: pick(Color::from_rgb8(0x10, 0x14, 0x1A), pc.bg),
-            input_border_rest: pick(Color::from_rgba(1.0, 1.0, 1.0, 0.22), rgb8(aero_palette::CONTROL_REST_BORDER_RGB)),
-            input_border_focus: pick(Color::from_rgb(ar[0], ar[1], ar[2]), rgb8(aero_palette::CONTROL_HOVER_BORDER_RGB)),
+            input_bg: pc.bg,
+            input_border_rest: pc.border,
+            input_border_focus: accent_shade(pc.bg, ar, fb_str, 1.0),
             divider: pc.divider,
             text_primary: pc.text,
             text_secondary: pc.text_muted,
-            text_disabled: pick(Color::from_rgb8(0x66, 0x72, 0x82), rgb8(aero_palette::TEXT_DISABLED_RGB)),
+            text_disabled: pc.text_muted,
             heading: pc.heading,
+            destructive: pc.destructive,
+            hover_bg: accent_shade(pc.bg, ar, h_str, 1.0),
+            selected_bg: accent_shade(pc.bg, ar, s_str, 1.0),
+            pressed_bg: accent_shade(pc.bg, ar, p_str, 1.0),
+            hover_border: accent_shade(pc.bg, ar, hb_str, 1.0),
             card_dark_border: Color::from_rgba(0.0, 0.0, 0.0, if is_dark { 0.56 } else { 0.27 }),
-            card_white_halo: Color::from_rgba(1.0, 1.0, 1.0, if is_dark { 0.16 } else { 0.36 }),
+            card_white_halo: Color::from_rgba(1.0, 1.0, 1.0, if is_dark { 0.16 } else { AERO_BEVEL_WHITE_ALPHA }),
+            radius_xs: pc.radius_xs,
+            radius_s: pc.radius_s,
+            radius_m: pc.radius_m,
         }
     }
-    fn accent(self, a: f32) -> Color { Color::from_rgba(self.accent_rgb[0], self.accent_rgb[1], self.accent_rgb[2], a) }
+    fn shade(self, surface: Color, strength: f32, alpha: f32) -> Color {
+        accent_shade(surface, self.accent_rgb, strength, alpha)
+    }
 }
 
 pub fn aero_tooltip<'a>(content: impl Into<Element<'a, Message>>, tip: impl Into<String>, pos: widget::tooltip::Position, p: AeroPalette) -> Element<'a, Message> {
     let tip = tip.into();
     if tip.trim().is_empty() { return content.into(); }
-    let fg = if p.is_dark { Color::from_rgb8(0xF2, 0xF6, 0xFA) } else { Color::from_rgb8(0x1E, 0x24, 0x2B) };
-    widget::tooltip(content, container(ui::txt(tip, 11.0, fg, false)).max_width(300.0).padding([2, 4]), pos)
+    widget::tooltip(content, container(ui::txt(tip, 11.0, p.text_primary, false)).max_width(300.0).padding([2, 4]), pos)
         .delay(Duration::from_millis(320)).gap(6).padding(5).snap_within_viewport(true)
         .class(ContainerClass::custom(move |_| {
-            let (bg, bc, sh) = if p.is_dark {
-                (vgrad(&[(0.0, Color::from_rgb8(0x27, 0x2F, 0x3A)), (1.0, Color::from_rgb8(0x1B, 0x20, 0x28))]), Color::from_rgba(1.0, 1.0, 1.0, 0.22), Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.48), offset: Vector::new(0.0, 3.0), blur_radius: 8.0 })
+            let bg = vgrad(&[(0.0, p.col3_bg), (1.0, p.col2_bg)]);
+            let sh = if p.is_dark {
+                Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.48), offset: Vector::new(0.0, 3.0), blur_radius: 8.0 }
             } else {
-                (vgrad(&[(0.0, Color::WHITE), (1.0, Color::from_rgb8(0xEB, 0xEB, 0xEB))]), Color::from_rgba(0.0, 0.0, 0.0, 0.40), Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.30), offset: Vector::new(2.0, 3.0), blur_radius: 6.0 })
+                Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.30), offset: Vector::new(2.0, 3.0), blur_radius: 6.0 }
             };
-            container::Style { shadow: sh, ..box_style(Some(bg), bc, 1.0, 3.0) }
+            container::Style { shadow: sh, ..box_style(Some(bg), p.divider, 1.0, p.radius_s) }
         })).into()
 }
-
 
 pub fn glass_shadow_label(label: impl Into<String>, size: f32, semibold: bool) -> Element<'static, Message> { ui::shadow_txt1(label.into(), size, semibold, (1.0, 1.0), 0.72, false) }
 pub fn glass_etched_separator() -> Element<'static, Message> { column::with_children(vec![ui::hline(Color::from_rgba(0.0, 0.0, 0.0, 0.30)), ui::hline(Color::from_rgba(1.0, 1.0, 1.0, 0.14))]).spacing(0).into() }
 
-
 pub fn search_input_style(p: AeroPalette) -> TextInputClass {
     let mk = move || cosmic::widget::text_input::Appearance {
         background: p.input_bg.into(), border_radius: Radius::from(0.0), border_offset: None, border_width: 0.0, border_color: Color::TRANSPARENT,
-        label_color: p.text_primary, placeholder_color: p.text_secondary, selected_text_color: if p.is_dark { Color::WHITE } else { Color::BLACK },
-        icon_color: None, text_color: Some(p.text_primary), selected_fill: if p.is_dark { p.accent(0.45) } else { rgb8(aero_palette::CONTROL_FOCUS_RING_RGB) },
+        label_color: p.text_primary, placeholder_color: p.text_secondary, selected_text_color: p.text_primary,
+        icon_color: None, text_color: Some(p.text_primary), selected_fill: p.selected_bg,
     };
     TextInputClass::Custom { active: Box::new(move |_| mk()), error: Box::new(move |_| mk()), hovered: Box::new(move |_| mk()), focused: Box::new(move |_| mk()), disabled: Box::new(move |_| mk()) }
 }
 
 pub fn settings_input_style(p: AeroPalette) -> TextInputClass {
     let mk = move |bc: Color| cosmic::widget::text_input::Appearance {
-        background: p.input_bg.into(), border_radius: Radius::from(2.0), border_offset: None, border_width: 1.0, border_color: bc,
-        label_color: p.text_primary, placeholder_color: p.text_secondary, selected_text_color: if p.is_dark { Color::WHITE } else { Color::BLACK },
-        icon_color: None, text_color: Some(p.text_primary), selected_fill: if p.is_dark { p.accent(0.45) } else { rgb8(aero_palette::CONTROL_FOCUS_RING_RGB) },
+        background: p.input_bg.into(), border_radius: Radius::from(p.radius_xs), border_offset: None, border_width: 1.0, border_color: bc,
+        label_color: p.text_primary, placeholder_color: p.text_secondary, selected_text_color: p.text_primary,
+        icon_color: None, text_color: Some(p.text_primary), selected_fill: p.selected_bg,
     };
-    let rest = if p.is_dark { Color::from_rgba(1.0, 1.0, 1.0, 0.24) } else { Color::from_rgb8(0xAB, 0xAD, 0xB3) };
-    let hover = if p.is_dark { Color::from_rgba(1.0, 1.0, 1.0, 0.42) } else { Color::from_rgb8(0x57, 0x94, 0xBF) };
-    let focus = if p.is_dark { p.accent(0.90) } else { Color::from_rgb8(0x3D, 0x7B, 0xAD) };
-    let err = Color::from_rgb8(0xC9, 0x3B, 0x3B);
+    let rest = p.input_border_rest;
+    let hover = p.hover_border;
+    let focus = p.input_border_focus;
+    let err = p.destructive;
     TextInputClass::Custom {
         active: Box::new(move |_| mk(rest)), error: Box::new(move |_| mk(err)),
         hovered: Box::new(move |_| mk(hover)), focused: Box::new(move |_| mk(focus)),
@@ -101,34 +115,37 @@ pub fn sidebar_item_style(p: AeroPalette, sel: bool) -> ButtonClass {
         let (bg, bw, bc) = if pr { (vgrad(&[(0.0, tc(0.34)), (1.0, tc(0.20))]), 1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.56)) }
             else if h || sel { (vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.28)), (0.45, tc(0.18)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.20))]), 1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.48)) }
             else { (Background::Color(Color::TRANSPARENT), 0.0, Color::TRANSPARENT) };
-        btn_style(Some(bg), bc, bw, 3.0, Some(Color::WHITE))
+        btn_style(Some(bg), bc, bw, p.radius_s, Some(Color::WHITE))
     })
 }
 
 pub fn category_item_style(p: AeroPalette, act: bool, kb: bool, grey: bool) -> ButtonClass {
     btn_class(move |h, pr| {
-        if grey { return btn_style(Some(Background::Color(Color::TRANSPARENT)), Color::TRANSPARENT, 0.0, 3.0, Some(p.text_disabled)); }
+        if grey { return btn_style(Some(Background::Color(Color::TRANSPARENT)), Color::TRANSPARENT, 0.0, p.radius_s, Some(p.text_disabled)); }
         let emp = act || kb || pr;
-        let (bg, bw, bc) = if p.is_dark {
-            if emp { (vgrad(&[(0.0, p.accent(0.36)), (0.45, p.accent(0.28)), (1.0, p.accent(0.20))]), 1.0, p.accent(0.78)) }
-            else if h { (Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.09)), 1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.20)) }
-            else { (Background::Color(Color::TRANSPARENT), 0.0, Color::TRANSPARENT) }
-        } else if emp {
-            let (s0, s1, s2) = aero_palette::CONTROL_HOVER_STOPS_RGB;
-            (vgrad(&[(0.0, rgb8(s0)), (0.45, rgb8(s1)), (1.0, rgb8(s2))]), 1.0, rgb8(aero_palette::CONTROL_HOVER_BORDER_RGB))
+        let (bg, bw, bc) = if emp {
+            let top = if p.is_dark { p.shade(p.col2_bg, 0.36, 1.0) } else { p.shade(p.col3_bg, 0.14, 1.0) };
+            let mid = if p.is_dark { p.shade(p.col2_bg, 0.28, 1.0) } else { p.shade(p.col3_bg, 0.28, 1.0) };
+            let bot = if p.is_dark { p.shade(p.col2_bg, 0.20, 1.0) } else { p.shade(p.col3_bg, 0.38, 1.0) };
+            (vgrad(&[(0.0, top), (0.45, mid), (1.0, bot)]), 1.0, p.input_border_focus)
         } else if h {
-            (vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.75)), (0.90, rgb8_rgba(aero_palette::LIST_HOVER_FILL_RGB, 0.85)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.85))]), 1.0, rgb8(aero_palette::LIST_HOVER_BORDER_RGB))
+            let top = mix_color(p.hover_bg, p.col3_bg, if p.is_dark { 0.15 } else { 0.45 }, 1.0);
+            (vgrad(&[(0.0, top), (0.90, p.hover_bg), (1.0, top)]), 1.0, p.hover_border)
         } else { (Background::Color(Color::TRANSPARENT), 0.0, Color::TRANSPARENT) };
-        btn_style(Some(bg), bc, bw, 3.0, Some(p.text_primary))
+        btn_style(Some(bg), bc, bw, p.radius_s, Some(p.text_primary))
     })
 }
 
 pub fn result_row_style(p: AeroPalette, sel: bool) -> ButtonClass {
     btn_class(move |h, pr| {
         let (bg, bw, bc) = if !(h || sel || pr) { (Background::Color(Color::TRANSPARENT), 0.0, Color::TRANSPARENT) }
-            else if p.is_dark { (vgrad(&[(0.0, p.accent(if pr { 0.36 } else { 0.24 })), (1.0, p.accent(if pr { 0.26 } else { 0.16 }))]), 1.0, p.accent(0.65)) }
-            else { let h0 = rgb8(aero_palette::CONTROL_HOVER_STOPS_RGB.0); (vgrad(&[(0.0, h0), (0.55, rgb8(aero_palette::LIST_HOVER_FILL_RGB)), (1.0, h0)]), 1.0, rgb8(aero_palette::LIST_HOVER_BORDER_RGB)) };
-        btn_style(Some(bg), bc, bw, 3.0, Some(p.text_primary))
+            else if pr { (Background::Color(p.pressed_bg), 1.0, p.input_border_focus) }
+            else {
+                let fill = if sel { p.selected_bg } else { p.hover_bg };
+                let top = mix_color(fill, p.col3_bg, if p.is_dark { 0.15 } else { 0.35 }, 1.0);
+                (vgrad(&[(0.0, top), (0.55, fill), (1.0, top)]), 1.0, p.hover_border)
+            };
+        btn_style(Some(bg), bc, bw, p.radius_s, Some(p.text_primary))
     })
 }
 
@@ -152,109 +169,117 @@ fn power_btn(p: AeroPalette, dest: bool, foc: bool, rad: Radius, tile: bool) -> 
     })
 }
 
-fn light_control_btn(h: bool, pr: bool, rest_border: Color) -> ButtonStyle {
+fn control_btn(p: AeroPalette, h: bool, pr: bool) -> ButtonStyle {
     let (bg, bc) = if pr {
-        let (p0, p1, p2, p3) = aero_palette::CONTROL_PRESSED_STOPS_RGB;
-        (vgrad(&[(0.0, rgb8(p0)), (0.45, rgb8(p1)), (0.50, rgb8(p2)), (1.0, rgb8(p3))]), rgb8(aero_palette::CONTROL_PRESSED_BORDER_RGB))
+        let bg = if p.is_dark { Background::Color(p.pressed_bg) } else {
+            vgrad(&[(0.0, p.shade(p.col3_bg, 0.18, 1.0)), (0.45, p.shade(p.col3_bg, 0.32, 1.0)), (0.50, p.shade(p.col3_bg, 0.44, 1.0)), (1.0, p.shade(p.col3_bg, 0.58, 1.0))])
+        };
+        (bg, p.input_border_focus)
     } else if h {
-        let (h0, h1, h2) = aero_palette::CONTROL_HOVER_STOPS_RGB;
-        (vgrad(&[(0.0, rgb8(h0)), (0.45, rgb8(h1)), (1.0, rgb8(h2))]), rgb8(aero_palette::CONTROL_HOVER_BORDER_RGB))
+        let bg = if p.is_dark { Background::Color(p.hover_bg) } else {
+            vgrad(&[(0.0, p.shade(p.col3_bg, 0.10, 1.0)), (0.45, p.shade(p.col3_bg, 0.24, 1.0)), (1.0, p.shade(p.col3_bg, 0.34, 1.0))])
+        };
+        (bg, p.hover_border)
+    } else if p.is_dark {
+        (Background::Color(p.col2_bg), p.divider)
     } else {
         let (r0, r1, r2) = aero_palette::CONTROL_REST_STOPS_RGB;
-        (vgrad(&[(0.0, rgb8(r0)), (0.45, rgb8(r1)), (1.0, rgb8(r2))]), rest_border)
+        (vgrad(&[(0.0, rgb8(r0)), (0.45, rgb8(r1)), (1.0, rgb8(r2))]), rgb8(aero_palette::CONTROL_REST_BORDER_RGB))
     };
-    btn_style(Some(bg), bc, 1.0, 3.0, Some(rgb8(aero_palette::TEXT_CONTROL_RGB)))
+    btn_style(Some(bg), bc, 1.0, p.radius_s, Some(p.text_primary))
 }
 
 pub fn settings_pill_btn_style(p: AeroPalette, sel: bool) -> ButtonClass {
-    btn_class(move |h, pr| {
-        if p.is_dark {
-            let (bg, bc) = if pr || sel { (p.accent(0.34), p.accent(0.80)) } else if h { (Color::from_rgba(1.0, 1.0, 1.0, 0.14), Color::from_rgba(1.0, 1.0, 1.0, 0.32)) } else { (Color::from_rgba(1.0, 1.0, 1.0, 0.06), Color::from_rgba(1.0, 1.0, 1.0, 0.20)) };
-            return btn_style(Some(Background::Color(bg)), bc, 1.0, 3.0, Some(p.text_primary));
-        }
-        light_control_btn(sel || h, pr, rgb8(aero_palette::CONTROL_REST_BORDER_RGB))
-    })
+    btn_class(move |h, pr| control_btn(p, sel || h, pr))
 }
 
 pub fn settings_glass_pane_style(p: AeroPalette) -> ContainerClass<'static> {
-    let bg = if p.is_dark { vgrad(&[(0.0, Color::from_rgba(0.13, 0.16, 0.20, 0.62)), (1.0, Color::from_rgba(0.09, 0.11, 0.14, 0.70))]) }
-        else { vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.50)), (0.5, Color::from_rgba(0.95, 0.97, 1.0, 0.56)), (1.0, Color::from_rgba(0.90, 0.94, 0.98, 0.62))]) };
-    ui::box_class(Some(bg), p.card_dark_border, 1.0, 4.0)
+    let top = Color::from_rgba(p.col3_bg.r, p.col3_bg.g, p.col3_bg.b, if p.is_dark { 0.86 } else { 0.62 });
+    let bot = Color::from_rgba(p.col2_bg.r, p.col2_bg.g, p.col2_bg.b, if p.is_dark { 0.92 } else { 0.72 });
+    ui::box_class(Some(vgrad(&[(0.0, top), (1.0, bot)])), p.card_dark_border, 1.0, p.radius_s + 1.0)
 }
 pub fn settings_header_bar_style(p: AeroPalette) -> ContainerClass<'static> {
     ContainerClass::custom(move |_| {
-        let (bg, bc, sa) = if p.is_dark { (vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.14)), (0.48, Color::from_rgba(1.0, 1.0, 1.0, 0.07)), (0.50, p.accent(0.20)), (1.0, p.accent(0.10))]), Color::from_rgba(1.0, 1.0, 1.0, 0.22), 0.10) }
-            else { (vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.92)), (0.48, Color::from_rgba(0.93, 0.97, 1.0, 0.80)), (0.50, Color::from_rgba(0.80, 0.89, 0.98, 0.74)), (1.0, Color::from_rgba(0.72, 0.84, 0.96, 0.70))]), Color::from_rgba(0.40, 0.55, 0.72, 0.55), 0.55) };
-        container::Style { shadow: Shadow { color: Color::from_rgba(1.0, 1.0, 1.0, sa), offset: Vector::new(0.0, 1.0), blur_radius: 0.0 }, ..box_style(Some(bg), bc, 1.0, 4.0) }
+        let bg = vgrad(&[
+            (0.0, Color::from_rgba(p.col3_bg.r, p.col3_bg.g, p.col3_bg.b, if p.is_dark { 0.92 } else { 0.94 })),
+            (0.48, Color::from_rgba(p.col2_bg.r, p.col2_bg.g, p.col2_bg.b, if p.is_dark { 0.88 } else { 0.86 })),
+            (1.0, p.shade(p.col2_bg, if p.is_dark { 0.14 } else { 0.10 }, if p.is_dark { 0.88 } else { 0.80 })),
+        ]);
+        let sa = if p.is_dark { 0.10 } else { 0.55 };
+        container::Style { shadow: Shadow { color: Color::from_rgba(1.0, 1.0, 1.0, sa), offset: Vector::new(0.0, 1.0), blur_radius: 0.0 }, ..box_style(Some(bg), p.divider, 1.0, p.radius_s + 1.0) }
     })
 }
 pub fn settings_card_style(p: AeroPalette) -> ContainerClass<'static> {
     ContainerClass::custom(move |_| {
-        let (bg, bc, sa) = if p.is_dark { (vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.07)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.035))]), Color::from_rgba(1.0, 1.0, 1.0, 0.16), 0.08) }
-            else { (vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.78)), (1.0, Color::from_rgba(0.95, 0.97, 1.0, 0.66))]), Color::from_rgba(0.45, 0.58, 0.72, 0.45), 0.70) };
-        container::Style { shadow: Shadow { color: Color::from_rgba(1.0, 1.0, 1.0, sa), offset: Vector::new(0.0, 1.0), blur_radius: 0.0 }, ..box_style(Some(bg), bc, 1.0, 5.0) }
+        let bg = vgrad(&[
+            (0.0, Color::from_rgba(p.col3_bg.r, p.col3_bg.g, p.col3_bg.b, if p.is_dark { 0.84 } else { 0.86 })),
+            (1.0, Color::from_rgba(p.col2_bg.r, p.col2_bg.g, p.col2_bg.b, if p.is_dark { 0.78 } else { 0.74 })),
+        ]);
+        let sa = if p.is_dark { 0.08 } else { 0.70 };
+        container::Style { shadow: Shadow { color: Color::from_rgba(1.0, 1.0, 1.0, sa), offset: Vector::new(0.0, 1.0), blur_radius: 0.0 }, ..box_style(Some(bg), p.divider, 1.0, p.radius_m - 1.0) }
     })
 }
 pub fn settings_segment_track_style(p: AeroPalette) -> ContainerClass<'static> {
-    let (bg, bc) = if p.is_dark { (Color::from_rgba(0.0, 0.0, 0.0, 0.30), Color::from_rgba(1.0, 1.0, 1.0, 0.18)) } else { (Color::from_rgba(0.30, 0.42, 0.56, 0.14), Color::from_rgba(0.40, 0.52, 0.66, 0.50)) };
-    ui::box_class(Some(Background::Color(bg)), bc, 1.0, 5.0)
+    let bg = Color::from_rgba(p.col2_bg.r, p.col2_bg.g, p.col2_bg.b, if p.is_dark { 0.90 } else { 0.80 });
+    ui::box_class(Some(Background::Color(bg)), p.divider, 1.0, p.radius_m - 1.0)
 }
 pub fn settings_segment_style(p: AeroPalette, sel: bool) -> ButtonClass {
     btn_class(move |h, pr| {
-        let bg = if sel { Some(if p.is_dark { Background::Color(p.accent(if pr { 0.62 } else { 0.50 })) } else { vgrad(&[(0.0, Color::from_rgb8(0xF4, 0xFB, 0xFF)), (0.46, Color::from_rgb8(0xCF, 0xEA, 0xFC)), (0.50, Color::from_rgb8(0xA9, 0xD8, 0xF6)), (1.0, Color::from_rgb8(0xC6, 0xE7, 0xFB))]) }) }
-            else if pr { Some(Background::Color(if p.is_dark { Color::from_rgba(1.0, 1.0, 1.0, 0.18) } else { Color::from_rgba(0.66, 0.82, 0.95, 0.70) })) }
-            else if h { Some(vgrad(&[(0.0, Color::from_rgba(1.0, 1.0, 1.0, if p.is_dark { 0.20 } else { 0.98 })), (1.0, Color::from_rgba(0.86, 0.94, 1.0, if p.is_dark { 0.10 } else { 0.86 }))])) } else { None };
-        let bc = if sel { if p.is_dark { p.accent(0.95) } else { Color::from_rgb8(0x2F, 0x7C, 0xB8) } }
-            else if h { if p.is_dark { Color::from_rgba(1.0, 1.0, 1.0, 0.36) } else { Color::from_rgba(0.30, 0.55, 0.78, 0.60) } } else { Color::TRANSPARENT };
-        let tc = if sel && !p.is_dark { Color::from_rgb8(0x06, 0x2A, 0x4A) } else { p.text_primary };
-        ButtonStyle { text_color: Some(tc), ..btn_style(bg, bc, 1.0, 3.0, Some(p.text_primary)) }
+        let bg = if sel {
+            Some(if p.is_dark {
+                Background::Color(if pr { p.pressed_bg } else { p.selected_bg })
+            } else {
+                vgrad(&[(0.0, p.shade(p.col3_bg, 0.10, 1.0)), (0.46, p.shade(p.col3_bg, 0.24, 1.0)), (0.50, p.shade(p.col3_bg, 0.36, 1.0)), (1.0, p.shade(p.col3_bg, 0.26, 1.0))])
+            })
+        } else if pr { Some(Background::Color(p.pressed_bg)) }
+        else if h { Some(Background::Color(p.hover_bg)) } else { None };
+        let bc = if sel { p.input_border_focus } else if h { p.hover_border } else { Color::TRANSPARENT };
+        btn_style(bg, bc, 1.0, p.radius_s, Some(p.text_primary))
     })
 }
 pub fn settings_bare_btn_style() -> ButtonClass { btn_class(|_, _| btn_style(None, Color::TRANSPARENT, 0.0, 10.0, None)) }
 pub fn settings_switch_track_style(p: AeroPalette, on: bool) -> ContainerClass<'static> {
-    let (bg, bc) = if on { (vgrad(&[(0.0, Color::from_rgb8(0x2E, 0x7F, 0xBE)), (0.5, Color::from_rgb8(0x4C, 0xA6, 0xDE)), (1.0, Color::from_rgb8(0x7C, 0xC6, 0xF0))]), Color::from_rgb8(0x1F, 0x5F, 0x93)) }
-        else if p.is_dark { (vgrad(&[(0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.40)), (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.12))]), Color::from_rgba(1.0, 1.0, 1.0, 0.34)) }
-        else { (vgrad(&[(0.0, Color::from_rgb8(0xC9, 0xD1, 0xD9)), (1.0, Color::from_rgb8(0xEE, 0xF2, 0xF6))]), Color::from_rgb8(0x7E, 0x8A, 0x96)) };
+    let (bg, bc) = if on {
+        (vgrad(&[(0.0, p.shade(p.col3_bg, 0.85, 1.0)), (0.5, p.shade(p.col3_bg, 0.72, 1.0)), (1.0, p.shade(p.col3_bg, 0.55, 1.0))]), p.input_border_focus)
+    } else {
+        (vgrad(&[(0.0, p.col2_bg), (1.0, p.col3_bg)]), p.divider)
+    };
     ui::box_class(Some(bg), bc, 1.0, 10.0)
 }
-pub fn settings_switch_knob_style(_: AeroPalette) -> ContainerClass<'static> {
-    ContainerClass::custom(|_| container::Style {
+pub fn settings_switch_knob_style(p: AeroPalette) -> ContainerClass<'static> {
+    ContainerClass::custom(move |_| container::Style {
         shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.30), offset: Vector::new(0.0, 1.0), blur_radius: 2.0 },
-        ..box_style(Some(vgrad(&[(0.0, Color::WHITE), (0.5, Color::from_rgb8(0xF2, 0xF6, 0xFA)), (1.0, Color::from_rgb8(0xD5, 0xDE, 0xE7))])), Color::from_rgba(0.20, 0.28, 0.36, 0.70), 1.0, 7.0)
+        ..box_style(Some(vgrad(&[(0.0, Color::WHITE), (1.0, mix_color(Color::WHITE, p.divider, 0.45, 1.0))])), p.divider, 1.0, 7.0)
     })
 }
 
 pub fn settings_shortcut_row_style(p: AeroPalette, enabled: bool) -> ContainerClass<'static> {
-    let (bg, bc) = if p.is_dark {
-        (Color::from_rgba(1.0, 1.0, 1.0, if enabled { 0.06 } else { 0.025 }), Color::from_rgba(1.0, 1.0, 1.0, if enabled { 0.14 } else { 0.08 }))
-    } else {
-        (Color::from_rgba(1.0, 1.0, 1.0, if enabled { 0.72 } else { 0.42 }), Color::from_rgba(0.42, 0.54, 0.68, if enabled { 0.36 } else { 0.22 }))
-    };
-    ui::box_class(Some(Background::Color(bg)), bc, 1.0, 4.0)
+    let bg = Color::from_rgba(p.col3_bg.r, p.col3_bg.g, p.col3_bg.b, if enabled { 0.82 } else { 0.45 });
+    let bc = Color::from_rgba(p.divider.r, p.divider.g, p.divider.b, if enabled { 0.90 } else { 0.45 });
+    ui::box_class(Some(Background::Color(bg)), bc, 1.0, p.radius_s + 1.0)
 }
 pub fn settings_badge_style(p: AeroPalette) -> ContainerClass<'static> {
-    let (bg, bc) = if p.is_dark { (p.accent(0.22), p.accent(0.45)) } else { (Color::from_rgba(0.24, 0.52, 0.78, 0.13), Color::from_rgba(0.24, 0.52, 0.78, 0.35)) };
-    ui::box_class(Some(Background::Color(bg)), bc, 1.0, 3.0)
+    ui::box_class(Some(Background::Color(p.hover_bg)), p.hover_border, 1.0, p.radius_s)
 }
 pub fn settings_editor_box_style(p: AeroPalette) -> ContainerClass<'static> {
-    let (bg, bc) = if p.is_dark { (Color::from_rgba(0.0, 0.0, 0.0, 0.24), p.accent(0.45)) } else { (Color::from_rgba(0.92, 0.96, 1.0, 0.78), Color::from_rgba(0.24, 0.50, 0.74, 0.48)) };
-    ui::box_class(Some(Background::Color(bg)), bc, 1.0, 5.0)
+    let bg = Color::from_rgba(p.col2_bg.r, p.col2_bg.g, p.col2_bg.b, 0.92);
+    ui::box_class(Some(Background::Color(bg)), p.hover_border, 1.0, p.radius_m - 1.0)
 }
 pub fn settings_icon_btn_style(p: AeroPalette, enabled: bool) -> ButtonClass {
     btn_class(move |h, pr| {
-        if !enabled { return btn_style(None, Color::TRANSPARENT, 0.0, 3.0, Some(p.text_disabled)); }
-        if p.is_dark {
-            let (bg, bc) = if pr { (p.accent(0.40), p.accent(0.80)) } else if h { (Color::from_rgba(1.0, 1.0, 1.0, 0.14), Color::from_rgba(1.0, 1.0, 1.0, 0.30)) } else { (Color::from_rgba(1.0, 1.0, 1.0, 0.05), Color::from_rgba(1.0, 1.0, 1.0, 0.16)) };
-            return btn_style(Some(Background::Color(bg)), bc, 1.0, 3.0, Some(p.text_primary));
-        }
-        light_control_btn(h, pr, Color::from_rgba(0.44, 0.50, 0.56, 0.55))
+        if !enabled { return btn_style(None, Color::TRANSPARENT, 0.0, p.radius_s, Some(p.text_disabled)); }
+        control_btn(p, h, pr)
     })
 }
 pub fn settings_danger_btn_style(p: AeroPalette) -> ButtonClass {
     btn_class(move |h, pr| {
-        let (bg, bc, tc) = if pr { (Background::Color(Color::from_rgba(0.82, 0.22, 0.20, 0.36)), Color::from_rgba(0.86, 0.26, 0.24, 0.80), if p.is_dark { Color::WHITE } else { Color::from_rgb8(0x7A, 0x12, 0x12) }) }
-            else if h { (Background::Color(Color::from_rgba(0.88, 0.26, 0.24, 0.22)), Color::from_rgba(0.82, 0.24, 0.22, 0.65), if p.is_dark { Color::from_rgb8(0xFF, 0xB8, 0xB4) } else { Color::from_rgb8(0x8A, 0x16, 0x16) }) }
-            else { (Background::Color(Color::TRANSPARENT), Color::TRANSPARENT, p.text_secondary) };
-        btn_style(Some(bg), bc, if h || pr { 1.0 } else { 0.0 }, 3.0, Some(tc))
+        let (bg, bc, tc) = if pr {
+            (Background::Color(mix_color(p.col3_bg, p.destructive, 0.36, 1.0)), p.destructive, p.text_primary)
+        } else if h {
+            (Background::Color(mix_color(p.col3_bg, p.destructive, 0.20, 1.0)), mix_color(p.col3_bg, p.destructive, 0.70, 1.0), p.destructive)
+        } else {
+            (Background::Color(Color::TRANSPARENT), Color::TRANSPARENT, p.text_secondary)
+        };
+        btn_style(Some(bg), bc, if h || pr { 1.0 } else { 0.0 }, p.radius_s, Some(tc))
     })
 }
