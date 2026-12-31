@@ -120,9 +120,9 @@ window.ox:not(.ox-dialog):backdrop { background-color: transparent; }
  * accent-derived, scoped to window.ox. */
 window.ox paned.workspace > separator,
 window.ox paned.workspace > separator:backdrop {
-  background-color: mix(#f8fafb, @accent_color, 0.09);
+  background-color: @sidebar_bg_color;
   background-image: none;
-  border-right: 1px solid alpha(mix(@accent_color, #ffffff, 0.55), 0.45);
+  border-right: 1px solid @headerbar_border_color_color;
   box-shadow: none;
 }
 window.ox paned.workspace > separator:hover,
@@ -138,12 +138,12 @@ window.ox paned.address-search > separator:backdrop {
   border: none;
   box-shadow: none;
 }
-window.ox paned.pane-split > separator { background-color: alpha(mix(@accent_color, #ffffff, 0.55), 0.55); background-image: none; }
+window.ox paned.pane-split > separator { background-color: @headerbar_border_color_color; background-image: none; }
 window.ox paned.pane-split > separator:hover { background-color: alpha(@accent_color, 0.55); }
 window.ox .sidebar .side-separator,
 window.ox .sidebar paned > separator,
 window.ox .commandbar separator.vertical {
-  background-color: alpha(mix(@accent_color, #ffffff, 0.55), 0.45);
+  background-color: @headerbar_border_color_color;
 }
 
 /* Selected / focused file rows: OpenXplorer draws its keyboard focus ring as a
@@ -191,8 +191,8 @@ window.ox:not(.ox-dialog) .ox-titlebar:backdrop {
 @media (prefers-color-scheme: dark) {
   window.ox paned.workspace > separator,
   window.ox paned.workspace > separator:backdrop {
-    background-color: mix(#191919, @accent_color, 0.10);
-    border-right-color: alpha(mix(@accent_color, #000000, 0.30), 0.60);
+    background-color: @sidebar_bg_color;
+    border-right-color: @headerbar_border_color_color;
   }
   window.ox paned.workspace > separator:hover,
   window.ox paned.workspace > separator.keyboard-focus {

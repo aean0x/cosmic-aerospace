@@ -44,9 +44,9 @@ in
       hinting = { enable = lib.mkDefault true; autohint = lib.mkDefault false; style = lib.mkDefault "slight"; };
       subpixel = { rgba = lib.mkDefault cfg.fonts.subpixelOrder; lcdfilter = lib.mkDefault "default"; };
       defaultFonts = {
-        sansSerif = lib.mkDefault [ "Segoe UI" "Noto Sans" ];
+        sansSerif = lib.mkDefault [ common.fonts.ui "Noto Sans" ];
         serif = lib.mkDefault [ "Liberation Serif" "DejaVu Serif" ];
-        monospace = lib.mkDefault [ "Cascadia Mono" "Liberation Mono" "DejaVu Sans Mono" ];
+        monospace = lib.mkDefault [ common.fonts.mono "Liberation Mono" "DejaVu Sans Mono" ];
       };
       localConf = lib.mkDefault common.fontconfigConf;
     };

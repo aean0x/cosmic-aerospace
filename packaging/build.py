@@ -187,6 +187,10 @@ def stage_release(src_root: Path, bin_dir: Path, stage: Path, version: str, libs
     ], cwd=REPO)
 
     shutil.copytree(REPO / "packaging/rootfs", stage, dirs_exist_ok=True, symlinks=True)
+    libexec_dst = stage / "usr/lib/aerospace/libexec"
+    libexec_dst.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(REPO / "scripts/qt-aero-accent.awk", libexec_dst / "qt-aero-accent.awk")
+    os.chmod(libexec_dst / "qt-aero-accent.awk", 0o644)
 
     if libs_dir is not None:
         if not (libs_dir / "libdisplay-info.so.3").is_file():
