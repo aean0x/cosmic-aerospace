@@ -42,7 +42,7 @@ Key structural wins:
 | `cosmic-comp/0007-upstream-workarea-on-exclusive-zone-change` | 19 | 1 | 1 (`+5/-2`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0008-aero-glass-blur-and-shaders` | 4,248 | 60 | 10 (`+1,477/-399`) | 3 (`+1,737`) | High | Isolated module + wait on blur hook |
 | `cosmic-comp/0009-aero-window-and-layer-glass-frames` | 5,508 | 105 | 14 (`+1,512/-362`) | 3 (`+2,533`) | High | Isolated module + wait on SSD/frame hook |
-| `cosmic-comp/0010-aero-window-animations-and-minimize` | 2,300 | 60 | 12 (`+599/-131`) | 3 (`+998`) | Med | Isolated module + wait on anim/rect hook |
+| `cosmic-comp/0010-aero-window-animations-and-minimize` | 2,285 | 59 | 12 (`+593/-131`) | 3 (`+998`) | Med | Isolated module + wait on anim/rect hook |
 | `cosmic-comp/0011-aero-peek` | 1,027 | 10 | 4 (`+88/-27`) | 1 (`+829`) | Low | Isolated module + propose peek protocol |
 | `smithay/0001-output-logical-size-ceil` | 44 | 4 | 2 (`+4/-4`) | — | Low | Pure upstream PR (`Smithay/smithay`) |
 | `cosmic-panel/0001-upstream-panel-popup-and-dmabuf-fixes` | 512 | 23 | 10 (`+208/-87`) | — | Med | Pure upstream PRs (5 fixes) |
