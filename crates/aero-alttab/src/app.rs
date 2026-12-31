@@ -410,13 +410,18 @@ impl cosmic::Application for AeroAltTab {
     fn core_mut(&mut self) -> &mut app::Core { &mut self.core }
 
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
-        let accent = system_accent_rgb(cosmic::theme::active().cosmic());
+        let accent = system_accent_rgb(live_system_theme().cosmic());
         let locales = cosmic::desktop::fde::get_languages_from_env();
-        (Self { core, tx: None, windows: HashMap::new(), locales, icon_names: HashMap::new(), icon_handles: HashMap::new(), mru: Mru::default(), focused: None, overlay: None, hovered: None, peek: AltTabPeekState::default(), peek_dwell_seq: 0, thumbnails: HashMap::new(), accent }, Task::none())
+        (Self { core, tx: None, windows: HashMap::new(), locales, icon_names: HashMap::new(), icon_handles: HashMap::new(), mru: Mru::default(), focused: None, overlay: None, hovered: None, peek: AltTabPeekState::default(), peek_dwell_seq: 0, thumbnails: HashMap::new(), accent }, sync_live_theme_task())
     }
 
     fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
         self.accent = system_accent_rgb(t);
+        Task::none()
+    }
+
+    fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
+        self.accent = system_accent_rgb(live_system_theme().cosmic());
         Task::none()
     }
 

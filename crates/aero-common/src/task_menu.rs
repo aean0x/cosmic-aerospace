@@ -4,15 +4,14 @@
 use std::rc::Rc;
 
 use cosmic::iced::advanced::text::{Ellipsize, EllipsizeHeightLimit};
-use cosmic::iced::{Alignment, Background, Color, Length, Limits};
+use cosmic::iced::{Alignment, Length, Limits};
 use cosmic::theme::{self, Button, Svg};
 use cosmic::widget::{
-    self, button, container, divider, icon, menu::menu_column::MenuColumn, row, svg, text,
+    self, button, container, icon, menu::menu_column::MenuColumn, row, svg, text,
 };
 use cosmic::Element;
 
-use crate::ui;
-
+use crate::theme as aero_theme;
 pub const TASK_MENU_WIDTH: f32 = 300.0;
 const MENU_CARD_PAD: f32 = 4.0;
 const DIVIDER_HEIGHT: f32 = 1.0;
@@ -139,34 +138,29 @@ impl<M: Clone + 'static> TaskMenu<M> {
         };
         if !self.launch.is_empty() {
             content = push_entries(content, self.launch);
-            content = content.push(divider::horizontal::light());
+            content = content.push(aero_theme::theme_hline());
         }
         if !self.windows.is_empty() {
             content = push_entries(content, self.windows);
-            content = content.push(divider::horizontal::light());
+            content = content.push(aero_theme::theme_hline());
         }
         if !self.window_actions.is_empty() {
             content = push_entries(content, self.window_actions);
-            content = content.push(divider::horizontal::light());
+            content = content.push(aero_theme::theme_hline());
         }
         if let Some(pin) = self.pin {
             content = content.push(menu_button(pin));
         }
         if let Some(quit) = self.quit {
             if has_windows {
-                content = content.push(divider::horizontal::light());
+                content = content.push(aero_theme::theme_hline());
             }
             content = content.push(menu_button(quit));
         }
         let card = container(content)
             .width(Length::Fill)
             .padding(MENU_CARD_PAD)
-            .class(ui::box_class(
-                Some(Background::Color(Color::WHITE)),
-                Color::from_rgb8(75, 100, 120),
-                1.0,
-                4.0,
-            ));
+            .class(aero_theme::popup_card_class(6.0));
         widget::autosize::autosize(card, id)
             .limits(
                 Limits::NONE

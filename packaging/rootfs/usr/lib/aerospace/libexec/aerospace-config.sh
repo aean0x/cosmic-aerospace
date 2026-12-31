@@ -203,8 +203,8 @@ write_config() {
   install_theme_v2
   install_accent_palettes
 
-  write_file "$CFG/com.system76.CosmicTheme.Mode/v1/auto_switch" 'false'
-  write_file "$CFG/com.system76.CosmicTheme.Mode/v1/is_dark" 'false'
+  seed_file_if_unset "$CFG/com.system76.CosmicTheme.Mode/v1/auto_switch" 'false'
+  seed_file_if_unset "$CFG/com.system76.CosmicTheme.Mode/v1/is_dark" 'false'
   write_file "$CFG/com.system76.CosmicTk/v1/apply_theme_global" 'true'
   write_file "$CFG/com.system76.CosmicTk/v1/show_minimize" 'false'
   write_file "$CFG/com.system76.CosmicTk/v1/show_maximize" 'false'
@@ -222,7 +222,7 @@ write_config() {
   write_file "$CFG/com.system76.CosmicPanel.Panel/v1/keyboard_interactivity" 'None'
   write_file "$CFG/com.system76.CosmicPanel.Panel/v1/size" 'Custom(40)'
   write_file "$CFG/com.system76.CosmicPanel.Panel/v1/output" 'All'
-  write_file "$CFG/com.system76.CosmicPanel.Panel/v1/background" 'Light'
+  write_file "$CFG/com.system76.CosmicPanel.Panel/v1/background" 'ThemeDefault'
   write_file "$CFG/com.system76.CosmicPanel.Panel/v1/size_wings" 'Some((None, Some(XS)))'
   write_file "$CFG/com.system76.CosmicPanel.Panel/v1/expand_to_edges" 'true'
   write_file "$CFG/com.system76.CosmicPanel.Panel/v1/padding_override" 'Some(0)'

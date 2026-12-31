@@ -144,6 +144,7 @@ pub struct AeroClock {
     notifications: Vec<notifications::Notification>,
     notifications_tx: Option<tokio::sync::mpsc::Sender<notifications::Input>>,
     do_not_disturb: bool,
+    is_dark: bool,
     hovered: bool, pressed: bool,
 }
 
@@ -173,43 +174,38 @@ impl AeroClock {
         Some(sized.size(16).into())
     }
 
-    fn notification_item(n: &notifications::Notification) -> Element<'_, Message> {
-        let (navy, ink, muted) = (
-            Color::from_rgb8(0, 51, 153),
-            Color::from_rgb8(34, 34, 34),
-            Color::from_rgb8(90, 102, 112),
-        );
-        let mut meta_items: Vec<Element<'_, Message>> = Vec::new();
+    fn notification_item<'a>(&self, n: &'a notifications::Notification, p: PopupColors) -> Element<'a, Message> {
+        let mut meta_items: Vec<Element<'a, Message>> = Vec::new();
         if let Some(icon) = Self::notification_icon(&n.app_icon) { meta_items.push(icon); }
-        meta_items.push(ui::txt1(&n.app_name, 11.5, navy, true, true));
-        meta_items.push(ui::txt1(n.age_label(), 11.0, muted, false, false));
-        let mut body_items: Vec<Element<'_, Message>> = vec![row::with_children(meta_items).spacing(4).align_y(Vertical::Center).into()];
-        if !n.summary.is_empty() { body_items.push(ui::txt1(&n.summary, 12.0, ink, true, true)); }
+        meta_items.push(ui::txt1(&n.app_name, 11.5, p.heading, true, true));
+        meta_items.push(ui::txt1(n.age_label(), 11.0, p.text_muted, false, false));
+        let mut body_items: Vec<Element<'a, Message>> = vec![row::with_children(meta_items).spacing(4).align_y(Vertical::Center).into()];
+        if !n.summary.is_empty() { body_items.push(ui::txt1(&n.summary, 12.0, p.text, true, true)); }
         if !n.body.is_empty() {
             body_items.push(
                 widget::text::text(n.body.clone()).size(11.5).font(segoe_ui())
-                    .class(cosmic::theme::Text::Color(ink)).wrapping(Wrapping::Word)
+                    .class(cosmic::theme::Text::Color(p.text)).wrapping(Wrapping::Word)
                     .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(2))).width(Length::Fill).into()
             );
         }
-        let click: Element<'_, Message> = mouse_area(column::with_children(body_items).spacing(1).width(Length::Fill))
+        let click: Element<'a, Message> = mouse_area(column::with_children(body_items).spacing(1).width(Length::Fill))
             .on_press(Message::ActivateNotification(n.id)).into();
         let close = widget::button::custom(widget::icon::from_name("window-close-symbolic").size(13).symbolic(true).icon())
             .padding([2, 2]).on_press(Message::DismissNotification(n.id)).class(cosmic::theme::Button::Text);
         container(row::with_children(vec![click, close.into()]).spacing(4).align_y(Vertical::Center).width(Length::Fill))
             .width(Length::Fill).padding([5, 6])
-            .class(ui::box_class(Some(Background::Color(Color::from_rgb8(248, 251, 255))), Color::from_rgb8(205, 215, 219), 1.0, 3.0))
+            .class(inner_card_class(3.0))
             .into()
     }
 
-    fn notifications_section(&self) -> Element<'_, Message> {
-        let (navy, link) = (Color::from_rgb8(0, 51, 153), Color::from_rgb8(0, 102, 204));
+    fn notifications_section(&self, p: PopupColors) -> Element<'_, Message> {
         let mut rows: Vec<Element<'_, Message>> = Vec::new();
-        let mut header_items: Vec<Element<'_, Message>> = vec![ui::txt("Notifications", 12.5, navy, true), widget::space::horizontal().width(Length::Fill).into()];
+        let mut header_items: Vec<Element<'_, Message>> = vec![ui::txt("Notifications", 12.5, p.heading, true), widget::space::horizontal().width(Length::Fill).into()];
         if !self.notifications.is_empty() {
+            let (link, link_hover) = (p.link, p.link_hover);
             let clear = widget::button::custom(ui::txt("Clear all", 11.5, link, false))
                 .padding([1, 4]).on_press(Message::ClearNotifications)
-                .class(ui::btn_class(move |hov, _| ui::btn_style(None, Color::TRANSPARENT, 0.0, 2.0, Some(if hov { Color::from_rgb8(51, 153, 255) } else { link }))));
+                .class(ui::btn_class(move |hov, _| ui::btn_style(None, Color::TRANSPARENT, 0.0, 2.0, Some(if hov { link_hover } else { link }))));
             header_items.push(clear.into());
         }
         rows.push(row::with_children(header_items).width(Length::Fill).align_y(Vertical::Center).into());
@@ -219,7 +215,7 @@ impl AeroClock {
             ]).align_y(Vertical::Center).into()
         );
         if !self.notifications.is_empty() {
-            let items: Vec<Element<'_, Message>> = self.notifications.iter().rev().map(Self::notification_item).collect();
+            let items: Vec<Element<'_, Message>> = self.notifications.iter().rev().map(|n| self.notification_item(n, p)).collect();
             let list_h = self.notifications.iter().map(|n| 34.0 + if n.summary.is_empty() { 0.0 } else { 16.0 } + if n.body.is_empty() { 0.0 } else { 30.0 }).sum::<f32>()
                 + self.notifications.len().saturating_sub(1) as f32 * 4.0;
             let list = ui::scrollable_list(column::with_children(items).spacing(4).width(Length::Fill))
@@ -238,15 +234,19 @@ impl AeroClock {
     }
 
     fn view_flyout(&self) -> Element<'_, Message> {
-        let hdr = container(ui::txt(self.time_str(true), 22.0, Color::from_rgb8(19, 40, 61), false)).width(Length::Fill).align_x(Horizontal::Center);
+        let p = PopupColors::for_mode(self.is_dark);
+        let hdr = container(ui::txt(self.time_str(true), 22.0, p.text, false)).width(Length::Fill).align_x(Horizontal::Center);
         let cal = calendar(&self.calendar_model, Message::SelectDate, || Message::PrevMonth, || Message::NextMonth, self.first_day());
-        let mut parts: Vec<Element<'_, Message>> = vec![hdr.into(), ui::hline(Color::from_rgb8(214, 229, 245))];
-        parts.push(self.notifications_section());
-        parts.push(ui::hline(Color::from_rgb8(214, 229, 245)));
-        parts.push(cal.into());
+        let parts: Vec<Element<'_, Message>> = vec![
+            hdr.into(),
+            theme_hline(),
+            self.notifications_section(p),
+            theme_hline(),
+            cal.into(),
+        ];
         let card = container(column::with_children(parts).spacing(4).width(Length::Fill))
             .width(Length::Fill).height(Length::Shrink).padding([8, 2, 6, 2])
-            .class(ui::box_class(Some(Background::Color(Color::WHITE)), Color::from_rgb8(75, 100, 120), 1.0, 4.0));
+            .class(popup_card_class(6.0));
         widget::autosize::autosize(card, CLOCK_POPUP_AUTOSIZE_ID.clone())
             .limits(Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(POPUP_MAX_H)).into()
     }
@@ -273,18 +273,21 @@ impl cosmic::Application for AeroClock {
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
         let now = ZonedDateTime::now();
         let today = now.date();
+        let is_dark = live_system_theme().cosmic().is_dark;
         (Self {
             core, now, popup: None, calendar_model: CalendarModel::new(today, today), time_config: CosmicTimeConfig::load(),
             locale: parse_locale_prefs(&detect_system_locale_raw()), panel_height: panel_height_px(),
             notifications: Vec::new(), notifications_tx: None, do_not_disturb: notifications::load_do_not_disturb(),
-            hovered: false, pressed: false,
-        }, cosmic::command::set_theme(win7_light_menu_theme()))
+            is_dark, hovered: false, pressed: false,
+        }, sync_live_theme_task())
     }
-    fn system_theme_update(&mut self, _: &[&'static str], _t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
-        cosmic::command::set_theme(win7_light_menu_theme())
+    fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
+        self.is_dark = t.is_dark;
+        Task::none()
     }
-    fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
-        cosmic::command::set_theme(win7_light_menu_theme())
+    fn system_theme_mode_update(&mut self, _: &[&'static str], mode: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
+        self.is_dark = mode.is_dark;
+        Task::none()
     }
     fn on_close_requested(&self, id: window::Id) -> Option<Message> { Some(Message::PopupClosed(id)) }
     fn on_escape(&mut self) -> app::Task<Message> { ui::destroy_popup(self.popup.take()) }

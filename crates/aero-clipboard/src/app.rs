@@ -2,7 +2,6 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use aero_common::color::aero_palette::{CARD_TITLE_RGB, LIGHT_DIVIDER_RGB};
 use aero_common::prelude::*;
 use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
 
@@ -44,6 +43,7 @@ pub struct AeroClipboard {
     path: std::path::PathBuf,
     popup: Option<window::Id>,
     panel_height: u32,
+    is_dark: bool,
     hovered: bool,
     pressed: bool,
     now: u64,
@@ -56,55 +56,48 @@ impl AeroClipboard {
         }
     }
 
-    fn small_button<'a>(&self, label: &'a str, msg: Message, active: bool) -> Element<'a, Message> {
-        let color = if active { Color::from_rgb8(0, 84, 153) } else { Color::from_rgb8(40, 60, 80) };
+    fn small_button<'a>(&self, label: &'a str, msg: Message, active: bool, p: PopupColors) -> Element<'a, Message> {
+        let color = if active { p.link } else { p.text_muted };
         widget::button::custom(ui::txt(label, 11.5, color, active))
             .padding([1, 6])
-            .class(ui::btn_class(move |hovered, pressed| {
-                let bg = if pressed { Some(Background::Color(Color::from_rgba(0.55, 0.75, 0.95, 0.55))) }
-                    else if hovered { Some(Background::Color(Color::from_rgba(0.70, 0.85, 1.0, 0.45))) } else { None };
-                ui::btn_style(bg, Color::from_rgba(0.35, 0.55, 0.75, if hovered || pressed { 0.7 } else { 0.0 }), 1.0, 3.0, Some(color))
-            }))
+            .class(popup_action_btn_class(active, 3.0))
             .on_press(msg)
             .into()
     }
 
-    fn entry_row<'a>(&'a self, e: &'a history::ClipEntry) -> Element<'a, Message> {
+    fn entry_row<'a>(&'a self, e: &'a history::ClipEntry, p: PopupColors) -> Element<'a, Message> {
         let body = widget::text::text(preview(&e.text, PREVIEW_CHARS)).size(12.5).font(segoe_ui())
             .wrapping(Wrapping::WordOrGlyph).ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(2)))
-            .class(cosmic::theme::Text::Color(ui::rgb8(CARD_TITLE_RGB)));
+            .class(cosmic::theme::Text::Color(p.text));
         let meta = row::with_children(vec![
-            ui::txt(if e.pinned { "Pinned" } else { "Text" }, 10.5, Color::from_rgb8(90, 110, 130), e.pinned),
-            ui::txt(relative_time(e.copied_at, self.now), 10.5, Color::from_rgb8(90, 110, 130), false),
+            ui::txt(if e.pinned { "Pinned" } else { "Text" }, 10.5, p.text_muted, e.pinned),
+            ui::txt(relative_time(e.copied_at, self.now), 10.5, p.text_muted, false),
         ]).spacing(8);
         let text_col = column::with_children(vec![body.into(), meta.into()]).spacing(1).width(Length::Fill);
         let click = widget::button::custom(text_col)
             .width(Length::Fill).padding([3, 4])
-            .class(ui::btn_class(|hovered, pressed| {
-                let bg = if pressed { Some(Background::Color(Color::from_rgba(0.55, 0.75, 0.95, 0.55))) }
-                    else if hovered { Some(Background::Color(Color::from_rgba(0.72, 0.86, 1.0, 0.50))) } else { None };
-                ui::btn_style(bg, Color::from_rgba(0.30, 0.55, 0.80, if hovered || pressed { 0.8 } else { 0.0 }), 1.0, 3.0, None)
-            }))
+            .class(popup_row_btn_class(3.0))
             .on_press(Message::Copy(e.id));
         row::with_children(vec![
             click.into(),
-            self.small_button(if e.pinned { "Unpin" } else { "Pin" }, Message::TogglePin(e.id), e.pinned),
-            self.small_button("✕", Message::Delete(e.id), false),
+            self.small_button(if e.pinned { "Unpin" } else { "Pin" }, Message::TogglePin(e.id), e.pinned, p),
+            self.small_button("✕", Message::Delete(e.id), false, p),
         ]).spacing(2).align_y(Vertical::Center).into()
     }
 
     fn view_flyout(&self) -> Element<'_, Message> {
-        let title = container(ui::txt("Clipboard", 15.0, ui::rgb8(CARD_TITLE_RGB), true)).width(Length::Fill).align_y(Vertical::Center);
-        let header = row::with_children(vec![title.into(), self.small_button("Clear", Message::Clear, false)])
+        let p = PopupColors::for_mode(self.is_dark);
+        let title = container(ui::txt("Clipboard", 15.0, p.text, true)).width(Length::Fill).align_y(Vertical::Center);
+        let header = row::with_children(vec![title.into(), self.small_button("Clear", Message::Clear, false, p)])
             .align_y(Vertical::Center).padding([0, 4]);
         let ordered = self.history.ordered();
         // scrollable ignores Shrink, so size the list from the row count (two-line rows are taller).
         let list_h = ordered.iter().map(|e| if preview(&e.text, PREVIEW_CHARS).chars().count() > 40 || e.text.contains('\n') { 58.0 } else { 42.0 }).sum::<f32>().clamp(48.0, LIST_MAX_H);
         let list: Element<'_, Message> = if ordered.is_empty() {
-            container(ui::txt("No clipboard history yet", 12.5, Color::from_rgb8(90, 110, 130), false))
+            container(ui::txt("No clipboard history yet", 12.5, p.text_muted, false))
                 .width(Length::Fill).padding([18, 6]).align_x(Horizontal::Center).into()
         } else {
-            let rows: Vec<Element<'_, Message>> = ordered.iter().map(|e| self.entry_row(e)).collect();
+            let rows: Vec<Element<'_, Message>> = ordered.iter().map(|e| self.entry_row(e, p)).collect();
             // A plain column: long histories scroll inside the fixed-height scrollable below.
             column::with_children(rows).spacing(2).width(Length::Fill).into()
         };
@@ -113,9 +106,9 @@ impl AeroClipboard {
         } else { list };
         // Fixed content height: the header, divider and card padding add 38 px around the list.
         let card_h = if ordered.len() > 8 { LIST_MAX_H } else if ordered.is_empty() { 48.0 } else { list_h } + 38.0;
-        let card = container(column::with_children(vec![header.into(), ui::hline(ui::rgb8(LIGHT_DIVIDER_RGB)), list.into()]).spacing(4).width(Length::Fill))
+        let card = container(column::with_children(vec![header.into(), theme_hline(), list.into()]).spacing(4).width(Length::Fill))
             .width(Length::Fill).height(Length::Fixed(card_h)).padding([6, 4, 6, 4])
-            .class(ui::light_menu_card_class(4.0));
+            .class(popup_card_class(6.0));
         widget::autosize::autosize(card, POPUP_AUTOSIZE_ID.clone())
             .limits(Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(POPUP_MAX_H)).into()
     }
@@ -132,17 +125,20 @@ impl cosmic::Application for AeroClipboard {
 
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
         let path = history::history_path();
+        let is_dark = live_system_theme().cosmic().is_dark;
         (Self {
             core, history: history::load(&path), path, popup: None, panel_height: panel_height_px(),
-            hovered: false, pressed: false, now: history::now_secs(),
-        }, cosmic::command::set_theme(win7_light_menu_theme()))
+            is_dark, hovered: false, pressed: false, now: history::now_secs(),
+        }, sync_live_theme_task())
     }
 
-    fn system_theme_update(&mut self, _: &[&'static str], _t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
-        cosmic::command::set_theme(win7_light_menu_theme())
+    fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
+        self.is_dark = t.is_dark;
+        Task::none()
     }
-    fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
-        cosmic::command::set_theme(win7_light_menu_theme())
+    fn system_theme_mode_update(&mut self, _: &[&'static str], mode: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
+        self.is_dark = mode.is_dark;
+        Task::none()
     }
     fn on_close_requested(&self, id: window::Id) -> Option<Message> { Some(Message::PopupClosed(id)) }
     fn on_escape(&mut self) -> app::Task<Message> { ui::destroy_popup(self.popup.take()) }

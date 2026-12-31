@@ -26,20 +26,21 @@ pub struct AeroPalette {
 impl AeroPalette {
     pub fn resolve(is_dark: bool, glass_accent: Option<[f32; 3]>) -> Self {
         let (gs, ar) = (glass_overlay_stops(glass_accent), glass_accent.unwrap_or_else(|| SKY_GLASS_PRESET.rgb_f32()));
+        let pc = PopupColors::for_mode(is_dark);
         let pick = |d: Color, l: Color| if is_dark { d } else { l };
         Self {
             is_dark, glass_stops: gs, accent_rgb: ar,
-            col2_bg: pick(Color::from_rgb8(0x1D, 0x23, 0x2C), rgb8(aero_palette::SURFACE_CHROME_TINT_RGB)),
-            col3_bg: pick(Color::from_rgb8(0x16, 0x1B, 0x22), Color::WHITE),
-            search_well_bg: pick(Color::from_rgb8(0x1B, 0x20, 0x28), rgb8(aero_palette::SURFACE_CHROME_TINT_RGB)),
-            input_bg: pick(Color::from_rgb8(0x10, 0x14, 0x1A), Color::WHITE),
+            col2_bg: pc.card_bg,
+            col3_bg: pc.bg,
+            search_well_bg: pc.card_bg,
+            input_bg: pick(Color::from_rgb8(0x10, 0x14, 0x1A), pc.bg),
             input_border_rest: pick(Color::from_rgba(1.0, 1.0, 1.0, 0.22), rgb8(aero_palette::CONTROL_REST_BORDER_RGB)),
             input_border_focus: pick(Color::from_rgb(ar[0], ar[1], ar[2]), rgb8(aero_palette::CONTROL_HOVER_BORDER_RGB)),
-            divider: pick(Color::from_rgba(1.0, 1.0, 1.0, 0.11), rgb8(aero_palette::DIVIDER_GROUPBOX_RGB)),
-            text_primary: pick(Color::from_rgb8(0xF2, 0xF6, 0xFA), Color::BLACK),
-            text_secondary: pick(Color::from_rgb8(0x9B, 0xA8, 0xB8), Color::from_rgb8(0x5A, 0x64, 0x70)),
+            divider: pc.divider,
+            text_primary: pc.text,
+            text_secondary: pc.text_muted,
             text_disabled: pick(Color::from_rgb8(0x66, 0x72, 0x82), rgb8(aero_palette::TEXT_DISABLED_RGB)),
-            heading: pick(Color::from_rgb8(0x74, 0xB8, 0xFC), rgb8(aero_palette::AERO_NAVY_HEADING_RGB)),
+            heading: pc.heading,
             card_dark_border: Color::from_rgba(0.0, 0.0, 0.0, if is_dark { 0.56 } else { 0.27 }),
             card_white_halo: Color::from_rgba(1.0, 1.0, 1.0, if is_dark { 0.16 } else { 0.36 }),
         }
@@ -63,25 +64,10 @@ pub fn aero_tooltip<'a>(content: impl Into<Element<'a, Message>>, tip: impl Into
         })).into()
 }
 
-pub fn theme_divider_hline<'a>() -> Element<'a, Message> {
-    container(widget::space::horizontal().width(Length::Fill)).width(Length::Fill).height(Length::Fixed(1.0))
-        .class(ContainerClass::custom(|t| container::Style { background: Some(Color::from(t.cosmic().background(false).divider).into()), ..Default::default() })).into()
-}
 
 pub fn glass_shadow_label(label: impl Into<String>, size: f32, semibold: bool) -> Element<'static, Message> { ui::shadow_txt1(label.into(), size, semibold, (1.0, 1.0), 0.72, false) }
 pub fn glass_etched_separator() -> Element<'static, Message> { column::with_children(vec![ui::hline(Color::from_rgba(0.0, 0.0, 0.0, 0.30)), ui::hline(Color::from_rgba(1.0, 1.0, 1.0, 0.14))]).spacing(0).into() }
 
-pub fn cosmic_menu_card_style(blur: Option<f32>) -> ContainerClass<'static> {
-    ContainerClass::custom(move |t| {
-        let c = t.cosmic(); let bg = c.background(false);
-        container::Style {
-            background: Some(Color::from(bg.base).into()), text_color: Some(Color::from(bg.on)),
-            border: Border { color: Color::from(bg.divider), width: 1.0, radius: c.corner_radii.radius_s.into() },
-            shadow: blur.map_or_else(Shadow::default, |blur_radius| Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.42), offset: Vector::new(0.0, 4.0), blur_radius }),
-            ..Default::default()
-        }
-    })
-}
 
 pub fn search_input_style(p: AeroPalette) -> TextInputClass {
     let mk = move || cosmic::widget::text_input::Appearance {

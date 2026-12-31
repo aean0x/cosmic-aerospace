@@ -83,7 +83,7 @@ THEMES = {
             "link_button": ("#00000000", "#3399FF22", "#BEE6FD88", "#CCE4FCFF", "#3399FFFF", "#3C7FB1FF", "#CDD7DBFF", "#0066CCFF", "#00000000", "#838383FF", "#8E8F8FFF", "#ADB2B5FF"),
             "list_button": ("#00000000", "#E6ECF5FF", "#98D1EFFF", "#CCE4FCFF", "#0066CCFF", "#3C7FB1FF", "#CDD7DBFF", "#000000FF", "#00000000", "#838383FF", "#AADDFAFF", "#ADB2B5FF"),
             "success": ("#0BD82CFF", "#2EE64AFF", "#0AA822FF", "#2EE64AFF", "#0066CCFF", "#3C7FB1FF", "#000000FF", "#000000FF", "#0BD82C80", "#22222280", "#0BD82CFF", "#0BD82C80"),
-            "text_button": ("#00000000", "#00000000", "#3C7FB13D", "#BEE6FDFF", "#0066CCFF", "#5586A3FF", "#CDD7DBFF", "#000000FF", "#00000000", "#838383FF", "#3C7FB1FF", "#ADB2B5FF"),
+            "text_button": ("#00000000", "#E6ECF5FF", "#3C7FB13D", "#BEE6FDFF", "#0066CCFF", "#5586A3FF", "#CDD7DBFF", "#000000FF", "#00000000", "#838383FF", "#3C7FB1FF", "#ADB2B5FF"),
             "warning": ("#FF9C00FF", "#FFB338FF", "#CC7D00FF", "#FFB338FF", "#0066CCFF", "#3C7FB1FF", "#000000FF", "#000000FF", "#FF9C0080", "#22222280", "#FF9C00FF", "#FF9C0080"),
         },
         "button_div_overrides": {},
@@ -93,42 +93,42 @@ THEMES = {
             "secondary": ("#F1F4FAFF", ("#F0F0F0FF", "#EAF6FDFF", "#98D1EFFF", "#CCE4FCFF", "#0066CCFF", "#3C7FB1FF", "#ABADB3FF", "#000000FF", "#F4F4F480", "#838383FF", "#8E8F8FFF", "#ADB2B5FF"), "#CDD7DBFF", "#000000FF", "#E6EAF6AA"),
         },
         "transparent": {
-            "background": ("D8", {0: "CE", 1: "EB", 2: "F2", 3: "EE", 8: "67"}, "#4B6478B0", "#EBEBEBAA"),
-            "primary": ("E6", {0: "DE", 1: "EB", 2: "F2", 3: "EE", 6: "E6", 8: "70", 10: "E6", 11: "CC"}, "#CFCFCFE6", None),
-            "secondary": ("EB", {0: "E0", 1: "EB", 2: "F2", 3: "EE", 6: "E6", 8: "70", 10: "E6", 11: "CC"}, "#CDD7DBEB", None),
+            "background": ("#FFFFFFFF", {0: "#FFFFFFFF", 1: "#E6ECF5FF", 2: "#98D1EFFF", 3: "#CCE4FCFF", 8: "#F4F4F480"}, "#CDD7DBFF", "#DCE4ECFF"),
+            "primary": ("#F8FAFCFF", {0: "#F8FAFCFF", 1: "#EAF6FDFF", 2: "#98D1EFFF", 3: "#CCE4FCFF", 6: "#CDD7DBFF", 8: "#F4F4F480", 10: "#3C7FB1FF", 11: "#ADB2B5FF"}, "#CDD7DBFF", None),
+            "secondary": ("#F1F4FAFF", {0: "#F0F0F0FF", 1: "#EAF6FDFF", 2: "#98D1EFFF", 3: "#CCE4FCFF", 6: "#CDD7DBFF", 8: "#F4F4F480", 10: "#8E8F8FFF", 11: "#ADB2B5FF"}, "#CDD7DBFF", None),
         },
     },
     "Dark": {
-        "scalars": {"name": '"COSMIC Aerospace Dark"', "is_dark": "true", "accent_text": 'Some("#F4F9FFFF")', "control_tint": 'Some("#2D567EFF")', "shade": '"#00000052"'},
+        "scalars": {"name": '"COSMIC Aerospace Dark"', "is_dark": "true", "accent_text": 'Some("#F4F9FFFF")', "control_tint": 'Some("#2B3544FF")', "shade": '"#00000052"'},
         "palette": (
-            "COSMIC Dark", "#EE6D56FF", "#0BD82CFF", "#FF9C00FF", "#0F1E30FF", "#15283FFF",
-            "#000000FF", "#07101BFF", "#0F1E30FF", "#172E47FF", "#254A73FF", "#2E5C8FFF",
-            "#4A78A8FF", "#7CB4E0FF", "#B2D7F4FF", "#DCEEFBFF", "#FFFFFFFF",
+            "COSMIC Dark", "#EE6D56FF", "#0BD82CFF", "#FF9C00FF", "#181D24FF", "#1F252EFF",
+            "#000000FF", "#10141AFF", "#161B22FF", "#1E252FFF", "#2B3544FF", "#354356FF",
+            "#556378FF", "#8897ACFF", "#B8C4D4FF", "#DCE4EEFF", "#FFFFFFFF",
             "#3AA0FFFF", "#A1C0EBFF", "#E79CFEFF", "#FF9CB1FF", "#EE6D56FF", "#FF9C00FF",
             "#E6DF1BFF", "#0BD82CFF", "#CABAB4FF", "#9B8E8AFF", "#FF9C00FF", "#FEDB40FF",
             "#74B8FCFF", "#CF7DFFFF", "#F93A83FF", "#3E88FFFF",
         ),
         "components": {
-            "accent": ("#3AA0FFFF", "#52B0FFFF", "#267FD4FF", "#2E8CE6FF", "#72C2FFFF", "#3AA0FFFF", "#FFFFFF40", "#000000FF", "#3AA0FF80", "#00000080", "#7CC4FFFF", "#7CC4FF66"),
-            "button": ("#4D88B83D", "#3AA0FF5C", "#2466A68C", "#2E5C8FCC", "#72C2FFFF", "#3AA0FFFF", "#6CA4D438", "#FFFFFFFF", "#4D88B820", "#D2E6F8A6", "#7CB4E066", "#7CB4E033"),
+            "accent": ("#3AA0FFFF", "#52B0FFFF", "#267FD4FF", "#2E8CE6FF", "#72C2FFFF", "#3AA0FFFF", "#FFFFFF33", "#000000FF", "#3AA0FF80", "#00000080", "#7CC4FFFF", "#7CC4FF66"),
+            "button": ("#FFFFFF14", "#FFFFFF22", "#FFFFFF30", "#2E4764CC", "#72C2FFFF", "#3AA0FFFF", "#FFFFFF24", "#F2F6FAFF", "#FFFFFF0A", "#DCE4EEA6", "#FFFFFF38", "#FFFFFF1C"),
             "destructive": ("#EE6D56FF", "#FB9D8BFF", "#D54F36FF", "#FB9D8BFF", "#72C2FFFF", "#3AA0FFFF", "#000000FF", "#000000FF", "#EE6D5680", "#00000080", "#EE6D56FF", "#EE6D5680"),
-            "icon_button": ("#00000000", "#C4E4FF42", "#8CC8FF5C", "#A8D8FF4D", "#F4F9FFFF", "#3AA0FFFF", "#6CA4D438", "#E8F4FFFF", "#00000000", "#B8D6F080", "#FFFFFF80", "#FFFFFF12"),
+            "icon_button": ("#00000000", "#FFFFFF20", "#FFFFFF30", "#FFFFFF28", "#F2F6FAFF", "#3AA0FFFF", "#FFFFFF24", "#F2F6FAFF", "#00000000", "#B8C4D480", "#FFFFFF48", "#FFFFFF14"),
             "link_button": ("#00000000", "#3AA0FF26", "#2E5C8F55", "#00000000", "#72C2FFFF", "#3AA0FFFF", "#3AA0FF40", "#72C2FFFF", "#00000000", "#3AA0FF80", "#7CB4E066", "#7CB4E033"),
-            "list_button": ("#00000000", "#254A73B8", "#2E5C8FD8", "#2E5C8FCC", "#72C2FFFF", "#3AA0FFFF", "#6CA4D438", "#F4F9FFFF", "#00000000", "#D2E6F8A6", "#7CB4E066", "#7CB4E033"),
+            "list_button": ("#00000000", "#2B3544FF", "#354356FF", "#2E4764CC", "#72C2FFFF", "#3AA0FFFF", "#FFFFFF24", "#F2F6FAFF", "#00000000", "#B8C4D4A6", "#7CB4E066", "#FFFFFF1C"),
             "success": ("#0BD82CFF", "#2EE64AFF", "#0AA822FF", "#2EE64AFF", "#72C2FFFF", "#3AA0FFFF", "#000000FF", "#000000FF", "#0BD82C80", "#00000080", "#0BD82CFF", "#0BD82C80"),
-            "text_button": ("#00000000", "#00000000", "#8CC8FF3B", "#A8D8FF4D", "#72C2FFFF", "#3AA0FFFF", "#3AA0FF40", "#F4F9FFFF", "#00000000", "#B8D6F080", "#FFFFFF80", "#FFFFFF12"),
+            "text_button": ("#00000000", "#2B3544FF", "#354356FF", "#2E476488", "#72C2FFFF", "#3AA0FFFF", "#FFFFFF24", "#F2F6FAFF", "#00000000", "#B8C4D480", "#FFFFFF38", "#FFFFFF14"),
             "warning": ("#FF9C00FF", "#FFB338FF", "#CC7D00FF", "#FFB338FF", "#72C2FFFF", "#3AA0FFFF", "#000000FF", "#000000FF", "#FF9C0080", "#00000080", "#FF9C00FF", "#FF9C0080"),
         },
         "button_div_overrides": {"destructive": "#030303FF", "success": "#030303FF", "warning": "#FFFFFFFF"},
         "containers": {
-            "background": ("#0F1E30FF", ("#172E47FF", "#254A73FF", "#2E5C8FFF", "#2E5C8FFF", "#72C2FFFF", "#3AA0FFFF", "#6CA4D438", "#F4F9FFFF", "#172E4780", "#D2E6F8A6", "#7CB4E066", "#7CB4E033"), "#6CA4D438", "#EBF5FFFF", "#1B345255"),
-            "primary": ("#15283FFF", ("#1C3552FF", "#254A73FF", "#2E5C8FFF", "#2E5C8FFF", "#72C2FFFF", "#3AA0FFFF", "#6CA4D438", "#FFFFFFFF", "#1C355280", "#D2E6F8A6", "#7CB4E066", "#7CB4E033"), "#6CA4D438", "#F4F9FFFF", "#213E5E55"),
-            "secondary": ("#1D3552FF", ("#234063FF", "#2B5380FF", "#35669CFF", "#2E5C8FFF", "#72C2FFFF", "#3AA0FFFF", "#6CA4D438", "#FFFFFFFF", "#23406380", "#D2E6F8A6", "#7CB4E066", "#7CB4E033"), "#6CA4D438", "#FFFFFFFF", "#26476B55"),
+            "background": ("#181D24FF", ("#202630FF", "#2B3544FF", "#354356FF", "#2E4764FF", "#72C2FFFF", "#3AA0FFFF", "#FFFFFF24", "#F2F6FAFF", "#20263080", "#B8C4D4A6", "#FFFFFF38", "#FFFFFF1C"), "#FFFFFF24", "#F2F6FAFF", "#323B48FF"),
+            "primary": ("#1F252EFF", ("#252D38FF", "#2B3544FF", "#354356FF", "#2E4764FF", "#72C2FFFF", "#3AA0FFFF", "#FFFFFF24", "#F2F6FAFF", "#252D3880", "#B8C4D4A6", "#FFFFFF38", "#FFFFFF1C"), "#FFFFFF24", "#F2F6FAFF", "#384352FF"),
+            "secondary": ("#272F3BFF", ("#2D3644FF", "#354356FF", "#3E4E64FF", "#2E4764FF", "#72C2FFFF", "#3AA0FFFF", "#FFFFFF24", "#FFFFFFFF", "#2D364480", "#B8C4D4A6", "#FFFFFF38", "#FFFFFF1C"), "#FFFFFF24", "#FFFFFFFF", "#404C5DFF"),
         },
         "transparent": {
-            "background": ("D8", {0: "D0", 1: "DF", 2: "E8", 3: "E8", 8: "68"}, None, None),
-            "primary": ("E6", {0: "DF", 1: "EB", 2: "F2", 3: "F2", 8: "70"}, None, None),
-            "secondary": ("EB", {0: "E0", 1: "EB", 2: "F2", 3: "F2", 8: "70"}, None, None),
+            "background": ("#161B22FF", {0: "#161B22FF", 1: "#2B3544FF", 2: "#354356FF", 3: "#2E4764FF", 8: "#1E252F80"}, "#FFFFFF24", "#323B48FF"),
+            "primary": ("#1E252FFF", {0: "#1E252FFF", 1: "#2B3544FF", 2: "#354356FF", 3: "#2E4764FF", 8: "#1E252F80"}, "#FFFFFF24", None),
+            "secondary": ("#262F3CFF", {0: "#262F3CFF", 1: "#354356FF", 2: "#3E4E64FF", 3: "#2E4764FF", 8: "#262F3C80"}, "#FFFFFF24", None),
         },
     },
 }
@@ -146,7 +146,7 @@ def render_cosmic_theme(out_root):
         for name, (b, comp, dv, on, sw) in spec["containers"].items():
             full[name] = _ron_container(b, comp, dv, on, sw)
             ba, ca, tdv, tsw = spec["transparent"][name]
-            full[f"transparent_{name}"] = _ron_container(b[:7] + ba, _with_alphas(comp, ca), tdv or dv, on, tsw or sw)
+            full[f"transparent_{name}"] = _ron_container(ba if ba.startswith("#") else b[:7] + ba, _with_alphas(comp, ca), tdv or dv, on, tsw or sw)
         builder = {
             **SHARED_THEME_FILES, "palette": f"{mode}({pal_ron})", "neutral_tint": spec["scalars"]["control_tint"],
             "bg_color": f'Some("{spec["containers"]["background"][0]}")',

@@ -1041,8 +1041,10 @@ impl cosmic::Application for AeroTasks {
             last_pointer_x: None, drag_state: None, reorder_anims: HashMap::new(), settling_key: None,
             task_anims: TaskAnimState::default(), last_scroll_at: None,
             minimize_rects: HashMap::new(), layout_dirty: true, has_custom_panel_applets: panel_has_custom_center_or_trailing_left_applets(),
-        }, Task::none())
+        }, sync_live_theme_task())
     }
+    fn system_theme_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::Theme) -> app::Task<Message> { Task::none() }
+    fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> { Task::none() }
     fn on_close_requested(&self, id: window::Id) -> Option<Message> { Some(Message::PopupClosed(id)) }
     fn on_escape(&mut self) -> app::Task<Message> { Task::batch([self.close_task_menu(), self.close_preview()]) }
     fn style(&self) -> Option<cosmic::iced::theme::Style> { Some(cosmic::applet::style()) }

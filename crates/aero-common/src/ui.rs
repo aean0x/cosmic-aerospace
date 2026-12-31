@@ -46,9 +46,6 @@ pub fn box_class(background: Option<Background>, color: Color, width: f32, radiu
     ContainerClass::custom(move |_| box_style(background, color, width, r))
 }
 pub fn bg_class(color: Color) -> ContainerClass<'static> { box_class(Some(Background::Color(color)), Color::TRANSPARENT, 0.0, 0.0) }
-pub fn light_menu_card_class(radius: f32) -> ContainerClass<'static> {
-    box_class(Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.92))), rgb8(crate::color::aero_palette::CARD_BORDER_RGB), 1.0, radius)
-}
 
 pub fn btn_style(background: Option<Background>, border_color: Color, border_width: f32, radius: impl Into<Radius>, fg: Option<Color>) -> ButtonStyle {
     ButtonStyle {

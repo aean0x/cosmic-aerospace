@@ -16,6 +16,7 @@ pub mod radial_glow;
 pub mod screencopy;
 pub mod task_menu;
 pub mod tasks_config;
+pub mod theme;
 pub mod ui;
 pub mod workspace_preview;
 
@@ -29,7 +30,12 @@ pub mod prelude {
     pub use cosmic::widget::{self, column, container, mouse_area, row};
     pub use cosmic::{Element, Task, app, surface};
     pub use crate::config::{DEFAULT_FLYOUT_EDGE_MARGIN_PX, load_flyout_edge_margin, load_follow_cosmic_accent};
-    pub use crate::context_menu::{context_menu_item, segoe_ui, segoe_ui_semibold, win7_context_menu, win7_light_menu_theme};
+    pub use crate::context_menu::{context_menu_item, segoe_ui, segoe_ui_semibold, win7_context_menu};
+    pub use crate::theme::{
+        PopupColors, inner_card_class, is_active_dark, live_system_theme, popup_action_btn_class,
+        popup_card_class, popup_card_class_with_shadow, popup_row_btn_class, sync_live_theme_task,
+        theme_hline,
+    };
     pub use crate::dwm::system_accent_rgb;
     pub use crate::panel::{PanelMetrics, TASKBAR_POPUP_GAP_PX, panel_height_px, panel_size_subscription};
     pub use crate::ui;
