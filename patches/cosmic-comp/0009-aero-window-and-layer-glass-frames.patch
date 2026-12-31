@@ -712,18 +712,10 @@ index 2ba99e2..86e9b80 100644
  pub mod aero_shaders;
  pub mod blur_effect;
 diff --git a/src/input/mod.rs b/src/input/mod.rs
-index 496fa07..1f969d9 100644
+index 496fa07..615f5dd 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -2943,6 +2943,7 @@ impl State {
-         output: &Output,
-         shell: &Shell,
-     ) -> Option<(PointerFocusTarget, Point<f64, Global>)> {
-+        crate::shell::element::window::begin_csd_caption_hit_test();
-         let (previous_workspace, workspace) = shell.workspaces.active(output)?;
-         let (previous_idx, idx) = shell.workspaces.active_num(output);
-         let previous_workspace = previous_workspace
-@@ -2961,7 +2962,7 @@ impl State {
+@@ -2961,7 +2961,7 @@ impl State {
          let overview = shell.overview_mode().0;
          let seat = shell.seats.last_active();
  
@@ -732,23 +724,22 @@ index 496fa07..1f969d9 100644
              shell,
              output,
              previous_workspace,
-@@ -3089,7 +3090,9 @@ impl State {
+@@ -3089,7 +3089,8 @@ impl State {
              },
          )
          .ok()
 -        .flatten()
 +        .flatten();
-+        crate::shell::element::window::finish_csd_caption_hit_test();
 +        res
      }
  
      pub fn apply_cursor_hint(
 diff --git a/src/shell/element/aero_decorations.rs b/src/shell/element/aero_decorations.rs
 new file mode 100644
-index 0000000..b566b3b
+index 0000000..fca5775
 --- /dev/null
 +++ b/src/shell/element/aero_decorations.rs
-@@ -0,0 +1,984 @@
+@@ -0,0 +1,1045 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +use std::collections::HashMap;
@@ -816,52 +807,6 @@ index 0000000..b566b3b
 +    surface.with_app_id(is_aero_csd_browser_app_id)
 +}
 +
-+/// CSD glass apps whose own stylesheets (`firefox-aero-userChrome.css`,
-+/// `gtk4-aero-ssd.css`) pin the 20 px Win7 caption sprites flush to y = 0.
-+/// All other CSD glass apps render through GTK `NavButtonProviderGtk`, which
-+/// vertically centers the 20 DIP sprites inside `top_area_height`.
-+pub fn is_flush_top_csd_caption_app_id(app_id: &str) -> bool {
-+    let base = strip_desktop_suffix_ci(app_id.trim());
-+    [
-+        "firefox",
-+        "firefox-esr",
-+        "firefox-beta",
-+        "firefox-nightly",
-+        "firefox-devedition",
-+        "org.mozilla.firefox",
-+        "librewolf",
-+        "floorp",
-+        "zen",
-+        "zen-browser",
-+        "io.winspace.development",
-+        "io.winspace.development.native",
-+    ]
-+    .iter()
-+    .any(|id| base.eq_ignore_ascii_case(id))
-+        || (starts_with_ci(base, "ffpwa-") && base.len() > "ffpwa-".len())
-+}
-+
-+pub fn is_flush_top_csd_caption_surface(surface: &crate::shell::element::CosmicSurface) -> bool {
-+    surface.with_app_id(is_flush_top_csd_caption_app_id)
-+}
-+
-+/// Vertical top inset (client-local logical px) of the 20 px Win7 caption
-+/// cluster inside a CSD glass window.
-+///
-+/// Flush-top CSS clients keep `CAPTION_TOP_PAD` (1 px). GTK `NavButtonProviderGtk`
-+/// clients with `needed_height = 20 DIP` (zero vertical padding/margin) center
-+/// the 20 DIP sprites inside the surface's translucent headerbar height
-+/// (`opaque_top_inset`, which Chromium publishes via `GetTranslucentTopAreaHeight()`
-+/// on both restored and maximized Wayland windows): `round((h - 20) / 2)`.
-+pub fn csd_caption_top_pad(opaque_top_inset: Option<f64>, flush_top: bool) -> f64 {
-+    if flush_top {
-+        return CAPTION_TOP_PAD;
-+    }
-+    match opaque_top_inset {
-+        Some(h) if h >= CAPTION_H => ((h - CAPTION_H) * 0.5).round(),
-+        _ => CAPTION_TOP_PAD,
-+    }
-+}
 +#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 +pub enum CaptionKind {
 +    Minimize,
@@ -880,7 +825,7 @@ index 0000000..b566b3b
 +
 +impl CaptionKind {
 +    #[inline]
-+    fn idx(self) -> usize {
++    pub(crate) fn idx(self) -> usize {
 +        match self {
 +            Self::Minimize => 0,
 +            Self::Maximize => 1,
@@ -902,7 +847,7 @@ index 0000000..b566b3b
 +
 +impl CaptionVisualState {
 +    #[inline]
-+    fn idx(self) -> usize {
++    pub(crate) fn idx(self) -> usize {
 +        match self {
 +            Self::Normal => 0,
 +            Self::Hover => 1,
@@ -998,6 +943,86 @@ index 0000000..b566b3b
 +pub const CAPTION_H: f64 = 20.0;
 +pub const CAPTION_TOP_PAD: f64 = 1.0;
 +
++/// Shared Win7 Aero caption band geometry loaded once from `caption-band.json`
++/// (the same file `render-assets.py` uses to size invisible CSD layout spacers).
++#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
++pub struct CaptionBand {
++    pub min_w: f64,
++    pub max_w: f64,
++    pub close_w: f64,
++    pub height: f64,
++    pub top_pad: f64,
++}
++
++impl CaptionBand {
++    pub const DEFAULT: Self = Self {
++        min_w: CAPTION_MIN_W,
++        max_w: CAPTION_MAX_W,
++        close_w: CAPTION_CLOSE_W,
++        height: CAPTION_H,
++        top_pad: CAPTION_TOP_PAD,
++    };
++
++    #[inline]
++    pub const fn band_h(self) -> f64 {
++        self.top_pad + self.height
++    }
++
++    #[inline]
++    pub const fn cluster_w(self) -> f64 {
++        self.min_w + self.max_w + self.close_w
++    }
++
++    fn is_valid(self) -> bool {
++        self.min_w.is_finite()
++            && self.max_w.is_finite()
++            && self.close_w.is_finite()
++            && self.height.is_finite()
++            && self.top_pad.is_finite()
++            && self.min_w > 0.0
++            && self.max_w > 0.0
++            && self.close_w > 0.0
++            && self.height > 0.0
++            && self.top_pad >= 0.0
++    }
++
++    fn load() -> Self {
++        find_caption_band_path()
++            .and_then(|p| std::fs::read_to_string(p).ok())
++            .and_then(|s| serde_json::from_str::<Self>(&s).ok())
++            .filter(|b| b.is_valid())
++            .unwrap_or(Self::DEFAULT)
++    }
++}
++
++fn find_caption_band_path() -> Option<PathBuf> {
++    if let Ok(base) = std::env::var("AERO_GLASS_ASSETS_DIR")
++        && !base.is_empty()
++    {
++        let p = PathBuf::from(base).join("caption-band.json");
++        if p.is_file() {
++            return Some(p);
++        }
++    }
++    for fallback in [
++        "/run/current-system/sw/share/aerospace/caption-band.json",
++        "/usr/share/aerospace/caption-band.json",
++    ] {
++        let p = PathBuf::from(fallback);
++        if p.is_file() {
++            return Some(p);
++        }
++    }
++    None
++}
++
++static CAPTION_BAND: LazyLock<CaptionBand> = LazyLock::new(CaptionBand::load);
++
++#[inline]
++pub fn caption_band() -> CaptionBand {
++    *CAPTION_BAND
++}
++
 +#[inline]
 +pub fn caption_inset(maximized: bool) -> f64 {
 +    if maximized { 4.0 } else { 7.0 }
@@ -1011,15 +1036,16 @@ index 0000000..b566b3b
 +    total_w: f64,
 +    maximized: bool,
 +) -> Option<CaptionKind> {
-+    if local_y < CAPTION_TOP_PAD || local_y >= CAPTION_TOP_PAD + CAPTION_H {
++    let band = caption_band();
++    if local_y < band.top_pad || local_y >= band.band_h() {
 +        return None;
 +    }
 +    let right_edge = total_w - caption_inset(maximized);
-+    let close_left = right_edge - CAPTION_CLOSE_W;
++    let close_left = right_edge - band.close_w;
 +    if local_x >= close_left && local_x < right_edge {
 +        return Some(CaptionKind::Close);
 +    }
-+    let max_left = close_left - CAPTION_MAX_W;
++    let max_left = close_left - band.max_w;
 +    if local_x >= max_left && local_x < close_left {
 +        return Some(if maximized {
 +            CaptionKind::Restore
@@ -1027,7 +1053,7 @@ index 0000000..b566b3b
 +            CaptionKind::Maximize
 +        });
 +    }
-+    let min_left = max_left - CAPTION_MIN_W;
++    let min_left = max_left - band.min_w;
 +    if local_x >= min_left && local_x < max_left {
 +        return Some(CaptionKind::Minimize);
 +    }
@@ -1368,7 +1394,8 @@ index 0000000..b566b3b
 +    };
 +    let left_inset: u16 = if maximized { 6 } else { 9 };
 +    let caption_inset: u16 = caption_inset(maximized) as u16;
-+    let button_h: f32 = CAPTION_H as f32;
++    let band = caption_band();
++    let button_h: f32 = band.height as f32;
 +    let app_id = win.window.app_id();
 +    let icon_name = aero_icon_name(&app_id);
 +    let icon_widget: cosmic::Element<'static, Message> =
@@ -1396,7 +1423,7 @@ index 0000000..b566b3b
 +    // Keep title text crisp black on both focused and unfocused windows (matching Win7 Aero
 +    // legibility over the white glow; focus distinction comes from frame glass + glow peak).
 +    let title_text_color = Color::BLACK;
-+    let caption_cluster_w = (CAPTION_CLOSE_W + CAPTION_MAX_W + CAPTION_MIN_W) as f32;
++    let caption_cluster_w = band.cluster_w() as f32;
 +    let total_w = (win.window.0.geometry().size.w + win.ssd_margins(false).horizontal()) as f32;
 +    let avail_left_w = (total_w
 +        - left_inset as f32
@@ -1473,7 +1500,7 @@ index 0000000..b566b3b
 +    let buttons: Vec<cosmic::Element<'static, Message>> = vec![
 +        caption_button(
 +            CaptionKind::Minimize,
-+            CAPTION_MIN_W as f32,
++            band.min_w as f32,
 +            button_h,
 +            focused,
 +            hovered_caption == Some(CaptionKind::Minimize),
@@ -1482,7 +1509,7 @@ index 0000000..b566b3b
 +        ),
 +        caption_button(
 +            max_kind,
-+            CAPTION_MAX_W as f32,
++            band.max_w as f32,
 +            button_h,
 +            focused,
 +            hovered_caption == Some(max_kind),
@@ -1491,7 +1518,7 @@ index 0000000..b566b3b
 +        ),
 +        caption_button(
 +            CaptionKind::Close,
-+            CAPTION_CLOSE_W as f32,
++            band.close_w as f32,
 +            button_h,
 +            focused,
 +            hovered_caption == Some(CaptionKind::Close),
@@ -1502,7 +1529,7 @@ index 0000000..b566b3b
 +    let caption_cluster = container(row::with_children(buttons).spacing(0))
 +        .align_y(Vertical::Top)
 +        .align_x(Horizontal::Right)
-+        .padding([1, caption_inset, 0, 0]);
++        .padding([band.top_pad.round() as u16, caption_inset, 0, 0]);
 +
 +    let left_cluster = container(left_content)
 +    .width(Length::Fill)
@@ -1650,6 +1677,12 @@ index 0000000..b566b3b
 +    }
 +}
 +
++/// Wake the compositor for one frame when a CSD caption button's sprite state
++/// changes without an active glow animation (e.g. press/release while hovered).
++pub fn request_caption_redraw() {
++    CAPTION_GLOW_ANIM_ACTIVE.store(true, Ordering::Release);
++}
++
 +/// Glow quad for a caption button rect (header-local logical coordinates),
 +/// returning (x, y, w, h) of the expanded nine-slice glow.
 +pub fn caption_glow_rect(
@@ -1681,45 +1714,64 @@ index 0000000..b566b3b
 +    right_inset: f64,
 +    top_pad: f64,
 +) -> [(CaptionGlowSlot, f64, f64, f64, f64); 3] {
++    let band = caption_band();
 +    let right_edge = total_w - right_inset;
-+    let close_left = right_edge - CAPTION_CLOSE_W;
-+    let max_left = close_left - CAPTION_MAX_W;
-+    let min_left = max_left - CAPTION_MIN_W;
++    let close_left = right_edge - band.close_w;
++    let max_left = close_left - band.max_w;
++    let min_left = max_left - band.min_w;
 +    [
-+        (CaptionGlowSlot::Minimize, min_left, top_pad, CAPTION_MIN_W, CAPTION_H),
-+        (CaptionGlowSlot::Maximize, max_left, top_pad, CAPTION_MAX_W, CAPTION_H),
-+        (CaptionGlowSlot::Close, close_left, top_pad, CAPTION_CLOSE_W, CAPTION_H),
++        (CaptionGlowSlot::Minimize, min_left, top_pad, band.min_w, band.height),
++        (CaptionGlowSlot::Maximize, max_left, top_pad, band.max_w, band.height),
++        (CaptionGlowSlot::Close, close_left, top_pad, band.close_w, band.height),
 +    ]
 +}
 +
 +/// Caption button rects (header-local), matching hit_test_caption / view_aero_titlebar.
 +pub fn caption_button_rects(total_w: f64, maximized: bool) -> [(CaptionGlowSlot, f64, f64, f64, f64); 3] {
-+    caption_button_rects_with_inset(total_w, caption_inset(maximized), CAPTION_TOP_PAD)
++    caption_button_rects_with_inset(total_w, caption_inset(maximized), caption_band().top_pad)
 +}
 +
-+/// Hit-test Win7 Aero caption buttons in CSD browser client-local coordinates
-+/// (0..client_w, 0..client_h), where Close sits flush with the client right edge.
++/// CSD caption button rects in client-local coordinates (`0..client_w`),
++/// aligned flush to the client right edge and `caption_band().top_pad` from top.
++pub fn csd_caption_button_rects(
++    client_w: f64,
++    maximized: bool,
++) -> [(CaptionKind, f64, f64, f64, f64); 3] {
++    let band = caption_band();
++    let close_left = client_w - band.close_w;
++    let max_left = close_left - band.max_w;
++    let min_left = max_left - band.min_w;
++    let mid_kind = if maximized {
++        CaptionKind::Restore
++    } else {
++        CaptionKind::Maximize
++    };
++    [
++        (CaptionKind::Minimize, min_left, band.top_pad, band.min_w, band.height),
++        (mid_kind, max_left, band.top_pad, band.max_w, band.height),
++        (CaptionKind::Close, close_left, band.top_pad, band.close_w, band.height),
++    ]
++}
++
++/// Hit-test compositor-owned Win7 Aero caption buttons in CSD client-local
++/// coordinates (`0..client_w, 0..client_h`), where Close sits flush with the
++/// client right edge and `y = 0` stays hot for Fitts's Law top-edge clicks.
 +pub fn hit_test_csd_caption(
 +    local_x: f64,
 +    local_y: f64,
 +    client_w: f64,
 +    maximized: bool,
-+    top_pad: f64,
 +) -> Option<CaptionKind> {
-+    let min_y = if maximized || top_pad <= CAPTION_TOP_PAD {
-+        0.0
-+    } else {
-+        top_pad
-+    };
-+    if local_y < min_y || local_y >= top_pad + CAPTION_H {
++    let band = caption_band();
++    if local_y < 0.0 || local_y >= band.band_h() {
 +        return None;
 +    }
 +    let right_edge = client_w;
-+    let close_left = right_edge - CAPTION_CLOSE_W;
++    let close_left = right_edge - band.close_w;
 +    if local_x >= close_left && local_x < right_edge {
 +        return Some(CaptionKind::Close);
 +    }
-+    let max_left = close_left - CAPTION_MAX_W;
++    let max_left = close_left - band.max_w;
 +    if local_x >= max_left && local_x < close_left {
 +        return Some(if maximized {
 +            CaptionKind::Restore
@@ -1727,7 +1779,7 @@ index 0000000..b566b3b
 +            CaptionKind::Maximize
 +        });
 +    }
-+    let min_left = max_left - CAPTION_MIN_W;
++    let min_left = max_left - band.min_w;
 +    if local_x >= min_left && local_x < max_left {
 +        return Some(CaptionKind::Minimize);
 +    }
@@ -1735,19 +1787,16 @@ index 0000000..b566b3b
 +}
 diff --git a/src/shell/element/aero_frame.rs b/src/shell/element/aero_frame.rs
 new file mode 100644
-index 0000000..9e4d326
+index 0000000..3c48d10
 --- /dev/null
 +++ b/src/shell/element/aero_frame.rs
-@@ -0,0 +1,996 @@
+@@ -0,0 +1,990 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +// Windows 7 Aero SSD/CSD window frame geometry, blur strip splitting, bevel rings,
 +// caption hover glow emission, CSD browser headerbar inspection, and CSD hover tracking
 +// isolated from upstream `src/shell/element/window.rs`.
 +
-+use std::sync::{
-+    Mutex,
-+    atomic::{AtomicBool, Ordering},
-+};
++use std::sync::Mutex;
 +
 +use smithay::{
 +    backend::renderer::{
@@ -1765,7 +1814,10 @@ index 0000000..9e4d326
 +        IndicatorShader, Key, Usage,
 +        element::AsGlowRenderer,
 +        wayland::{
-+            aero_shaders::{AeroAssets, AeroCaptionGlowElement, HollowPixelShaderElement},
++            aero_shaders::{
++                AeroAssets, AeroCaptionGlowElement, AeroCaptionSpriteElement,
++                HollowPixelShaderElement,
++            },
 +            blur_effect::{AeroContext, BlurElement, BlurState},
 +        },
 +    },
@@ -1773,7 +1825,7 @@ index 0000000..9e4d326
 +    utils::geometry::RectExt,
 +};
 +
-+use super::window::{CosmicWindow, CosmicWindowRenderElement};
++use super::window::CosmicWindowRenderElement;
 +
 +pub const SSD_HEIGHT: i32 = 30;
 +pub const SSD_HEIGHT_MAXIMIZED: i32 = 22;
@@ -1883,7 +1935,7 @@ index 0000000..9e4d326
 +    window: &CosmicSurface,
 +    client_geo: Rectangle<i32, Logical>,
 +) -> Option<f64> {
-+    const MIN_HEADER_H: i32 = aero_decorations::CAPTION_H as i32;
++    let min_header_h: i32 = aero_decorations::caption_band().height.round() as i32;
 +    const MAX_HEADER_H: i32 = 120;
 +    let wl_surface = window.wl_surface()?;
 +    let top_inset = smithay::wayland::compositor::with_states(&wl_surface, |states| {
@@ -1901,7 +1953,7 @@ index 0000000..9e4d326
 +                .filter_map(|(_, rect)| rect.intersection(client_geo))
 +                .filter(|r| r.size.w >= min_body_w && r.size.h >= 24)
 +                .map(|r| r.loc.y - client_geo.loc.y)
-+                .filter(|&inset| (MIN_HEADER_H..=MAX_HEADER_H).contains(&inset))
++                .filter(|&inset| (min_header_h..=MAX_HEADER_H).contains(&inset))
 +                .min();
 +        }
 +        let (added, subtracted): (Vec<_>, Vec<_>) = reg
@@ -1920,11 +1972,11 @@ index 0000000..9e4d326
 +            .filter_map(|r| r.intersection(client_geo))
 +            .filter(|r| r.size.w >= min_body_w && r.size.h >= 24)
 +            .map(|r| r.loc.y - client_geo.loc.y)
-+            .filter(|&inset| (MIN_HEADER_H..=MAX_HEADER_H).contains(&inset))
++            .filter(|&inset| (min_header_h..=MAX_HEADER_H).contains(&inset))
 +            .min()
 +    });
 +    top_inset
-+        .filter(|&inset| (MIN_HEADER_H..=MAX_HEADER_H).contains(&inset))
++        .filter(|&inset| (min_header_h..=MAX_HEADER_H).contains(&inset))
 +        .map(|inset| (inset as f64).min(client_geo.size.h.max(0) as f64))
 +}
 +
@@ -2180,7 +2232,6 @@ index 0000000..9e4d326
 +    location: Point<i32, Physical>,
 +    scale: Scale<f64>,
 +    geo: Rectangle<f64, Logical>,
-+    csd_frame_geo: Option<Rectangle<f64, Logical>>,
 +    now: std::time::Instant,
 +) -> Vec<(usize, f32, Id, Point<f64, Logical>, (f64, f64))> {
 +    let maximized = window.is_maximized(false);
@@ -2192,28 +2243,14 @@ index 0000000..9e4d326
 +        let floc = location.to_f64().to_logical(scale) + window.geometry().loc.to_f64();
 +        (floc, aero_decorations::caption_button_rects(total_w, maximized))
 +    } else {
-+        let flush_top = aero_decorations::is_flush_top_csd_caption_surface(window);
-+        let opaque_top = if flush_top {
-+            None
-+        } else {
-+            csd_browser_opaque_top_inset(window, SpaceElement::geometry(window))
-+        };
-+        let top_pad = aero_decorations::csd_caption_top_pad(opaque_top, flush_top);
-+        if let Some(fg) = csd_frame_geo.filter(|_| !maximized) {
-+            (
-+                fg.loc,
-+                aero_decorations::caption_button_rects_with_inset(
-+                    fg.size.w,
-+                    FRAME_BORDER as f64,
-+                    top_pad,
-+                ),
-+            )
-+        } else {
-+            (
-+                geo.loc,
-+                aero_decorations::caption_button_rects_with_inset(geo.size.w, 0.0, top_pad),
-+            )
-+        }
++        (
++            geo.loc,
++            aero_decorations::caption_button_rects_with_inset(
++                geo.size.w,
++                0.0,
++                aero_decorations::caption_band().top_pad,
++            ),
++        )
 +    };
 +    let mut out = Vec::new();
 +    for (slot, bx, by, bw, bh) in rects {
@@ -2283,6 +2320,82 @@ index 0000000..9e4d326
 +            ],
 +        );
 +        push_above(CosmicWindowRenderElement::CaptionGlow(elem));
++    }
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn collect_csd_caption_buttons(
++    is_csd_captions: bool,
++    window: &CosmicSurface,
++    activated: bool,
++    hovered: Option<aero_decorations::CaptionKind>,
++    pressed: Option<aero_decorations::CaptionKind>,
++    caption_button_ids: &[[Id; 4]; 4],
++    geo: Rectangle<f64, Logical>,
++) -> Vec<(usize, usize, Id, Point<f64, Logical>, (f64, f64))> {
++    if !is_csd_captions || geo.size.w <= 0.0 || geo.size.h <= 0.0 {
++        return Vec::new();
++    }
++    let maximized = window.is_maximized(false);
++    let mut out = Vec::with_capacity(3);
++    for (kind, bx, by, bw, bh) in aero_decorations::csd_caption_button_rects(geo.size.w, maximized) {
++        let state = aero_decorations::caption_visual_state(
++            activated,
++            hovered == Some(kind),
++            pressed == Some(kind),
++        );
++        let k = kind.idx();
++        let s = state.idx();
++        out.push((
++            k,
++            s,
++            caption_button_ids[k][s].clone(),
++            geo.loc + Point::<f64, Logical>::from((bx, by)),
++            (bw, bh),
++        ));
++    }
++    out
++}
++
++pub(crate) fn push_csd_caption_elements<R>(
++    renderer: &mut R,
++    buttons: Vec<(usize, usize, Id, Point<f64, Logical>, (f64, f64))>,
++    scale: Scale<f64>,
++    alpha: f32,
++    push_above: &mut dyn FnMut(CosmicWindowRenderElement<R>),
++) where
++    R: AsGlowRenderer,
++    R::TextureId: Send + Clone + 'static,
++{
++    if buttons.is_empty() {
++        return;
++    }
++    let assets = AeroAssets::get(renderer);
++    let context_id = renderer.glow_renderer().context_id();
++    for (k, s, id, loc, (bw, bh)) in buttons {
++        let Some(tex) = assets.caption_button_textures[k][s].as_ref() else {
++            continue;
++        };
++        let phys = loc.to_physical(scale);
++        let inner = TextureRenderElement::from_static_texture(
++            id,
++            context_id.clone(),
++            phys,
++            tex.clone(),
++            1,
++            Transform::Normal,
++            Some(alpha.clamp(0.0, 1.0)),
++            None,
++            Some(Size::<i32, Logical>::from((
++                bw.round() as i32,
++                bh.round() as i32,
++            ))),
++            None,
++            Kind::Unspecified,
++        );
++        push_above(CosmicWindowRenderElement::CaptionButton(
++            AeroCaptionSpriteElement::new(inner, tex.clone()),
++        ));
 +    }
 +}
 +
@@ -2409,64 +2522,6 @@ index 0000000..9e4d326
 +    }
 +}
 +
-+std::thread_local! {
-+    static CURRENT_CSD_CAPTION_HIT: std::cell::RefCell<
-+        Option<(CosmicWindow, Option<aero_decorations::CaptionKind>)>,
-+    > = const { std::cell::RefCell::new(None) };
-+}
-+
-+static LAST_CSD_GLOW_WINDOW: Mutex<Option<CosmicWindow>> = Mutex::new(None);
-+static CSD_CAPTION_HOVER_ACTIVE: AtomicBool = AtomicBool::new(false);
-+
-+pub(crate) fn record_csd_caption_hit_if_needed(
-+    win: CosmicWindow,
-+    caption: Option<aero_decorations::CaptionKind>,
-+) {
-+    if caption.is_some() || CSD_CAPTION_HOVER_ACTIVE.load(Ordering::Relaxed) {
-+        CURRENT_CSD_CAPTION_HIT.with(|cell| {
-+            *cell.borrow_mut() = Some((win, caption));
-+        });
-+    }
-+}
-+
-+pub fn begin_csd_caption_hit_test() {
-+    CURRENT_CSD_CAPTION_HIT.with(|cell| {
-+        *cell.borrow_mut() = None;
-+    });
-+}
-+
-+pub fn finish_csd_caption_hit_test() {
-+    let hit = CURRENT_CSD_CAPTION_HIT.with(|cell| cell.borrow_mut().take());
-+    let active = CSD_CAPTION_HOVER_ACTIVE.load(Ordering::Acquire);
-+    if hit.is_none() && !active {
-+        return;
-+    }
-+    if let Some((_, None)) = &hit
-+        && !active
-+    {
-+        return;
-+    }
-+    let mut last = LAST_CSD_GLOW_WINDOW.lock().unwrap();
-+    match hit {
-+        Some((win, Some(caption))) => {
-+            if let Some(prev) = last.as_ref()
-+                && prev != &win
-+            {
-+                prev.set_csd_hovered_caption(None);
-+            }
-+            win.set_csd_hovered_caption(Some(caption));
-+            *last = Some(win);
-+            CSD_CAPTION_HOVER_ACTIVE.store(true, Ordering::Release);
-+        }
-+        Some((_, None)) | None => {
-+            if let Some(prev) = last.take() {
-+                prev.set_csd_hovered_caption(None);
-+            }
-+            CSD_CAPTION_HOVER_ACTIVE.store(false, Ordering::Release);
-+        }
-+    }
-+}
-+
 +#[cfg(test)]
 +mod aero_window_tests {
 +    use super::*;
@@ -2537,38 +2592,29 @@ index 0000000..9e4d326
 +    }
 +
 +    #[test]
-+    fn csd_caption_top_pad_centers_from_header_height_without_app_special_cases() {
++    fn csd_caption_hit_test_and_rects_are_uniform_at_caption_top_pad() {
 +        use aero_decorations::{
-+            CAPTION_TOP_PAD, CaptionKind, csd_caption_top_pad, hit_test_csd_caption,
-+            is_flush_top_csd_caption_app_id,
++            CAPTION_CLOSE_W, CAPTION_H, CAPTION_MAX_W, CAPTION_MIN_W, CAPTION_TOP_PAD,
++            CaptionKind, csd_caption_button_rects, hit_test_csd_caption,
 +        };
-+        assert_eq!(csd_caption_top_pad(Some(40.0), false), 10.0);
-+        assert_eq!(csd_caption_top_pad(Some(34.0), false), 7.0);
-+        assert_eq!(csd_caption_top_pad(Some(30.0), false), 5.0);
-+        assert_eq!(csd_caption_top_pad(Some(28.0), false), 4.0);
-+        assert_eq!(csd_caption_top_pad(Some(24.0), false), 2.0);
-+        assert_eq!(csd_caption_top_pad(Some(20.0), false), 0.0);
-+        assert_eq!(csd_caption_top_pad(Some(19.0), false), CAPTION_TOP_PAD);
-+        assert_eq!(csd_caption_top_pad(None, false), CAPTION_TOP_PAD);
-+        assert_eq!(csd_caption_top_pad(Some(40.0), true), CAPTION_TOP_PAD);
++        let rects = csd_caption_button_rects(800.0, false);
++        assert_eq!(rects[0], (CaptionKind::Minimize, 696.0, CAPTION_TOP_PAD, CAPTION_MIN_W, CAPTION_H));
++        assert_eq!(rects[1], (CaptionKind::Maximize, 725.0, CAPTION_TOP_PAD, CAPTION_MAX_W, CAPTION_H));
++        assert_eq!(rects[2], (CaptionKind::Close, 752.0, CAPTION_TOP_PAD, CAPTION_CLOSE_W, CAPTION_H));
 +
-+        assert!(is_flush_top_csd_caption_app_id("firefox"));
-+        assert!(is_flush_top_csd_caption_app_id("FFPWA-01HABCDEF"));
-+        assert!(is_flush_top_csd_caption_app_id("io.winspace.development"));
-+        assert!(!is_flush_top_csd_caption_app_id("brave-browser"));
-+        assert!(!is_flush_top_csd_caption_app_id("brave-hnpfjngllnobngcgfapefoaidbinmjnm-Default"));
-+        assert!(!is_flush_top_csd_caption_app_id("crx_hnpfjngllnobngcgfapefoaidbinmjnm"));
-+        assert!(!is_flush_top_csd_caption_app_id("custom-chromium-fork"));
++        let max_rects = csd_caption_button_rects(1280.0, true);
++        assert_eq!(max_rects[1].0, CaptionKind::Restore);
++        assert_eq!(max_rects[2].1, 1232.0);
 +
-+        assert_eq!(hit_test_csd_caption(780.0, 9.5, 800.0, false, 10.0), None);
-+        assert_eq!(hit_test_csd_caption(780.0, 10.0, 800.0, false, 10.0), Some(CaptionKind::Close));
-+        assert_eq!(hit_test_csd_caption(740.0, 29.5, 800.0, false, 10.0), Some(CaptionKind::Maximize));
-+        assert_eq!(hit_test_csd_caption(780.0, 30.0, 800.0, false, 10.0), None);
-+        assert_eq!(hit_test_csd_caption(1260.0, 0.0, 1280.0, true, 7.0), Some(CaptionKind::Close));
-+        assert_eq!(hit_test_csd_caption(1220.0, 26.5, 1280.0, true, 7.0), Some(CaptionKind::Restore));
-+        assert_eq!(hit_test_csd_caption(1260.0, 27.0, 1280.0, true, 7.0), None);
-+        assert_eq!(hit_test_csd_caption(780.0, 0.0, 800.0, false, CAPTION_TOP_PAD), Some(CaptionKind::Close));
-+        assert_eq!(hit_test_csd_caption(780.0, 21.0, 800.0, false, CAPTION_TOP_PAD), None);
++        assert_eq!(hit_test_csd_caption(780.0, 0.0, 800.0, false), Some(CaptionKind::Close));
++        assert_eq!(hit_test_csd_caption(780.0, 20.5, 800.0, false), Some(CaptionKind::Close));
++        assert_eq!(hit_test_csd_caption(780.0, 21.0, 800.0, false), None);
++        assert_eq!(hit_test_csd_caption(740.0, 10.0, 800.0, false), Some(CaptionKind::Maximize));
++        assert_eq!(hit_test_csd_caption(710.0, 10.0, 800.0, false), Some(CaptionKind::Minimize));
++        assert_eq!(hit_test_csd_caption(695.9, 10.0, 800.0, false), None);
++        assert_eq!(hit_test_csd_caption(1260.0, 0.0, 1280.0, true), Some(CaptionKind::Close));
++        assert_eq!(hit_test_csd_caption(1220.0, 10.0, 1280.0, true), Some(CaptionKind::Restore));
++        assert_eq!(hit_test_csd_caption(1220.0, 21.0, 1280.0, true), None);
 +    }
 +
 +    #[test]
@@ -2960,7 +3006,7 @@ index 8dfefcc..45f2685 100644
                          .to_physical_precise_round(scale);
                      let mut geometry = popup.geometry().to_f64();
 diff --git a/src/shell/element/window.rs b/src/shell/element/window.rs
-index 7550210..b82c813 100644
+index 7550210..690d597 100644
 --- a/src/shell/element/window.rs
 +++ b/src/shell/element/window.rs
 @@ -1,7 +1,12 @@
@@ -2986,7 +3032,7 @@ index 7550210..b82c813 100644
              glow::GlowRenderer,
              utils::{CommitCounter, DamageSet, OpaqueRegions},
          },
-@@ -63,14 +67,25 @@ use smithay::{
+@@ -63,14 +67,24 @@ use smithay::{
      },
      wayland::{pointer_constraints::with_pointer_constraint, seat::WaylandFocus},
  };
@@ -3006,17 +3052,16 @@ index 7550210..b82c813 100644
 -pub const RESIZE_BORDER: i32 = 10;
 -
 +pub use crate::backend::render::wayland::aero_shaders::{
-+    AeroCaptionGlowElement, HollowPixelShaderElement,
++    AeroCaptionGlowElement, AeroCaptionSpriteElement, HollowPixelShaderElement,
 +};
 +pub use super::aero_frame::{
 +    AERO_CSD_RADII, AERO_SSD_RADII, FRAME_BORDER, RESIZE_BORDER, SSD_HEIGHT,
-+    SSD_HEIGHT_MAXIMIZED, SsdMargins, TOP_RESIZE_EDGE, begin_csd_caption_hit_test,
-+    finish_csd_caption_hit_test,
++    SSD_HEIGHT_MAXIMIZED, SsdMargins, TOP_RESIZE_EDGE,
 +};
  #[derive(Clone, PartialEq, Eq, Hash)]
  pub struct CosmicWindow(pub(super) IcedElement<CosmicWindowInternal>);
  
-@@ -86,14 +101,21 @@ impl fmt::Debug for CosmicWindow {
+@@ -86,14 +100,22 @@ impl fmt::Debug for CosmicWindow {
  pub struct CosmicWindowInternal {
      pub(super) window: CosmicSurface,
      activated: bool,
@@ -3029,6 +3074,7 @@ index 7550210..b82c813 100644
 +    /// Per-button (minimize, maximize/restore, close) smodglow hover-glow animation.
 +    caption_glow: [super::aero_decorations::CaptionGlowAnim; 3],
 +    caption_glow_ids: [smithay::backend::renderer::element::Id; 3],
++    caption_button_ids: [[smithay::backend::renderer::element::Id; 4]; 4],
      last_title: String,
      tiled: bool,
      theme: cosmic::Theme,
@@ -3110,7 +3156,7 @@ index 7550210..b82c813 100644
      pub fn swap_focus(&mut self, focus: Option<Focus>) -> Option<Focus> {
          mem::replace(&mut self.pointer_entered, focus)
      }
-@@ -167,7 +246,88 @@ impl CosmicWindowInternal {
+@@ -167,7 +246,97 @@ impl CosmicWindowInternal {
          !self.window.is_decorated(pending)
      }
  
@@ -3173,6 +3219,15 @@ index 7550210..b82c813 100644
 +        &self.last_title
 +    }
 +
++    /// True for CSD glass windows (browsers, OWAs, OpenXplorer) whose Win7 Aero
++    /// caption cluster is rendered and hit-tested directly by `cosmic-comp`.
++    fn is_csd_caption_window(&self) -> bool {
++        !self.has_ssd(false)
++            && !self.window.is_fullscreen(false)
++            && !self.window.has_parent()
++            && super::aero_decorations::is_aero_csd_browser_surface(&self.window)
++    }
++
 +    /// Retarget the three smodglow hover-glow animations to the currently hovered caption.
 +    fn sync_caption_glow(&mut self) {
 +        let now = std::time::Instant::now();
@@ -3200,7 +3255,7 @@ index 7550210..b82c813 100644
      pub fn is_tiled(&self) -> bool {
          self.tiled
      }
-@@ -193,28 +353,71 @@ impl CosmicWindow {
+@@ -193,28 +362,74 @@ impl CosmicWindow {
              window.set_tiled(true);
          }
  
@@ -3235,6 +3290,9 @@ index 7550210..b82c813 100644
 +                pressed_caption: None,
 +                caption_glow: Default::default(),
 +                caption_glow_ids: std::array::from_fn(|_| smithay::backend::renderer::element::Id::new()),
++                caption_button_ids: std::array::from_fn(|_| {
++                    std::array::from_fn(|_| smithay::backend::renderer::element::Id::new())
++                }),
                  last_title,
                  tiled: false,
 -                theme: theme.clone(),
@@ -3278,7 +3336,7 @@ index 7550210..b82c813 100644
              Some(size)
          })
      }
-@@ -222,33 +425,52 @@ impl CosmicWindow {
+@@ -222,33 +437,52 @@ impl CosmicWindow {
      pub fn last_server_size(&self) -> Option<Size<i32, Logical>> {
          self.0.with_program(|p| {
              let mut size = p.window.last_server_size()?;
@@ -3342,7 +3400,7 @@ index 7550210..b82c813 100644
          }
      }
  
-@@ -277,29 +499,24 @@ impl CosmicWindow {
+@@ -277,29 +511,45 @@ impl CosmicWindow {
              let mut offset = Point::from((0., 0.));
              let mut window_ui = None;
              let has_ssd = p.has_ssd(false);
@@ -3363,13 +3421,6 @@ index 7550210..b82c813 100644
 -                    || (point_i32.y - geo.loc.y >= geo.size.h + ssd_height
 -                        && point_i32.y - geo.loc.y < geo.size.h + ssd_height + RESIZE_BORDER)
 -                {
--                    window_ui = Some((
--                        PointerFocusTarget::WindowUI(self.clone()),
--                        Point::from((0., 0.)),
--                    ));
--                }
--
--                if has_ssd && (point_i32.y - geo.loc.y < SSD_HEIGHT) {
 +                let point_i32 = relative_pos.to_i32_floor::<i32>() - geo.loc;
 +                let total_w = geo.size.w + m.horizontal();
 +                let total_h = geo.size.h + m.vertical();
@@ -3385,7 +3436,30 @@ index 7550210..b82c813 100644
                      window_ui = Some((
                          PointerFocusTarget::WindowUI(self.clone()),
                          Point::from((0., 0.)),
-@@ -308,15 +525,51 @@ impl CosmicWindow {
+                     ));
+                 }
+-
+-                if has_ssd && (point_i32.y - geo.loc.y < SSD_HEIGHT) {
++            }
++            if window_ui.is_none()
++                && !has_constraint
++                && p.is_csd_caption_window()
++                && surface_type.contains(WindowSurfaceType::TOPLEVEL)
++            {
++                let geo = p.window.geometry();
++                let local = relative_pos - geo.loc.to_f64();
++                if super::aero_decorations::hit_test_csd_caption(
++                    local.x,
++                    local.y,
++                    geo.size.w as f64,
++                    p.window.is_maximized(false),
++                )
++                .is_some()
++                {
+                     window_ui = Some((
+                         PointerFocusTarget::WindowUI(self.clone()),
+                         Point::from((0., 0.)),
+@@ -308,8 +558,10 @@ impl CosmicWindow {
              }
  
              if has_ssd {
@@ -3397,51 +3471,8 @@ index 7550210..b82c813 100644
 +                offset.y += m.top as f64;
              }
  
--            window_ui.or_else(|| {
-+            let res = window_ui.or_else(|| {
-                 p.window
-                     .focus_under(relative_pos, surface_type)
-                     .map(|(target, surface_offset)| (target, offset + surface_offset))
--            })
-+            });
-+            if res.is_some() && !has_ssd && !p.window.is_fullscreen(false) {
-+                let geo = p.window.geometry();
-+                let local = relative_pos - geo.loc.to_f64();
-+                let caption_cluster_w = (super::aero_decorations::CAPTION_CLOSE_W
-+                    + super::aero_decorations::CAPTION_MAX_W
-+                    + super::aero_decorations::CAPTION_MIN_W) as f64;
-+                let in_caption_col = local.y >= 0.0
-+                    && local.y < 120.0
-+                    && local.x >= geo.size.w as f64 - caption_cluster_w
-+                    && local.x < geo.size.w as f64
-+                    && !p.window.has_parent()
-+                    && super::aero_decorations::is_aero_csd_browser_surface(&p.window);
-+                if in_caption_col {
-+                    let maximized = p.window.is_maximized(false);
-+                    let flush_top =
-+                        super::aero_decorations::is_flush_top_csd_caption_surface(&p.window);
-+                    let opaque_top = if flush_top {
-+                        None
-+                    } else {
-+                        super::aero_frame::csd_browser_opaque_top_inset(&p.window, geo)
-+                    };
-+                    let top_pad =
-+                        super::aero_decorations::csd_caption_top_pad(opaque_top, flush_top);
-+                    let next_caption = super::aero_decorations::hit_test_csd_caption(
-+                        local.x,
-+                        local.y,
-+                        geo.size.w as f64,
-+                        maximized,
-+                        top_pad,
-+                    );
-+                    super::aero_frame::record_csd_caption_hit_if_needed(self.clone(), next_caption);
-+                }
-+            }
-+            res
-         })
-     }
- 
-@@ -325,12 +578,10 @@ impl CosmicWindow {
+             window_ui.or_else(|| {
+@@ -325,12 +577,10 @@ impl CosmicWindow {
      }
  
      pub fn offset(&self) -> Point<i32, Logical> {
@@ -3458,7 +3489,7 @@ index 7550210..b82c813 100644
      }
  
      pub(super) fn loop_handle(&self) -> LoopHandle<'static, crate::state::State> {
-@@ -349,13 +600,13 @@ impl CosmicWindow {
+@@ -349,13 +599,13 @@ impl CosmicWindow {
          R: Renderer + AsGlowRenderer + ImportAll + ImportMem,
          R::TextureId: Send + Clone + 'static,
      {
@@ -3478,7 +3509,7 @@ index 7550210..b82c813 100644
  
          self.0.with_program(|p| {
              let frosted = if p.theme.cosmic().frosted_windows {
-@@ -364,13 +615,15 @@ impl CosmicWindow {
+@@ -364,13 +614,15 @@ impl CosmicWindow {
                  0
              };
  
@@ -3495,7 +3526,7 @@ index 7550210..b82c813 100644
                  &mut |elem| push(elem.into()),
              )
          })
-@@ -393,43 +646,54 @@ impl CosmicWindow {
+@@ -393,43 +645,54 @@ impl CosmicWindow {
          self.0.with_program(|p| {
              let has_ssd = p.has_ssd(false);
              let is_tiled = p.is_tiled();
@@ -3570,7 +3601,7 @@ index 7550210..b82c813 100644
              }
              geo = geo.upscale(scale);
              geo.loc += location.to_f64().to_logical(output_scale);
-@@ -440,15 +704,19 @@ impl CosmicWindow {
+@@ -440,15 +703,19 @@ impl CosmicWindow {
              let window_key =
                  CosmicMappedKey(CosmicMappedKeyInner::Window(Arc::downgrade(&self.0.0)));
  
@@ -3598,7 +3629,7 @@ index 7550210..b82c813 100644
                  ))
                  .into(),
              )
-@@ -470,81 +738,184 @@ impl CosmicWindow {
+@@ -470,81 +737,197 @@ impl CosmicWindow {
          R: AsGlowRenderer,
          R::TextureId: Send + Clone + 'static,
      {
@@ -3787,7 +3818,6 @@ index 7550210..b82c813 100644
 +                location,
 +                scale,
 +                geo,
-+                csd_frame_geo,
 +                now,
 +            )
 +        });
@@ -3814,6 +3844,20 @@ index 7550210..b82c813 100644
 +            push_above,
 +        );
 +
++        // 2b. Compositor-owned Win7 Aero caption buttons for CSD glass windows.
++        let csd_buttons = self.0.with_program(|p| {
++            super::aero_frame::collect_csd_caption_buttons(
++                is_csd_glow,
++                &p.window,
++                activated,
++                p.hovered_caption,
++                p.pressed_caption,
++                &p.caption_button_ids,
++                geo,
++            )
++        });
++        super::aero_frame::push_csd_caption_elements(renderer, csd_buttons, scale, alpha, push_above);
++
 +        // 3. Client surface (sharp inner corners, NO Aero glass blur/reflection inside SSD client area)
          self.0.with_program(|p| {
 -            let mut radii = radii;
@@ -3832,7 +3876,7 @@ index 7550210..b82c813 100644
              };
              p.window.push_render_elements(
                  renderer,
-@@ -553,17 +924,17 @@ impl CosmicWindow {
+@@ -553,17 +936,17 @@ impl CosmicWindow {
                  alpha,
                  scanout_override,
                  scanout_node,
@@ -3855,7 +3899,7 @@ index 7550210..b82c813 100644
              let ssd_loc = location
                  + self
                      .0
-@@ -573,7 +944,7 @@ impl CosmicWindow {
+@@ -573,7 +956,7 @@ impl CosmicWindow {
                  ssd_loc,
                  scale,
                  alpha,
@@ -3864,7 +3908,7 @@ index 7550210..b82c813 100644
                  &mut |elem| push_above(elem.into()),
                  Some(&mut |elem| push_below(elem.into())),
              );
-@@ -582,12 +953,13 @@ impl CosmicWindow {
+@@ -582,12 +965,13 @@ impl CosmicWindow {
  
      pub(crate) fn set_theme(&self, mut theme: cosmic::Theme) {
          theme.transparent = theme.cosmic().frosted_windows;
@@ -3881,7 +3925,7 @@ index 7550210..b82c813 100644
      pub fn update_appearance_conf(&self, appearance: &AppearanceConfig) {
          self.0.with_program(|p| {
              if p.appearance_conf != *appearance {
-@@ -610,22 +982,16 @@ impl CosmicWindow {
+@@ -610,22 +994,16 @@ impl CosmicWindow {
          self.0
              .with_program(|p| p.window.min_size_without_ssd())
              .map(|size| {
@@ -3908,7 +3952,7 @@ index 7550210..b82c813 100644
              })
      }
  
-@@ -640,6 +1006,9 @@ impl CosmicWindow {
+@@ -640,6 +1018,9 @@ impl CosmicWindow {
  
      pub fn corner_radius(&self, geometry_size: Size<i32, Logical>, default_radius: u8) -> [u8; 4] {
          self.0.with_program(|p| {
@@ -3918,7 +3962,7 @@ index 7550210..b82c813 100644
              let has_ssd = p.has_ssd(false);
              let is_tiled = p.is_tiled();
  
-@@ -701,7 +1070,6 @@ pub enum Message {
+@@ -701,7 +1082,6 @@ pub enum Message {
      Close,
      Menu,
  }
@@ -3926,7 +3970,7 @@ index 7550210..b82c813 100644
  impl Program for CosmicWindowInternal {
      type Message = Message;
  
-@@ -824,16 +1192,8 @@ impl Program for CosmicWindowInternal {
+@@ -824,16 +1204,8 @@ impl Program for CosmicWindowInternal {
          Task::none()
      }
  
@@ -3945,7 +3989,7 @@ index 7550210..b82c813 100644
      }
  
      fn view(&self) -> cosmic::Element<'_, Self::Message> {
-@@ -846,27 +1206,7 @@ pub struct DefaultDecorations;
+@@ -846,27 +1218,7 @@ pub struct DefaultDecorations;
  
  impl Decorations<CosmicWindowInternal, Message> for DefaultDecorations {
      fn view(&self, win: &CosmicWindowInternal) -> cosmic::Element<'_, Message> {
@@ -3974,7 +4018,7 @@ index 7550210..b82c813 100644
      }
  }
  
-@@ -881,14 +1221,14 @@ impl SpaceElement for CosmicWindow {
+@@ -881,14 +1233,14 @@ impl SpaceElement for CosmicWindow {
          self.0.with_program(|p| {
              let mut bbox = SpaceElement::bbox(&p.window);
              let has_ssd = p.has_ssd(false);
@@ -3992,7 +4036,7 @@ index 7550210..b82c813 100644
  
              bbox
          })
-@@ -899,12 +1239,13 @@ impl SpaceElement for CosmicWindow {
+@@ -899,12 +1251,13 @@ impl SpaceElement for CosmicWindow {
      }
      fn set_activate(&self, activated: bool) {
          if self.0.with_program(|p| p.activated != activated) {
@@ -4008,7 +4052,7 @@ index 7550210..b82c813 100644
          }
      }
      #[profiling::function]
-@@ -922,9 +1263,9 @@ impl SpaceElement for CosmicWindow {
+@@ -922,9 +1275,9 @@ impl SpaceElement for CosmicWindow {
      fn geometry(&self) -> Rectangle<i32, Logical> {
          self.0.with_program(|p| {
              let mut geo = SpaceElement::geometry(&p.window);
@@ -4021,7 +4065,7 @@ index 7550210..b82c813 100644
              geo
          })
      }
-@@ -993,27 +1334,64 @@ impl KeyboardTarget<State> for CosmicWindow {
+@@ -993,56 +1346,118 @@ impl KeyboardTarget<State> for CosmicWindow {
      }
  }
  
@@ -4031,38 +4075,74 @@ index 7550210..b82c813 100644
 +impl CosmicWindow {
 +    fn update_pointer_focus(&self, seat: &Seat<State>, location: Point<f64, Logical>) {
 +        let mut caption_changed = false;
++        let mut needs_iced_redraw = false;
          self.0.with_program(|p| {
              let has_ssd = p.has_ssd(false);
++            let is_csd = p.is_csd_caption_window();
              if has_ssd || p.has_tiled_state() {
 -                let Some(next) = Focus::under(
 -                    &p.window,
 -                    if has_ssd { SSD_HEIGHT } else { 0 },
 -                    event.location,
 -                ) else {
+-                    return;
+-                };
+-
+-                let _ = p.swap_focus(Some(next));
 +                let margins = p.ssd_margins(false);
-+                let Some(next) = Focus::under_with_margins(&p.window, margins, location) else {
-+                    if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
++                if let Some(next) = Focus::under_with_margins(&p.window, margins, location) {
++                    let _ = p.swap_focus(Some(next));
++
++                    let next_caption = if has_ssd && next == Focus::Header {
++                        let win_geo = p.window.geometry();
++                        let local = location - win_geo.loc.to_f64();
++                        let total_w = (win_geo.size.w + margins.horizontal()) as f64;
++                        super::aero_decorations::hit_test_caption(
++                            local.x,
++                            local.y,
++                            total_w,
++                            p.window.is_maximized(false),
++                        )
++                    } else {
++                        None
++                    };
++                    if p.hovered_caption != next_caption {
++                        p.hovered_caption = next_caption;
 +                        caption_changed = true;
++                        needs_iced_redraw = has_ssd;
++                    }
++                    if p.pressed_caption.is_some() && p.pressed_caption != next_caption {
++                        p.pressed_caption = None;
++                        caption_changed = true;
++                        needs_iced_redraw = has_ssd;
++                    }
++                    if caption_changed {
 +                        p.sync_caption_glow();
 +                    }
-                     return;
-                 };
  
-                 let _ = p.swap_focus(Some(next));
- 
-+                let next_caption = if has_ssd && next == Focus::Header {
-+                    let win_geo = p.window.geometry();
-+                    let local = location - win_geo.loc.to_f64();
-+                    let total_w = (win_geo.size.w + margins.horizontal()) as f64;
-+                    super::aero_decorations::hit_test_caption(
-+                        local.x,
-+                        local.y,
-+                        total_w,
-+                        p.window.is_maximized(false),
-+                    )
-+                } else {
-+                    None
-+                };
++                    let cursor_state = seat.user_data().get::<CursorState>().unwrap();
++                    cursor_state.lock().unwrap().set_shape(next.cursor_shape());
++                    seat.set_cursor_image_status(CursorImageStatus::default_named());
++                    return;
++                } else if !is_csd {
++                    if p.hovered_caption.take().is_some() | p.pressed_caption.take().is_some() {
++                        caption_changed = true;
++                        needs_iced_redraw = has_ssd;
++                        p.sync_caption_glow();
++                    }
++                    return;
++                }
++            }
++            if is_csd {
++                let win_geo = p.window.geometry();
++                let local = location - win_geo.loc.to_f64();
++                let next_caption = super::aero_decorations::hit_test_csd_caption(
++                    local.x,
++                    local.y,
++                    win_geo.size.w as f64,
++                    p.window.is_maximized(false),
++                );
++                let _ = p.swap_focus(next_caption.map(|_| Focus::Header));
 +                if p.hovered_caption != next_caption {
 +                    p.hovered_caption = next_caption;
 +                    caption_changed = true;
@@ -4073,28 +4153,36 @@ index 7550210..b82c813 100644
 +                }
 +                if caption_changed {
 +                    p.sync_caption_glow();
++                    super::aero_decorations::request_caption_redraw();
 +                }
-+
                  let cursor_state = seat.user_data().get::<CursorState>().unwrap();
-                 cursor_state.lock().unwrap().set_shape(next.cursor_shape());
+-                cursor_state.lock().unwrap().set_shape(next.cursor_shape());
++                cursor_state.lock().unwrap().set_shape(Focus::Header.cursor_shape());
                  seat.set_cursor_image_status(CursorImageStatus::default_named());
              }
          });
-+        if caption_changed {
++        if caption_changed && needs_iced_redraw {
 +            self.0.force_update();
 +            self.0.force_redraw();
 +        }
 +    }
 +}
-+
+ 
+-        event.location -= self.0.with_program(|p| p.window.geometry().loc.to_f64());
+-        PointerTarget::enter(&self.0, seat, data, &event)
 +impl PointerTarget<State> for CosmicWindow {
 +    fn enter(&self, seat: &Seat<State>, data: &mut State, event: &PointerMotionEvent) {
 +        let mut event = event.clone();
 +        self.update_pointer_focus(seat, event.location);
- 
-         event.location -= self.0.with_program(|p| p.window.geometry().loc.to_f64());
-         PointerTarget::enter(&self.0, seat, data, &event)
-@@ -1021,28 +1399,11 @@ impl PointerTarget<State> for CosmicWindow {
++
++        let (forward, loc) = self
++            .0
++            .with_program(|p| (p.has_ssd(false), p.window.geometry().loc.to_f64()));
++        if forward {
++            event.location -= loc;
++            PointerTarget::enter(&self.0, seat, data, &event);
++        }
+     }
  
      fn motion(&self, seat: &Seat<State>, data: &mut State, event: &PointerMotionEvent) {
          let mut event = event.clone();
@@ -4115,22 +4203,39 @@ index 7550210..b82c813 100644
 -                seat.set_cursor_image_status(CursorImageStatus::default_named());
 -            }
 -        });
+-
+-        event.location -= self.0.with_program(|p| p.window.geometry().loc.to_f64());
+-        PointerTarget::motion(&self.0, seat, data, &event)
 +        self.update_pointer_focus(seat, event.location);
- 
-         event.location -= self.0.with_program(|p| p.window.geometry().loc.to_f64());
-         PointerTarget::motion(&self.0, seat, data, &event)
++
++        let (forward, loc) = self
++            .0
++            .with_program(|p| (p.has_ssd(false), p.window.geometry().loc.to_f64()));
++        if forward {
++            event.location -= loc;
++            PointerTarget::motion(&self.0, seat, data, &event);
++        }
      }
 -
      fn relative_motion(
          &self,
          _seat: &Seat<State>,
-@@ -1052,6 +1413,27 @@ impl PointerTarget<State> for CosmicWindow {
+@@ -1052,6 +1467,61 @@ impl PointerTarget<State> for CosmicWindow {
      }
  
      fn button(&self, seat: &Seat<State>, data: &mut State, event: &PointerButtonEvent) {
 +        let mut update_pressed = false;
++        let mut needs_iced_redraw = false;
++        let mut csd_clicked = None;
++        let (is_csd, is_csd_header) = self
++            .0
++            .with_program(|p| {
++                let csd = p.is_csd_caption_window();
++                (csd, csd && p.current_focus() == Some(Focus::Header))
++            });
 +        if event.button == 0x110 {
 +            self.0.with_program(|p| {
++                let prev_pressed = p.pressed_caption;
 +                let next_pressed =
 +                    if event.state == smithay::backend::input::ButtonState::Pressed
 +                        && p.current_focus() == Some(Focus::Header)
@@ -4139,25 +4244,72 @@ index 7550210..b82c813 100644
 +                    } else {
 +                        None
 +                    };
++                if event.state == smithay::backend::input::ButtonState::Released
++                    && is_csd
++                    && prev_pressed.is_some()
++                    && prev_pressed == p.hovered_caption
++                {
++                    csd_clicked = prev_pressed;
++                }
 +                if p.pressed_caption != next_pressed {
 +                    p.pressed_caption = next_pressed;
 +                    update_pressed = true;
++                    needs_iced_redraw = p.has_ssd(false);
 +                }
 +            });
 +            if update_pressed {
-+                self.0.force_update();
-+                self.0.force_redraw();
++                if needs_iced_redraw {
++                    self.0.force_update();
++                    self.0.force_redraw();
++                } else if is_csd {
++                    super::aero_decorations::request_caption_redraw();
++                }
 +            }
++        }
++        if is_csd_header {
++            if let Some(kind) = csd_clicked {
++                let msg = match kind {
++                    super::aero_decorations::CaptionKind::Minimize => Message::Minimize,
++                    super::aero_decorations::CaptionKind::Maximize
++                    | super::aero_decorations::CaptionKind::Restore => Message::Maximize,
++                    super::aero_decorations::CaptionKind::Close => Message::Close,
++                };
++                self.0.queue_message(msg);
++                self.0.force_update();
++            }
++            return;
 +        }
          match self.0.with_program(|p| p.current_focus()) {
              Some(Focus::Header) => PointerTarget::button(&self.0, seat, data, event),
              Some(x) => {
-@@ -1114,14 +1496,22 @@ impl PointerTarget<State> for CosmicWindow {
+@@ -1102,26 +1572,48 @@ impl PointerTarget<State> for CosmicWindow {
+     }
+ 
+     fn axis(&self, seat: &Seat<State>, data: &mut State, frame: PointerAxisFrame) {
+-        if let Some(Focus::Header) = self.0.with_program(|p| p.current_focus()) {
++        let forward = self
++            .0
++            .with_program(|p| p.has_ssd(false) && p.current_focus() == Some(Focus::Header));
++        if forward {
+             PointerTarget::axis(&self.0, seat, data, frame)
+         }
+     }
+ 
+     fn frame(&self, seat: &Seat<State>, data: &mut State) {
+-        if let Some(Focus::Header) = self.0.with_program(|p| p.current_focus()) {
++        let forward = self
++            .0
++            .with_program(|p| p.has_ssd(false) && p.current_focus() == Some(Focus::Header));
++        if forward {
+             PointerTarget::frame(&self.0, seat, data)
+         }
      }
  
      fn leave(&self, seat: &Seat<State>, data: &mut State, serial: Serial, time: InputTime) {
 +        let mut cleared_hover = false;
++        let mut forward = false;
          self.0.with_program(|p| {
++            forward = p.has_ssd(false);
              let cursor_state = seat.user_data().get::<CursorState>().unwrap();
              cursor_state.lock().unwrap().unset_shape();
              let _previous = p.swap_focus(None);
@@ -4166,17 +4318,24 @@ index 7550210..b82c813 100644
 +                p.sync_caption_glow();
 +            }
          });
+-        PointerTarget::leave(&self.0, seat, data, serial, time)
 +        if cleared_hover {
-+            self.0.force_update();
-+            self.0.force_redraw();
++            if forward {
++                self.0.force_update();
++                self.0.force_redraw();
++            } else {
++                super::aero_decorations::request_caption_redraw();
++            }
 +        }
-         PointerTarget::leave(&self.0, seat, data, serial, time)
++        if forward {
++            PointerTarget::leave(&self.0, seat, data, serial, time)
++        }
      }
 -
      fn gesture_swipe_begin(
          &self,
          _seat: &Seat<State>,
-@@ -1327,9 +1717,9 @@ impl TabletToolTarget<State> for CosmicWindow {
+@@ -1327,9 +1819,9 @@ impl TabletToolTarget<State> for CosmicWindow {
          self.0.with_program(|p| {
              let has_ssd = p.has_ssd(false);
              if has_ssd || p.has_tiled_state() {
@@ -4188,7 +4347,7 @@ index 7550210..b82c813 100644
                      event.location,
                  ) else {
                      return;
-@@ -1393,8 +1783,11 @@ impl WaylandFocus for CosmicWindow {
+@@ -1393,8 +1885,13 @@ impl WaylandFocus for CosmicWindow {
  
  pub enum CosmicWindowRenderElement<R: AsGlowRenderer + ImportAll + ImportMem> {
      Header(IcedRenderElement<R>),
@@ -4196,117 +4355,142 @@ index 7550210..b82c813 100644
 -    Border(PixelShaderElement),
 +    /// smodglow caption hover glow, drawn above the Aero glass frame and titlebar.
 +    CaptionGlow(AeroCaptionGlowElement),
++    /// Compositor-owned Win7 Aero caption button sprite for CSD glass windows.
++    CaptionButton(AeroCaptionSpriteElement),
 +    FrameBlur(BlurElement),
 +    Shadow(HollowPixelShaderElement),
 +    Border(HollowPixelShaderElement),
      Window(SurfaceRenderElement<R>),
  }
  
-@@ -1422,6 +1815,8 @@ where
+@@ -1422,6 +1919,9 @@ where
      fn id(&self) -> &RendererId {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.id(),
 +            CosmicWindowRenderElement::CaptionGlow(elem) => elem.id(),
++            CosmicWindowRenderElement::CaptionButton(elem) => elem.id(),
 +            CosmicWindowRenderElement::FrameBlur(elem) => elem.id(),
              CosmicWindowRenderElement::Shadow(elem) => elem.id(),
              CosmicWindowRenderElement::Border(elem) => elem.id(),
              CosmicWindowRenderElement::Window(elem) => elem.id(),
-@@ -1431,6 +1826,8 @@ where
+@@ -1431,6 +1931,9 @@ where
      fn current_commit(&self) -> CommitCounter {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.current_commit(),
 +            CosmicWindowRenderElement::CaptionGlow(elem) => elem.current_commit(),
++            CosmicWindowRenderElement::CaptionButton(elem) => elem.current_commit(),
 +            CosmicWindowRenderElement::FrameBlur(elem) => elem.current_commit(),
              CosmicWindowRenderElement::Shadow(elem) => elem.current_commit(),
              CosmicWindowRenderElement::Border(elem) => elem.current_commit(),
              CosmicWindowRenderElement::Window(elem) => elem.current_commit(),
-@@ -1440,6 +1837,8 @@ where
+@@ -1440,6 +1943,9 @@ where
      fn src(&self) -> Rectangle<f64, Buffer> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.src(),
 +            CosmicWindowRenderElement::CaptionGlow(elem) => elem.src(),
++            CosmicWindowRenderElement::CaptionButton(elem) => elem.src(),
 +            CosmicWindowRenderElement::FrameBlur(elem) => elem.src(),
              CosmicWindowRenderElement::Shadow(elem) => elem.src(),
              CosmicWindowRenderElement::Border(elem) => elem.src(),
              CosmicWindowRenderElement::Window(elem) => elem.src(),
-@@ -1449,6 +1848,8 @@ where
+@@ -1449,6 +1955,9 @@ where
      fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.geometry(scale),
 +            CosmicWindowRenderElement::CaptionGlow(elem) => elem.geometry(scale),
++            CosmicWindowRenderElement::CaptionButton(elem) => elem.geometry(scale),
 +            CosmicWindowRenderElement::FrameBlur(elem) => elem.geometry(scale),
              CosmicWindowRenderElement::Shadow(elem) => elem.geometry(scale),
              CosmicWindowRenderElement::Border(elem) => elem.geometry(scale),
              CosmicWindowRenderElement::Window(elem) => elem.geometry(scale),
-@@ -1458,6 +1859,8 @@ where
+@@ -1458,6 +1967,9 @@ where
      fn location(&self, scale: Scale<f64>) -> Point<i32, Physical> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.location(scale),
 +            CosmicWindowRenderElement::CaptionGlow(elem) => elem.location(scale),
++            CosmicWindowRenderElement::CaptionButton(elem) => elem.location(scale),
 +            CosmicWindowRenderElement::FrameBlur(elem) => elem.location(scale),
              CosmicWindowRenderElement::Shadow(elem) => elem.location(scale),
              CosmicWindowRenderElement::Border(elem) => elem.location(scale),
              CosmicWindowRenderElement::Window(elem) => elem.location(scale),
-@@ -1467,6 +1870,8 @@ where
+@@ -1467,6 +1979,9 @@ where
      fn transform(&self) -> Transform {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.transform(),
 +            CosmicWindowRenderElement::CaptionGlow(elem) => elem.transform(),
++            CosmicWindowRenderElement::CaptionButton(elem) => elem.transform(),
 +            CosmicWindowRenderElement::FrameBlur(elem) => elem.transform(),
              CosmicWindowRenderElement::Shadow(elem) => elem.transform(),
              CosmicWindowRenderElement::Border(elem) => elem.transform(),
              CosmicWindowRenderElement::Window(elem) => elem.transform(),
-@@ -1480,6 +1885,8 @@ where
+@@ -1480,6 +1995,9 @@ where
      ) -> DamageSet<i32, Physical> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.damage_since(scale, commit),
 +            CosmicWindowRenderElement::CaptionGlow(elem) => elem.damage_since(scale, commit),
++            CosmicWindowRenderElement::CaptionButton(elem) => elem.damage_since(scale, commit),
 +            CosmicWindowRenderElement::FrameBlur(elem) => elem.damage_since(scale, commit),
              CosmicWindowRenderElement::Shadow(elem) => elem.damage_since(scale, commit),
              CosmicWindowRenderElement::Border(elem) => elem.damage_since(scale, commit),
              CosmicWindowRenderElement::Window(elem) => elem.damage_since(scale, commit),
-@@ -1489,6 +1896,8 @@ where
+@@ -1489,6 +2007,9 @@ where
      fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.opaque_regions(scale),
 +            CosmicWindowRenderElement::CaptionGlow(elem) => elem.opaque_regions(scale),
++            CosmicWindowRenderElement::CaptionButton(elem) => elem.opaque_regions(scale),
 +            CosmicWindowRenderElement::FrameBlur(elem) => elem.opaque_regions(scale),
              CosmicWindowRenderElement::Shadow(elem) => elem.opaque_regions(scale),
              CosmicWindowRenderElement::Border(elem) => elem.opaque_regions(scale),
              CosmicWindowRenderElement::Window(elem) => elem.opaque_regions(scale),
-@@ -1498,6 +1907,8 @@ where
+@@ -1498,6 +2019,9 @@ where
      fn alpha(&self) -> f32 {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.alpha(),
 +            CosmicWindowRenderElement::CaptionGlow(elem) => elem.alpha(),
++            CosmicWindowRenderElement::CaptionButton(elem) => elem.alpha(),
 +            CosmicWindowRenderElement::FrameBlur(elem) => elem.alpha(),
              CosmicWindowRenderElement::Shadow(elem) => elem.alpha(),
              CosmicWindowRenderElement::Border(elem) => elem.alpha(),
              CosmicWindowRenderElement::Window(elem) => elem.alpha(),
-@@ -1507,6 +1918,8 @@ where
+@@ -1507,6 +2031,9 @@ where
      fn kind(&self) -> Kind {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.kind(),
 +            CosmicWindowRenderElement::CaptionGlow(elem) => elem.kind(),
++            CosmicWindowRenderElement::CaptionButton(elem) => elem.kind(),
 +            CosmicWindowRenderElement::FrameBlur(elem) => elem.kind(),
              CosmicWindowRenderElement::Shadow(elem) => elem.kind(),
              CosmicWindowRenderElement::Border(elem) => elem.kind(),
              CosmicWindowRenderElement::Window(elem) => elem.kind(),
-@@ -1516,6 +1929,8 @@ where
+@@ -1516,6 +2043,9 @@ where
      fn is_framebuffer_effect(&self) -> bool {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.is_framebuffer_effect(),
 +            CosmicWindowRenderElement::CaptionGlow(elem) => elem.is_framebuffer_effect(),
++            CosmicWindowRenderElement::CaptionButton(elem) => elem.is_framebuffer_effect(),
 +            CosmicWindowRenderElement::FrameBlur(elem) => elem.is_framebuffer_effect(),
              CosmicWindowRenderElement::Shadow(elem) => elem.is_framebuffer_effect(),
              CosmicWindowRenderElement::Border(elem) => elem.is_framebuffer_effect(),
              CosmicWindowRenderElement::Window(elem) => elem.is_framebuffer_effect(),
-@@ -1541,7 +1956,42 @@ where
+@@ -1541,7 +2071,54 @@ where
              CosmicWindowRenderElement::Header(elem) => {
                  elem.draw(frame, src, dst, damage, opaque_regions, cache)
              }
 -            CosmicWindowRenderElement::Shadow(elem) | CosmicWindowRenderElement::Border(elem) => {
 +            CosmicWindowRenderElement::CaptionGlow(elem) => {
++                RenderElement::<GlowRenderer>::draw(
++                    elem,
++                    R::glow_frame_mut(frame),
++                    src,
++                    dst,
++                    damage,
++                    opaque_regions,
++                    cache,
++                )
++                .map_err(R::from_gles_error)
++            }
++            CosmicWindowRenderElement::CaptionButton(elem) => {
 +                RenderElement::<GlowRenderer>::draw(
 +                    elem,
 +                    R::glow_frame_mut(frame),
@@ -4345,12 +4529,15 @@ index 7550210..b82c813 100644
                  RenderElement::<GlowRenderer>::draw(
                      elem,
                      R::glow_frame_mut(frame),
-@@ -1562,7 +2012,14 @@ where
+@@ -1562,7 +2139,17 @@ where
      fn underlying_storage(&self, renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
          match self {
              CosmicWindowRenderElement::Header(elem) => elem.underlying_storage(renderer),
 -            CosmicWindowRenderElement::Shadow(elem) | CosmicWindowRenderElement::Border(elem) => {
 +            CosmicWindowRenderElement::CaptionGlow(elem) => {
++                elem.underlying_storage(renderer.glow_renderer_mut())
++            }
++            CosmicWindowRenderElement::CaptionButton(elem) => {
 +                elem.underlying_storage(renderer.glow_renderer_mut())
 +            }
 +            CosmicWindowRenderElement::FrameBlur(elem) => elem.underlying_storage(renderer),
@@ -4361,12 +4548,22 @@ index 7550210..b82c813 100644
                  elem.underlying_storage(renderer.glow_renderer_mut())
              }
              CosmicWindowRenderElement::Window(elem) => elem.underlying_storage(renderer),
-@@ -1580,7 +2037,30 @@ where
+@@ -1580,7 +2167,40 @@ where
              CosmicWindowRenderElement::Header(elem) => {
                  elem.capture_framebuffer(frame, src, dst, cache)
              }
 -            CosmicWindowRenderElement::Shadow(elem) | CosmicWindowRenderElement::Border(elem) => {
 +            CosmicWindowRenderElement::CaptionGlow(elem) => {
++                RenderElement::<GlowRenderer>::capture_framebuffer(
++                    elem,
++                    R::glow_frame_mut(frame),
++                    src,
++                    dst,
++                    cache,
++                )
++                .map_err(R::from_gles_error)
++            }
++            CosmicWindowRenderElement::CaptionButton(elem) => {
 +                RenderElement::<GlowRenderer>::capture_framebuffer(
 +                    elem,
 +                    R::glow_frame_mut(frame),
@@ -4393,21 +4590,6 @@ index 7550210..b82c813 100644
                  RenderElement::<GlowRenderer>::capture_framebuffer(
                      elem,
                      R::glow_frame_mut(frame),
-@@ -1596,3 +2076,14 @@ where
-         }
-     }
- }
-+
-+impl CosmicWindow {
-+    pub fn set_csd_hovered_caption(&self, next: Option<super::aero_decorations::CaptionKind>) {
-+        self.0.with_program(|p| {
-+            if p.hovered_caption != next {
-+                p.hovered_caption = next;
-+                p.sync_caption_glow();
-+            }
-+        });
-+    }
-+}
 diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
 index 12f7e40..8092e6a 100644
 --- a/src/shell/layout/tiling/mod.rs
@@ -4798,10 +4980,10 @@ index d08edd8..c7353b7 100644
          let session_lock_manager_state =
              SessionLockManagerState::new::<Self, _>(dh, client_not_sandboxed);
 diff --git a/src/wayland/handlers/compositor.rs b/src/wayland/handlers/compositor.rs
-index 0f1281d..45476d2 100644
+index df17b2d..5dc4030 100644
 --- a/src/wayland/handlers/compositor.rs
 +++ b/src/wayland/handlers/compositor.rs
-@@ -405,7 +405,7 @@ impl State {
+@@ -408,7 +408,7 @@ impl State {
                  let active_output = shell.seats.last_active().active_output();
                  let zone = layer_map_for_output(&active_output).non_exclusive_zone();
                  let ssd_h = if !pending.surface.is_decorated(true) {

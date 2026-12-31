@@ -83,10 +83,10 @@ headerbar.header-bar.titlebar:backdrop {
 }
 
 /* Maximized GTK frames strip alpha to opaque RGB in Chromium; match authentic Win7 Aero tint
- * while keeping padding-top: 0 and padding-right: 2px for the right caption edge. */
+ * while keeping padding-top: 0 and padding-right: 0 so Close stays flush at the screen edge. */
 window.maximized headerbar.header-bar.titlebar {
   border-radius: 0;
-  padding: 0 2px 0 6px;
+  padding: 0 0 0 6px;
   background-color: #9ec8f0;
   background-image: @AERO_MAX_BAR@;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
@@ -101,34 +101,38 @@ window.maximized headerbar.header-bar.titlebar:backdrop {
   text-shadow: none;
 }
 
-/* Chromium-ONLY Windows 7 Aero SSD PNG caption buttons (29x20 / 27x20 / 48x20):
- * - Chromium's NavButtonProviderGtk scales button sprites uniformly by
- *   min(1.0, top_area_height / needed_height). Keeping vertical headerbar padding
- *   and vertical button margins at 0 holds needed_height at the native 20 DIP
- *   sprite height so every frame height >= 20 DIP (normal tabstrips, shorter web-app
- *   headerbars, popups, vertical tabs) renders unscaled 29/27/48 x 20 bitmaps.
- * - NavButtonProviderGtk then centers the 20 DIP sprites vertically inside
- *   top_area_height at round((top_area_height - 20) / 2), which cosmic-comp mirrors
- *   directly from the Wayland surface's translucent top inset.
- * - OpaqueBrowserFrameViewLayout kAlignTrailing places Close -> Max -> Min right-to-left:
+/* Chromium-ONLY invisible caption spacers (29x20 / 27x20 / 48x20):
+ * - `cosmic-comp` draws and hit-tests the real Win7 Aero 2x caption sprites at y = 1 px
+ *   directly over every CSD glass window (browsers, OWAs/PWAs, OpenXplorer), eliminating
+ *   GTK NavButtonProviderGtk scaling and vertical-centering mismatches.
+ * - OpaqueBrowserFrameViewLayout kAlignTrailing still allocates Close -> Max -> Min
+ *   right-to-left so tabs and Brave's "v" tab-search button never overlap the cluster:
  *     close.left(0)   aligns Close flush with the inner edge of the 8px right border
  *     gap(Close, Max) = close.right(-3) + max.left(-3) + 6 = 0px
  *     gap(Max, Min)   = max.right(-3)   + min.left(-3) + 6 = 0px
  *     min.right(14)   adds 14px breathing room between Brave's "v" tab-search arrow and Minimize. */
 headerbar.header-bar.titlebar button.titlebutton.minimize,
 headerbar.header-bar.titlebar button.titlebutton.maximize,
-headerbar.header-bar.titlebar button.titlebutton.close {
-  min-height: 20px;
+headerbar.header-bar.titlebar button.titlebutton.close,
+headerbar.header-bar.titlebar button.titlebutton.minimize:hover,
+headerbar.header-bar.titlebar button.titlebutton.maximize:hover,
+headerbar.header-bar.titlebar button.titlebutton.close:hover,
+headerbar.header-bar.titlebar button.titlebutton.minimize:active,
+headerbar.header-bar.titlebar button.titlebutton.maximize:active,
+headerbar.header-bar.titlebar button.titlebutton.close:active,
+headerbar.header-bar.titlebar button.titlebutton.minimize:backdrop,
+headerbar.header-bar.titlebar button.titlebutton.maximize:backdrop,
+headerbar.header-bar.titlebar button.titlebutton.close:backdrop {
+  min-height: @AERO_CAPTION_H@px;
   padding: 0;
   border: none;
   border-radius: 0;
   box-shadow: none;
   outline: none;
   background-color: transparent;
-  background-repeat: no-repeat;
-  background-position: center top;
-  background-size: 100% 100%;
+  background-image: none;
   color: transparent;
+  opacity: 0;
   text-shadow: none;
   -gtk-icon-shadow: none;
   -gtk-icon-effect: none;
