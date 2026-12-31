@@ -267,10 +267,10 @@ index a884adc..b1d9343 100644
                  if let Some(wl_surface) = surface.wl_surface() {
 diff --git a/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
 new file mode 100644
-index 0000000..0ecaca4
+index 0000000..02a7f5c
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_layer_glass.rs
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,429 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +//! Universal Aero glass frames for floating layer-shell surfaces and layer popups,
@@ -309,8 +309,8 @@ index 0000000..0ecaca4
 +    wayland::handlers::corner_radius::surface_corners,
 +};
 +
-+/// Logical padding (per side) of the standardized Aero glass popup frame.
-+pub const GLASS_LAYER_FRAME_PAD: i32 = 8;
++/// Logical padding (per side) of the standardized Aero glass popup frame (shared with `FRAME_BORDER`).
++pub const GLASS_LAYER_FRAME_PAD: i32 = crate::shell::element::aero_frame::FRAME_BORDER;
 +/// Visible gap (logical px) between a framed panel popup and the panel edge.
 +pub const GLASS_LAYER_PANEL_GAP: i32 = 7;
 +/// Visible gap (logical px) between stacked framed layer popups.
@@ -321,9 +321,10 @@ index 0000000..0ecaca4
 +pub fn flyout_edge_margin() -> i32 {
 +    current_aero_config().0.flyout_edge_margin.max(0)
 +}
-+pub const GLASS_LAYER_FRAME_RADIUS: u8 = 7;
-+/// Corner radius of the framed content area inside the rim.
-+pub const GLASS_LAYER_CONTENT_RADIUS: u8 = 6;
++/// Outer corner radius of the framed glass pane (shared with `AERO_POPUP_DEFAULT_RADIUS`).
++pub const GLASS_LAYER_FRAME_RADIUS: u8 = crate::backend::render::wayland::aero_shaders::AERO_POPUP_DEFAULT_RADIUS[0];
++/// Corner radius of the framed content area inside the rim (shared with `AERO_SSD_RADII`).
++pub const GLASS_LAYER_CONTENT_RADIUS: u8 = crate::shell::element::aero_frame::AERO_SSD_RADII[0];
 +/// Dark-theme corner-glow attenuation shared by framed flyouts and self-glazed popups.
 +pub const DARK_CORNER_GLOW_SCALE: f32 = 0.7 / 0.8;
 +
@@ -607,7 +608,7 @@ index 0000000..0ecaca4
 +        let outer_i = outer.to_i32_round().as_local();
 +        let r = GLASS_LAYER_FRAME_RADIUS;
 +        let rings: [(Rectangle<i32, Local>, [u8; 4], f32, [f32; 3]); 2] = [
-+            (outer_i, [r; 4], 0.62 * alpha, [0.0, 0.0, 0.0]),
++            (outer_i, [r; 4], crate::shell::element::aero_frame::AERO_BEVEL_DARK_ACTIVE_ALPHA * alpha, [0.0, 0.0, 0.0]),
 +            (
 +                Rectangle::new(
 +                    outer_i.loc + Point::from((1, 1)),
@@ -1812,7 +1813,7 @@ index 0000000..ff76caf
 +}
 diff --git a/src/shell/element/aero_frame.rs b/src/shell/element/aero_frame.rs
 new file mode 100644
-index 0000000..5798415
+index 0000000..00fa004
 --- /dev/null
 +++ b/src/shell/element/aero_frame.rs
 @@ -0,0 +1,1008 @@
@@ -1859,7 +1860,7 @@ index 0000000..5798415
 +pub const TOP_RESIZE_EDGE: i32 = 4;
 +pub const AERO_SSD_RADII: [u8; 4] = [6; 4];
 +pub const AERO_CSD_RADII: [u8; 4] = [7, 7, 6, 6];
-+
++pub const AERO_BEVEL_DARK_ACTIVE_ALPHA: f32 = 0.62;
 +#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 +pub struct SsdMargins {
 +    pub left: i32,
@@ -2472,7 +2473,7 @@ index 0000000..5798415
 +
 +    if has_ssd {
 +        let outer_geo = geo.to_i32_round().as_local();
-+        let dark_a = if activated { 0.62 } else { 0.38 } * alpha;
++        let dark_a = if activated { AERO_BEVEL_DARK_ACTIVE_ALPHA } else { 0.38 } * alpha;
 +        let white_a = if activated { 0.55 } else { 0.35 } * alpha;
 +        let client_dark_a = if activated { 0.48 } else { 0.30 } * alpha;
 +
