@@ -171,14 +171,15 @@ let
     [ "com.system76.CosmicTheme.Mode/v1/auto_switch" "false" ] [ "com.system76.CosmicTheme.Mode/v1/is_dark" "false" ]
     [ "com.system76.CosmicComp/v1/active_hint" "false" ] [ "com.system76.CosmicComp/v1/cursor_size" "Some(${toString cfg.cursorSize})" ]
   ];
-  cosmicWrites = greeterWrites ++ [
+  cosmicWrites = [
+    [ "com.system76.CosmicComp/v1/active_hint" "false" ] [ "com.system76.CosmicComp/v1/cursor_size" "Some(${toString cfg.cursorSize})" ]
     [ "com.system76.CosmicTk/v1/apply_theme_global" "true" ] [ "com.system76.CosmicTk/v1/show_minimize" "false" ] [ "com.system76.CosmicTk/v1/show_maximize" "false" ]
     [ "com.system76.CosmicComp/v1/decoration_preference" "ServerSide" ]
     [ "com.system76.CosmicTerm/v1/show_headerbar" "false" ] [ "com.system76.CosmicTerm/v1/app_theme" "Dark" ] [ "com.system76.CosmicTerm/v1/opacity" "100" ]
     [ "com.system76.CosmicPanel/v1/entries" ''["Panel"]'' ] [ "com.system76.CosmicPanel.Panel/v1/name" ''"Panel"'' ]
     [ "com.system76.CosmicPanel.Panel/v1/anchor" "Bottom" ] [ "com.system76.CosmicPanel.Panel/v1/anchor_gap" "false" ] [ "com.system76.CosmicPanel.Panel/v1/layer" "Top" ]
     [ "com.system76.CosmicPanel.Panel/v1/keyboard_interactivity" "None" ] [ "com.system76.CosmicPanel.Panel/v1/size" "Custom(${toString cfg.panel.height})" ]
-    [ "com.system76.CosmicPanel.Panel/v1/output" "All" ] [ "com.system76.CosmicPanel.Panel/v1/background" "Light" ]
+    [ "com.system76.CosmicPanel.Panel/v1/output" "All" ] [ "com.system76.CosmicPanel.Panel/v1/background" "ThemeDefault" ]
     [ "com.system76.CosmicPanel.Panel/v1/size_wings" (if cfg.panel.smallIcons then "None" else "Some((None, Some(XS)))") ]
     [ "com.system76.CosmicPanel.Panel/v1/expand_to_edges" "true" ] [ "com.system76.CosmicPanel.Panel/v1/padding_override" "Some(0)" ]
     [ "com.system76.CosmicPanel.Panel/v1/spacing" "2" ] [ "com.system76.CosmicPanel.Panel/v1/padding_overlap" "0.0" ]
@@ -226,6 +227,8 @@ let
     install_theme_v2
     install_accent_palettes
     ${lib.concatMapStringsSep "\n" (p: ''write_file "$CFG/${builtins.elemAt p 0}" ${sq (builtins.elemAt p 1)}'') cosmicWrites}
+    seed_file_if_unset "$CFG/com.system76.CosmicTheme.Mode/v1/auto_switch" 'false'
+    seed_file_if_unset "$CFG/com.system76.CosmicTheme.Mode/v1/is_dark" 'false'
     seed_file_if_unset "$CFG/com.system76.CosmicComp/v1/edge_snap_threshold" '8'
     seed_file_if_unset "$CFG/com.system76.CosmicNotifications/v1/anchor" 'BottomRight'
     seed_file_if_unset "$CFG/com.system76.CosmicTerm/v1/font_name" '"Cascadia Mono"'

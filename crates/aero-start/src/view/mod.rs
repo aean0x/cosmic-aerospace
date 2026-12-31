@@ -16,7 +16,7 @@ use crate::avatar::{AVATAR_OVERHANG_PX, AVATAR_OVERHANG_SIZE_PX};
 use crate::config::{COLUMN_DIVIDER_W, PowerRailAction, SIDEBAR_DIVIDER_W, SearchPosition};
 use crate::orb_bleed::BleedAnchor;
 use crate::power::PowerAction;
-use crate::theme::{AeroPalette, cosmic_menu_card_style, result_row_style, rgb8, theme_divider_hline};
+use crate::theme::{AeroPalette, result_row_style, rgb8};
 
 pub(crate) fn power_action_icon<'a>(app: &AeroStart, a: PowerRailAction) -> Element<'a, Message> {
     widget::icon::icon(app.icons.power(a)).size(15).into()
@@ -154,7 +154,7 @@ fn view_power_overflow<'a>(app: &AeroStart, acts: &[PowerRailAction], sel: usize
         widget::button::custom(row::with_children(vec![power_action_icon(app, a), ui::txt(a.label(), 12.0, p.text_primary, false)]).spacing(8).align_y(Vertical::Center))
             .width(Length::Fill).padding([6, 10]).class(result_row_style(p, i == sel)).on_press(power_action_message(a)).into()
     }).collect();
-    let card = container(column::with_children(rows).spacing(1)).width(Length::Fixed(164.0)).padding(4).class(cosmic_menu_card_style(Some(12.0)));
+    let card = container(column::with_children(rows).spacing(1)).width(Length::Fixed(164.0)).padding(4).class(popup_card_class_with_shadow(6.0, Some(12.0)));
     let bg = mouse_area(container(widget::space::horizontal().width(Length::Fill)).width(Length::Fixed(mw)).height(Length::Fixed(th)).class(bg_class(Color::TRANSPARENT))).on_press(Message::ClosePowerOverflow).on_right_press(Message::ClosePowerOverflow);
     stack(vec![bg.into(), container(card).width(Length::Fixed(mw)).height(Length::Fixed(th)).align_x(Horizontal::Left).align_y(Vertical::Bottom).padding(Padding::new(0.0).bottom(42.0).left(10.0)).into()]).width(Length::Fixed(mw)).height(Length::Fixed(th)).into()
 }
@@ -163,7 +163,7 @@ fn action_menu_rows<'a>(m: &'a ActionMenu, p: AeroPalette, popup: bool) -> Vec<E
     let mut rows = Vec::with_capacity(m.items.len() + 2);
     if !m.title.is_empty() {
         rows.push(container(ui::txt(&m.title, if popup { 11.0 } else { 11.5 }, if popup { p.text_secondary } else { p.heading }, true)).width(Length::Fill).padding([4, 10]).into());
-        rows.push(theme_divider_hline());
+        rows.push(theme_hline());
     }
     for (i, it) in m.items.iter().enumerate() {
         let mut b = widget::button::custom(ui::txt(&it.label, 12.0, p.text_primary, false)).width(Length::Fill).padding(if popup { [4, 10] } else { [6, 10] }).class(result_row_style(p, i == m.selected)).on_press(Message::ExecuteActionMenuItem(i));
@@ -174,7 +174,7 @@ fn action_menu_rows<'a>(m: &'a ActionMenu, p: AeroPalette, popup: bool) -> Vec<E
 }
 
 fn view_action_overlay<'a>(m: &'a ActionMenu, p: AeroPalette, mw: f32, th: f32) -> Element<'a, Message> {
-    let card = container(column::with_children(action_menu_rows(m, p, false)).spacing(1)).width(Length::Fixed(240.0)).padding(4).class(cosmic_menu_card_style(Some(14.0)));
+    let card = container(column::with_children(action_menu_rows(m, p, false)).spacing(1)).width(Length::Fixed(240.0)).padding(4).class(popup_card_class_with_shadow(6.0, Some(14.0)));
     let bg = mouse_area(container(widget::space::horizontal().width(Length::Fill)).width(Length::Fixed(mw)).height(Length::Fixed(th)).class(bg_class(Color::from_rgba(0.0, 0.0, 0.0, 0.14)))).on_press(Message::CloseActionMenu).on_right_press(Message::CloseActionMenu);
     stack(vec![bg.into(), container(card).width(Length::Fixed(mw)).height(Length::Fixed(th)).align_x(Horizontal::Center).align_y(Vertical::Center).into()]).width(Length::Fixed(mw)).height(Length::Fixed(th)).into()
 }
@@ -182,5 +182,5 @@ fn view_action_overlay<'a>(m: &'a ActionMenu, p: AeroPalette, mw: f32, th: f32) 
 pub fn view_context_menu_popup(app: &AeroStart) -> Element<'_, Message> {
     let p = AeroPalette::resolve(app.is_dark, app.follow_cosmic_accent.then_some(app.system_accent_rgb));
     let Some(m) = &app.action_menu else { return container(widget::space::horizontal().width(Length::Fixed(1.0))).width(Length::Fixed(1.0)).height(Length::Fixed(1.0)).into() };
-    container(column::with_children(action_menu_rows(m, p, true)).spacing(1)).width(Length::Fill).height(Length::Fill).padding(4).class(cosmic_menu_card_style(None)).into()
+    container(column::with_children(action_menu_rows(m, p, true)).spacing(1)).width(Length::Fill).height(Length::Fill).padding(4).class(popup_card_class(6.0)).into()
 }

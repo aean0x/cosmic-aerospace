@@ -280,15 +280,7 @@ impl AeroWorkspaces {
         let check = if self.hide_inactive { "☑ " } else { "☐ " };
         rows.push(self.menu_row(format!("{check}Hide Inactive"), Message::ToggleHideInactive, false));
         container(column::with_children(rows)).width(Length::Fill).height(Length::Fill).padding(MENU_PAD as u16)
-            .class(ContainerClass::custom(|theme| {
-                let cosmic = theme.cosmic();
-                let component = &cosmic.background(theme.transparent).component;
-                container::Style {
-                    text_color: Some(component.on.into()), background: Some(Color::from(component.base).into()),
-                    border: Border { radius: cosmic.corner_radii.radius_s.into(), width: 1.0, color: component.divider.into() },
-                    icon_color: Some(component.on.into()), shadow: Shadow::default(), snap: true,
-                }
-            })).into()
+            .class(popup_card_class(6.0)).into()
     }
 
     fn close_popover(&mut self) -> app::Task<Message> {
@@ -463,14 +455,19 @@ impl cosmic::Application for AeroWorkspaces {
         (Self {
             core, tx: None, workspaces: Vec::new(), hide_inactive: load_hide_inactive(), panel_height: panel_height_px(),
             hovered: None, hover_t: Vec::new(), last_frame: None, last_scroll: None, pending_activate: None, pulse: None, last_active: None, scale,
-            tint: aero_common::dwm::system_accent_rgb(cosmic::theme::system_preference().cosmic()),
+            tint: aero_common::dwm::system_accent_rgb(live_system_theme().cosmic()),
             body_hovered: false, collapsed_hovered: false, popover: None, popup_hovered: false, card_hovered: None, hover_token: 0, pending_open: None, previews: HashMap::new(),
             context_menu: None,
-        }, app::Task::none())
+        }, sync_live_theme_task())
     }
 
     fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
         self.tint = aero_common::dwm::system_accent_rgb(t);
+        app::Task::none()
+    }
+
+    fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
+        self.tint = aero_common::dwm::system_accent_rgb(live_system_theme().cosmic());
         app::Task::none()
     }
 

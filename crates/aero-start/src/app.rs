@@ -828,7 +828,7 @@ impl Application for AeroStart {
     fn core_mut(&mut self) -> &mut app::Core { &mut self.core }
 
     fn init(core: app::Core, _: ()) -> (Self, app::Task<Message>) {
-        let (loc, cfg, mut known, sys) = (fde::get_languages_from_env(), load_config(), HashSet::new(), cosmic::theme::system_preference());
+        let (loc, cfg, mut known, sys) = (fde::get_languages_from_env(), load_config(), HashSet::new(), live_system_theme());
         let (cat, icons) = (Catalog::scan(&loc, &mut known, false), IconCache::new());
         let cats = cat.categories(cfg.show_recent_files);
         let resolved_shortcuts = load_sidebar_shortcuts(cfg.shortcuts(), cfg.gtk_bookmarks_enabled());
@@ -868,12 +868,11 @@ impl Application for AeroStart {
 
     fn system_theme_update(&mut self, _: &[&'static str], t: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
         self.is_dark = t.is_dark; self.system_accent_rgb = system_accent_rgb(t); self.follow_cosmic_accent = load_follow_cosmic_accent();
-        cosmic::command::set_theme(cosmic::theme::system_preference())
+        Task::none()
     }
-    fn system_theme_mode_update(&mut self, _: &[&'static str], _: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
-        let sys = cosmic::theme::system_preference();
-        self.is_dark = sys.cosmic().is_dark; self.system_accent_rgb = system_accent_rgb(sys.cosmic()); self.follow_cosmic_accent = load_follow_cosmic_accent();
-        cosmic::command::set_theme(sys)
+    fn system_theme_mode_update(&mut self, _: &[&'static str], mode: &cosmic::cosmic_theme::ThemeMode) -> app::Task<Message> {
+        self.is_dark = mode.is_dark; self.follow_cosmic_accent = load_follow_cosmic_accent();
+        Task::none()
     }
     fn on_close_requested(&self, id: window::Id) -> Option<Message> { Some(Message::PopupClosed(id)) }
     fn style(&self) -> Option<cosmic::iced::theme::Style> { Some(cosmic::applet::style()) }

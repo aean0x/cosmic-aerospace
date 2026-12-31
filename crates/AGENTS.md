@@ -6,7 +6,7 @@ Read root `AGENTS.md`, `reference/PERFORMANCE_GUIDE.md`, and `.agents/skills/aer
 
 | Crate | Responsibility |
 | --- | --- |
-| `crates/aero-common/` | Shared core (`lib.rs`: tracing via `init_tracing!()`, Wayland subscription/layer-shell macros, atomic config IO), DWM colorization (`dwm.rs`, `color.rs`), config & pins (`config.rs`, `tasks_config.rs`, `pins.rs`, `panel.rs`), UI & glass (`ui.rs`, `glass_tile.rs`, `context_menu.rs`, `task_menu.rs`, `radial_glow.rs`, `preview_layout.rs`, `workspace_preview.rs`, `animation.rs`, `icons.rs`), IPC & capture (`peek.rs`, `minimize.rs`, `screencopy.rs`, `process.rs`) |
+| `crates/aero-common/` | Shared core (`lib.rs`: tracing via `init_tracing!()`, Wayland subscription/layer-shell macros, atomic config IO), DWM colorization (`dwm.rs`, `color.rs`), live theme & popup colors (`theme.rs`), config & pins (`config.rs`, `tasks_config.rs`, `pins.rs`, `panel.rs`), UI & glass (`ui.rs`, `glass_tile.rs`, `context_menu.rs`, `task_menu.rs`, `radial_glow.rs`, `preview_layout.rs`, `workspace_preview.rs`, `animation.rs`, `icons.rs`), IPC & capture (`peek.rs`, `minimize.rs`, `screencopy.rs`, `process.rs`) |
 | `crates/aero-start/` | Distro Start orb, 3-column Evolved Aero Start Menu, `pop-launcher` IPC search, XDG catalog/places/recent files, `--toggle` socket, power rail |
 | `crates/aero-tasks/` | Superbar task pills, `CombineWhenFull` grouping, drag-to-reorder, live thumbnail strip, Wayland toplevel management |
 | `crates/aero-clock/` | Tray clock, calendar popup, and notifications center/puck |

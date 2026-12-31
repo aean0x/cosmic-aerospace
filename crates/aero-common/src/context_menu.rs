@@ -5,7 +5,6 @@ use cosmic::{Element, surface};
 
 pub fn segoe_ui() -> Font { Font { family: font::Family::Name("Segoe UI"), ..Font::DEFAULT } }
 pub fn segoe_ui_semibold() -> Font { Font { family: font::Family::Name("Segoe UI"), weight: font::Weight::Semibold, ..Font::DEFAULT } }
-pub fn win7_light_menu_theme() -> cosmic::Theme { cosmic::theme::system_light() }
 
 pub fn context_menu_item<M: Clone + 'static>(label: impl Into<String>, on_press: M) -> menu::Tree<M> {
     menu::Tree::new(Element::from(menu::menu_button(vec![widget::text::body(label.into()).into()]).on_press(on_press)))
