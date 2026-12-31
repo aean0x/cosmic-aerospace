@@ -71,9 +71,8 @@ void main() {
     }
 
     vec2 win_px = coords_geo.xy * geo_size + strip_to_win.xy;
-    float edge_x = min(win_px.x, max(strip_to_win.z - win_px.x, 0.0));
     vec2 t_uv = vec2(
-        edge_x / max(glow_scale.x, 1.0),
+        win_px.x / max(glow_scale.x, 1.0),
         win_px.y / max(glow_scale.y, 1.0)
     );
     if (t_uv.x < 0.0 || t_uv.y < 0.0 || t_uv.x > 1.0 || t_uv.y > 1.0) {

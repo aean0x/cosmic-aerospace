@@ -131,7 +131,7 @@ in
         intensity = presetOpt (lib.types.ints.between 0 255) "intensity" "DWM colorization intensity slider [0, 255].";
         reflectionIntensity = opt (lib.types.ints.between 0 100) 50 "Diagonal specular reflection opacity percentage [0, 100].";
         translateReflection = boolOpt true "Enable horizontal screen-space parallax shift on reflection.png.";
-        enableCornerGlow = boolOpt true "Enable mirrored framecornereffect.png corner shine on glass windows.";
+        enableCornerGlow = boolOpt true "Enable top-left framecornereffect.png corner shine on glass windows and panes.";
         opaqueMaximized = boolOpt false "Use opaque darkened Windows 7 colorization on maximized windows.";
         flyoutEdgeMargin = opt (lib.types.ints.between 0 64) 8 "Universal logical screen-edge margin (left and right, px) for framed flyouts (toasts, clock, popups).";
       };

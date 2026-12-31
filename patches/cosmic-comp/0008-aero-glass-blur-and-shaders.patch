@@ -1826,10 +1826,10 @@ index 0000000..b612825
 +}
 diff --git a/src/backend/render/wayland/aero_shaders.rs b/src/backend/render/wayland/aero_shaders.rs
 new file mode 100644
-index 0000000..22308db
+index 0000000..80c3127
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_shaders.rs
-@@ -0,0 +1,896 @@
+@@ -0,0 +1,901 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +// Aero Glass custom shader assets, peek/snap wireframe sheet shader, hollow
 +// pixel-shader & caption-glow render elements, blur strip helpers, and popup
@@ -2598,7 +2598,7 @@ index 0000000..22308db
 +    }
 +}
 +
-+/// Damage restricted to the two top-corner regions where `aero_corner_glow.frag` can be
++/// Damage restricted to the top-left corner region where `aero_corner_glow.frag` can be
 +/// non-transparent.
 +#[allow(clippy::too_many_arguments)]
 +pub(crate) fn corner_glow_damage(
@@ -2608,14 +2608,14 @@ index 0000000..22308db
 +    extended_offset: Point<f64, Logical>,
 +    strip_size: Size<f64, Logical>,
 +    strip_to_win: [f32; 4],
-+    glow: Size<i32, Buffer>,
++    glow_scale: (f32, f32),
 +    transform: Transform,
 +) -> Vec<Rectangle<i32, Physical>> {
 +    if transform != Transform::Normal {
 +        return damage.to_vec();
 +    }
 +    const PAD: f64 = 2.0;
-+    let (gw, gh) = (glow.w as f64, glow.h as f64);
++    let (gw, gh) = (glow_scale.0 as f64, glow_scale.1 as f64);
 +    let (sx, sy, full_w) = (
 +        strip_to_win[0] as f64,
 +        strip_to_win[1] as f64,
@@ -2634,32 +2634,20 @@ index 0000000..22308db
 +    }
 +    let y0 = (0.0 - sy - PAD).max(0.0);
 +    let y1 = (gh - sy + PAD).min(strip_size.h);
-+    if y1 <= y0 {
++    let x0 = (0.0 - sx - PAD).max(0.0);
++    let x1 = (gw - sx + PAD).min(strip_size.w);
++    if y1 <= y0 || x1 <= x0 {
 +        return Vec::new();
 +    }
-+    let left_x1 = (gw - sx + PAD).min(strip_size.w);
-+    let right_x0 = (full_w - gw - sx - PAD).max(0.0);
-+    let spans: Vec<(f64, f64)> = if left_x1 >= right_x0 {
-+        vec![(0.0, strip_size.w)]
-+    } else {
-+        vec![(0.0, left_x1), (right_x0, strip_size.w)]
-+    };
-+    let mut out = Vec::new();
-+    for (x0, x1) in spans {
-+        if x1 <= x0 {
-+            continue;
-+        }
-+        let lx0 = ((extended_offset.x + x0 - PAD.max(0.0) - src_log.loc.x) * scale.x).floor() as i32 - 1;
-+        let lx1 = ((extended_offset.x + x1 + PAD - src_log.loc.x) * scale.x).ceil() as i32 + 1;
-+        let ly0 = ((extended_offset.y + y0 - src_log.loc.y) * scale.y).floor() as i32 - 1;
-+        let ly1 = ((extended_offset.y + y1 - src_log.loc.y) * scale.y).ceil() as i32 + 1;
-+        let clip = Rectangle::<i32, Physical>::new(
-+            Point::from((lx0, ly0)),
-+            Size::from(((lx1 - lx0).max(0), (ly1 - ly0).max(0))),
-+        );
-+        out.extend(damage.iter().filter_map(|d| d.intersection(clip)));
-+    }
-+    out
++    let lx0 = ((extended_offset.x + x0 - PAD - src_log.loc.x) * scale.x).floor() as i32 - 1;
++    let lx1 = ((extended_offset.x + x1 + PAD - src_log.loc.x) * scale.x).ceil() as i32 + 1;
++    let ly0 = ((extended_offset.y + y0 - src_log.loc.y) * scale.y).floor() as i32 - 1;
++    let ly1 = ((extended_offset.y + y1 - src_log.loc.y) * scale.y).ceil() as i32 + 1;
++    let clip = Rectangle::<i32, Physical>::new(
++        Point::from((lx0, ly0)),
++        Size::from(((lx1 - lx0).max(0), (ly1 - ly0).max(0))),
++    );
++    damage.iter().filter_map(|d| d.intersection(clip)).collect()
 +}
 +
 +pub(crate) fn subrect_guard_rects(
@@ -2725,9 +2713,26 @@ index 0000000..22308db
 +        );
 +        assert_eq!(radii, [8, 8, 0, 0]);
 +    }
++
++    #[test]
++    fn corner_glow_damage_clips_to_top_left_only() {
++        let top_left = Rectangle::new(Point::from((10, 10)), Size::from((40, 30)));
++        let top_right = Rectangle::new(Point::from((700, 10)), Size::from((80, 30)));
++        let out = corner_glow_damage(
++            &[top_left, top_right],
++            Rectangle::new(Point::from((0.0, 0.0)), Size::from((800.0, 500.0))),
++            Scale::from(1.0),
++            Point::from((0.0, 0.0)),
++            Size::from((800.0, 500.0)),
++            [0.0, 0.0, 800.0, 500.0],
++            (200.0, 150.0),
++            Transform::Normal,
++        );
++        assert_eq!(out, vec![top_left]);
++    }
 +}
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
-index b8a7935..8f6f9ba 100644
+index b8a7935..aa75e81 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
 @@ -1,6 +1,9 @@
@@ -3524,7 +3529,7 @@ index b8a7935..8f6f9ba 100644
  
          Ok(())
      }
-@@ -460,21 +919,193 @@ where
+@@ -460,21 +919,195 @@ where
              return Err(R::from_gles_error(GlesError::BlitError));
          };
          let texture_ref = texture.lock().unwrap();
@@ -3703,29 +3708,31 @@ index b8a7935..8f6f9ba 100644
 +                            self.extended_offset,
 +                            self.window_geometry.size,
 +                            strip_to_win,
-+                            gsize,
++                            glow_scale,
 +                            gles_frame.transformation(),
 +                        );
-+                        gles_frame
-+                            .render_texture_from_to(
-+                                glow_tex,
-+                                scale_src(gsize),
-+                                dst,
-+                                &glow_damage,
-+                                &[],
-+                                Transform::Normal,
-+                                corner_glow_opacity,
-+                                Some(&self.aero_assets.aero_corner_glow),
-+                                &glow_uniforms,
-+                            )
-+                            .map_err(R::from_gles_error)?;
++                        if !glow_damage.is_empty() {
++                            gles_frame
++                                .render_texture_from_to(
++                                    glow_tex,
++                                    scale_src(gsize),
++                                    dst,
++                                    &glow_damage,
++                                    &[],
++                                    Transform::Normal,
++                                    corner_glow_opacity,
++                                    Some(&self.aero_assets.aero_corner_glow),
++                                    &glow_uniforms,
++                                )
++                                .map_err(R::from_gles_error)?;
++                        }
 +                    }
 +                }
 +            }
          }
          Ok(())
      }
-@@ -486,25 +1117,29 @@ fn blit_from_active_fb(
+@@ -486,25 +1119,29 @@ fn blit_from_active_fb(
      dst: Rectangle<i32, Physical>,
      transform: Transform,
      to_texture: &mut GlesTexture,
@@ -3770,7 +3777,7 @@ index b8a7935..8f6f9ba 100644
          // We need to copy to a temporary texture to do an actual
          // render pass with `render_texture_from_to` to do the rotation.
          // dst is in screen space, but we just want to do a 1:1 copy in
-@@ -536,7 +1171,7 @@ fn blit_from_active_fb(
+@@ -536,7 +1173,7 @@ fn blit_from_active_fb(
          let mut renderer = frame.renderer();
          let mut frame = renderer
              .as_mut()
@@ -3779,7 +3786,7 @@ index b8a7935..8f6f9ba 100644
          frame.wait(&sync)?;
          Frame::render_texture_from_to(
              &mut frame,
-@@ -553,16 +1188,140 @@ fn blit_from_active_fb(
+@@ -553,16 +1190,140 @@ fn blit_from_active_fb(
          std::mem::drop(tmp_texture);
          frame.finish()
      } else {
@@ -3929,7 +3936,7 @@ index b8a7935..8f6f9ba 100644
      }
  }
  
-@@ -570,47 +1329,43 @@ fn render_blur(
+@@ -570,47 +1331,43 @@ fn render_blur(
      renderer: &mut GlesRenderer,
      shaders: &BlurShaders,
      textures: &mut [&mut GlesTexture; 2],
@@ -4004,7 +4011,7 @@ index b8a7935..8f6f9ba 100644
          frame.render_texture_from_to(
              src_tex,
              Rectangle::from_size(adjusted_tex_size.to_f64()),
-@@ -622,58 +1377,41 @@ fn render_blur(
+@@ -622,58 +1379,41 @@ fn render_blur(
              Some(&shaders.down),
              &[
                  Uniform::new("half_pixel", half_pixel),
@@ -4084,7 +4091,7 @@ index b8a7935..8f6f9ba 100644
          frame.render_texture_from_to(
              src_tex,
              Rectangle::from_size(adjusted_tex_size.to_f64()),
-@@ -685,16 +1423,11 @@ fn render_blur(
+@@ -685,16 +1425,11 @@ fn render_blur(
              Some(&shaders.up),
              &[
                  Uniform::new("half_pixel", half_pixel),
