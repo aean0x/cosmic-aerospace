@@ -25,7 +25,7 @@ use cosmic::iced::widget::{operation, scrollable::AbsoluteOffset};
 use cosmic::iced::{Point, Size, stream};
 use pop_launcher::{GpuPreference, Response, SearchResult};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::net::UnixListener;
+use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 
 use crate::avatar::*;
@@ -226,12 +226,18 @@ pub enum Message {
 }
 
 struct ToggleIpcSubId;
+async fn acquire_toggle_listener(sock: &Path) -> Option<UnixListener> {
+    if UnixStream::connect(sock).await.is_ok() {
+        return None;
+    }
+    let _ = std::fs::remove_file(sock);
+    UnixListener::bind(sock).ok()
+}
 fn toggle_ipc_subscription() -> Subscription<Message> {
     Subscription::run_with(TypeId::of::<ToggleIpcSubId>(), |_| {
         stream::channel(4, |mut out: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
             let Some(sock) = crate::toggle_socket_path() else { return };
-            let _ = std::fs::remove_file(&sock);
-            let Ok(l) = UnixListener::bind(&sock) else { return };
+            let Some(l) = acquire_toggle_listener(&sock).await else { return };
             loop {
                 match l.accept().await {
                     Ok((s, _)) => {
@@ -1098,9 +1104,9 @@ impl Application for AeroStart {
                 self.search_query = q; self.search_seq = self.search_seq.wrapping_add(1); self.nav.reset_for_search();
                 if self.search_active() { self.category_hover_expand.cancel(); }
                 self.rebuild_local_search_cache();
-                self.clear_launcher_results();
                 self.pending_search_activate = None;
                 if self.search_query.trim().is_empty() {
+                    self.clear_launcher_results();
                     self.search_pending = false; self.send_launcher(LauncherRequest::Interrupt);
                 } else if !self.launcher_unavailable { self.search_pending = true; self.send_launcher(LauncherRequest::Search { seq: self.search_seq, query: self.search_query.clone() }); }
                 self.sync_cursor_track();
@@ -1183,7 +1189,7 @@ impl Application for AeroStart {
                 let (sa, c) = (self.search_active(), self.nav_counts());
                 match dir {
                     KeyNavDir::TabNext if sa => {
-                        if self.search_list_source() == SearchListSource::Launcher && let Some(it) = self.search_results.get(self.nav.result_idx) { self.send_launcher(LauncherRequest::Complete(it.id)); }
+                        if self.search_list_source() == SearchListSource::Launcher && !self.search_pending && let Some(it) = self.search_results.get(self.nav.result_idx) { self.send_launcher(LauncherRequest::Complete(it.id)); }
                         return Task::none();
                     }
                     KeyNavDir::TabPrev | KeyNavDir::Left | KeyNavDir::Right | KeyNavDir::Home | KeyNavDir::End if sa => return Task::none(),
@@ -1220,6 +1226,9 @@ impl Application for AeroStart {
                     let i = self.nav.result_idx;
                     match self.search_list_source() {
                         SearchListSource::Launcher => {
+                            // Rows retained from the previous query stay visible while the new
+                            // pop-launcher search is pending, but only fresh results activate.
+                            if self.search_pending { self.pending_search_activate = Some(mode); return Task::none(); }
                             let Some(it) = self.search_results.get(i).cloned() else { return Task::none() };
                             if mode == ActivateMod::ContextMenu { return self.update(Message::RequestSearchContext(i)); }
                             if mode == ActivateMod::NonDefaultGpu && it.window.is_none() && let Some(a) = self.catalog.find_by_name(&it.name).cloned() { return self.launch_entry(a.entry, GpuPreference::NonDefault, None); }
@@ -1274,14 +1283,14 @@ impl Application for AeroStart {
             Message::OpenRecentFile(u) => { xdg_open(u); return self.close_popup(); }
             Message::ClearRecentFiles => { if clear_recent_files().is_ok() { self.recent_files.clear(); self.recent_file_icons.clear(); self.nav.clamp(self.nav_counts()); } if !self.search_query.is_empty() { return self.focus_search(); } }
             Message::ActivateSearchResult(i) => match self.search_list_source() {
-                SearchListSource::Launcher => if let Some(it) = self.search_results.get(i) { self.send_launcher(LauncherRequest::Activate(it.id)); },
+                SearchListSource::Launcher => if !self.search_pending && let Some(it) = self.search_results.get(i) { self.send_launcher(LauncherRequest::Activate(it.id)); },
                 SearchListSource::Local => if let Some(&ci) = self.cached_local_search_indices.get(i) && let Some(it) = self.catalog.apps.get(ci).cloned() { return self.launch_entry(it.entry, GpuPreference::Default, None); },
                 SearchListSource::Empty => {}
             },
             Message::OpenAppContext(id) => if let Some(a) = self.catalog.find_by_id(&id).cloned() { return self.open_ctx(self.app_menu(&a, None), last_tracked_cursor_pos()); }
             Message::OpenFavoriteContext(fi, id) => if let Some(a) = self.catalog.find_by_id(&id).cloned() { return self.open_ctx(self.app_menu(&a, Some(fi)), last_tracked_cursor_pos()); }
             Message::OpenRecentFileContext(u) => { let t = self.recent_files.iter().find(|f| f.uri == u).map_or_else(|| "Recent File".into(), |f| f.name.clone()); return self.open_ctx(Self::recent_menu(t, u), last_tracked_cursor_pos()); }
-            Message::RequestSearchContext(i) if self.search_list_source() == SearchListSource::Launcher => if let Some(it) = self.search_results.get(i).cloned() {
+            Message::RequestSearchContext(i) if self.search_list_source() == SearchListSource::Launcher && !self.search_pending => if let Some(it) = self.search_results.get(i).cloned() {
                 if it.window.is_none() && let Some(a) = self.catalog.find_by_name(&it.name).cloned() { return self.open_ctx(self.app_menu(&a, None), last_tracked_cursor_pos()); }
                 self.pending_context_result = Some(it.clone()); self.send_launcher(LauncherRequest::Context(it.id));
             }
@@ -1331,11 +1340,11 @@ impl Application for AeroStart {
                     if self.scroll_y[2] > 0.0 { return self.scroll_results_top(); }
                 }
                 LauncherEvent::SearchResults { .. } => {}
-                LauncherEvent::Unavailable => { self.launcher_unavailable = true; self.search_pending = false; self.pending_search_activate = None; }
-                LauncherEvent::ServiceIsClosed => { self.send_launcher(LauncherRequest::ServiceIsClosed); self.search_pending = false; self.pending_search_activate = None; }
+                LauncherEvent::Unavailable => { self.launcher_unavailable = true; self.search_pending = false; self.pending_search_activate = None; self.clear_launcher_results(); }
+                LauncherEvent::ServiceIsClosed => { self.send_launcher(LauncherRequest::ServiceIsClosed); self.search_pending = false; self.pending_search_activate = None; self.clear_launcher_results(); }
                 LauncherEvent::Response(r) => match r {
                     Response::Close => return self.close_popup(),
-                    Response::Fill(t) if self.popup.is_some() && self.search_active() => { self.search_query = t.clone(); self.rebuild_local_search_cache(); self.clear_launcher_results(); self.pending_search_activate = None; self.sync_cursor_track(); self.search_seq = self.search_seq.wrapping_add(1); self.search_pending = true; self.send_launcher(LauncherRequest::Search { seq: self.search_seq, query: t }); return self.focus_search(); }
+                    Response::Fill(t) if self.popup.is_some() && self.search_active() => { self.search_query = t.clone(); self.rebuild_local_search_cache(); if self.search_query.trim().is_empty() { self.clear_launcher_results(); } self.pending_search_activate = None; self.sync_cursor_track(); self.search_seq = self.search_seq.wrapping_add(1); self.search_pending = !self.search_query.trim().is_empty(); if self.search_pending { self.send_launcher(LauncherRequest::Search { seq: self.search_seq, query: t }); } else { self.send_launcher(LauncherRequest::Interrupt); } return self.focus_search(); }
                     Response::DesktopEntry { path, gpu_preference, action_name } => return match cosmic::desktop::load_desktop_file(&self.locales, path.clone()).or_else(|| self.catalog.find_by_path(&path).map(|a| a.entry.clone())) { Some(e) => self.launch_entry(e, gpu_preference, action_name), None => self.close_popup() },
                     Response::Context { id, options } if self.popup.is_some() && self.search_active() => if let Some(res) = self.pending_context_result.take().filter(|r| r.id == id) {
                         let mut items: Vec<_> = options.into_iter().map(|o| ActionMenuItem::new(o.name, ActionMenuAction::LauncherContext { result_id: id, context_id: o.id })).collect();
@@ -1399,5 +1408,39 @@ mod search_focus_tests {
         assert!(!should_refocus_search_on_change(false, true, false));
         assert!(!should_refocus_search_on_change(true, false, false));
         assert!(!should_refocus_search_on_change(true, true, true));
+    }
+}
+
+#[cfg(test)]
+mod toggle_ipc_tests {
+    use super::*;
+
+    fn test_socket(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("aero-start-{name}-{}.sock", std::process::id()))
+    }
+
+    #[tokio::test]
+    async fn does_not_steal_live_toggle_socket() {
+        let sock = test_socket("live");
+        let _ = std::fs::remove_file(&sock);
+        let first = UnixListener::bind(&sock).unwrap();
+        assert!(acquire_toggle_listener(&sock).await.is_none());
+        assert!(UnixStream::connect(&sock).await.is_ok());
+        drop(first);
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[tokio::test]
+    async fn replaces_stale_toggle_socket() {
+        let sock = test_socket("stale");
+        let _ = std::fs::remove_file(&sock);
+        {
+            let _ = UnixListener::bind(&sock).unwrap();
+        }
+        assert!(UnixStream::connect(&sock).await.is_err());
+        let listener = acquire_toggle_listener(&sock).await.expect("stale socket must be replaced");
+        assert!(UnixStream::connect(&sock).await.is_ok());
+        drop(listener);
+        let _ = std::fs::remove_file(&sock);
     }
 }

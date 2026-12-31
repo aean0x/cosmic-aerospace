@@ -41,6 +41,8 @@ pub enum WaylandRequest {
     Remove(ExtWorkspaceHandleV1),
     /// Capture live workspace previews (workspace screencopy) for the preview popover.
     Capture(Vec<ExtWorkspaceHandleV1>),
+    /// Ask the compositor to create a new workspace in this output's workspace group.
+    CreateWorkspace,
 }
 
 #[derive(Debug, Clone)]
@@ -169,6 +171,14 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
                 WaylandRequest::Remove(ws) => {
                     ws.remove();
                     if let Some(c) = st.workspace.workspace_info(&ws).and_then(|w| w.cosmic_handle.clone()) { c.unpin(); }
+                }
+                WaylandRequest::CreateWorkspace => {
+                    let target = aero_common::panel_output_name();
+                    let groups: Vec<_> = st.workspace.workspace_groups().collect();
+                    let group = groups.iter().copied().find(|g| {
+                        target.as_ref().is_some_and(|t| g.outputs.iter().any(|o| st.output.info(o).and_then(|i| i.name).as_ref() == Some(t)))
+                    }).or_else(|| groups.first().copied());
+                    if let Some(g) = group { g.handle.create_workspace(String::new()); }
                 }
                 WaylandRequest::Capture(list) => {
                     let Some(shm) = st.shm.as_ref() else { return };

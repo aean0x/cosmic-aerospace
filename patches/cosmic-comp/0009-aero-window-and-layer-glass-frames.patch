@@ -1,5 +1,5 @@
 diff --git a/src/backend/render/mod.rs b/src/backend/render/mod.rs
-index a884adc..b1d9343 100644
+index a884adc..2076c23 100644
 --- a/src/backend/render/mod.rs
 +++ b/src/backend/render/mod.rs
 @@ -16,7 +16,7 @@ use crate::{
@@ -182,7 +182,7 @@ index a884adc..b1d9343 100644
              }
              Stage::LayerSurface {
                  layer,
-@@ -1015,6 +1131,23 @@ where
+@@ -1015,6 +1131,24 @@ where
                      .map(|id| id.namespace_for_workspace(workspace_idx))
                      .unwrap_or(workspace_idx);
  
@@ -196,6 +196,7 @@ index a884adc..b1d9343 100644
 +                        reserves_exclusive_zone,
 +                        geometry.size,
 +                        output.geometry().size.as_logical(),
++                        layer.namespace(),
 +                    );
 +                let render_radii = if framed {
 +                    [wayland::aero_layer_glass::GLASS_LAYER_CONTENT_RADIUS; 4]
@@ -206,7 +207,7 @@ index a884adc..b1d9343 100644
                  push_render_elements_from_surface_tree(
                      renderer,
                      layer.wl_surface(),
-@@ -1026,11 +1159,12 @@ where
+@@ -1026,11 +1160,12 @@ where
                      Scale::from(scale),
                      1.0,
                      false,
@@ -221,7 +222,7 @@ index a884adc..b1d9343 100644
                          elements.extend(
                              crop_to_output(NamespacedElement::new(elem, namespace).into())
                                  .map(Into::into),
-@@ -1038,6 +1172,43 @@ where
+@@ -1038,6 +1173,43 @@ where
                      },
                      None,
                  );
@@ -267,10 +268,10 @@ index a884adc..b1d9343 100644
                  if let Some(wl_surface) = surface.wl_surface() {
 diff --git a/src/backend/render/wayland/aero_layer_glass.rs b/src/backend/render/wayland/aero_layer_glass.rs
 new file mode 100644
-index 0000000..02a7f5c
+index 0000000..c96c9c3
 --- /dev/null
 +++ b/src/backend/render/wayland/aero_layer_glass.rs
-@@ -0,0 +1,429 @@
+@@ -0,0 +1,455 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +//! Universal Aero glass frames for floating layer-shell surfaces and layer popups,
@@ -333,18 +334,25 @@ index 0000000..02a7f5c
 +}
 +
 +/// Structural rule: every floating layer-shell surface on the Top/Overlay layers with no
-+/// exclusive zone and a non-fullscreen size gets the Aero glass frame.
++/// exclusive zone and a non-fullscreen size gets the Aero glass frame. The workspace
++/// overview spans the full output so its continuous glass backdrop reaches the screen
++/// bottom behind the taskbar and Start menu.
 +pub fn should_frame_layer(
 +    top_or_overlay: bool,
 +    reserves_exclusive_zone: bool,
 +    size: Size<i32, Logical>,
 +    output_size: Size<i32, Logical>,
++    namespace: &str,
 +) -> bool {
 +    let (cfg, _) = current_aero_config();
 +    if !cfg.enabled || !top_or_overlay || reserves_exclusive_zone {
 +        return false;
 +    }
-+    glass_layer_size_ok(size, output_size)
++    if namespace == crate::utils::quirks::WORKSPACE_OVERVIEW_NAMESPACE {
++        size.w >= 48 && size.h >= 24
++    } else {
++        glass_layer_size_ok(size, output_size)
++    }
 +}
 +
 +/// A panel-parented popup that requests a nonzero protocol corner radius draws its own
@@ -698,6 +706,25 @@ index 0000000..02a7f5c
 +        assert!(!glass_layer_size_ok(Size::from((1280, 720)), output));
 +        assert!(!glass_layer_size_ok(Size::from((1920, 1080)), output));
 +        assert!(!glass_layer_size_ok(Size::from((32, 32)), output));
++    }
++
++    #[test]
++    fn workspace_overview_gets_the_glass_pane_at_full_output_size() {
++        let output = Size::from((1280, 720));
++        assert!(should_frame_layer(
++            true,
++            false,
++            Size::from((1280, 720)),
++            output,
++            crate::utils::quirks::WORKSPACE_OVERVIEW_NAMESPACE,
++        ));
++        assert!(!should_frame_layer(
++            true,
++            false,
++            Size::from((1280, 720)),
++            output,
++            "",
++        ));
 +    }
 +}
 diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
@@ -4634,6 +4661,31 @@ index 7550210..690d597 100644
                  RenderElement::<GlowRenderer>::capture_framebuffer(
                      elem,
                      R::glow_frame_mut(frame),
+diff --git a/src/shell/focus/order.rs b/src/shell/focus/order.rs
+index c632f7a..971b5f5 100644
+--- a/src/shell/focus/order.rs
++++ b/src/shell/focus/order.rs
+@@ -532,7 +532,7 @@ fn layer_surfaces(
+     element_filter: ElementFilter,
+ ) -> impl Iterator<Item = (LayerSurface, Point<i32, Global>)> + '_ {
+     // we want to avoid deadlocks on the layer-map in callbacks, so we need to clone the layer surfaces
+-    let layers = {
++    let mut layers = {
+         let layer_map = layer_map_for_output(output);
+         layer_map
+             .layers_on(layer)
+@@ -540,6 +540,11 @@ fn layer_surfaces(
+             .map(|s| (s.clone(), layer_map.layer_geometry(s).unwrap()))
+             .collect::<Vec<_>>()
+     };
++    if layer == Layer::Top {
++        // Keep the full-output workspace overview glass behind the taskbar and other
++        // Top layer surfaces, while it still renders above windows and popups stay on top.
++        layers.sort_by_key(|(s, _)| s.namespace() == WORKSPACE_OVERVIEW_NAMESPACE);
++    }
+ 
+     layers
+         .into_iter()
 diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
 index 12f7e40..8092e6a 100644
 --- a/src/shell/layout/tiling/mod.rs
@@ -4999,10 +5051,10 @@ index 12f7e40..8092e6a 100644
                      },
                  );
 diff --git a/src/shell/mod.rs b/src/shell/mod.rs
-index d4c4f5c..39d090b 100644
+index c3dbf33..170e976 100644
 --- a/src/shell/mod.rs
 +++ b/src/shell/mod.rs
-@@ -2452,6 +2452,7 @@ impl Shell {
+@@ -2483,6 +2483,7 @@ impl Shell {
                      .is_some_and(|state| state.lock().unwrap().is_magnifying())
              })
              || crate::backend::render::wayland::aero_popup_fade::is_popup_fade_animating()

@@ -35,13 +35,13 @@ Key structural wins:
 | --- | ---: | ---: | --- | --- | --- | --- |
 | `cosmic-comp/0001-upstream-layer-scale-and-minimize-order` | 116 | 6 | 4 (`+40/-14`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0002-upstream-x11-workarea-and-toast-clamp` | 492 | 18 | 4 (`+260/-61`) | — | Med | Pure upstream PR |
-| `cosmic-comp/0003-upstream-honor-workspace-rename` | 56 | 3 | 2 (`+25/-2`) | — | Low | Pure upstream PR |
+| `cosmic-comp/0003-upstream-honor-workspace-rename` | 117 | 4 | 2 (`+79/-2`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0004-upstream-fractional-output-and-popup-workarea` | 51 | 2 | 2 (`+24/-3`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0005-upstream-dragged-windows-below-top-layer` | 58 | 4 | 1 (`+26/-0`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0006-upstream-hold-client-buffers-until-vblank` | 121 | 11 | 2 (`+32/-5`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0007-upstream-workarea-on-exclusive-zone-change` | 19 | 1 | 1 (`+5/-2`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0008-aero-glass-blur-and-shaders` | 4,248 | 60 | 10 (`+1,477/-399`) | 3 (`+1,737`) | High | Isolated module + wait on blur hook |
-| `cosmic-comp/0009-aero-window-and-layer-glass-frames` | 5,455 | 103 | 13 (`+1,505/-361`) | 3 (`+2,506`) | High | Isolated module + wait on SSD/frame hook |
+| `cosmic-comp/0009-aero-window-and-layer-glass-frames` | 5,508 | 105 | 14 (`+1,512/-362`) | 3 (`+2,533`) | High | Isolated module + wait on SSD/frame hook |
 | `cosmic-comp/0010-aero-window-animations-and-minimize` | 2,300 | 60 | 12 (`+599/-131`) | 3 (`+998`) | Med | Isolated module + wait on anim/rect hook |
 | `cosmic-comp/0011-aero-peek` | 1,027 | 10 | 4 (`+88/-27`) | 1 (`+829`) | Low | Isolated module + propose peek protocol |
 | `smithay/0001-output-logical-size-ceil` | 44 | 4 | 2 (`+4/-4`) | — | Low | Pure upstream PR (`Smithay/smithay`) |
@@ -50,7 +50,7 @@ Key structural wins:
 | `cosmic-panel/0003-aero-exclusive-zone-height` | 171 | 10 | 1 (`+33/-44`) | — | Low | Direct panel sizing fix |
 | `cosmic-notifications/0001-honor-config-anchor` | 81 | 6 | 1 (`+31/-4`) | — | Low | Pure upstream PR |
 | `cosmic-workspaces/0001-upstream-inline-workspace-rename` | 361 | 19 | 5 (`+197/-7`) | — | Low | Pure upstream PR |
-| `cosmic-workspaces/0002-aero-glass-overview` | 858 | 8 | 2 (`+73/-174`) | 1 (`+516`) | Low | Isolated module + wait on overview tokens |
+| `cosmic-workspaces/0002-aero-glass-overview` | 1,060 | 19 | 4 (`+109/-252`) | 1 (`+525`) | Low | Isolated module + wait on overview tokens |
 | `cosmic-applets/0001-audio-middle-click-mute` | 100 | 6 | 1 (`+38/-11`) | — | Low | Pure upstream PR |
 | `cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd` | 10 | 1 | 1 (`+1/-0`) | — | Low | Pure upstream PR (`libcosmic`) |
 | `cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage` | 520 | 16 | 8 (`+284/-44`) | — | High | Pure upstream PR (`pop-os/iced`) |

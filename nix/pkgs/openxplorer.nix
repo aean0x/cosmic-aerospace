@@ -74,6 +74,7 @@ TryExec=openxplorer-native
 Icon=system-file-manager
 Terminal=false
 Categories=System;FileTools;FileManager;
+MimeType=inode/directory;x-scheme-handler/smb;application/zip;application/x-zip;application/x-zip-compressed;
 StartupNotify=true
 StartupWMClass=io.winspace.Development
 Actions=NewWindow;

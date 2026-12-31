@@ -33,8 +33,7 @@ pub enum Message {
     Clear,
     Tick,
     PanelHeightChanged(u32),
-    Pointer(window::Id, bool, Option<bool>),
-    MainLeftPress(window::Id, bool),
+    TrayPointer(window::Id, ui::TrayPointerEvent),
 }
 
 pub struct AeroClipboard {
@@ -148,13 +147,7 @@ impl cosmic::Application for AeroClipboard {
         let mut subs = vec![
             watch::subscription().map(Message::Clip),
             panel_size_subscription().map(Message::PanelHeightChanged),
-            cosmic::iced::event::listen_with(|ev, status, id| match ev {
-                Event::Mouse(mouse::Event::CursorEntered | mouse::Event::CursorMoved { .. }) => Some(Message::Pointer(id, true, None)),
-                Event::Mouse(mouse::Event::CursorLeft) | Event::Window(window::Event::Unfocused) => Some(Message::Pointer(id, false, Some(false))),
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => Some(Message::MainLeftPress(id, status == cosmic::iced::event::Status::Ignored)),
-                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::Pointer(id, true, Some(false))),
-                _ => None,
-            }),
+            ui::tray_pointer_subscription(Message::TrayPointer),
         ];
         if self.popup.is_some() {
             subs.push(cosmic::iced::time::every(Duration::from_secs(30)).map(|_| Message::Tick));
@@ -167,19 +160,19 @@ impl cosmic::Application for AeroClipboard {
             Message::Clip(text) => {
                 if self.history.push(&text, history::now_secs()) { self.persist(); }
             }
-            Message::Pointer(id, hov, prs) if self.core.main_window_id() == Some(id) => {
-                if !hov || prs.is_none() { self.hovered = hov; }
-                if let Some(p) = prs { self.pressed = p; }
-            }
-            Message::Pointer(..) => {}
-            Message::MainLeftPress(id, ignored) if self.core.main_window_id() == Some(id) => {
-                self.hovered = true;
-                self.pressed = true;
-                if ignored {
-                    return self.update(Message::TogglePopup);
+            Message::TrayPointer(id, ev) if self.core.main_window_id() == Some(id) => match ev {
+                ui::TrayPointerEvent::Move => self.hovered = true,
+                ui::TrayPointerEvent::Leave => { self.hovered = false; self.pressed = false; }
+                ui::TrayPointerEvent::LeftPress { ignored } => {
+                    self.hovered = true;
+                    self.pressed = true;
+                    if ignored {
+                        return self.update(Message::TogglePopup);
+                    }
                 }
+                ui::TrayPointerEvent::LeftRelease => self.pressed = false,
             }
-            Message::MainLeftPress(..) => {}
+            Message::TrayPointer(..) => {}
             Message::Tick => self.now = history::now_secs(),
             Message::PopupClosed(id) if self.popup == Some(id) => self.popup = None,
             Message::PopupClosed(_) => {}
@@ -220,15 +213,7 @@ impl cosmic::Application for AeroClipboard {
             .width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).padding(0)
             .class(ui::btn_class(|_, _| ui::btn_style(None, Color::TRANSPARENT, 0.0, 0.0, None)))
             .on_press(Message::TogglePopup);
-        // Keep the stack structure invariant across hover/open transitions so iced's Tree::diff
-        // never resets button state when a grab popup closes under a stationary pointer.
-        let bg: Element<'_, Message> = if self.hovered || self.pressed || open {
-            image(ui::tray_hover_handle(slot_w.round().max(1.0) as u32, bar_h.round().max(1.0) as u32, self.pressed || open))
-                .width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).filter_method(image::FilterMethod::Nearest).into()
-        } else {
-            widget::space::horizontal().width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).into()
-        };
-        let slot: Element<'_, Message> = stack(vec![bg, btn.into()]).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).into();
+        let slot = ui::tray_hover_slot(slot_w, bar_h, self.hovered, self.pressed || open, btn);
         self.core.applet.autosize_window(slot).into()
     }
 
