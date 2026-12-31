@@ -1,0 +1,141 @@
+From: aean <3682177+aean0x@users.noreply.github.com>
+Subject: [PATCH] iced_tiny_skia: place images at their exact subpixel bounds and honor image clip bounds
+
+1. Draw raster images at the exact layout bounds instead of truncating
+   `bounds / scale` to an integer pixmap offset. On fractional output scales
+   (e.g. 1.15), floating-point rounding made the truncation land one pixel
+   left/up of the layout rectangle, shifting image layers (taskbar tile glow,
+   icons) out of their widget.
+2. Honor each image's `clip_bounds` when painting in tiny_skia so a raster or
+   SVG image can never paint outside its layout rectangle, matching the wgpu
+   renderer.
+---
+diff --git a/tiny_skia/src/engine.rs b/tiny_skia/src/engine.rs
+index 9f0b54f2..29243fa7 100644
+--- a/tiny_skia/src/engine.rs
++++ b/tiny_skia/src/engine.rs
+@@ -580,15 +580,29 @@ impl Engine {
+     ) {
+         match image {
+             #[cfg(feature = "image")]
+-            Image::Raster { image, bounds, .. } => {
++            Image::Raster {
++                image,
++                bounds,
++                clip_bounds,
++            } => {
+                 let physical_bounds = *bounds * _transformation;
++                let Some(clip_bounds) = (*clip_bounds * _transformation)
++                    .intersection(&_clip_bounds)
++                else {
++                    return;
++                };
+ 
+-                if !_clip_bounds.intersects(&physical_bounds) {
++                if !clip_bounds.intersects(&physical_bounds) {
+                     return;
+                 }
+ 
+-                let clip_mask = (!physical_bounds.is_within(&_clip_bounds))
+-                    .then_some(_clip_mask as &_);
++                let needs_mask = !physical_bounds.is_within(&clip_bounds);
++                let clip_mask = if needs_mask {
++                    adjust_clip_mask(_clip_mask, clip_bounds);
++                    Some(&*_clip_mask)
++                } else {
++                    None
++                };
+ 
+                 let center = physical_bounds.center();
+                 let radians = f32::from(image.rotation);
+@@ -609,17 +623,35 @@ impl Engine {
+                     clip_mask,
+                     image.border_radius.into(),
+                 );
++
++                if needs_mask {
++                    adjust_clip_mask(_clip_mask, _clip_bounds);
++                }
+             }
+             #[cfg(feature = "svg")]
+-            Image::Vector { svg, bounds, .. } => {
++            Image::Vector {
++                svg,
++                bounds,
++                clip_bounds,
++            } => {
+                 let physical_bounds = *bounds * _transformation;
++                let Some(clip_bounds) = (*clip_bounds * _transformation)
++                    .intersection(&_clip_bounds)
++                else {
++                    return;
++                };
+ 
+-                if !_clip_bounds.intersects(&physical_bounds) {
++                if !clip_bounds.intersects(&physical_bounds) {
+                     return;
+                 }
+ 
+-                let clip_mask = (!physical_bounds.is_within(&_clip_bounds))
+-                    .then_some(_clip_mask as &_);
++                let needs_mask = !physical_bounds.is_within(&clip_bounds);
++                let clip_mask = if needs_mask {
++                    adjust_clip_mask(_clip_mask, clip_bounds);
++                    Some(&*_clip_mask)
++                } else {
++                    None
++                };
+ 
+                 let center = physical_bounds.center();
+                 let radians = f32::from(svg.rotation);
+@@ -639,6 +671,10 @@ impl Engine {
+                     transform,
+                     clip_mask,
+                 );
++
++                if needs_mask {
++                    adjust_clip_mask(_clip_mask, _clip_bounds);
++                }
+             }
+             #[cfg(not(feature = "image"))]
+             Image::Raster { .. } => {
+diff --git a/tiny_skia/src/raster.rs b/tiny_skia/src/raster.rs
+index 0535158a..afa0b3f2 100644
+--- a/tiny_skia/src/raster.rs
++++ b/tiny_skia/src/raster.rs
+@@ -94,7 +94,23 @@ impl Pipeline {
+             image = scratch.as_ref();
+         }
+ 
+-        let transform = transform.pre_scale(width_scale, height_scale);
++        // `draw_pixmap` only takes integer pixel offsets. Carry the bounds
++        // origin in the transform instead of truncating `bounds / scale`,
++        // which shifted images left/up at fractional scales and positions.
++        let linear = tiny_skia::Transform::from_row(
++            transform.sx,
++            transform.ky,
++            transform.kx,
++            transform.sy,
++            0.0,
++            0.0,
++        );
++        let mut origin = tiny_skia::Point::from_xy(bounds.x, bounds.y);
++        linear.map_point(&mut origin);
++
++        let transform = transform
++            .pre_scale(width_scale, height_scale)
++            .post_translate(origin.x, origin.y);
+ 
+         let quality = match filter_method {
+             raster::FilterMethod::Linear => tiny_skia::FilterQuality::Bilinear,
+@@ -102,8 +118,8 @@ impl Pipeline {
+         };
+ 
+         pixels.draw_pixmap(
+-            (bounds.x / width_scale) as i32,
+-            (bounds.y / height_scale) as i32,
++            0,
++            0,
+             image,
+             &tiny_skia::PixmapPaint {
+                 quality,

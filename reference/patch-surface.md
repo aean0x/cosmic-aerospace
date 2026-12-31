@@ -1,6 +1,6 @@
 # Patch Surface Audit & Metrics
 
-Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patches.toml`), comparing pre-minimization `dev` (`63cfb86`, 45 patches) to current `dev` (`aa39f2d` plus the exclusive-zone fixes, 22 patches). Zero features, visual details, or performance paths were removed. For patch descriptions and upstream PR paths see [`upstream.md`](../upstream.md); for patch upkeep rules see [`patches/AGENTS.md`](../patches/AGENTS.md).
+Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patches.toml`), comparing pre-minimization `dev` (`63cfb86`, 45 patches) to current `dev` (`aa39f2d` plus the exclusive-zone fixes, 23 patches). Zero features, visual details, or performance paths were removed. For patch descriptions and upstream PR paths see [`upstream.md`](../upstream.md); for patch upkeep rules see [`patches/AGENTS.md`](../patches/AGENTS.md).
 
 ## Before vs. after summary
 
@@ -9,14 +9,14 @@ Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patch
 | `cosmic-comp` | 30 -> **11** (-63.3%) | 18,082 -> **13,943** (-22.9%) | 542 -> **278** (-48.7%) | +7,774 -> **+4,081** (-47.5%) | +6,070 (10 files) |
 | `cosmic-panel` | 7 -> **3** (-57.1%) | 1,662 -> **1,731** (+4.2%) | 62 -> **66** (+6.5%) | +835 -> **+469** (-43.8%) | +453 (1 file) |
 | `cosmic-workspaces` | 2 -> **2** (0%) | 1,150 -> **1,219** (+6.0%) | 27 -> **27** (0%) | +740 -> **+270** (-63.5%) | +516 (1 file) |
-| `cosmic-apps` (`libcosmic`/`iced`) | 3 -> **3** | 541 -> **541** | 18 -> **18** | +286 -> **+286** | 0 |
+| `cosmic-apps` (`libcosmic`/`iced`) | 3 -> **4** | 541 -> **682** | 18 -> **23** | +286 -> **+346** | 0 |
 | `cosmic-applets` | 1 -> **1** | 100 -> **100** | 6 -> **6** | +38 -> **+38** | 0 |
 | `cosmic-notifications` | 1 -> **1** | 81 -> **81** | 6 -> **6** | +31 -> **+31** | 0 |
 | `smithay` | 1 -> **1** | 44 -> **44** | 4 -> **4** | +4 -> **+4** | 0 |
-| **Total** | **45 -> 22 (-51.1%)** | **21,660 -> 17,659 (-18.5%)** | **665 -> 405 (-39.1%)** | **+9,708 -> +5,179 (-46.7%)** | **+7,039 (12 files)** |
+| **Total** | **45 -> 23 (-48.9%)** | **21,660 -> 17,800 (-17.8%)** | **665 -> 410 (-38.3%)** | **+9,708 -> +5,239 (-46.0%)** | **+7,039 (12 files)** |
 
 Key structural wins:
-- **Zero self-churn and zero fuzz:** Eliminated ~4,650 lines of patch-on-patch rewrites (4 upstream files previously needed fuzz backups). All 22 patches pass `git apply --check --whitespace=error` and `patch --fuzz=0`.
+- **Zero self-churn and zero fuzz:** Eliminated ~4,650 lines of patch-on-patch rewrites (4 upstream files previously needed fuzz backups). All 23 patches pass `git apply --check --whitespace=error` and `patch --fuzz=0`.
 - **5 GLSL shaders externalized (500 lines removed from `cosmic-comp` patches):** `assets/shaders/aero_{glass,reflect,corner_glow,caption_glow,peek_sheet}.frag` are installed by `nix/pkgs/aero-glass-assets.nix` and loaded at runtime via `aero_config::load_shader`.
 - **Hottest upstream files hollowed out into isolated modules:**
   - `cosmic-comp/src/shell/element/window.rs`: `+2,023` -> **`+732`** (-1,291L; extracted `aero_frame.rs` + `aero_shaders.rs`).
@@ -29,7 +29,7 @@ Key structural wins:
   - `cosmic-panel`: consolidated 5 upstream fixes into `0001` and isolated 453 lines into `space/aero_tray.rs` (`0002`, inline `-47.8%`).
   - `cosmic-workspaces`: reordered pure upstream rename (`0001`) ahead of Aero overview (`0002`), dropped dead rustfmt hunk, and isolated 515 lines into `src/aero.rs` (inline `-63.5%`).
 
-## Per-patch metrics & fragility audit (22 patches)
+## Per-patch metrics & fragility audit (23 patches)
 
 | Patch | Lines | Hunks | Upstream files (`+`/`-`) | New isolated files | Fragility | Disposition |
 | --- | ---: | ---: | --- | --- | --- | --- |
@@ -55,12 +55,13 @@ Key structural wins:
 | `cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd` | 10 | 1 | 1 (`+1/-0`) | — | Low | Pure upstream PR (`libcosmic`) |
 | `cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage` | 520 | 16 | 8 (`+284/-44`) | — | High | Pure upstream PR (`pop-os/iced`) |
 | `cosmic-apps/0003-libcosmic-layer-live-settings-after-surface-creation` | 11 | 1 | 1 (`+1/-1`) | — | Low | Pure upstream PR (`libcosmic`) |
+| `cosmic-apps/0004-libcosmic-iced-tiny-skia-image-bounds` | 141 | 5 | 2 (`+60/-11`) | — | Low | Pure upstream PR (`pop-os/iced`) |
 
 ## Ranked upstream retirement impact
 
 Ordered by patch surface retired per general-purpose upstream capability:
 
-1. **Direct bug-fix & protocol wave (retires 16 of 22 patches, -2,723L, -131 hunks):** `cosmic-comp/0001`–`0007`, `smithay/0001`, `cosmic-panel/0001`, `cosmic-panel/0003`, `cosmic-notifications/0001`, `cosmic-workspaces/0001`, `cosmic-applets/0001`, `cosmic-apps/0001`–`0003` (plus GL target restore and hollow shadow cutout from `cosmic-comp/0008`).
+1. **Direct bug-fix & protocol wave (retires 17 of 23 patches, -2,723L, -131 hunks):** `cosmic-comp/0001`–`0007`, `smithay/0001`, `cosmic-panel/0001`, `cosmic-panel/0003`, `cosmic-notifications/0001`, `cosmic-workspaces/0001`, `cosmic-applets/0001`, `cosmic-apps/0001`–`0004` (plus GL target restore and hollow shadow cutout from `cosmic-comp/0008`).
 2. **Pluggable blur post-process shader & layer-effect stage (`cosmic-comp`, retires `0008` + layer-frame part of `0009`, ~5,000L):** Disk-loaded GLSL post-process shaders from `$XDG_DATA_DIRS`, per-surface state uniforms, grow-only blur FBO pooling, and config-driven layer-popup framing/shadows.
 3. **Configurable SSD metrics, per-app decoration policy & `CosmicMapped::outer_frame_extents()` (`cosmic-comp`, retires window-frame part of `0009`, ~4,000L):** Theme-configured border/titlebar extents, caption render/hover hooks, per-app SSD/CSD rules, and outer-frame-aware tiling/snapping.
 4. **Configurable window animation curves, panel-relative minimize rects & toplevel-peek protocol (`cosmic-comp`, retires `0010` + `0011`, ~3,300L):** Config-driven open/close/minimize/snap presets, panel-relative `minimize_rectangle` composition, and a `cosmic-toplevel-peek` protocol.
