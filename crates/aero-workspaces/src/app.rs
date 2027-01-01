@@ -97,8 +97,19 @@ pub fn tile_size(bar_h: f32) -> f32 { (bar_h - 12.0).clamp(16.0, 34.0).round() }
 pub fn shown_count(live: usize) -> usize { live.max(1) }
 
 /// Expanded mode shows one tile per workspace up to [`MAX_INLINE`]; above that it shows the
-/// overflow icon that opens the COSMIC workspace switcher.
+/// overflow icon.
 pub fn expanded_overflow(live: usize) -> bool { live > MAX_INLINE }
+
+/// Click intent for the applet body: the overlay opens only from the collapsed icon in
+/// Hide Inactive mode. Tiles switch directly; strip gaps and the overflow icon do nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BodyPress { None, Overlay, Activate(usize) }
+
+fn body_press(hide_inactive: bool, tile: Option<usize>) -> BodyPress {
+    if hide_inactive { BodyPress::Overlay }
+    else if let Some(idx) = tile { BodyPress::Activate(idx) }
+    else { BodyPress::None }
+}
 
 /// Panes drawn in the collapsed / overflow icon for `live` workspaces (capped at four; the
 /// renderer turns the fourth into a `+` above four).
@@ -157,7 +168,7 @@ pub enum Message {
     OpenMenu,
     /// Pointer left the applet surface (Wayland leave): clear every hover state.
     SurfaceLeft(window::Id),
-    /// Left click on the applet body: open the full-screen workspace overlay.
+    /// Left click on the hide-inactive collapsed icon: open the full-screen workspace overlay.
     OpenOverlay,
     CaptureTick,
     Ignore,
@@ -387,7 +398,7 @@ impl AeroWorkspaces {
             .on_enter(Message::Hover(Some(idx)))
             .on_move(move |_| Message::Hover(Some(idx)))
             .on_exit(Message::Hover(if self.hovered == Some(idx) { None } else { self.hovered }))
-            .on_press(Message::OpenOverlay)
+            .on_press(Message::Activate(idx))
             .into()
     }
 
@@ -399,15 +410,17 @@ impl AeroWorkspaces {
         let slot_w = px + 12.0;
         let body = container(icon).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).align_x(Horizontal::Center).align_y(Vertical::Center);
         let content = ui::tray_hover_slot(slot_w, bar_h, self.collapsed_hovered || self.popover.is_some(), false, body);
-        mouse_area(content)
+        let area = mouse_area(content)
             .on_enter(Message::BodyHover(true))
             // Pointer motion over the collapsed icon also counts as hover: the panel can deliver
             // motion without a fresh enter (e.g. after the icon replaces the expanded strip), and
             // the expanded strip already opens its preview from motion via Message::Move.
             .on_move(|_| Message::BodyMotion)
-            .on_exit(Message::BodyHover(false))
-            .on_press(Message::OpenOverlay)
-            .into()
+            .on_exit(Message::BodyHover(false));
+        match body_press(self.hide_inactive, None) {
+            BodyPress::Overlay => area.on_press(Message::OpenOverlay).into(),
+            _ => area.into(),
+        }
     }
 
     fn view_popover(&self, p: &Popover) -> Element<'_, Message> {
@@ -591,6 +604,7 @@ impl cosmic::Application for AeroWorkspaces {
                 }
             }
             Message::OpenOverlay => {
+                if body_press(self.hide_inactive, None) != BodyPress::Overlay { return Task::none(); }
                 self.pending_open = None;
                 self.hovered = None;
                 self.collapsed_hovered = false;
@@ -703,7 +717,6 @@ impl cosmic::Application for AeroWorkspaces {
             mouse_area(padded).on_move(move |pt| Message::Move((pt.x - EXPANDED_PAD_X) / stride))
                 .on_enter(Message::BodyHover(true))
                 .on_exit(Message::BodyHover(false))
-                .on_press(Message::OpenOverlay)
                 .into()
         };
         *MAIN_WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = self.core.main_window_id();
@@ -730,6 +743,14 @@ mod tests {
     fn expanded_overflow_starts_above_four_workspaces() {
         assert_eq!([1, 2, 3, 4, 5, 8].map(expanded_overflow), [false, false, false, false, true, true]);
         assert_eq!([0, 1, 3, 4, 7].map(icon_panes), [1, 1, 3, 4, 4]);
+    }
+    #[test]
+    fn click_routing_opens_overlay_only_from_hide_inactive_icon() {
+        assert_eq!(body_press(true, None), BodyPress::Overlay);
+        assert_eq!(body_press(true, Some(2)), BodyPress::Overlay);
+        assert_eq!(body_press(false, Some(0)), BodyPress::Activate(0));
+        assert_eq!(body_press(false, Some(3)), BodyPress::Activate(3));
+        assert_eq!(body_press(false, None), BodyPress::None);
     }
     #[test]
     fn cycle_wraps_both_directions() {
