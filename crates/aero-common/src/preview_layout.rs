@@ -76,7 +76,8 @@ pub fn compute_preview_layout(window_count: usize, output_width: Option<u32>) ->
     compute_preview_layout_with_margin(window_count, output_width, preview_screen_margin_px())
 }
 
-pub fn downscale_rgba_fit(src: &[u8], sw: u32, sh: u32, mw: u32, mh: u32) -> Option<(u32, u32, Vec<u8>)> {
+#[cfg(test)]
+fn downscale_rgba_fit(src: &[u8], sw: u32, sh: u32, mw: u32, mh: u32) -> Option<(u32, u32, Vec<u8>)> {
     if sw == 0 || sh == 0 || src.len() < sw as usize * sh as usize * 4 { return None; }
     let sc = (mw as f32 / sw as f32).min(mh as f32 / sh as f32).min(1.0);
     let (dw, dh) = (((sw as f32 * sc).round() as u32).max(1), ((sh as f32 * sc).round() as u32).max(1));
@@ -96,6 +97,7 @@ pub fn downscale_rgba_fit(src: &[u8], sw: u32, sh: u32, mw: u32, mh: u32) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn downscale_preserves_aspect_ratio_and_bounds() {
         let (w, h, out) = downscale_rgba_fit(&vec![128u8; 400 * 200 * 4], 400, 200, 200, 120).unwrap();

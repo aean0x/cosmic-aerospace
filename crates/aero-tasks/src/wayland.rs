@@ -197,13 +197,13 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
     let (cap_tx, cap_rx) = std::sync::mpsc::sync_channel::<Vec<ExtForeignToplevelHandleV1>>(1);
     {
         let mut cap_out = app_data.tx.clone();
-        let cap = ThumbnailCapturer {
-            qh: app_data.qh.clone(),
-            conn: app_data.conn.clone(),
-            wl_shm: app_data.shm.wl_shm().clone(),
+        let cap = ThumbnailCapturer::new(
+            app_data.qh.clone(),
+            app_data.conn.clone(),
+            app_data.shm.wl_shm().clone(),
             dmabuf,
-            capturer: app_data.screencopy.capturer().clone(),
-        };
+            app_data.screencopy.capturer().clone(),
+        );
         let _ = std::thread::Builder::new().name("aero-tasks-thumb".into()).spawn(move || {
             while let Ok(hs) = cap_rx.recv() {
                 for handle in hs {
