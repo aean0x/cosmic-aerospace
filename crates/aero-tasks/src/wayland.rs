@@ -16,6 +16,7 @@ use cctk::wayland_client::protocol::{wl_buffer, wl_output::WlOutput, wl_seat::Wl
 use cctk::wayland_client::{Connection, Dispatch, QueueHandle, WEnum, delegate_noop, globals::registry_queue_init};
 use cctk::wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
 use cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1};
+use cctk::wayland_protocols::wp::linux_dmabuf::zv1::client::{zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1};
 use cctk::workspace::{WorkspaceHandler, WorkspaceState};
 use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1::ZcosmicToplevelHandleV1;
 use cosmic_protocols::toplevel_management::v1::client::zcosmic_toplevel_manager_v1;
@@ -103,13 +104,13 @@ impl ScreencopyHandler for AppData {
     fn init_done(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &CaptureSession, f: &Formats) { if let Some(d) = s.data::<CaptureSessionData>() { d.note_formats(f); } }
     fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, frame: Frame) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_ready(frame.transform); } }
     fn failed(&mut self, _: &Connection, _: &QueueHandle<Self>, f: &CaptureFrame, r: WEnum<FailureReason>) { if let Some(d) = f.data::<CaptureFrameData>() { d.note_failed(r); } }
-    fn stopped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &CaptureSession) {}
+    fn stopped(&mut self, _: &Connection, _: &QueueHandle<Self>, s: &CaptureSession) { if let Some(d) = s.data::<CaptureSessionData>() { d.note_stopped(); } }
 }
 impl Dispatch<wl_shm_pool::WlShmPool, ()> for AppData { fn event(_: &mut Self, _: &wl_shm_pool::WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {} }
 
 cctk::sctk::delegate_output!(AppData); cctk::sctk::delegate_shm!(AppData); cctk::sctk::delegate_seat!(AppData);
 cctk::sctk::delegate_registry!(AppData); cctk::delegate_workspace!(AppData); cctk::delegate_toplevel_info!(AppData);
-cctk::delegate_toplevel_manager!(AppData); cctk::delegate_screencopy!(AppData); delegate_noop!(AppData: ignore wl_buffer::WlBuffer);
+cctk::delegate_toplevel_manager!(AppData); cctk::delegate_screencopy!(AppData); delegate_noop!(AppData: ignore wl_buffer::WlBuffer); delegate_noop!(AppData: ignore zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1); delegate_noop!(AppData: ignore zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1);
 
 pub fn subscription() -> cosmic::iced::Subscription<WaylandUpdate> {
     aero_common::spawn_wayland_subscription::<AppData, _, _>(64, WaylandUpdate::Ready, run_wayland_loop)
@@ -183,6 +184,7 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
     let Ok((globals, mut eq)) = registry_queue_init::<AppData>(&conn) else { tracing::error!("aero-tasks: registry_queue_init failed"); return; };
     let (qh, reg) = (eq.handle(), RegistryState::new(&globals));
     let Ok(shm) = Shm::bind(&globals, &qh) else { tracing::error!("aero-tasks: wl_shm bind failed"); return; };
+    let dmabuf = globals.bind::<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, _, _>(&qh, 2..=5, ()).ok();
     let mut app_data = AppData {
         exit: false, tx, conn: conn.clone(), shm, output: OutputState::new(&globals, &qh),
         workspace: WorkspaceState::new(&reg, &qh), screencopy: ScreencopyState::new(&globals, &qh),
@@ -199,6 +201,7 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
             qh: app_data.qh.clone(),
             conn: app_data.conn.clone(),
             wl_shm: app_data.shm.wl_shm().clone(),
+            dmabuf,
             capturer: app_data.screencopy.capturer().clone(),
         };
         let _ = std::thread::Builder::new().name("aero-tasks-thumb".into()).spawn(move || {

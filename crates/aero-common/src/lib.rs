@@ -129,7 +129,7 @@ macro_rules! impl_screencopy_boilerplate {
             fn failed(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, f: &::cosmic::cctk::screencopy::CaptureFrame, r: ::cosmic::cctk::wayland_client::WEnum<::cosmic::cctk::screencopy::FailureReason>) {
                 if let Some(d) = f.data::<$crate::screencopy::CaptureFrameData>() { d.note_failed(r); }
             }
-            fn stopped(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, _: &::cosmic::cctk::screencopy::CaptureSession) {}
+            fn stopped(&mut self, _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>, s: &::cosmic::cctk::screencopy::CaptureSession) { if let Some(d) = s.data::<$crate::screencopy::CaptureSessionData>() { d.note_stopped(); } }
         }
         impl ::cosmic::cctk::wayland_client::Dispatch<::cosmic::cctk::wayland_client::protocol::wl_shm_pool::WlShmPool, ()> for $app {
             fn event(_: &mut Self, _: &::cosmic::cctk::wayland_client::protocol::wl_shm_pool::WlShmPool, _: ::cosmic::cctk::wayland_client::protocol::wl_shm_pool::Event, _: &(), _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>) {}
@@ -137,6 +137,12 @@ macro_rules! impl_screencopy_boilerplate {
         ::cosmic::cctk::delegate_screencopy!($app);
         impl ::cosmic::cctk::wayland_client::Dispatch<::cosmic::cctk::wayland_client::protocol::wl_buffer::WlBuffer, ()> for $app {
             fn event(_: &mut Self, _: &::cosmic::cctk::wayland_client::protocol::wl_buffer::WlBuffer, _: ::cosmic::cctk::wayland_client::protocol::wl_buffer::Event, _: &(), _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>) {}
+        }
+        impl ::cosmic::cctk::wayland_client::Dispatch<::cosmic::cctk::wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()> for $app {
+            fn event(_: &mut Self, _: &::cosmic::cctk::wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, _: ::cosmic::cctk::wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::Event, _: &(), _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>) {}
+        }
+        impl ::cosmic::cctk::wayland_client::Dispatch<::cosmic::cctk::wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, ()> for $app {
+            fn event(_: &mut Self, _: &::cosmic::cctk::wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, _: ::cosmic::cctk::wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::Event, _: &(), _: &::cosmic::cctk::wayland_client::Connection, _: &::cosmic::cctk::wayland_client::QueueHandle<Self>) {}
         }
     };
 }

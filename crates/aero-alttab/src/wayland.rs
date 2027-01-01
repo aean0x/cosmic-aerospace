@@ -19,6 +19,7 @@ use cctk::toplevel_management::ToplevelManagerState;
 use cctk::wayland_client::protocol::wl_seat::WlSeat;
 use cctk::wayland_client::{Connection, QueueHandle, globals::registry_queue_init};
 use cctk::wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
+use cctk::wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1;
 use cosmic_protocols::toplevel_info::v1::client::zcosmic_toplevel_handle_v1::{self, ZcosmicToplevelHandleV1};
 use futures::{SinkExt, channel::mpsc};
 
@@ -58,7 +59,8 @@ pub enum WaylandUpdate {
 
 struct AppData {
     exit: bool, tx: mpsc::Sender<WaylandUpdate>, qh: QueueHandle<Self>, conn: Connection,
-    screencopy: ScreencopyState, shm: Shm, registry: RegistryState,
+    screencopy: ScreencopyState, shm: Shm,
+    dmabuf: Option<ZwpLinuxDmabufV1>, registry: RegistryState,
     toplevel_info: ToplevelInfoState, toplevel_mgr: ToplevelManagerState, seat: SeatState,
     ids: HashMap<ExtForeignToplevelHandleV1, String>,
 }
@@ -112,8 +114,9 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
     let Ok((globals, mut eq)) = registry_queue_init::<AppData>(&conn) else { tracing::error!("aero-alttab: registry_queue_init failed"); return; };
     let (qh, reg) = (eq.handle(), RegistryState::new(&globals));
     let Ok(shm) = Shm::bind(&globals, &qh) else { tracing::error!("aero-alttab: wl_shm bind failed"); return; };
+    let dmabuf = globals.bind::<ZwpLinuxDmabufV1, _, _>(&qh, 2..=5, ()).ok();
     let mut app_data = AppData {
-        exit: false, tx, conn: conn.clone(), shm, screencopy: ScreencopyState::new(&globals, &qh),
+        exit: false, tx, conn: conn.clone(), shm, dmabuf, screencopy: ScreencopyState::new(&globals, &qh),
         seat: SeatState::new(&globals, &qh), toplevel_info: ToplevelInfoState::new(&reg, &qh),
         toplevel_mgr: ToplevelManagerState::new(&reg, &qh), qh, registry: reg, ids: HashMap::new(),
     };
@@ -139,7 +142,7 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
             }
             WaylandRequest::Capture(ids) => {
                 let handles: Vec<_> = ids.into_iter().filter_map(|id| st.find(&id).map(|i| (id, i.foreign_toplevel.clone()))).collect();
-                let (mut tx, cap) = (st.tx.clone(), ThumbnailCapturer { qh: st.qh.clone(), conn: st.conn.clone(), wl_shm: st.shm.wl_shm().clone(), capturer: st.screencopy.capturer().clone() });
+                let (mut tx, cap) = (st.tx.clone(), ThumbnailCapturer { qh: st.qh.clone(), conn: st.conn.clone(), wl_shm: st.shm.wl_shm().clone(), dmabuf: st.dmabuf.clone(), capturer: st.screencopy.capturer().clone() });
                 std::thread::spawn(move || {
                     for (id, handle) in handles {
                         if let Some((width, height, rgba)) = cap.capture_toplevel(handle, ALTTAB_THUMB_W, ALTTAB_THUMB_H) {
