@@ -15,7 +15,7 @@ Each doc owns one job. Never duplicate content across files; link to the owner i
 | `upstream.md` | Upstream patch ledger (28 patches) and upstream PR framing rules |
 | `reference/patch-surface.md` | Patch-surface line/hunk/fragility audit and ranked upstream retirement impact |
 | `reference/FLUENT_AERO_DESIGN.md` | Visual standard: material hierarchy, geometry, and Fluent 2 → Aero homogenous color math |
-| `reference/PERFORMANCE_GUIDE.md` | Rendering, redraw, damage, popup-pipeline, and compositor blur/GL performance rules |
+| `reference/PERFORMANCE_GUIDE.md` | Rendering, redraw, damage, popup-pipeline, blur/GL rules, and nested GPU/visual validation |
 | `reference/BENCHMARKS.md` | Measured Start menu and taskbar benchmark ledger |
 | `.agents/skills/aero-design-reference/SKILL.md` | Primary-source Win7 DWM equations, palettes, control specs, and `CosmicTheme/v2` slots |
 | `README.md` | User-facing showcase, quick start, Cachix/install instructions, distro support matrix |
