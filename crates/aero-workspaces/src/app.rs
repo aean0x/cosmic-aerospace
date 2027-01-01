@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use aero_common::glass_tile::{BLOOM_STEPS, CLICK_PEAK_GLOW, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba_ex, render_workspaces_icon_active_rgba, resting_glow, step_hover_glow};
 use aero_common::prelude::*;
 use aero_common::preview_layout::{preview_card_colors, preview_card_visual, preview_close_button, preview_corner_overlay, preview_thumb_frame_class};
+use aero_common::puck::{self, PuckMetrics};
 use aero_common::workspace_preview::{POPOVER_CLOSE_GRACE_MS, WorkspacePopoverLayout, hover_open_delay_ms, workspace_popover_layout};
 use aero_common::{define_config_watch, write_atomic};
 use cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::ExtWorkspaceHandleV1;
@@ -69,7 +70,7 @@ const MENU_PAD: u32 = 4;
 
 type TileKey = (u32, u32, GlassTileState, u8, u8, u8, [u8; 3], bool);
 static TILE_CACHE: LazyLock<Mutex<HashMap<TileKey, image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static ICON_CACHE: LazyLock<Mutex<HashMap<(u32, [u8; 3], bool, usize, usize), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static ICON_CACHE: LazyLock<Mutex<HashMap<(u32, [u8; 3], usize, usize), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Latest pointer position over the applet body, recorded without publishing a message so pointer motion never redraws.
 static POINTER: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 static MAIN_WINDOW: Mutex<Option<window::Id>> = Mutex::new(None);
@@ -137,8 +138,8 @@ fn tile_handle(tile_px: u32, scale_q: u32, state: GlassTileState, glow: TileGlow
     ui::cached_rgba(&TILE_CACHE, (tile_px, scale_q, state, rq, iq, oq, tq(tint), occupied), 384, side, side, || render_glass_tile_rgba_ex(tile_px, GLOW_PAD, scale, state, glow, tint, occupied).2)
 }
 
-fn icon_handle(px: u32, tint: [f32; 3], activity: bool, count: usize, active: usize) -> image::Handle {
-    ui::cached_rgba(&ICON_CACHE, (px, tq(tint), activity, count.min(5), active.min(4)), 64, px * 4, px * 4, || render_workspaces_icon_active_rgba(px, 4.0, tint, activity, count, active).2)
+fn icon_handle(px: u32, tint: [f32; 3], count: usize, active: usize) -> image::Handle {
+    ui::cached_rgba(&ICON_CACHE, (px, tq(tint), count.min(5), active.min(4)), 64, px * 4, px * 4, || render_workspaces_icon_active_rgba(px, 4.0, tint, count, active).2)
 }
 
 #[derive(Debug, Clone)]
@@ -404,11 +405,16 @@ impl AeroWorkspaces {
 
     fn collapsed_icon<'a>(&'a self, bar_h: f32) -> Element<'a, Message> {
         let px = ICON_PX.min(bar_h - 12.0).max(16.0);
+        let px_u = px.round().max(1.0) as u32;
         let active = self.workspaces.iter().position(|w| w.active).unwrap_or(0);
-        let icon = image(icon_handle(px.round() as u32, self.tint, any_activity(&self.workspaces), self.workspaces.len(), active))
+        let icon = image(icon_handle(px_u, self.tint, self.workspaces.len(), active))
             .width(Length::Fixed(px)).height(Length::Fixed(px)).filter_method(FilterMethod::Linear);
+        // Shared notification puck layer, always present with the same widget shape:
+        // activity toggles only its bitmap, so attention updates never rebuild the icon tree.
+        let puck = puck::badge_in_box::<Message>(px, PuckMetrics::scaled_to_icon(px_u as f32), any_activity(&self.workspaces));
+        let icon_box = stack(vec![icon.into(), puck]).width(Length::Fixed(px)).height(Length::Fixed(px));
         let slot_w = px + 12.0;
-        let body = container(icon).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).align_x(Horizontal::Center).align_y(Vertical::Center);
+        let body = container(icon_box).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).align_x(Horizontal::Center).align_y(Vertical::Center);
         let content = ui::tray_hover_slot(slot_w, bar_h, self.collapsed_hovered || self.popover.is_some(), false, body);
         let area = mouse_area(content)
             .on_enter(Message::BodyHover(true))

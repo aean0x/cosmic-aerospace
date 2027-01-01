@@ -30,7 +30,7 @@ Before adding a helper, color/DWM routine, panel widget, Nix helper, or shader c
 | read/write applet config, taskbar settings, pins, or panel layout | `crates/aero-common/src/{config,tasks_config,pins,panel}.rs` |
 | render context menus, radial hover glow, or Aero Peek / minimize IPC | `crates/aero-common/src/{context_menu,radial_glow,peek,minimize}.rs` |
 | build or style the stock-shaped taskbar right-click menu | `crates/aero-common/src/task_menu.rs` |
-| draw shared Aero UI widgets, live COSMIC theme/popup palette, glass tiles, icons, animations, or Wayland helpers | `crates/aero-common/src/{lib,theme,ui,glass_tile,icons,animation,workspace_preview}.rs` |
+| draw shared Aero UI widgets, live COSMIC theme/popup palette, glass tiles, icons, animations, notification puck, or Wayland helpers | `crates/aero-common/src/{lib,theme,ui,glass_tile,icons,animation,workspace_preview,puck}.rs` |
 | draw preview cards or screencopy thumbnails | `crates/aero-common/src/{preview_layout,screencopy}.rs` |
 | share process helpers across applets | `crates/aero-common/src/process.rs` |
 | change the Start menu, taskbar, clock, Show Desktop, workspaces, Alt-Tab, or clipboard applets | `crates/aero-start/src/`; `crates/aero-tasks/src/`; `crates/aero-clock/src/`; `crates/aero-show-desktop/src/`; `crates/aero-workspaces/src/`; `crates/aero-alttab/src/`; `crates/aero-clipboard/src/` |

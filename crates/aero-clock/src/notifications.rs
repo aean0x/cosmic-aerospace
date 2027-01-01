@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::os::fd::{FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use cosmic::cosmic_config::{ConfigGet, ConfigSet};
 use cosmic::iced::Subscription;
@@ -139,13 +139,42 @@ pub enum Input {
 }
 
 #[derive(Debug, Clone)]
-pub enum Output {
-    Ready(mpsc::Sender<Input>),
+pub enum Event {
     Notification(Notification),
     Closed(u32),
 }
 
+#[derive(Debug, Clone)]
+pub enum Output {
+    Ready(mpsc::Sender<Input>),
+    /// All notification signals that arrived in one short window, applied in one update.
+    Events(Vec<Event>),
+}
+
 type WorkerResult = Result<(), String>;
+
+/// Coalescing window for `Notify`/`NotificationClosed` signals. Close-then-add sequences land
+/// in one batch, so the unread puck never passes through an empty-unread intermediate frame.
+const BATCH_WINDOW: Duration = Duration::from_millis(16);
+
+fn event_from_notify(msg: &Notify) -> Option<Event> {
+    let args = msg.args().ok()?;
+    Some(Event::Notification(Notification::new(
+        args.app_name,
+        args.id,
+        args.app_icon,
+        args.summary,
+        args.body,
+        args.actions,
+        args.hints,
+        args.expire_timeout,
+    )))
+}
+
+fn event_from_closed(msg: &NotificationClosed) -> Option<Event> {
+    let args = msg.args().ok()?;
+    Some(Event::Closed(args.id))
+}
 
 fn applet_stream() -> Result<UnixStream, String> {
     let raw = std::env::var(APPLET_FD_ENV).map_err(|_| format!("{APPLET_FD_ENV} is not set"))?;
@@ -183,31 +212,59 @@ async fn run_connection(
         .await
         .map_err(|e| e.to_string())?;
 
+    let mut pending: Vec<Event> = Vec::new();
+    let mut deadline: Option<tokio::time::Instant> = None;
     loop {
+        if pending.is_empty() {
+            tokio::select! {
+                signal = notify_stream.next() => {
+                    let Some(msg) = signal else { return Ok(()); };
+                    if let Some(event) = event_from_notify(&msg) {
+                        pending.push(event);
+                        deadline = Some(tokio::time::Instant::now() + BATCH_WINDOW);
+                    }
+                }
+                signal = closed_stream.next() => {
+                    let Some(msg) = signal else { return Ok(()); };
+                    if let Some(event) = event_from_closed(&msg) {
+                        pending.push(event);
+                        deadline = Some(tokio::time::Instant::now() + BATCH_WINDOW);
+                    }
+                }
+                command = rx.recv() => {
+                    let Some(command) = command else { return Ok(()); };
+                    match command {
+                        Input::Dismiss(id) => {
+                            if let Err(err) = desktop.close_notification(id).await {
+                                tracing::warn!("Failed to close notification {id}: {err}");
+                            }
+                        }
+                        Input::Activate { id, action } => {
+                            if let Err(err) = applet.invoke_action(id, action).await {
+                                tracing::warn!("Failed to invoke notification action {id}: {err}");
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        let until = deadline.unwrap_or_else(tokio::time::Instant::now);
         tokio::select! {
-            signal = notify_stream.next() => {
-                let Some(msg) = signal else { return Ok(()); };
-                let Ok(args) = msg.args() else { continue; };
-                let notification = Notification::new(
-                    args.app_name,
-                    args.id,
-                    args.app_icon,
-                    args.summary,
-                    args.body,
-                    args.actions,
-                    args.hints,
-                    args.expire_timeout,
-                );
-                if out.send(Output::Notification(notification)).await.is_err() {
+            _ = tokio::time::sleep_until(until) => {
+                let batch = std::mem::take(&mut pending);
+                deadline = None;
+                if out.send(Output::Events(batch)).await.is_err() {
                     return Ok(());
                 }
             }
+            signal = notify_stream.next() => {
+                let Some(msg) = signal else { return Ok(()); };
+                if let Some(event) = event_from_notify(&msg) { pending.push(event); }
+            }
             signal = closed_stream.next() => {
                 let Some(msg) = signal else { return Ok(()); };
-                let Ok(args) = msg.args() else { continue; };
-                if out.send(Output::Closed(args.id)).await.is_err() {
-                    return Ok(());
-                }
+                if let Some(event) = event_from_closed(&msg) { pending.push(event); }
             }
             command = rx.recv() => {
                 let Some(command) = command else { return Ok(()); };
