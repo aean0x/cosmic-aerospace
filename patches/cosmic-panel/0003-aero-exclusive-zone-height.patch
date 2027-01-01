@@ -1,5 +1,5 @@
 diff --git a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/space/panel_space.rs
-index 7e18eb6..08a8159 100644
+index 7e18eb6..60f6d54 100644
 --- a/cosmic-panel-bin/src/space/panel_space.rs
 +++ b/cosmic-panel-bin/src/space/panel_space.rs
 @@ -785,6 +785,25 @@ impl PanelSpace {
@@ -102,19 +102,29 @@ index 7e18eb6..08a8159 100644
  
              self.anchor_gap = 0;
              self.visibility = Visibility::Visible;
-@@ -1306,8 +1308,10 @@ impl PanelSpace {
-                 if let (Some(size), Some(layer_surface)) =
-                     (self.pending_dimensions.take(), self.layer.as_ref())
+@@ -1308,18 +1310,24 @@ impl PanelSpace {
                  {
-+                    let rendered = self.rendered_crosswise() as u32;
                      let width: u32 = size.w.try_into().unwrap();
                      let height: u32 = size.h.try_into().unwrap();
-+                    let (width, height) = if self.config.is_horizontal() { (width, rendered) } else { (rendered, height) };
++                    // Request the pending crosswise size verbatim. A scale or
++                    // mode change asks for a degenerate crosswise value so the
++                    // compositor always sends a fresh configure; rendering
++                    // below refuses degenerate sizes until that configure.
                      if self.config.is_horizontal() {
                          layer_surface.set_size(0, height);
                      } else {
-@@ -1319,7 +1323,7 @@ impl PanelSpace {
-                     };
+                         layer_surface.set_size(width, 0);
+                     }
+-                    let list_thickness = match self.config.anchor() {
+-                        PanelAnchor::Left | PanelAnchor::Right => width,
+-                        PanelAnchor::Top | PanelAnchor::Bottom => height,
+-                    };
++                    let list_thickness = self.rendered_crosswise();
++                    info!(
++                        "panel crosswise exclusive_zone={} rendered_crosswise={}",
++                        list_thickness,
++                        self.rendered_crosswise()
++                    );
  
                      if !self.config.autohide_enabled() && self.config.exclusive_zone() {
 -                        self.layer.as_ref().unwrap().set_exclusive_zone(list_thickness as i32);
@@ -122,7 +132,7 @@ index 7e18eb6..08a8159 100644
                          if self.config.get_effective_anchor_gap() > 0 {
                              Self::set_margin(
                                  self.config.anchor,
-@@ -1332,9 +1336,7 @@ impl PanelSpace {
+@@ -1332,9 +1340,7 @@ impl PanelSpace {
                      } else if self.config.autohide_enabled()
                          && matches!(self.visibility, Visibility::Hidden)
                      {
@@ -133,7 +143,56 @@ index 7e18eb6..08a8159 100644
                          Self::set_margin(
                              self.config.anchor,
                              self.config.get_margin() as i32,
-@@ -1796,16 +1798,7 @@ impl PanelSpace {
+@@ -1565,12 +1571,16 @@ impl PanelSpace {
+                     if self.config.is_horizontal() {
+                         self.suggested_length.replace(w);
+                     }
++                } else if !self.config.is_horizontal() && width <= 20 {
++                    width = self.rendered_crosswise().max(1);
+                 }
+                 if h != 0 {
+                     height = h as i32;
+                     if !self.config.is_horizontal() {
+                         self.suggested_length.replace(h);
+                     }
++                } else if self.config.is_horizontal() && height <= 20 {
++                    height = self.rendered_crosswise().max(1);
+                 }
+                 if width == 0 {
+                     width = 1;
+@@ -1580,7 +1590,16 @@ impl PanelSpace {
+                 }
+                 let dim = self.constrain_dim((width, height).into(), Some(self.gap() as u32));
+ 
+-                if let (Some(renderer), Some(egl_surface)) =
++                if dim.w <= 20 || dim.h <= 20 {
++                    // Never get stuck on a degenerate published size: ask the
++                    // compositor for a usable crosswise size again.
++                    let crosswise = self.rendered_crosswise().max(21);
++                    self.pending_dimensions = Some(if self.config.is_horizontal() {
++                        (0, crosswise).into()
++                    } else {
++                        (crosswise, 0).into()
++                    });
++                } else if let (Some(renderer), Some(egl_surface)) =
+                     (renderer.as_mut(), self.egl_surface.as_mut())
+                 {
+                     _ = unsafe { renderer.egl_context().make_current_with_surface(egl_surface) };
+@@ -1603,6 +1622,13 @@ impl PanelSpace {
+                 ));
+             },
+         }
++        let crosswise =
++            if self.config.is_horizontal() { self.dimensions.h } else { self.dimensions.w };
++        info!(
++            "panel crosswise height={} rendered_crosswise={}",
++            crosswise,
++            self.rendered_crosswise()
++        );
+     }
+ 
+     pub fn is_dark(&self, system_is_dark: bool) -> bool {
+@@ -1796,16 +1822,7 @@ impl PanelSpace {
          if config.exclusive_zone != self.config.exclusive_zone
              && let Some(l) = self.layer.as_ref()
          {
@@ -151,7 +210,7 @@ index 7e18eb6..08a8159 100644
              needs_commit = true;
          }
  
-@@ -1814,15 +1807,12 @@ impl PanelSpace {
+@@ -1814,15 +1831,12 @@ impl PanelSpace {
                  let margin = config.get_effective_anchor_gap() as i32;
                  Self::set_margin(config.anchor, margin, self.additional_gap, l);
                  self.anchor_gap = 0;
