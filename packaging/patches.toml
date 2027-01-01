@@ -47,6 +47,10 @@ source = "https://github.com/pop-os/cosmic-workspaces-epoch/archive/refs/tags/ep
 patches = [
   "cosmic-workspaces/0001-upstream-inline-workspace-rename.patch",
   "cosmic-workspaces/0002-aero-glass-overview.patch",
+  "cosmic-workspaces/0003-upstream-lazy-vulkan-probe-intel-only.patch",
+]
+vendored = [
+  { project = "libcosmic", subdir = "iced", patches = ["cosmic-apps/0005-libcosmic-iced-wgpu-compositor-gpu-alignment.patch"] },
 ]
 
 [[components]]
@@ -57,7 +61,7 @@ patches = [
   "cosmic-applets/0001-audio-middle-click-mute.patch",
 ]
 vendored = [
-  { project = "libcosmic", subdir = "iced", patches = ["cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch", "cosmic-apps/0004-libcosmic-iced-tiny-skia-image-bounds.patch"] },
+  { project = "libcosmic", subdir = "iced", patches = ["cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch", "cosmic-apps/0004-libcosmic-iced-tiny-skia-image-bounds.patch", "cosmic-apps/0005-libcosmic-iced-wgpu-compositor-gpu-alignment.patch"] },
 ]
 
 [[components]]
@@ -83,7 +87,7 @@ name = "aero-applets"
 version = "0.1.0"
 patches = []
 vendored = [
-  { project = "libcosmic", subdir = "iced", patches = ["cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch", "cosmic-apps/0004-libcosmic-iced-tiny-skia-image-bounds.patch"] },
+  { project = "libcosmic", subdir = "iced", patches = ["cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch", "cosmic-apps/0004-libcosmic-iced-tiny-skia-image-bounds.patch", "cosmic-apps/0005-libcosmic-iced-wgpu-compositor-gpu-alignment.patch"] },
   { project = "libcosmic", subdir = "", patches = ["cosmic-apps/0003-libcosmic-layer-live-settings-after-surface-creation.patch"] },
 ]
 

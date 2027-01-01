@@ -5,5 +5,6 @@ mod notifications;
 
 fn main() -> cosmic::iced::Result {
     aero_common::init_tracing!();
+    aero_common::prefer_tiny_skia();
     cosmic::applet::run::<app::AeroClock>(())
 }

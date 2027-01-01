@@ -192,6 +192,16 @@ pub fn connect_host_wayland() -> Option<cosmic::cctk::wayland_client::Connection
     cosmic::cctk::wayland_client::Connection::from_socket(UnixStream::connect(sock).ok()?).ok()
 }
 
+/// Select the tiny-skia CPU renderer unless ICED_BACKEND was explicitly
+/// pinned. Call at process start before any threads exist so light applets do
+/// not open GPU devices when workspace feature unification enables wgpu.
+pub fn prefer_tiny_skia() {
+    if std::env::var_os("ICED_BACKEND").is_none() {
+        // SAFETY: called at process start before the executor or worker threads spawn.
+        unsafe { std::env::set_var("ICED_BACKEND", "tiny-skia"); }
+    }
+}
+
 pub fn panel_output_name() -> Option<String> {
     std::env::var("COSMIC_PANEL_OUTPUT").ok().filter(|s| !s.trim().is_empty())
 }

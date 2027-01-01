@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aean <3682177+aean0x@users.noreply.github.com>
+Date: Thu, 1 Jan 2027 13:20:00 +0100
+Subject: [PATCH] cosmic-workspaces: lazily initialize Vulkan probe only for Intel DRM devices
+
+cosmic-workspaces created an ash::Instance unconditionally at startup solely
+to check for Intel TGL/MTL/ARL/LNL device names when allocating GBM screencopy
+buffers. On hybrid AMD+NVIDIA systems this loaded the NVIDIA Vulkan ICD and
+opened /dev/dri/renderD129 and /dev/nvidia0 even when the compositor scanned
+out on AMD.
+
+Check PCI vendor 0x8086 via /sys/dev/char/{major}:{minor}/device/vendor first
+and initialize Vulkan lazily only when probing an Intel DRM device.
+---
+diff -ruN a/src/backend/wayland/buffer.rs b/src/backend/wayland/buffer.rs
+--- a/src/backend/wayland/buffer.rs	2027-01-01 13:17:05.429857554 +0100
++++ b/src/backend/wayland/buffer.rs	2027-01-01 13:17:05.434988587 +0100
+@@ -88,16 +88,27 @@
+             return Ok(None);
+         };
+         let drm_dev = drm_dev.unwrap_or(feedback.main_device());
+-        if let Some(vulkan) = &mut self.vulkan
+-            && let Ok(Some(name)) = vulkan.device_name(drm_dev)
+-        {
+-            // TODO Workaround: force shm on Meteor/Arrow/Lunar/Tiger Lake
+-            if name.contains("TGL")
+-                || name.contains("MTL")
+-                || name.contains("ARL")
+-                || name.contains("LNL")
++        if super::vulkan::is_intel_drm_device(drm_dev) {
++            if self.vulkan.is_none() {
++                match super::vulkan::Vulkan::new() {
++                    Ok(v) => self.vulkan = Some(v),
++                    Err(err) => log::warn!(
++                        "Unable to initialize Vulkan for Intel GPU check: {}.",
++                        err
++                    ),
++                }
++            }
++            if let Some(vulkan) = &mut self.vulkan
++                && let Ok(Some(name)) = vulkan.device_name(drm_dev)
+             {
+-                return Ok(None);
++                // TODO Workaround: force shm on Meteor/Arrow/Lunar/Tiger Lake
++                if name.contains("TGL")
++                    || name.contains("MTL")
++                    || name.contains("ARL")
++                    || name.contains("LNL")
++                {
++                    return Ok(None);
++                }
+             }
+         }
+         let Some((_dev_path, gbm)) = self.gbm_devices.gbm_device(drm_dev)? else {
+diff -ruN a/src/backend/wayland/mod.rs b/src/backend/wayland/mod.rs
+--- a/src/backend/wayland/mod.rs	2027-01-01 13:17:05.429366318 +0100
++++ b/src/backend/wayland/mod.rs	2027-01-01 13:17:05.433109986 +0100
+@@ -290,13 +290,7 @@
+         // spawn an executor using one additional thread.
+         let thread_pool = ThreadPool::builder().pool_size(1).create().unwrap();
+ 
+-        let vulkan = vulkan::Vulkan::new();
+-        if let Err(err) = &vulkan {
+-            log::info!(
+-                "Unable to initialize Vulkan: {}. Assuming now GPU workarounds needed.",
+-                err
+-            );
+-        }
++        // Lazily initialize Vulkan only when probing an Intel DRM device.
+ 
+         let registry_state = RegistryState::new(&globals);
+         let mut app_data = AppData {
+@@ -315,7 +309,7 @@
+             dmabuf_feedback: None,
+             gbm_devices: GbmDevices::default(),
+             thread_pool,
+-            vulkan: vulkan.ok(),
++            vulkan: None,
+         };
+ 
+         let (cmd_sender, cmd_channel) = calloop::channel::channel();
+diff -ruN a/src/backend/wayland/vulkan.rs b/src/backend/wayland/vulkan.rs
+--- a/src/backend/wayland/vulkan.rs	2027-01-01 13:17:05.430115354 +0100
++++ b/src/backend/wayland/vulkan.rs	2027-01-01 13:17:05.434622474 +0100
+@@ -3,6 +3,19 @@
+ use std::collections::HashMap;
+ use std::ffi::CStr;
+ 
++/// Returns true if the DRM char device belongs to an Intel GPU (PCI vendor 0x8086).
++pub fn is_intel_drm_device(dev: u64) -> bool {
++    let path = format!(
++        "/sys/dev/char/{}:{}/device/vendor",
++        rustix::fs::major(dev),
++        rustix::fs::minor(dev)
++    );
++    std::fs::read_to_string(path)
++        .ok()
++        .and_then(|s| u16::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok())
++        == Some(0x8086)
++}
++
+ pub struct Vulkan {
+     instance: ash::Instance,
+     _entry: ash::Entry,
