@@ -1,6 +1,6 @@
 # Upstream Patch Ledger
 
-Canonical ledger of all 24 upstream patches declared in `packaging/patches.toml` (applied via `nix/overlays.nix`, `nix/pkgs/aero-applets.nix`, and `packaging/build_inside.py`). For patch upkeep rules see [`patches/AGENTS.md`](patches/AGENTS.md); for exact line/hunk counts, fragility ratings, and ranked retirement impact see [`reference/patch-surface.md`](reference/patch-surface.md).
+Canonical ledger of all 26 upstream patches declared in `packaging/patches.toml` (applied via `nix/overlays.nix`, `nix/pkgs/aero-applets.nix`, and `packaging/build_inside.py`). For patch upkeep rules see [`patches/AGENTS.md`](patches/AGENTS.md); for exact line/hunk counts, fragility ratings, and ranked retirement impact see [`reference/patch-surface.md`](reference/patch-surface.md).
 
 ## Framing upstream proposals
 
@@ -8,7 +8,7 @@ Canonical ledger of all 24 upstream patches declared in `packaging/patches.toml`
 - **Submit `000*-upstream-*` patches directly as-is:** they carry zero Aero code or forward references and compile standalone against stock upstream.
 - **Drop patches on merge:** when upstream lands a fix or extension point, delete the patch file and remove it from `packaging/patches.toml`, this ledger, and `reference/patch-surface.md` in one commit.
 
-## Patch ledger (24 patches)
+## Patch ledger (26 patches)
 
 | Patch | Target | Purpose | Category | Upstream path | Difficulty |
 | --- | --- | --- | --- | --- | --- |
@@ -31,8 +31,10 @@ Canonical ledger of all 24 upstream patches declared in `packaging/patches.toml`
 | [cosmic-notifications/0001-honor-config-anchor.patch](patches/cosmic-notifications/0001-honor-config-anchor.patch) | `cosmic-notifications` | Honor `NotificationsConfig.anchor` at startup and on live updates when no notifications applet is in a panel. | Bug fix | Direct PR to `pop-os/cosmic-notifications`. | low |
 | [cosmic-workspaces/0001-upstream-inline-workspace-rename.patch](patches/cosmic-workspaces/0001-upstream-inline-workspace-rename.patch) | `cosmic-workspaces-epoch` | Click-to-rename inline workspace label input gated on `WorkspaceCapabilities::Rename`. | Feature | Direct PR to `pop-os/cosmic-workspaces-epoch` (paired with `cosmic-comp/0003`). | low |
 | [cosmic-workspaces/0002-aero-glass-overview.patch](patches/cosmic-workspaces/0002-aero-glass-overview.patch) | `cosmic-workspaces-epoch` | Compositor-backed full-screen overview glass, floating workspace list cards with an in-preview close button and a new-workspace `+` card, shadowed labels, Aero close/pin buttons, and ext-workspace create support. | Extension point | Fix `rounded_rect_strips` overlap in `libcosmic` and expose overview card styling tokens. | med |
+| [cosmic-workspaces/0003-upstream-lazy-vulkan-probe-intel-only.patch](patches/cosmic-workspaces/0003-upstream-lazy-vulkan-probe-intel-only.patch) | `cosmic-workspaces-epoch` | Check sysfs PCI vendor 0x8086 before creating an ash Vulkan instance so hybrid AMD+NVIDIA hosts do not wake NVIDIA at startup. | Bug fix | Direct PR to `pop-os/cosmic-workspaces-epoch`. | low |
 | [cosmic-applets/0001-audio-middle-click-mute.patch](patches/cosmic-applets/0001-audio-middle-click-mute.patch) | `cosmic-applets` | Bind middle-click on `cosmic-applet-audio` tray icon to `Message::ToggleSinkMute`. | Feature | Direct PR to `pop-os/cosmic-applets`. | low |
 | [cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd.patch](patches/cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd.patch) | `libcosmic` (vendored) | Hide `HeaderBar::on_close` when SSD disables minimize and maximize. | Behaviour tweak | Propose `show_close` / SSD-hide PR to `pop-os/libcosmic`. | low |
 | [cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch](patches/cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch) | `iced` (vendored) | Skip unchanged `tiny_skia`/`wgpu` presents, send partial damage rects, and deduplicate Wayland frame callbacks. | Perf bug fix | Upstream rendering/frame-pacing PRs to `pop-os/iced`. | high |
 | [cosmic-apps/0003-libcosmic-layer-live-settings-after-surface-creation.patch](patches/cosmic-apps/0003-libcosmic-layer-live-settings-after-surface-creation.patch) | `libcosmic` (vendored) | Chain `get_layer_surface` before `live_settings_task` so initial layer blur attaches. | Bug fix | Direct 1-line PR to `pop-os/libcosmic`. | low |
 | [cosmic-apps/0004-libcosmic-iced-tiny-skia-image-bounds.patch](patches/cosmic-apps/0004-libcosmic-iced-tiny-skia-image-bounds.patch) | `iced` (vendored) | Place tiny-skia raster images at exact subpixel layout bounds and clip images to their layout bounds. | Bug fix | Direct PR to `pop-os/iced`. | low |
+| [cosmic-apps/0005-libcosmic-iced-wgpu-compositor-gpu-alignment.patch](patches/cosmic-apps/0005-libcosmic-iced-wgpu-compositor-gpu-alignment.patch) | `libcosmic` (`iced_wgpu`) | Query Wayland `zwp_linux_dmabuf_v1` default feedback even when `compatible_window` is `None` and keep compositor GPU alignment in the fallback path. | Bug fix | Direct PR to `pop-os/iced`. | low |

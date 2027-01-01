@@ -1,6 +1,6 @@
 # Patch Surface Audit & Metrics
 
-Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patches.toml`), comparing pre-minimization `dev` (`63cfb86`, 45 patches) to current `dev` (`aa39f2d` plus the exclusive-zone fixes, 24 patches). Zero features, visual details, or performance paths were removed. For patch descriptions and upstream PR paths see [`upstream.md`](../upstream.md); for patch upkeep rules see [`patches/AGENTS.md`](../patches/AGENTS.md).
+Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patches.toml`), comparing pre-minimization `dev` (`63cfb86`, 45 patches) to current `dev` (`aa39f2d` plus the exclusive-zone fixes, 26 patches). Zero features, visual details, or performance paths were removed. For patch descriptions and upstream PR paths see [`upstream.md`](../upstream.md); for patch upkeep rules see [`patches/AGENTS.md`](../patches/AGENTS.md).
 
 ## Before vs. after summary
 
@@ -13,10 +13,10 @@ Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patch
 | `cosmic-applets` | 1 -> **1** | 100 -> **100** | 6 -> **6** | +38 -> **+38** | 0 |
 | `cosmic-notifications` | 1 -> **1** | 81 -> **81** | 6 -> **6** | +31 -> **+31** | 0 |
 | `smithay` | 1 -> **1** | 44 -> **44** | 4 -> **4** | +4 -> **+4** | 0 |
-| **Total** | **45 -> 24 (-46.7%)** | **21,660 -> 18,267 (-15.7%)** | **665 -> 432 (-35.0%)** | **+9,708 -> +5,353 (-44.9%)** | **+7,097 (12 files)** |
+| **Total** | **45 -> 26 (-42.2%)** | **21,660 -> 18,267 (-15.7%)** | **665 -> 432 (-35.0%)** | **+9,708 -> +5,353 (-44.9%)** | **+7,097 (12 files)** |
 
 Key structural wins:
-- **Zero self-churn and zero fuzz:** Eliminated ~4,650 lines of patch-on-patch rewrites (4 upstream files previously needed fuzz backups). All 24 patches pass `git apply --check --whitespace=error` and `patch --fuzz=0`.
+- **Zero self-churn and zero fuzz:** Eliminated ~4,650 lines of patch-on-patch rewrites (4 upstream files previously needed fuzz backups). All 26 patches pass `git apply --check --whitespace=error` and `patch --fuzz=0`.
 - **5 GLSL shaders externalized (500 lines removed from `cosmic-comp` patches):** `assets/shaders/aero_{glass,reflect,corner_glow,caption_glow,peek_sheet}.frag` are installed by `nix/pkgs/aero-glass-assets.nix` and loaded at runtime via `aero_config::load_shader`.
 - **Hottest upstream files hollowed out into isolated modules:**
   - `cosmic-comp/src/shell/element/window.rs`: `+2,023` -> **`+732`** (-1,291L; extracted `aero_frame.rs` + `aero_shaders.rs`).
@@ -29,7 +29,7 @@ Key structural wins:
   - `cosmic-panel`: consolidated 5 upstream fixes into `0001` and isolated 453 lines into `space/aero_tray.rs` (`0002`, inline `-47.8%`).
   - `cosmic-workspaces`: reordered pure upstream rename (`0001`) ahead of Aero overview (`0002`), dropped dead rustfmt hunk, and isolated 547 lines into `src/aero.rs`.
 
-## Per-patch metrics & fragility audit (24 patches)
+## Per-patch metrics & fragility audit (26 patches)
 
 | Patch | Lines | Hunks | Upstream files (`+`/`-`) | New isolated files | Fragility | Disposition |
 | --- | ---: | ---: | --- | --- | --- | --- |
@@ -52,11 +52,13 @@ Key structural wins:
 | `cosmic-notifications/0001-honor-config-anchor` | 81 | 6 | 1 (`+31/-4`) | — | Low | Pure upstream PR |
 | `cosmic-workspaces/0001-upstream-inline-workspace-rename` | 361 | 19 | 5 (`+197/-7`) | — | Low | Pure upstream PR |
 | `cosmic-workspaces/0002-aero-glass-overview` | 1,217 | 26 | 5 (`+138/-288`) | 1 (`+547`) | Low | Isolated module + wait on overview tokens |
+| `cosmic-workspaces/0003-upstream-lazy-vulkan-probe-intel-only` | 109 | 5 | 3 (`+35/-17`) | — | Low | Pure upstream PR |
 | `cosmic-applets/0001-audio-middle-click-mute` | 100 | 6 | 1 (`+38/-11`) | — | Low | Pure upstream PR |
 | `cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd` | 10 | 1 | 1 (`+1/-0`) | — | Low | Pure upstream PR (`libcosmic`) |
 | `cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage` | 520 | 16 | 8 (`+284/-44`) | — | High | Pure upstream PR (`pop-os/iced`) |
 | `cosmic-apps/0003-libcosmic-layer-live-settings-after-surface-creation` | 11 | 1 | 1 (`+1/-1`) | — | Low | Pure upstream PR (`libcosmic`) |
 | `cosmic-apps/0004-libcosmic-iced-tiny-skia-image-bounds` | 141 | 5 | 2 (`+63/-11`) | — | Low | Pure upstream PR (`pop-os/iced`) |
+| `cosmic-apps/0005-libcosmic-iced-wgpu-compositor-gpu-alignment` | 313 | 8 | 4 (`+125/-95`) | — | Low | Pure upstream PR (`pop-os/iced`) |
 
 ## Ranked upstream retirement impact
 

@@ -50,6 +50,8 @@ in
   cosmic-workspaces-epoch = prev.cosmic-workspaces-epoch.overrideAttrs (old: {
     doCheck = false; separateDebugInfo = false;
     patches = (old.patches or [ ]) ++ componentPatches "cosmic-workspaces-epoch";
+    postConfigure = (old.postConfigure or "") + icedPatch.applyIcedPatches
+      (vendoredPatches "cosmic-workspaces-epoch" "libcosmic" "iced");
   });
 
   # Stock COSMIC audio applet: middle-click on the tray icon toggles output mute.
