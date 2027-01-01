@@ -14,6 +14,7 @@ use cctk::wayland_client::protocol::wl_output::WlOutput;
 use cctk::wayland_client::{Connection, Proxy, QueueHandle, globals::registry_queue_init};
 use cctk::wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
 use cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::{self, ExtWorkspaceHandleV1};
+use cctk::wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1;
 use cctk::workspace::{WorkspaceHandler, WorkspaceState};
 use cosmic_protocols::workspace::v2::client::zcosmic_workspace_handle_v2::State as CosmicState;
 use futures::{SinkExt, channel::mpsc};
@@ -62,6 +63,7 @@ struct AppData {
     toplevel_info: Option<ToplevelInfoState>,
     screencopy: ScreencopyState,
     shm: Option<Shm>,
+    dmabuf: Option<ZwpLinuxDmabufV1>,
     qh: QueueHandle<AppData>,
     conn: Connection,
     /// Last seen title per toplevel, to spot background attention (title change on an inactive workspace).
@@ -151,9 +153,10 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
     let Ok((globals, mut eq)) = registry_queue_init::<AppData>(&conn) else { tracing::error!("aero-workspaces: registry_queue_init failed"); return; };
     let (qh, reg) = (eq.handle(), RegistryState::new(&globals));
     let shm = Shm::bind(&globals, &qh).ok();
+    let dmabuf = globals.bind::<ZwpLinuxDmabufV1, _, _>(&qh, 2..=5, ()).ok();
     let toplevel_info = ToplevelInfoState::try_new(&reg, &qh);
     let mut data = AppData { exit: false, tx, output: OutputState::new(&globals, &qh), workspace: WorkspaceState::new(&reg, &qh), registry: reg, last: Vec::new(),
-        toplevel_info: None, screencopy: ScreencopyState::new(&globals, &qh), shm, qh: qh.clone(), conn: conn.clone(), titles: HashMap::new(), attention: HashSet::new() };
+        toplevel_info: None, screencopy: ScreencopyState::new(&globals, &qh), shm, dmabuf, qh: qh.clone(), conn: conn.clone(), titles: HashMap::new(), attention: HashSet::new() };
     data.toplevel_info = toplevel_info;
     for _ in 0..3 { let _ = eq.roundtrip(&mut data); }
     data.emit_workspaces();
@@ -183,7 +186,7 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
                 WaylandRequest::Capture(list) => {
                     let Some(shm) = st.shm.as_ref() else { return };
                     for ws in list {
-                        let (mut tx, cap) = (st.tx.clone(), ThumbnailCapturer { qh: st.qh.clone(), conn: st.conn.clone(), wl_shm: shm.wl_shm().clone(), capturer: st.screencopy.capturer().clone() });
+                        let (mut tx, cap) = (st.tx.clone(), ThumbnailCapturer { qh: st.qh.clone(), conn: st.conn.clone(), wl_shm: shm.wl_shm().clone(), dmabuf: st.dmabuf.clone(), capturer: st.screencopy.capturer().clone() });
                         std::thread::spawn(move || if let Some((width, height, rgba)) = cap.capture_workspace(ws.clone(), aero_common::preview_layout::PREVIEW_CAPTURE_W, aero_common::preview_layout::PREVIEW_CAPTURE_H) {
                             let _ = futures::executor::block_on(tx.send(WaylandUpdate::Preview { workspace: ws, width, height, rgba: Arc::from(rgba) }));
                         });
