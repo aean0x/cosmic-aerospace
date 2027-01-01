@@ -30,6 +30,7 @@ patches = [
   "cosmic-panel/0001-upstream-panel-popup-and-dmabuf-fixes.patch",
   "cosmic-panel/0002-aero-superbar-and-tray-framing.patch",
   "cosmic-panel/0003-aero-exclusive-zone-height.patch",
+  "cosmic-panel/0004-upstream-panel-syncobj-egl-and-dmabuf-refresh.patch",
 ]
 
 [[components]]
