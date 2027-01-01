@@ -1,0 +1,538 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aean <3682177+aean0x@users.noreply.github.com>
+Date: Thu, 1 Jan 2027 13:30:00 +0100
+Subject: [PATCH] cosmic-panel: add wp_linux_drm_syncobj_v1, refresh dmabuf feedback, and handle EGLSurface errors
+
+1. Advertise wp_linux_drm_syncobj_v1 (explicit sync) via Smithay DrmSyncobjState
+   when the active render node supports syncobj eventfd, and register a
+   pre-commit blocker hook so client dmabuf acquire fences are awaited cleanly.
+2. Refresh zwp_linux_dmabuf_v1 default feedback and drm_syncobj device whenever
+   the panel renderer's EGLDisplay or render node changes (fast O(1) pointer
+   check on steady-state frames).
+3. Replace all six EGLSurface::new / pixel_format .expect() panics across
+   panel, popup, subsurface, proxied layer, and DnD icon surfaces with graceful
+   error logging and early return.
+---
+diff -ruN a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/space/panel_space.rs
+--- a/cosmic-panel-bin/src/space/panel_space.rs	2027-01-01 13:27:43.511351606 +0100
++++ b/cosmic-panel-bin/src/space/panel_space.rs	2027-01-01 13:27:43.565542861 +0100
+@@ -1495,17 +1495,25 @@
+                             }
+                         };
+ 
+-                        let mut egl_surface = unsafe {
++                        let Some(pixel_format) = new_renderer.egl_context().pixel_format() else {
++                            error!("Failed to get pixel format from EGL context for panel");
++                            renderer.replace(new_renderer);
++                            return;
++                        };
++                        let mut egl_surface = match unsafe {
+                             EGLSurface::new(
+                                 &new_egl_display,
+-                                new_renderer
+-                                    .egl_context()
+-                                    .pixel_format()
+-                                    .expect("Failed to get pixel format from EGL context "),
++                                pixel_format,
+                                 new_renderer.egl_context().config_id(),
+                                 client_egl_surface,
+                             )
+-                            .expect("Failed to create EGL Surface")
++                        } {
++                            Ok(s) => s,
++                            Err(err) => {
++                                error!("Failed to create EGLSurface for panel: {:?}", err);
++                                renderer.replace(new_renderer);
++                                return;
++                            }
+                         };
+                         _ = unsafe {
+                             new_renderer.egl_context().make_current_with_surface(&egl_surface)
+@@ -2083,21 +2091,29 @@
+ 
+             c_surface.commit();
+ 
++            let Some(pixel_format) = renderer.egl_context().pixel_format() else {
++                tracing::error!("Failed to get pixel format from EGL context for subsurface");
++                return;
++            };
++            let egl_surface = match unsafe {
++                EGLSurface::new(
++                    renderer.egl_context().display(),
++                    pixel_format,
++                    renderer.egl_context().config_id(),
++                    client_egl_surface,
++                )
++            } {
++                Ok(s) => s,
++                Err(err) => {
++                    tracing::error!("Failed to initialize EGLSurface for subsurface: {:?}", err);
++                    return;
++                }
++            };
++
+             self.subsurfaces.push(WrapperSubsurface {
+                 parent: parent_id.clone(),
+                 subsurface: PanelSubsurface {
+-                    egl_surface: unsafe {
+-                        EGLSurface::new(
+-                            renderer.egl_context().display(),
+-                            renderer
+-                                .egl_context()
+-                                .pixel_format()
+-                                .expect("Failed to get pixel format from EGL context "),
+-                            renderer.egl_context().config_id(),
+-                            client_egl_surface,
+-                        )
+-                        .expect("Failed to initialize EGL Surface")
+-                    },
++                    egl_surface,
+                     c_subsurface,
+                     c_surface,
+                     dirty: true,
+diff -ruN a/cosmic-panel-bin/src/space/popup.rs b/cosmic-panel-bin/src/space/popup.rs
+--- a/cosmic-panel-bin/src/space/popup.rs	2027-01-01 13:27:43.507287237 +0100
++++ b/cosmic-panel-bin/src/space/popup.rs	2027-01-01 13:27:43.564867711 +0100
+@@ -117,17 +117,23 @@
+                 let client_egl_surface = unsafe {
+                     ClientEglSurface::new(wl_egl_surface, p.c_popup.wl_surface().clone())
+                 };
+-                let egl_surface = unsafe {
++                let Some(pixel_format) = renderer.egl_context().pixel_format() else {
++                    tracing::error!("Failed to get pixel format from EGL context for popup");
++                    return;
++                };
++                let egl_surface = match unsafe {
+                     EGLSurface::new(
+                         renderer.egl_context().display(),
+-                        renderer
+-                            .egl_context()
+-                            .pixel_format()
+-                            .expect("Failed to get pixel format from EGL context "),
++                        pixel_format,
+                         renderer.egl_context().config_id(),
+                         client_egl_surface,
+                     )
+-                    .expect("Failed to initialize EGL Surface")
++                } {
++                    Ok(s) => s,
++                    Err(err) => {
++                        tracing::error!("Failed to initialize EGLSurface for popup: {:?}", err);
++                        return;
++                    }
+                 };
+                 p.egl_surface = Some(egl_surface);
+             }
+@@ -170,17 +176,23 @@
+                 let client_egl_surface = unsafe {
+                     ClientEglSurface::new(wl_egl_surface, p.c_popup.wl_surface().clone())
+                 };
+-                let egl_surface = unsafe {
++                let Some(pixel_format) = renderer.egl_context().pixel_format() else {
++                    tracing::error!("Failed to get pixel format from EGL context for popup");
++                    return;
++                };
++                let egl_surface = match unsafe {
+                     EGLSurface::new(
+                         renderer.egl_context().display(),
+-                        renderer
+-                            .egl_context()
+-                            .pixel_format()
+-                            .expect("Failed to get pixel format from EGL context "),
++                        pixel_format,
+                         renderer.egl_context().config_id(),
+                         client_egl_surface,
+                     )
+-                    .expect("Failed to initialize EGL Surface")
++                } {
++                    Ok(s) => s,
++                    Err(err) => {
++                        tracing::error!("Failed to initialize EGLSurface for popup: {:?}", err);
++                        return;
++                    }
+                 };
+                 p.egl_surface = Some(egl_surface);
+             }
+diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs	2027-01-01 13:27:43.503067837 +0100
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs	2027-01-01 13:27:43.562908903 +0100
+@@ -81,6 +81,7 @@
+     event_loop.dispatch(Duration::from_millis(30), &mut global_state)?;
+ 
+     let handle = event_loop.handle();
++    global_state.server_state.loop_handle = Some(handle.clone());
+     handle
+         .insert_source(
+             calloop::timer::Timer::from_duration(Duration::from_secs(2)),
+@@ -138,9 +139,7 @@
+ 
+         event_loop.dispatch(dispatch_timeout, &mut global_state)?;
+ 
+-        if global_state.server_state.dmabuf_state.is_none()
+-            && global_state.space.renderer().is_some()
+-        {
++        if global_state.space.renderer().is_some() {
+             global_state.bind_display(&s_dh);
+         }
+ 
+diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs	2027-01-01 13:27:43.507730735 +0100
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs	2027-01-01 13:27:43.564152244 +0100
+@@ -1,3 +1,6 @@
++use smithay::reexports::wayland_server::Resource;
++use smithay::wayland::dmabuf::get_dmabuf;
++use smithay::wayland::drm_syncobj::DrmSyncobjCachedState;
+ use sctk::reexports::client::Proxy;
+ use sctk::shell::WaylandSurface;
+ use sctk::shell::wlr_layer::{self, Anchor, KeyboardInteractivity};
+@@ -11,7 +14,9 @@
+ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+ use smithay::utils::Transform;
+ use smithay::wayland::buffer::BufferHandler;
+-use smithay::wayland::compositor::{CompositorHandler, CompositorState, get_role};
++use smithay::reexports::calloop::Interest;
++use smithay::wayland::compositor::{
++    add_blocker, add_pre_commit_hook, with_states, BufferAssignment, SurfaceAttributes,CompositorHandler, CompositorState, get_role};
+ use smithay::wayland::shell::wlr_layer::{ExclusiveZone, Layer};
+ use smithay::wayland::shm::{ShmHandler, ShmState};
+ use tracing::{error, trace};
+@@ -26,6 +31,65 @@
+         &mut self.server_state.compositor_state
+     }
+ 
++    fn new_surface(&mut self, surface: &WlSurface) {
++        add_pre_commit_hook::<Self, _>(surface, move |state, _dh, surface| {
++            let Some(loop_handle) = state.server_state.loop_handle.clone() else {
++                return;
++            };
++            let mut acquire_point = None;
++            let maybe_dmabuf = with_states(surface, |surface_data| {
++                acquire_point = surface_data
++                    .cached_state
++                    .get::<DrmSyncobjCachedState>()
++                    .pending()
++                    .acquire_point
++                    .clone();
++                surface_data
++                    .cached_state
++                    .get::<SurfaceAttributes>()
++                    .pending()
++                    .buffer
++                    .as_ref()
++                    .and_then(|assignment| match assignment {
++                        BufferAssignment::NewBuffer(buffer) => get_dmabuf(&buffer).ok().cloned(),
++                        _ => None,
++                    })
++            });
++            if let Some(dmabuf) = maybe_dmabuf {
++                if let Some(acquire_point) = acquire_point
++                    && let Ok((blocker, source)) = acquire_point.generate_blocker()
++                    && let Some(client) = surface.client()
++                {
++                    let res = loop_handle.insert_source(source, move |_, _, state| {
++                        let dh = state.server_state.display_handle.clone();
++                        state
++                            .client_compositor_state(&client)
++                            .blocker_cleared(state, &dh);
++                        Ok(())
++                    });
++                    if res.is_ok() {
++                        add_blocker(surface, blocker);
++                        return;
++                    }
++                }
++                if let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ)
++                    && let Some(client) = surface.client()
++                {
++                    let res = loop_handle.insert_source(source, move |_, _, state| {
++                        let dh = state.server_state.display_handle.clone();
++                        state
++                            .client_compositor_state(&client)
++                            .blocker_cleared(state, &dh);
++                        Ok(())
++                    });
++                    if res.is_ok() {
++                        add_blocker(surface, blocker);
++                    }
++                }
++            }
++        });
++    }
++
+     fn commit(&mut self, surface: &WlSurface) {
+         let dh = self.server_state.display_handle.clone();
+         let role = get_role(surface);
+@@ -141,29 +205,38 @@
+                 }
+ 
+                 client_surface.commit();
++                let wl_egl_surface = match WlEglSurface::new(
++                    client_surface.wl_surface().id(),
++                    size.w.max(1),
++                    size.h.max(1),
++                ) {
++                    Ok(s) => s,
++                    Err(err) => {
++                        error!("Failed to create WlEglSurface for proxied layer: {:?}", err);
++                        return;
++                    }
++                };
+                 let client_egl_surface = unsafe {
+-                    ClientEglSurface::new(
+-                        WlEglSurface::new(
+-                            client_surface.wl_surface().id(),
+-                            size.w.max(1),
+-                            size.h.max(1),
+-                        )
+-                        .unwrap(), // TODO remove unwrap
+-                        client_surface.wl_surface().clone(),
+-                    )
++                    ClientEglSurface::new(wl_egl_surface, client_surface.wl_surface().clone())
+                 };
+ 
+-                let egl_surface = unsafe {
++                let Some(pixel_format) = renderer.egl_context().pixel_format() else {
++                    error!("Failed to get pixel format from EGL context for proxied layer");
++                    return;
++                };
++                let egl_surface = match unsafe {
+                     EGLSurface::new(
+                         renderer.egl_context().display(),
+-                        renderer
+-                            .egl_context()
+-                            .pixel_format()
+-                            .expect("Failed to get pixel format from EGL context "),
++                        pixel_format,
+                         renderer.egl_context().config_id(),
+                         client_egl_surface,
+                     )
+-                    .expect("Failed to create EGL Surface")
++                } {
++                    Ok(s) => s,
++                    Err(err) => {
++                        error!("Failed to create EGLSurface for proxied layer: {:?}", err);
++                        return;
++                    }
+                 };
+ 
+                 let surface = client_surface.wl_surface();
+@@ -283,25 +356,38 @@
+                         },
+                         None => {
+                             let c_surface = &c_icon.surface;
++                            let wl_egl_surface = match WlEglSurface::new(
++                                c_surface.id(),
++                                size.w.max(1),
++                                size.h.max(1),
++                            ) {
++                                Ok(s) => s,
++                                Err(err) => {
++                                    error!("Failed to create WlEglSurface for DnD icon: {:?}", err);
++                                    return;
++                                }
++                            };
+                             let client_egl_surface = unsafe {
+-                                ClientEglSurface::new(
+-                                    WlEglSurface::new(c_surface.id(), size.w.max(1), size.h.max(1))
+-                                        .unwrap(), // TODO remove unwrap
+-                                    c_surface.clone(),
+-                                )
++                                ClientEglSurface::new(wl_egl_surface, c_surface.clone())
+                             };
+ 
+-                            let mut egl_surface = unsafe {
++                            let Some(pixel_format) = renderer.egl_context().pixel_format() else {
++                                error!("Failed to get pixel format from EGL context for DnD icon");
++                                return;
++                            };
++                            let mut egl_surface = match unsafe {
+                                 EGLSurface::new(
+                                     renderer.egl_context().display(),
+-                                    renderer
+-                                        .egl_context()
+-                                        .pixel_format()
+-                                        .expect("Failed to get pixel format from EGL context "),
++                                    pixel_format,
+                                     renderer.egl_context().config_id(),
+                                     client_egl_surface,
+                                 )
+-                                .expect("Failed to create EGL Surface")
++                            } {
++                                Ok(s) => s,
++                                Err(err) => {
++                                    error!("Failed to create EGLSurface for DnD icon: {:?}", err);
++                                    return;
++                                }
+                             };
+                             _ = unsafe {
+                                 renderer.egl_context().make_current_with_surface(&egl_surface)
+diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs	1970-01-01 01:00:01.000000000 +0100
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs	2027-01-01 13:27:43.558988721 +0100
+@@ -7,7 +7,10 @@
+ use smithay::wayland::background_effect::BackgroundEffectState;
+ use smithay::wayland::compositor::CompositorState;
+ use smithay::wayland::cursor_shape::CursorShapeManagerState;
++use smithay::backend::drm::DrmNode;
++use smithay::reexports::calloop;
+ use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
++use smithay::wayland::drm_syncobj::DrmSyncobjState;
+ use smithay::wayland::fractional_scale::FractionalScaleManagerState;
+ use smithay::wayland::output::OutputManagerState;
+ use smithay::wayland::selection::SelectionSource;
+@@ -61,6 +64,10 @@
+     pub(crate) seat_state: SeatState<GlobalState>,
+     pub(crate) data_device_state: DataDeviceState,
+     pub(crate) dmabuf_state: Option<(DmabufState, DmabufGlobal)>,
++    pub(crate) dmabuf_display_ptr: Option<usize>,
++    pub(crate) dmabuf_render_node: Option<DrmNode>,
++    pub(crate) syncobj_state: Option<DrmSyncobjState>,
++    pub(crate) loop_handle: Option<calloop::LoopHandle<'static, GlobalState>>,
+     pub(crate) primary_selection_state: PrimarySelectionState,
+     pub(crate) layer_shell_state: WlrLayerShellState,
+     pub(crate) _fractional_scale_state: FractionalScaleManagerState,
+@@ -92,6 +99,10 @@
+             background_effect_state: None,
+ 
+             dmabuf_state: None,
++            dmabuf_display_ptr: None,
++            dmabuf_render_node: None,
++            syncobj_state: None,
++            loop_handle: None,
+         }
+     }
+ }
+diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs	2027-01-01 13:27:43.503201357 +0100
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs	2027-01-01 13:27:43.563620401 +0100
+@@ -19,7 +19,10 @@
+ use smithay::reexports::wayland_server::DisplayHandle;
+ use smithay::utils::SERIAL_COUNTER;
+ use smithay::wayland::compositor::with_states;
++use smithay::backend::drm::DrmDeviceFd;
++use smithay::utils::DeviceFd;
+ use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
++use smithay::wayland::drm_syncobj::{DrmSyncobjHandler, DrmSyncobjState, supports_syncobj_eventfd};
+ use smithay::wayland::fractional_scale::with_fractional_scale;
+ use tracing::{error, info};
+ 
+@@ -139,10 +142,14 @@
+ impl GlobalState {
+     /// bind the display for the space
+     pub fn bind_display(&mut self, dh: &DisplayHandle) {
+-        if self.server_state.dmabuf_state.is_some() {
+-            return;
+-        }
+         if let Some(renderer) = self.space.renderer() {
++            let display_ptr =
++                renderer.egl_context().display().get_display_handle().handle as usize;
++            if self.server_state.dmabuf_state.is_some()
++                && self.server_state.dmabuf_display_ptr == Some(display_ptr)
++            {
++                return;
++            }
+             // Legacy wl_drm (EGL_WL_bind_wayland_display) is absent on newer Mesa Wayland EGL
+             // drivers, while zwp_linux_dmabuf_v1 works directly via EGL dmabuf import.
+             if let Err(err) = renderer.bind_wl_display(dh) {
+@@ -157,30 +164,70 @@
+                     .and_then(|device| device.try_get_render_node())
+                     .ok()
+                     .flatten();
+-            info!(
+-                "Advertising zwp_linux_dmabuf_v1 ({} formats, render_node={:?})",
+-                dmabuf_formats.len(),
+-                render_node
+-            );
+-            let mut state = DmabufState::new();
+-            let global = match render_node {
+-                Some(node) => match DmabufFeedbackBuilder::new(
+-                    node.dev_id(),
+-                    dmabuf_formats.clone(),
+-                )
+-                .build()
+-                {
+-                    Ok(feedback) => {
+-                        state.create_global_with_default_feedback::<GlobalState>(dh, &feedback)
+-                    }
++            let feedback = render_node.and_then(|node| {
++                match DmabufFeedbackBuilder::new(node.dev_id(), dmabuf_formats.clone()).build() {
++                    Ok(fb) => Some(fb),
+                     Err(err) => {
+                         error!("Failed to build dmabuf feedback: {:?}", err);
+-                        state.create_global::<GlobalState>(dh, dmabuf_formats)
++                        None
+                     }
+-                },
+-                _ => state.create_global::<GlobalState>(dh, dmabuf_formats),
+-            };
+-            self.server_state.dmabuf_state.replace((state, global));
++                }
++            });
++
++            if let Some((ref state, ref global)) = self.server_state.dmabuf_state {
++                if let Some(ref fb) = feedback {
++                    info!(
++                        "Refreshing zwp_linux_dmabuf_v1 default feedback ({} formats, render_node={:?})",
++                        dmabuf_formats.len(),
++                        render_node
++                    );
++                    state.set_default_feedback(global, fb);
++                }
++            } else {
++                info!(
++                    "Advertising zwp_linux_dmabuf_v1 ({} formats, render_node={:?})",
++                    dmabuf_formats.len(),
++                    render_node
++                );
++                let mut state = DmabufState::new();
++                let global = match feedback {
++                    Some(ref fb) => {
++                        state.create_global_with_default_feedback::<GlobalState>(dh, fb)
++                    }
++                    None => state.create_global::<GlobalState>(dh, dmabuf_formats),
++                };
++                self.server_state.dmabuf_state.replace((state, global));
++            }
++
++            if self.server_state.dmabuf_render_node != render_node
++                || self.server_state.syncobj_state.is_none()
++            {
++                if let Some(path) = render_node.and_then(|n| n.dev_path()) {
++                    match std::fs::OpenOptions::new().read(true).write(true).open(&path) {
++                        Ok(file) => {
++                            let drm_fd = DrmDeviceFd::new(DeviceFd::from(
++                                std::os::unix::io::OwnedFd::from(file),
++                            ));
++                            if supports_syncobj_eventfd(&drm_fd) {
++                                if let Some(ref mut syncobj) = self.server_state.syncobj_state {
++                                    syncobj.update_device(drm_fd);
++                                    info!("Updated wp_linux_drm_syncobj_v1 device ({:?})", path);
++                                } else {
++                                    self.server_state.syncobj_state =
++                                        Some(DrmSyncobjState::new::<GlobalState>(dh, drm_fd));
++                                    info!("Advertising wp_linux_drm_syncobj_v1 ({:?})", path);
++                                }
++                            }
++                        }
++                        Err(err) => {
++                            info!("Could not open render node {:?} for drm_syncobj: {:?}", path, err);
++                        }
++                    }
++                }
++            }
++
++            self.server_state.dmabuf_display_ptr = Some(display_ptr);
++            self.server_state.dmabuf_render_node = render_node;
+         }
+     }
+ 
+@@ -268,3 +315,9 @@
+         }
+     }
+ }
++
++impl DrmSyncobjHandler for GlobalState {
++    fn drm_syncobj_state(&mut self) -> Option<&mut DrmSyncobjState> {
++        self.server_state.syncobj_state.as_mut()
++    }
++}
