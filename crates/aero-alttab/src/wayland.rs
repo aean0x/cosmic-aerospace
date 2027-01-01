@@ -142,7 +142,7 @@ fn run_wayland_loop(tx: mpsc::Sender<WaylandUpdate>, rx: calloop::channel::Chann
             }
             WaylandRequest::Capture(ids) => {
                 let handles: Vec<_> = ids.into_iter().filter_map(|id| st.find(&id).map(|i| (id, i.foreign_toplevel.clone()))).collect();
-                let (mut tx, cap) = (st.tx.clone(), ThumbnailCapturer { qh: st.qh.clone(), conn: st.conn.clone(), wl_shm: st.shm.wl_shm().clone(), dmabuf: st.dmabuf.clone(), capturer: st.screencopy.capturer().clone() });
+                let (mut tx, cap) = (st.tx.clone(), ThumbnailCapturer::new(st.qh.clone(), st.conn.clone(), st.shm.wl_shm().clone(), st.dmabuf.clone(), st.screencopy.capturer().clone()));
                 std::thread::spawn(move || {
                     for (id, handle) in handles {
                         if let Some((width, height, rgba)) = cap.capture_toplevel(handle, ALTTAB_THUMB_W, ALTTAB_THUMB_H) {

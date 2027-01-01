@@ -51,6 +51,7 @@ Durable engineering rules distilled from the Start menu rendering overhaul (PR #
 ## 6. Shared code
 
 - Put reusable animation, preview, glass, and capture code in `crates/aero-common` on first reuse: `animation` (ease-out cubic, width sweep, clock-driven `EasedTransition`), `config` (shared `com.aerospace.AeroGlass` keys and `DEFAULT_FLYOUT_EDGE_MARGIN_PX`), `preview_layout` (preview layout, card visuals and colors, close button, RGBA downscale), and `screencopy` (foreign-toplevel thumbnail capture).
+- Keep GPU device handles (GBM device and DRM fd) per client or capturer: open lazily on first use, reuse across captures, and drop with the owner. Never export `LD_LIBRARY_PATH` from wrappers, because every child process inherits it and it can shadow system driver libraries; put `dlopen()`ed libraries on the binary RUNPATH instead.
 
 ## 7. Nested GPU and visual validation
 

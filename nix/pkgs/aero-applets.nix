@@ -1,4 +1,4 @@
-{ lib, rustPlatform, pkg-config, libcosmicAppHook, libgbm, pop-launcher, wl-clipboard, coreutils }:
+{ lib, rustPlatform, pkg-config, libcosmicAppHook, libgbm, patchelf, pop-launcher, wl-clipboard, coreutils }:
 
 let
   manifestData = builtins.fromTOML (builtins.readFile ../../packaging/manifest.toml);
@@ -33,10 +33,14 @@ rustPlatform.buildRustPackage {
       ''install -Dm644 "${a.desktop}" "$out/share/applications/${a.id}.desktop"'')
       manifestData.applets}
   '';
-  preFixup = ''
-    libcosmicAppWrapperArgs+=(--suffix PATH : "${lib.makeBinPath [ pop-launcher wl-clipboard coreutils ]}")
-    libcosmicAppWrapperArgs+=(--prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [ libgbm ]}")
+  # libgbm is dlopen()ed by aero-common screencopy. Put it on the binaries' RUNPATH rather than
+  # in the wrapper's LD_LIBRARY_PATH, which child processes (launched apps) would inherit.
+  postFixup = ''
+    for b in "$out/bin/".*-wrapped; do
+      patchelf --add-rpath "${lib.getLib libgbm}/lib" "$b"
+    done
   '';
+  preFixup = ''libcosmicAppWrapperArgs+=(--suffix PATH : "${lib.makeBinPath [ pop-launcher wl-clipboard coreutils ]}")'';
   meta = {
     description = "Out-of-tree Windows 7 Aero COSMIC applets (aero-start, aero-tasks, aero-clock, aero-show-desktop, aero-workspaces, aero-clipboard)";
     license = lib.licenses.gpl3Only;

@@ -229,6 +229,26 @@ impl Drop for GbmDeviceGuard {
     }
 }
 
+// The guard is only used behind the capturer's mutex, never shared concurrently.
+unsafe impl Send for GbmDeviceGuard {}
+
+/// One GBM device per capturer, opened lazily on the first DMA-BUF capture and dropped with the
+/// capturer. Re-opened only when the compositor's advertised DMA-BUF main device changes.
+struct GbmCache {
+    dev_id: u64,
+    /// `None` records a failed open for `dev_id`, so later captures fall straight back to `wl_shm`.
+    device: Option<GbmDeviceGuard>,
+}
+
+impl GbmCache {
+    fn open(dev_id: u64) -> Self {
+        let device = GbmApi::load()
+            .zip(resolve_drm_device_path(dev_id))
+            .and_then(|(api, path)| GbmDeviceGuard::open(api, &path));
+        Self { dev_id, device }
+    }
+}
+
 struct GbmBoGuard<'a> {
     api: &'static GbmApi,
     bo: *mut GbmBo,
@@ -378,6 +398,19 @@ pub struct ThumbnailCapturer<D: 'static> {
     pub wl_shm: WlShm,
     pub dmabuf: Option<ZwpLinuxDmabufV1>,
     pub capturer: Capturer,
+    gbm: Mutex<Option<GbmCache>>,
+}
+
+impl<D: 'static> ThumbnailCapturer<D> {
+    pub fn new(
+        qh: QueueHandle<D>,
+        conn: Connection,
+        wl_shm: WlShm,
+        dmabuf: Option<ZwpLinuxDmabufV1>,
+        capturer: Capturer,
+    ) -> Self {
+        Self { qh, conn, wl_shm, dmabuf, capturer, gbm: Mutex::new(None) }
+    }
 }
 
 impl<D> ThumbnailCapturer<D>
@@ -407,10 +440,12 @@ where
         let (w, h) = formats.buffer_size;
         if w == 0 || h == 0 { return None; }
         let (layout, fourcc, explicit_linear) = select_dmabuf_format(&formats.dmabuf_formats)?;
-        let api = GbmApi::load()?;
-        let dev_path = resolve_drm_device_path(dev_id)?;
-        let gbm_dev = GbmDeviceGuard::open(api, &dev_path)?;
-        let bo = GbmBoGuard::create_linear(&gbm_dev, w, h, fourcc, explicit_linear)?;
+        let mut cache = self.gbm.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.as_ref().is_none_or(|c| c.dev_id != dev_id) {
+            *cache = Some(GbmCache::open(dev_id));
+        }
+        let gbm_dev = cache.as_ref()?.device.as_ref()?;
+        let bo = GbmBoGuard::create_linear(gbm_dev, w, h, fourcc, explicit_linear)?;
         let fd = bo.export_fd()?;
         let stride = bo.stride();
         let offset = bo.offset();
@@ -509,7 +544,13 @@ where
         let _ = self.conn.flush();
         let formats = session.wait_while(|d| d.formats.is_none())?.formats.take()?;
 
-        if let Some(img) = self.try_capture_dmabuf(&session, &cs, &formats, max_w, max_h, apply_transform, force_opaque) {
+        // Test hook: `AERO_SCREENCOPY_FORCE_SHM=1` skips DMA-BUF so the `wl_shm` path can be
+        // compared against it on the same content.
+        let force_shm = std::env::var_os("AERO_SCREENCOPY_FORCE_SHM").is_some_and(|v| v == "1");
+        if !force_shm
+            && let Some(img) = self.try_capture_dmabuf(&session, &cs, &formats, max_w, max_h, apply_transform, force_opaque)
+        {
+            if std::env::var_os("AERO_SCREENCOPY_TRACE").is_some() { eprintln!("aero-screencopy: path=dmabuf {w0}x{h0}", w0 = img.0, h0 = img.1); }
             return Some(img);
         }
 
@@ -526,10 +567,14 @@ where
             sc2_cleanup.session = Some(cs2.clone());
             let _ = self.conn.flush();
             let formats2 = session2.wait_while(|d| d.formats.is_none())?.formats.take()?;
-            return self.capture_shm(&session2, &cs2, &formats2, name, max_w, max_h, apply_transform, force_opaque);
+            let img = self.capture_shm(&session2, &cs2, &formats2, name, max_w, max_h, apply_transform, force_opaque);
+            if img.is_some() && std::env::var_os("AERO_SCREENCOPY_TRACE").is_some() { eprintln!("aero-screencopy: path=shm"); }
+            return img;
         }
 
-        self.capture_shm(&session, &cs, &formats, name, max_w, max_h, apply_transform, force_opaque)
+        let img = self.capture_shm(&session, &cs, &formats, name, max_w, max_h, apply_transform, force_opaque);
+        if img.is_some() && std::env::var_os("AERO_SCREENCOPY_TRACE").is_some() { eprintln!("aero-screencopy: path=shm"); }
+        img
     }
 
     /// Capture `handle` and return `(width, height, rgba)` fitted inside `max_w` x `max_h`.
@@ -572,6 +617,10 @@ fn map_transform_coord(x: u32, y: u32, w: u32, h: u32, t: wl_output::Transform) 
 
 /// Undo the `wl_output.transform` that `ext_image_copy_capture_frame_v1.transform` reports the
 /// compositor applied to a captured buffer, returning the upright `(width, height, rgba)`.
+///
+/// cosmic-comp's winit backend (nested sessions) renders outputs with `Transform::Flipped180`, and
+/// workspace captures report that transform, so their buffers arrive vertically mirrored. Toplevel
+/// captures report `Transform::Normal`. 90/270-degree transforms swap width and height.
 pub fn upright_rgba_for_transform(src: &[u8], w: u32, h: u32, transform: WEnum<wl_output::Transform>) -> Option<(u32, u32, Vec<u8>)> {
     use wl_output::Transform as T;
     if w == 0 || h == 0 || src.len() < (w as usize) * (h as usize) * 4 { return None; }
@@ -734,18 +783,21 @@ mod tests {
 
     #[test]
     fn flipped180_capture_transform_unflips_rows() {
+        // 2x3 image, rows tagged 1, 2, 3 top to bottom; stored vertically mirrored.
         let row = |v: u8| [v, v, v, 255];
         let upright: Vec<u8> = [1u8, 2, 3].iter().flat_map(|&v| row(v).repeat(2)).collect();
         let stored: Vec<u8> = [3u8, 2, 1].iter().flat_map(|&v| row(v).repeat(2)).collect();
         let (w, h, out) = upright_rgba_for_transform(&stored, 2, 3, WEnum::Value(wl_output::Transform::Flipped180)).unwrap();
         assert_eq!((w, h), (2, 3));
         assert_eq!(out, upright);
+        // Applying the flip twice restores the stored buffer.
         assert_eq!(upright_rgba_for_transform(&upright, 2, 3, WEnum::Value(wl_output::Transform::Flipped180)).unwrap().2, stored);
     }
 
     #[test]
     fn normal_capture_transform_keeps_pixels_and_rotations_swap_axes() {
         let px = |v: u8| [v, 0, 0, 255];
+        // 3x2: row 0 = 1,2,3; row 1 = 4,5,6
         let src: Vec<u8> = [1u8, 2, 3, 4, 5, 6].iter().flat_map(|&v| px(v)).collect();
         assert_eq!(upright_rgba_for_transform(&src, 3, 2, WEnum::Value(wl_output::Transform::Normal)).unwrap(), (3, 2, src.clone()));
         assert_eq!(upright_rgba_for_transform(&src, 3, 2, WEnum::Unknown(99)).unwrap().2, src);
