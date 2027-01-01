@@ -28,7 +28,7 @@ in
   atp-assets = final.callPackage ./pkgs/atp-assets.nix { };
   aero-applets = final.callPackage ./pkgs/aero-applets.nix { };
   aerospace-src = final.callPackage ./pkgs/aerospace-src.nix { };
-  openxplorer = final.callPackage ./pkgs/openxplorer.nix { };
+  openxplorer = final.callPackage ./pkgs/openxplorer.nix { patches = componentPatches "openxplorer"; };
 
   cosmic-comp = patchVendoredCrate "smithay" (vendoredPatches "cosmic-comp" "smithay" "")
     (prev.cosmic-comp.overrideAttrs (old: {

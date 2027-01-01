@@ -1,6 +1,6 @@
 # Patch Surface Audit & Metrics
 
-Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patches.toml`), comparing pre-minimization `dev` (`63cfb86`, 45 patches) to current `dev` (`aa39f2d` plus the exclusive-zone fixes, 30 patches). Zero features, visual details, or performance paths were removed. For patch descriptions and upstream PR paths see [`upstream.md`](../upstream.md); for patch upkeep rules see [`patches/AGENTS.md`](../patches/AGENTS.md).
+Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patches.toml`), comparing pre-minimization `dev` (`63cfb86`, 45 patches) to current `dev` (`aa39f2d` plus the exclusive-zone fixes and the OpenXplorer overlay fix, 31 patches). Zero features, visual details, or performance paths were removed. For patch descriptions and upstream PR paths see [`upstream.md`](../upstream.md); for patch upkeep rules see [`patches/AGENTS.md`](../patches/AGENTS.md).
 
 ## Before vs. after summary
 
@@ -14,10 +14,11 @@ Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patch
 | `cosmic-applets` | 1 -> **1** | 100 -> **100** | 6 -> **6** | +38 -> **+38** | 0 |
 | `cosmic-notifications` | 1 -> **1** | 81 -> **81** | 6 -> **6** | +31 -> **+31** | 0 |
 | `smithay` | 1 -> **2** (+100.0%) | 44 -> **71** (+61.4%) | 4 -> **5** (+25.0%) | +4 -> **+12** (+200.0%) | 0 |
-| **Total** | **45 -> 30 (-33.3%)** | **21,660 -> 21,289 (-1.7%)** | **665 -> 520 (-21.8%)** | **+9,708 -> +6,414 (-33.9%)** | **+7,644 (13 files)** |
+| `openxplorer` | 0 -> **1** | 0 -> **281** | 0 -> **13** | 0 -> **+85** | 0 |
+| **Total** | **45 -> 31 (-31.1%)** | **21,660 -> 21,035 (-2.9%)** | **665 -> 512 (-23.0%)** | **+9,708 -> +6,249 (-35.6%)** | **+7,644 (13 files)** |
 
 Key structural wins:
-- **Zero self-churn and zero fuzz:** Eliminated ~4,650 lines of patch-on-patch rewrites (4 upstream files previously needed fuzz backups). All 30 patches pass `git apply --check --whitespace=error`.
+- **Zero self-churn and zero fuzz:** Eliminated ~4,650 lines of patch-on-patch rewrites (4 upstream files previously needed fuzz backups). All 31 patches pass `git apply --check --whitespace=error`.
 - **5 GLSL shaders externalized (500 lines removed from `cosmic-comp` patches):** `assets/shaders/aero_{glass,reflect,corner_glow,caption_glow,peek_sheet}.frag` are installed by `nix/pkgs/aero-glass-assets.nix` and loaded at runtime via `aero_config::load_shader`.
 - **Hottest upstream files hollowed out into isolated modules:**
   - `cosmic-comp/src/shell/element/window.rs`: `+2,023` -> **`+732`** (-1,291L; extracted `aero_frame.rs` + `aero_shaders.rs`).
@@ -30,7 +31,7 @@ Key structural wins:
   - `cosmic-panel`: consolidated 5 upstream fixes into `0001` and isolated 395 lines into `space/aero_tray.rs` (`0002`, inline `-47.8%`).
   - `cosmic-workspaces`: reordered pure upstream rename (`0001`) ahead of Aero overview (`0002`), dropped dead rustfmt hunk, and isolated 547 lines into `src/aero.rs`.
 
-## Per-patch metrics & fragility audit (30 patches)
+## Per-patch metrics & fragility audit (31 patches)
 
 | Patch | Lines | Hunks | Upstream files (`+`/`-`) | New isolated files | Fragility | Disposition |
 | --- | ---: | ---: | --- | --- | --- | --- |
@@ -64,6 +65,7 @@ Key structural wins:
 | `cosmic-apps/0005-libcosmic-iced-wgpu-compositor-gpu-alignment` | 313 | 8 | 4 (`+128/-73`) | — | Low | Pure upstream PR (`pop-os/iced`) |
 | `cosmic-apps/0006-libcosmic-applet-icon-transparent-states` | 36 | 2 | 1 (`+16/-2`) | — | Low | Pure upstream PR (`libcosmic`) |
 | `cosmic-greeter/0001-aero-glass-greeter` | 1,400 | 33 | 5 (`+273/-227`) | 1 (`+605`) | Med | Isolated module + wait on greeter hooks |
+| `openxplorer/0001-filemanager1-exec-path` | 281 | 13 | 3 (`+85/-48`) | — | Low | Local overlay FileManager1 path fix |
 
 ## Ranked upstream retirement impact
 

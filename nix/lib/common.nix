@@ -59,6 +59,15 @@ let
 in
 {
   inherit glassPresets assetPath themeNames fonts accentWatchPaths gtkSettings fontconfigConf;
+  openxplorerDesktopId = "io.winspace.Development.desktop";
+  openxplorerMimeTypes = [
+    "inode/directory"
+    "inode/mount-point"
+    "x-scheme-handler/smb"
+    "application/zip"
+    "application/x-zip"
+    "application/x-zip-compressed"
+  ];
   openxplorerPreferenceDefaults = {
     contextMenu = "win10";
     classicMenuChosen = true;

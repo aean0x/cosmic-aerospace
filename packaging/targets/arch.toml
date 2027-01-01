@@ -51,6 +51,7 @@ runtime_deps = [
   "bzip2",
   "zstd",
   "openssl",
+  "xdg-utils",
 ]
 
 [component_patches]

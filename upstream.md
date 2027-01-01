@@ -1,6 +1,6 @@
 # Upstream Patch Ledger
 
-Canonical ledger of all 30 upstream patches declared in `packaging/patches.toml` (applied via `nix/overlays.nix`, `nix/pkgs/aero-applets.nix`, and `packaging/build_inside.py`). For patch upkeep rules see [`patches/AGENTS.md`](patches/AGENTS.md); for exact line/hunk counts, fragility ratings, and ranked retirement impact see [`reference/patch-surface.md`](reference/patch-surface.md).
+Canonical ledger of all 31 upstream patches declared in `packaging/patches.toml` (applied via `nix/overlays.nix`, `nix/pkgs/aero-applets.nix`, and `packaging/build_inside.py`). For patch upkeep rules see [`patches/AGENTS.md`](patches/AGENTS.md); for exact line/hunk counts, fragility ratings, and ranked retirement impact see [`reference/patch-surface.md`](reference/patch-surface.md).
 
 ## Framing upstream proposals
 
@@ -8,7 +8,7 @@ Canonical ledger of all 30 upstream patches declared in `packaging/patches.toml`
 - **Submit `000*-upstream-*` patches directly as-is:** they carry zero Aero code or forward references and compile standalone against stock upstream.
 - **Drop patches on merge:** when upstream lands a fix or extension point, delete the patch file and remove it from `packaging/patches.toml`, this ledger, and `reference/patch-surface.md` in one commit.
 
-## Patch ledger (30 patches)
+## Patch ledger (31 patches)
 
 | Patch | Target | Purpose | Category | Upstream path | Difficulty |
 | --- | --- | --- | --- | --- | --- |
@@ -42,3 +42,4 @@ Canonical ledger of all 30 upstream patches declared in `packaging/patches.toml`
 | [cosmic-apps/0005-libcosmic-iced-wgpu-compositor-gpu-alignment.patch](patches/cosmic-apps/0005-libcosmic-iced-wgpu-compositor-gpu-alignment.patch) | `libcosmic` (`iced_wgpu`) | Query Wayland `zwp_linux_dmabuf_v1` default feedback even when `compatible_window` is `None` and keep compositor GPU alignment in the fallback path. | Bug fix | Direct PR to `pop-os/iced`. | low |
 | [cosmic-apps/0006-libcosmic-applet-icon-transparent-states.patch](patches/cosmic-apps/0006-libcosmic-applet-icon-transparent-states.patch) | `libcosmic` (vendored) | Keep `Button::AppletIcon` hover and pressed backgrounds transparent so panel-hosted applet icons let the panel tray draw the hover/pressed chrome. | Behaviour tweak | Propose an applet-icon state-background opt-out PR to `pop-os/libcosmic`. | low |
 | [cosmic-greeter/0001-aero-glass-greeter.patch](patches/cosmic-greeter/0001-aero-glass-greeter.patch) | `cosmic-greeter` | Aero glass login card and controls with shared `aero-common` modules copied at build time. | Extension point | Propose greeter card/control hook tokens to `pop-os/cosmic-greeter`. | med |
+| [openxplorer/0001-filemanager1-exec-path.patch](patches/openxplorer/0001-filemanager1-exec-path.patch) | `openxplorer` | Run the FileManager1 service from the running executable, mapping a Nix `.name-wrapped` path to its visible wrapper. | Packaging fix | Local overlay only (install-specific binary path). | low |

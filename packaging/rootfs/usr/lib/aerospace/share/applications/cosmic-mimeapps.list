@@ -1,0 +1,7 @@
+[Default Applications]
+inode/directory=io.winspace.Development.desktop
+inode/mount-point=io.winspace.Development.desktop
+x-scheme-handler/smb=io.winspace.Development.desktop
+application/zip=io.winspace.Development.desktop
+application/x-zip=io.winspace.Development.desktop
+application/x-zip-compressed=io.winspace.Development.desktop

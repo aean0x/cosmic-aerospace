@@ -56,4 +56,5 @@ runtime_deps = [
   "libbz2-1.0",
   "libzstd1",
   "libssl3t64",
+  "xdg-utils",
 ]

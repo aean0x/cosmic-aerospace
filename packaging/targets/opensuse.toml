@@ -127,4 +127,5 @@ runtime_deps = [
   "libxml2-16",
   "libz1",
   "libzstd1",
+  "xdg-utils",
 ]

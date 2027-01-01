@@ -16,11 +16,10 @@ let
     XDG="''${XDG_CONFIG_HOME:-$HOME/.config}"; OLD_NS="aerotheme""cosmic"
     if [ ! -f "$XDG/aerospace-seeded-v25" ] && [ ! -f "$XDG/$OLD_NS-seeded-v25" ]; then
       "${writer.writeCosmicConfigScript}"
-      touch "$XDG/aerospace-seeded-v25" "$XDG/aerospace-openxplorer-v1"
-    elif [ ! -f "$XDG/aerospace-openxplorer-v1" ]; then
+      touch "$XDG/aerospace-seeded-v25"
+    elif [ ! -f "$XDG/aerospace-openxplorer-v2" ]; then
       "${writer.writeDefaultFileManagerScript}"
       "${writer.writeOpenxplorerSettingsScript}"
-      touch "$XDG/aerospace-openxplorer-v1"
     fi
   '';
   greeterActive = cfg.greeter.enable && config.services.displayManager.cosmic-greeter.enable;
@@ -73,8 +72,10 @@ in
       (lib.mkIf cfg.clients.chromium.enable { NIXOS_OZONE_WL = lib.mkDefault "1"; })
     ] ++ common.mkCommonSessionVars { inherit lib cfg assetsDir; });
 
+    xdg.mime.defaultApplications = lib.mkDefault (lib.genAttrs common.openxplorerMimeTypes (_: common.openxplorerDesktopId));
+
     environment.etc = lib.mkMerge [
-      { "xdg/aerospace/aero-glass.ron".text = aeroGlassRon; "xdg/mimeapps.list".text = lib.mkDefault "[Default Applications]\ninode/directory=io.winspace.Development.desktop;\n"; }
+      { "xdg/aerospace/aero-glass.ron".text = aeroGlassRon; }
       (lib.mkIf cfg.clients.gtk.enable {
         "xdg/gtk-3.0/settings.ini".text = common.mkGtkSettingsIni { inherit lib cfg; decorationLayout = ":minimize,maximize,close"; };
         "xdg/gtk-4.0/settings.ini".text = common.mkGtkSettingsIni { inherit lib cfg; decorationLayout = ""; };

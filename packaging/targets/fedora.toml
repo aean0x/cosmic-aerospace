@@ -111,4 +111,5 @@ runtime_deps = [
   "vulkan-loader",
   "xz-libs",
   "zlib-ng-compat",
+  "xdg-utils",
 ]

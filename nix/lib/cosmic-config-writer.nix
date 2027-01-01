@@ -374,17 +374,75 @@ let
     trap - EXIT
   '';
   writeDefaultFileManagerScript = pkgs.writeShellScript "aerospace-default-file-manager" ''
-    set -euo pipefail; export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.gawk ]}:$PATH"
+    set -euo pipefail; export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.gawk pkgs.gnugrep ]}:$PATH"
     XDG_CFG="''${XDG_CONFIG_HOME:-$HOME/.config}"
+    desired="${common.openxplorerDesktopId}"
     ${shSetIniKey}
-    for f in "$XDG_CFG/cosmic-mimeapps.list" "$XDG_CFG/mimeapps.list"; do
-      if [ -f "$f" ] && ${pkgs.gawk}/bin/awk -v m="inode/directory" '
+    mime_first_value() {
+      ${pkgs.gawk}/bin/awk -v k="$2" '
         /^\[/ { sec=$0 }
-        sec=="[Default Applications]" && index($0, m "=")==1 { found=1 }
-        END { exit !found }
-      ' "$f"; then exit 0; fi
-    done
-    set_ini_key "$XDG_CFG/mimeapps.list" "Default Applications" "inode/directory" "io.winspace.Development.desktop"
+        sec=="[Default Applications]" && index($0, k "=")==1 {
+          v=substr($0, length(k)+2); split(v, a, ";")
+          gsub(/^[[:space:]]+|[[:space:]]+$/, "", a[1]); print a[1]; exit
+        }
+      ' "$1"
+    }
+    sync_mimeapps() {
+      local file="$1" key cur
+      mkdir -p "$(dirname "$file")"
+      if [ -L "$file" ]; then rm -f "$file"; fi
+      touch "$file"
+      for key in ${lib.concatStringsSep " " common.openxplorerMimeTypes}; do
+        cur="$(mime_first_value "$file" "$key")"
+        case "$cur" in
+          ""|com.system76.CosmicFiles.desktop|"$desired")
+            set_ini_key "$file" "Default Applications" "$key" "$desired" ;;
+        esac
+      done
+    }
+    sync_mimeapps "$XDG_CFG/cosmic-mimeapps.list"
+    sync_mimeapps "$XDG_CFG/mimeapps.list"
+    seed_managed_reveal_file() {
+      local path="$1" kind="$2" dir tmp
+      if [ -L "$path" ]; then return 0; fi
+      if [ -e "$path" ]; then
+        if grep -qF '# Managed by Winspace: file-manager-integration v1' "$path" 2>/dev/null && grep -qF '/usr/bin/winspace --filemanager-service' "$path" 2>/dev/null; then
+          :
+        else
+          return 0
+        fi
+      fi
+      dir="$(dirname "$path")"; mkdir -p "$dir"
+      tmp="$(mktemp "$dir/.aerospace-reveal.XXXXXX")"
+      case "$kind" in
+        service)
+          printf '%s\n' \
+            '# Managed by Winspace: file-manager-integration v1' \
+            '[D-BUS Service]' \
+            'Name=org.freedesktop.FileManager1' \
+            "Exec=$OPENXPLORER_EXEC --filemanager-service" > "$tmp" ;;
+        autostart)
+          printf '%s\n' \
+            '# Managed by Winspace: file-manager-integration v1' \
+            '[Desktop Entry]' \
+            'Type=Application' \
+            'Name=Winspace Show in Folder integration' \
+            'Comment=Handle explicit file-reveal requests without opening a window at login' \
+            "Exec=$OPENXPLORER_EXEC --filemanager-service" \
+            'Icon=io.winspace.Development' \
+            'NoDisplay=true' \
+            'X-GNOME-Autostart-enabled=true' > "$tmp" ;;
+      esac
+      chmod 600 "$tmp"
+      mv -f "$tmp" "$path"
+    }
+    if [ ! -f "$XDG_CFG/aerospace-openxplorer-v2" ]; then
+      OPENXPLORER_EXEC="${pkgs.openxplorer}/bin/openxplorer-native"
+      XDG_DATA="''${XDG_DATA_HOME:-$HOME/.local/share}"
+      seed_managed_reveal_file "$XDG_DATA/dbus-1/services/org.freedesktop.FileManager1.service" service
+      seed_managed_reveal_file "$XDG_CFG/autostart/io.winspace.FileManager1.desktop" autostart
+      : > "$XDG_CFG/aerospace-openxplorer-v2"
+    fi
   '';
   writeFlatpakThemeScript = pkgs.writeShellScript "aerospace-flatpak-theme" ''
     set -euo pipefail

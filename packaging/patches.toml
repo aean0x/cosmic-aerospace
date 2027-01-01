@@ -105,4 +105,6 @@ vendored = [
 name = "openxplorer"
 version = "2.1.10"
 source = "https://github.com/AKolenda/openxplorer/archive/2685e6924a860ab0a5a72b358715cd0f10fb7383.tar.gz"
-patches = []
+patches = [
+  "openxplorer/0001-filemanager1-exec-path.patch",
+]
