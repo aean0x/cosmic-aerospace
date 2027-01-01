@@ -22,6 +22,7 @@ runtime_deps = [
   "systemd-libs",
   "libxkbcommon",
   "wayland",
+  "vulkan-icd-loader",
   "libxcb",
   "dbus",
   "gtk3",

@@ -25,6 +25,8 @@ runtime_deps = [
   "libxkbcommon0",
   "libwayland-server0",
   "libwayland-client0",
+  "libwayland-egl1",
+  "libvulkan1",
   "libgcc-s1",
   "libdbus-1-3",
   "libxkbcommon-x11-0",
