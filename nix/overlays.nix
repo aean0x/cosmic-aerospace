@@ -3,14 +3,15 @@ let
   patches = import ./lib/patches.nix { inherit (final) lib; root = ./..; };
   icedPatch = import ./lib/iced-patch.nix { inherit (final) lib; };
   inherit (patches) componentPatches vendoredPatches;
+  applyVendoredLibcosmic = name: patches: ''
+    lc=$(find "$NIX_BUILD_TOP"/${name}-*-vendor -maxdepth 2 -type d -name 'libcosmic-*' | head -n 1)
+    [ -n "$lc" ] && [ -d "$lc" ] || { echo "ERROR: could not locate vendored libcosmic crate under $NIX_BUILD_TOP" >&2; exit 1; }
+    chmod -R u+w "$lc"
+    ${final.lib.concatMapStringsSep "\n" (p: ''patch -d "$lc" -p1 < ${p}'') patches}
+    [ -f "$lc/.cargo-checksum.json" ] && printf '{"files":{}}' > "$lc/.cargo-checksum.json" || true
+  '';
   patchVendoredLibcosmic = name: patches: pkg: pkg.overrideAttrs (old: {
-    postConfigure = (old.postConfigure or "") + ''
-      lc=$(find "$NIX_BUILD_TOP"/${name}-*-vendor -maxdepth 2 -type d -name 'libcosmic-*' | head -n 1)
-      [ -n "$lc" ] && [ -d "$lc" ] || { echo "ERROR: could not locate vendored libcosmic crate under $NIX_BUILD_TOP" >&2; exit 1; }
-      chmod -R u+w "$lc"
-      ${final.lib.concatMapStringsSep "\n" (p: ''patch -d "$lc" -p1 < ${p}'') patches}
-      [ -f "$lc/.cargo-checksum.json" ] && printf '{"files":{}}' > "$lc/.cargo-checksum.json" || true
-    '';
+    postConfigure = (old.postConfigure or "") + applyVendoredLibcosmic name patches;
   });
   patchVendoredCrate = crate: patches: pkg: pkg.overrideAttrs (old: {
     postConfigure = (old.postConfigure or "") + ''
@@ -40,6 +41,7 @@ in
   cosmic-panel = prev.cosmic-panel.overrideAttrs (old: {
     doCheck = false; separateDebugInfo = false;
     patches = (old.patches or [ ]) ++ componentPatches "cosmic-panel";
+    postPatch = (old.postPatch or "") + patches.copyAeroCommonModules [ "animation" "radial_glow" ] "cosmic-panel-bin/src";
   });
 
   cosmic-greeter = prev.cosmic-greeter.overrideAttrs (old: {
@@ -66,7 +68,8 @@ in
     doCheck = false; separateDebugInfo = false;
     patches = (old.patches or [ ]) ++ componentPatches "cosmic-applets";
     postConfigure = (old.postConfigure or "") + icedPatch.applyIcedPatches
-      (vendoredPatches "cosmic-applets" "libcosmic" "iced");
+      (vendoredPatches "cosmic-applets" "libcosmic" "iced")
+      + applyVendoredLibcosmic "cosmic-applets" (vendoredPatches "cosmic-applets" "libcosmic" "");
   });
 
   cosmic-settings = patchVendoredLibcosmic "cosmic-settings"

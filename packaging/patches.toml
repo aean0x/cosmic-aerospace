@@ -71,6 +71,7 @@ patches = [
 ]
 vendored = [
   { project = "libcosmic", subdir = "iced", patches = ["cosmic-apps/0002-libcosmic-iced-skip-noop-present-and-damage.patch", "cosmic-apps/0004-libcosmic-iced-tiny-skia-image-bounds.patch", "cosmic-apps/0005-libcosmic-iced-wgpu-compositor-gpu-alignment.patch"] },
+  { project = "libcosmic", subdir = "", patches = ["cosmic-apps/0006-libcosmic-applet-icon-transparent-states.patch"] },
 ]
 
 [[components]]

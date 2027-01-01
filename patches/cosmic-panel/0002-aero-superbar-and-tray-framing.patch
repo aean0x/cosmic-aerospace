@@ -74,12 +74,21 @@ index 683a900..ffd1d94 100644
                      border: cosmic::iced::Border {
                          radius: radius_arr.into(),
                          width: border_width,
+diff --git a/cosmic-panel-bin/src/main.rs b/cosmic-panel-bin/src/main.rs
+index 8b0923d..0beb76f 100644
+--- a/cosmic-panel-bin/src/main.rs
++++ b/cosmic-panel-bin/src/main.rs
+@@ -1,3 +1,4 @@
++mod aero_common;
+ mod config_watching;
+ mod iced;
+ mod minimize;
 diff --git a/cosmic-panel-bin/src/space/aero_tray.rs b/cosmic-panel-bin/src/space/aero_tray.rs
 new file mode 100644
-index 0000000..cbfe966
+index 0000000..95ac74b
 --- /dev/null
 +++ b/cosmic-panel-bin/src/space/aero_tray.rs
-@@ -0,0 +1,453 @@
+@@ -0,0 +1,395 @@
 +// SPDX-License-Identifier: MPL-2.0
 +// Windows 7 Aero Superbar tray cell trimming, unified hover framing, and
 +// compositor-delegated popup framing helpers isolated from upstream panel files.
@@ -166,7 +175,9 @@ index 0000000..cbfe966
 +            let buf_size = Size::<i32, Buffer>::from((px_w as i32, px_h as i32));
 +            let mut mem_buf =
 +                MemoryRenderBuffer::new(Fourcc::Argb8888, buf_size, 1, Transform::Normal, None);
-+            let bgra = aero_tray_widget_hover_bgra(px_w, px_h, hover.pressed, scale as f32);
++            let bgra = crate::aero_common::radial_glow::render_tray_widget_hover_bgra(
++                px_w, px_h, hover.pressed, scale as f32,
++            );
 +            let _ = mem_buf.render().draw(|dst| {
 +                let len = dst.len().min(bgra.len());
 +                dst[..len].copy_from_slice(&bgra[..len]);
@@ -472,66 +483,6 @@ index 0000000..cbfe966
 +        }
 +        None
 +    }
-+}
-+
-+/// Premultiplied ARGB8888 (little-endian BGRA) rendering of the Windows 7 taskbar tray hover:
-+/// twin 1px vertical glass borders with smoothstep-faded ends plus a bottom-anchored triangular
-+/// glow spike. Mirrors `aero_common::radial_glow::render_tray_widget_hover_rgba`.
-+fn aero_tray_widget_hover_bgra(width: u32, height: u32, pressed: bool, scale: f32) -> Vec<u8> {
-+    let w = width.max(1) as usize;
-+    let h = height.max(1) as usize;
-+    let mut out = vec![0u8; w * h * 4];
-+    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
-+    let line_px = scale.max(1.0);
-+    let (glow_peak, tint_peak, line_peak) =
-+        if pressed { (0.644_f32, 0.12_f32, 0.25_f32) } else { (0.532_f32, 0.0_f32, 0.20_f32) };
-+    let wf = w as f32;
-+    let hf = h as f32;
-+    let cx = wf * 0.5;
-+    let base_half = (wf * 0.40).min(hf * 0.36).max(1.0);
-+    let spike_h = (hf * 0.385).max(1.0);
-+    let smoothstep = |t: f32| {
-+        let t = t.clamp(0.0, 1.0);
-+        t * t * (3.0 - 2.0 * t)
-+    };
-+
-+    for y in 0..h {
-+        let py = y as f32 + 0.5;
-+        let v = py / hf;
-+        let t = (hf - py) / spike_h;
-+        let lv = smoothstep((v - 0.165) / 0.19) * smoothstep((0.835 - v) / 0.19);
-+        for x in 0..w {
-+            let px = x as f32 + 0.5;
-+            let glow = if t < 1.0 {
-+                let half = base_half * (1.0 - t) + 0.6;
-+                let dx = (px - cx).abs();
-+                if dx < half { glow_peak * (1.0 - dx / half) * (1.0 - t) } else { 0.0 }
-+            } else {
-+                0.0
-+            };
-+            let mut a = 1.0 - (1.0 - glow) * (1.0 - tint_peak * (0.35 + 0.65 * v));
-+            let mut rgb = [214.0_f32, 232.0, 250.0];
-+            let la = line_peak * lv * (line_px - px.min(wf - px) + 0.5).clamp(0.0, 1.0);
-+            if la > 0.0 {
-+                let oa = la + a * (1.0 - la);
-+                if oa > 0.0 {
-+                    for c in &mut rgb {
-+                        *c = (255.0 * la + *c * a * (1.0 - la)) / oa;
-+                    }
-+                }
-+                a = oa;
-+            }
-+            if a <= 0.002 {
-+                continue;
-+            }
-+            let idx = (y * w + x) * 4;
-+            out[idx] = (rgb[2] * a).round().clamp(0.0, 255.0) as u8;
-+            out[idx + 1] = (rgb[1] * a).round().clamp(0.0, 255.0) as u8;
-+            out[idx + 2] = (rgb[0] * a).round().clamp(0.0, 255.0) as u8;
-+            out[idx + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
-+        }
-+    }
-+    out
 +}
 diff --git a/cosmic-panel-bin/src/space/layout.rs b/cosmic-panel-bin/src/space/layout.rs
 index afc1ff1..9a48ab7 100644
