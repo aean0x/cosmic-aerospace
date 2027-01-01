@@ -1,0 +1,2 @@
+# Seat users get read/write access to /dev/i2c-* for DDC/CI brightness control.
+ACTION=="add", SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", TAG+="uaccess", GROUP="i2c", MODE="660"

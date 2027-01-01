@@ -36,6 +36,8 @@ in
     ];
 
     services.desktopManager.cosmic.enable = true;
+    # DDC/CI brightness (cosmic-settings-daemon) needs /dev/i2c-* nodes and seat access.
+    hardware.i2c.enable = lib.mkDefault true;
     environment.pathsToLink = [ "/share/aerospace" "/share/sounds" "/share/themes" ];
     environment.systemPackages = with pkgs; [ aero-applets aero-glass-assets atp-assets openxplorer ]
       ++ lib.optionals cfg.clients.gtk.enable [ adw-gtk3 ]
