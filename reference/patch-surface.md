@@ -6,7 +6,7 @@ Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patch
 
 | Target repo | Patches (Before -> After) | Patch lines (Before -> After) | Hunks (Before -> After) | Upstream inline `+` lines (Before -> After) | Isolated new module `+` lines |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `cosmic-comp` | 30 -> **12** (-60.0%) | 18,082 -> **14,153** (-21.7%) | 542 -> **282** (-48.0%) | +7,774 -> **+4,198** (-45.9%) | +6,097 (10 files) |
+| `cosmic-comp` | 30 -> **12** (-60.0%) | 18,082 -> **14,338** (-20.7%) | 542 -> **283** (-47.8%) | +7,774 -> **+4,364** (-43.9%) | +6,097 (10 files) |
 | `cosmic-panel` | 7 -> **4** (-42.9%) | 1,662 -> **2,236** (+34.5%) | 62 -> **85** (+37.1%) | +835 -> **+749** (-10.3%) | +395 (1 file) |
 | `cosmic-workspaces` | 2 -> **3** (+50.0%) | 1,150 -> **1,682** (+46.3%) | 27 -> **49** (+81.5%) | +740 -> **+370** (-50.0%) | +547 (1 file) |
 | `cosmic-apps` (`libcosmic`/`iced`) | 3 -> **6** (+100.0%) | 541 -> **1,031** (+90.6%) | 18 -> **33** (+83.3%) | +286 -> **+493** (+72.4%) | 0 |
@@ -14,7 +14,7 @@ Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patch
 | `cosmic-applets` | 1 -> **1** | 100 -> **100** | 6 -> **6** | +38 -> **+38** | 0 |
 | `cosmic-notifications` | 1 -> **1** | 81 -> **81** | 6 -> **6** | +31 -> **+31** | 0 |
 | `smithay` | 1 -> **2** (+100.0%) | 44 -> **71** (+61.4%) | 4 -> **5** (+25.0%) | +4 -> **+12** (+200.0%) | 0 |
-| **Total** | **45 -> 30 (-33.3%)** | **21,660 -> 20,754 (-4.2%)** | **665 -> 499 (-25.0%)** | **+9,708 -> +6,164 (-36.5%)** | **+7,644 (13 files)** |
+| **Total** | **45 -> 30 (-33.3%)** | **21,660 -> 20,939 (-3.3%)** | **665 -> 500 (-24.8%)** | **+9,708 -> +6,330 (-34.8%)** | **+7,644 (13 files)** |
 
 Key structural wins:
 - **Zero self-churn and zero fuzz:** Eliminated ~4,650 lines of patch-on-patch rewrites (4 upstream files previously needed fuzz backups). All 30 patches pass `git apply --check --whitespace=error`.
@@ -42,7 +42,7 @@ Key structural wins:
 | `cosmic-comp/0006-upstream-hold-client-buffers-until-vblank` | 121 | 11 | 2 (`+32/-5`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0007-upstream-workarea-on-exclusive-zone-change` | 19 | 1 | 1 (`+5/-2`) | — | Low | Pure upstream PR |
 | `cosmic-comp/0008-upstream-xwayland-xcursor-theme` | 22 | 2 | 1 (`+2/-2`) | — | Low | Pure upstream PR |
-| `cosmic-comp/0009-aero-glass-blur-and-shaders` | 4,350 | 60 | 10 (`+1,550/-419`) | 3 (`+1,737`) | High | Isolated module + wait on blur hook |
+| `cosmic-comp/0009-aero-glass-blur-and-shaders` | 4,535 | 61 | 10 (`+1,716/-429`) | 3 (`+1,737`) | High | Isolated module + wait on blur hook |
 | `cosmic-comp/0010-aero-window-and-layer-glass-frames` | 5,508 | 105 | 14 (`+1,512/-362`) | 3 (`+2,533`) | High | Isolated module + wait on SSD/frame hook |
 | `cosmic-comp/0011-aero-window-animations-and-minimize` | 2,285 | 59 | 12 (`+593/-131`) | 3 (`+998`) | Med | Isolated module + wait on anim/rect hook |
 | `cosmic-comp/0012-aero-peek` | 1,027 | 10 | 4 (`+88/-27`) | 1 (`+829`) | Low | Isolated module + propose peek protocol |
