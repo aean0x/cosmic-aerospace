@@ -14,6 +14,11 @@ fn corner_falloff(u: f32, v: f32, cx: f32, cy: f32, rx: f32, ry: f32, peak: f32)
 
 pub const HOT_TRACK_X_STEPS: u8 = 16;
 
+/// Peak black alpha of the pressed tray-button depression shade.
+pub const TRAY_PRESSED_PEAK_ALPHA: f32 = 0.10;
+/// Fraction of the tray-button height used for the smoothstep ramp at each vertical edge.
+pub const TRAY_PRESSED_RAMP_FRACTION: f32 = 0.30;
+
 /// Normalize and quantize a button-local pointer x-coordinate to `[0.0, 1.0]`
 /// so hover entry and motion map directly onto `render_hot_track_rgba`'s cache buckets.
 pub fn hot_track_x_norm(local_x: f32, width: f32) -> f32 {
@@ -73,11 +78,37 @@ pub fn render_tile_glass_glow_rgba(width: u32, height: u32, active: bool) -> Vec
     out
 }
 
+/// Render the pressed tray-button depression: a neutral black shade with alpha 0 at
+/// the top and bottom edges, a smoothstep ramp over the top/bottom ramp fraction, and
+/// a flat peak through the middle.
+fn render_tray_widget_pressed_rgba(w: usize, h: usize) -> Vec<u8> {
+    let mut out = vec![0u8; w * h * 4];
+    let edge = TRAY_PRESSED_RAMP_FRACTION.clamp(1e-3, 0.5);
+    for y in 0..h {
+        let v = (y as f32 + 0.5) / h as f32;
+        let profile = if v < edge {
+            smoothstep(v / edge)
+        } else if v > 1.0 - edge {
+            smoothstep((1.0 - v) / edge)
+        } else {
+            1.0
+        };
+        let a = TRAY_PRESSED_PEAK_ALPHA * profile;
+        if a <= 0.002 { continue; }
+        for x in 0..w { put_px(&mut out, (y * w + x) * 4, 0.0, 0.0, 0.0, a); }
+    }
+    out
+}
+
+/// Straight-alpha RGBA tray-button state image: the hover glow (twin 1px vertical
+/// glass borders with smoothstep-faded ends plus a bottom-anchored glow spike) or,
+/// when pressed, the neutral black vertical-fade depression shade.
 pub fn render_tray_widget_hover_rgba(width: u32, height: u32, pressed: bool, scale: f32) -> Vec<u8> {
     let (w, h) = (width.max(1) as usize, height.max(1) as usize);
+    if pressed { return render_tray_widget_pressed_rgba(w, h); }
     let mut out = vec![0u8; w * h * 4];
-    let line_px = (1.0 / if scale.is_finite() && scale > 0.0 { scale } else { 1.0 }).max(0.25);
-    let (gp, tp, lp) = if pressed { (0.644, 0.12, 0.25) } else { (0.532, 0.0, 0.20) };
+    let line_px = if scale.is_finite() && scale > 0.0 { scale.max(1.0) } else { 1.0 };
+    let (gp, tp, lp) = (0.532, 0.0, 0.20);
     let (wf, hf) = (w as f32, h as f32);
     let (cx, bh, sh) = (wf * 0.5, (wf * 0.40).min(hf * 0.36).max(1.0), (hf * 0.385).max(1.0));
     for y in 0..h {
@@ -95,6 +126,20 @@ pub fn render_tray_widget_hover_rgba(width: u32, height: u32, pressed: bool, sca
             }
             if a > 0.002 { put_px(&mut out, (y * w + x) * 4, rgb[0], rgb[1], rgb[2], a); }
         }
+    }
+    out
+}
+
+/// Premultiplied BGRA bytes for smithay `MemoryRenderBuffer` (`Fourcc::Argb8888`).
+pub fn render_tray_widget_hover_bgra(width: u32, height: u32, pressed: bool, scale: f32) -> Vec<u8> {
+    let rgba = render_tray_widget_hover_rgba(width, height, pressed, scale);
+    let mut out = vec![0u8; rgba.len()];
+    for (src, dst) in rgba.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+        let a = u32::from(src[3]);
+        dst[0] = ((u32::from(src[2]) * a + 127) / 255) as u8;
+        dst[1] = ((u32::from(src[1]) * a + 127) / 255) as u8;
+        dst[2] = ((u32::from(src[0]) * a + 127) / 255) as u8;
+        dst[3] = src[3];
     }
     out
 }
@@ -166,8 +211,23 @@ mod tests {
         assert!(a > 0 && b <= a + 2 && a < 40);
     }
     #[test]
-    fn tray_hover_pressed_is_stronger_than_hover() {
-        let (hov, prs) = (render_tray_widget_hover_rgba(26, 40, false, 1.0), render_tray_widget_hover_rgba(26, 40, true, 1.0));
-        assert!(alpha(&prs, 26, 13, 39) > alpha(&hov, 26, 13, 39) && alpha(&prs, 26, 13, 6) > alpha(&hov, 26, 13, 6) && alpha(&prs, 26, 0, 20) > 50);
+    fn tray_hover_pressed_is_black_vertical_fade_shade() {
+        let (wu, hu) = (26_u32, 40_u32);
+        let (w, h) = (wu as usize, hu as usize);
+        let hov = render_tray_widget_hover_rgba(wu, hu, false, 1.0);
+        let prs = render_tray_widget_hover_rgba(wu, hu, true, 1.0);
+        assert!(alpha(&hov, w, w / 2, h - 1) > 120);
+        for y in [0, h - 1] {
+            for x in [0, w / 2, w - 1] { assert!(alpha(&prs, w, x, y) <= 1); }
+        }
+        let peak = alpha(&prs, w, w / 2, h / 2);
+        let expected = (TRAY_PRESSED_PEAK_ALPHA * 255.0).round() as i32;
+        assert!((peak as i32 - expected).abs() <= 1, "peak {peak} expected {expected}");
+        assert!(alpha(&prs, w, w / 2, 2) < peak && alpha(&prs, w, w / 2, h / 4) < peak);
+        assert_eq!(alpha(&prs, w, w / 2, h / 2), alpha(&prs, w, w / 2, h / 2 - 1));
+        assert!(prs.chunks_exact(4).all(|px| px[0] == 0 && px[1] == 0 && px[2] == 0));
+        let bgra = render_tray_widget_hover_bgra(wu, hu, true, 1.0);
+        assert_eq!(bgra[(h / 2 * w + w / 2) * 4 + 3], peak);
+        assert_eq!(&bgra[0..4], &[0, 0, 0, 0]);
     }
 }

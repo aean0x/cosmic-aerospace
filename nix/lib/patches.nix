@@ -31,16 +31,18 @@ let
     path = root + "/assets/start-user-frame.png";
     name = "start-user-frame.png";
   };
-  copyGreeterAeroCommon = dest: ''
+  copyAeroCommonModules = modules: dest: ''
     mkdir -p "${dest}/aero_common"
-    cp ${startUserFrame} "${dest}/start-user-frame.png"
-    for m in ${lib.concatStringsSep " " greeterAeroCommonModules}; do
+    for m in ${lib.concatStringsSep " " modules}; do
       sed "s/crate::/crate::aero_common::/g" ${aeroCommonSrc}/$m.rs > "${dest}/aero_common/$m.rs"
     done
     cat > "${dest}/aero_common/mod.rs" <<'EOF'
-${lib.concatMapStringsSep "\n" (m: "pub mod ${m};") greeterAeroCommonModules}
+${lib.concatMapStringsSep "\n" (m: "pub mod ${m};") modules}
 EOF
   '';
+  copyGreeterAeroCommon = dest: ''
+    cp ${startUserFrame} "${dest}/start-user-frame.png"
+  '' + copyAeroCommonModules greeterAeroCommonModules dest;
   vendoredPatches =
     comp: project: subdir:
     lib.concatMap (
@@ -52,5 +54,5 @@ EOF
     ) ((component comp).vendored or [ ]);
 in
 {
-  inherit patchData component componentPatches vendoredPatches mkPatchPath copyGreeterAeroCommon;
+  inherit patchData component componentPatches vendoredPatches mkPatchPath copyAeroCommonModules copyGreeterAeroCommon;
 }

@@ -1,0 +1,36 @@
+diff --git a/src/theme/style/button.rs b/src/theme/style/button.rs
+index 9653e92..af62d3f 100644
+--- a/src/theme/style/button.rs
++++ b/src/theme/style/button.rs
+@@ -272,7 +272,14 @@ impl Catalog for crate::Theme {
+                     Some(component.on.into())
+                 };
+ 
+-                (component.hover.into(), text_color, text_color)
++                // Applet icon buttons are hosted on a panel tray that draws the
++                // hover chrome; keep only the glyph color change.
++                let background = if matches!(style, Button::AppletIcon) {
++                    Color::TRANSPARENT
++                } else {
++                    component.hover.into()
++                };
++                (background, text_color, text_color)
+             },
+         )
+     }
+@@ -293,7 +300,14 @@ impl Catalog for crate::Theme {
+                 Some(component.on.into())
+             };
+ 
+-            (component.pressed.into(), text_color, text_color)
++            // Applet icon buttons are hosted on a panel tray that draws the
++            // pressed chrome; keep only the glyph color change.
++            let background = if matches!(style, Button::AppletIcon) {
++                Color::TRANSPARENT
++            } else {
++                component.pressed.into()
++            };
++            (background, text_color, text_color)
+         })
+     }
+ 
