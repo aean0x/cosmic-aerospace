@@ -1,0 +1,145 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aean <3682177+aean0x@users.noreply.github.com>
+Date: Thu, 1 Jan 2027 23:16:00 +0100
+Subject: [PATCH] smithay: rebuild cached opaque regions when committed region changes
+
+Opaque regions are independent of surface buffers: clients may commit a new
+opaque region without attaching a buffer (e.g. Firefox updates its toplevel
+opaque region via a subsurface commit when the menu bar opens). Rebuild
+RendererSurfaceState::opaque_regions whenever the committed opaque_region
+differs from the previous one, not only on a new buffer or view change.
+Otherwise occlusion culling and the GL opaque-damage path keep using a stale
+region and can disable blending over transparent client pixels.
+---
+diff -r a/src/backend/renderer/utils/wayland.rs b/src/backend/renderer/utils/wayland.rs
+--- a/src/backend/renderer/utils/wayland.rs	2027-01-01 23:14:17.002776770 +0100
++++ b/src/backend/renderer/utils/wayland.rs	2027-01-01 23:15:26.854043088 +0100
+@@ -8,9 +8,10 @@
+     utils::{Buffer as BufferCoord, Coordinate, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
+     wayland::{
+         compositor::{
+-            self, BufferAssignment, Damage, RectangleKind, SUBSURFACE_ROLE, SubsurfaceCachedState,
+-            SurfaceAttributes, SurfaceData, TraversalAction, add_destruction_hook, is_sync_subsurface,
+-            with_surface_tree_downward, with_surface_tree_upward,
++            self, BufferAssignment, Damage, RectangleKind, RegionAttributes, SUBSURFACE_ROLE,
++            SubsurfaceCachedState, SurfaceAttributes, SurfaceData, TraversalAction,
++            add_destruction_hook, is_sync_subsurface, with_surface_tree_downward,
++            with_surface_tree_upward,
+         },
+         viewporter,
+     },
+@@ -48,6 +49,7 @@
+     pub(crate) textures: HashMap<ErasedContextId, Box<dyn Any>>,
+     pub(crate) surface_view: Option<SurfaceView>,
+     pub(crate) opaque_regions: Vec<Rectangle<i32, Logical>>,
++    pub(crate) last_opaque_region: Option<RegionAttributes>,
+ }
+ 
+ /// SAFETY: Only thing unsafe here is the `Box<dyn Any>`, which are the textures.
+@@ -195,6 +197,14 @@
+         let surface_view = SurfaceView::from_states(states, surface_size, attrs.client_scale);
+         let surface_view_changed = self.surface_view.replace(surface_view) != Some(surface_view);
+ 
++        // The opaque region is independent of the buffer: clients may change it on
++        // a surface commit without attaching a new buffer (e.g. toggling a menu bar),
++        // so refresh our cache whenever the committed region differs.
++        let opaque_region_changed = attrs.opaque_region != self.last_opaque_region;
++        if opaque_region_changed {
++            self.last_opaque_region = attrs.opaque_region.clone();
++        }
++
+         // if we received a new buffer also process the attached damage
+         if new_buffer {
+             let buffer_damage = attrs.damage.drain(..).flat_map(|dmg| {
+@@ -211,8 +221,8 @@
+             self.damage.add(buffer_damage);
+         }
+ 
+-        // if the buffer or our view changed rebuild our opaque regions
+-        if new_buffer || surface_view_changed {
++        // if the buffer, our view or the opaque region changed rebuild our opaque regions
++        if new_buffer || surface_view_changed || opaque_region_changed {
+             self.opaque_regions.clear();
+             if !self.buffer_has_alpha.unwrap_or(true) {
+                 self.opaque_regions.push(Rectangle::from_size(surface_view.dst))
+@@ -353,6 +363,7 @@
+         self.surface_view = None;
+         self.buffer_has_alpha = None;
+         self.opaque_regions.clear();
++        self.last_opaque_region = None;
+     }
+ }
+ 
+@@ -684,3 +695,51 @@
+ 
+     Ok(Some(render_damage))
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::{utils::user_data::UserDataMap, wayland::compositor::MultiCache};
++
++    fn test_states() -> SurfaceData {
++        SurfaceData {
++            role: None,
++            data_map: UserDataMap::default(),
++            cached_state: MultiCache::new(),
++        }
++    }
++
++    fn set_opaque_region(states: &SurfaceData, rect: Rectangle<i32, Logical>) {
++        let mut guard = states.cached_state.get::<SurfaceAttributes>();
++        guard.current().opaque_region = Some(RegionAttributes {
++            rects: vec![(RectangleKind::Add, rect)],
++        });
++    }
++
++    #[test]
++    fn opaque_region_change_without_new_buffer_updates_cached_regions() {
++        let states = test_states();
++        let mut state = RendererSurfaceState {
++            buffer_dimensions: Some(Size::from((900, 650))),
++            buffer_has_alpha: Some(true),
++            buffer_scale: 1,
++            buffer_transform: Transform::Normal,
++            ..Default::default()
++        };
++
++        // Menubar hidden: the opaque body starts below the 41 px tab strip.
++        let hidden: Rectangle<i32, Logical> =
++            Rectangle::new(Point::from((0, 41)), Size::from((900, 594)));
++        set_opaque_region(&states, hidden);
++        state.update_buffer(&states);
++        assert_eq!(state.opaque_regions, vec![hidden]);
++
++        // Menubar shown: the committed opaque region moves down to 77 px without
++        // attaching a new buffer; the renderer cache must follow it.
++        let shown: Rectangle<i32, Logical> =
++            Rectangle::new(Point::from((0, 77)), Size::from((900, 573)));
++        set_opaque_region(&states, shown);
++        state.update_buffer(&states);
++        assert_eq!(state.opaque_regions, vec![shown]);
++    }
++}
+diff -r a/src/wayland/compositor/mod.rs b/src/wayland/compositor/mod.rs
+--- a/src/wayland/compositor/mod.rs	2027-01-01 23:14:17.003102117 +0100
++++ b/src/wayland/compositor/mod.rs	2027-01-01 23:14:40.749508827 +0100
+@@ -269,7 +269,7 @@
+ }
+ 
+ /// Kind of a rectangle part of a region
+-#[derive(Copy, Clone, Debug)]
++#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+ pub enum RectangleKind {
+     /// This rectangle should be added to the region
+     Add,
+@@ -285,7 +285,7 @@
+ /// This struct contains an ordered `Vec` containing the rectangles defining
+ /// a region. They should be added or subtracted in this order to compute the
+ /// actual contents of the region.
+-#[derive(Clone, Debug, Default)]
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
+ pub struct RegionAttributes {
+     /// List of rectangle part of this region
+     pub rects: Vec<(RectangleKind, Rectangle<i32, Logical>)>,

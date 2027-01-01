@@ -13,7 +13,7 @@ Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patch
 | `cosmic-greeter` | 0 -> **1** | 0 -> **1,400** | 0 -> **33** | 0 -> **+273** | +605 (1 file) |
 | `cosmic-applets` | 1 -> **1** | 100 -> **100** | 6 -> **6** | +38 -> **+38** | 0 |
 | `cosmic-notifications` | 1 -> **1** | 81 -> **81** | 6 -> **6** | +31 -> **+31** | 0 |
-| `smithay` | 1 -> **2** (+100.0%) | 44 -> **71** (+61.4%) | 4 -> **5** (+25.0%) | +4 -> **+12** (+200.0%) | 0 |
+| `smithay` | 1 -> **3** (+200.0%) | 44 -> **216** (+390.9%) | 4 -> **13** (+225.0%) | +4 -> **+78** (+1850.0%) | 0 |
 | `openxplorer` | 0 -> **1** | 0 -> **281** | 0 -> **13** | 0 -> **+85** | 0 |
 | **Total** | **45 -> 31 (-31.1%)** | **21,660 -> 21,035 (-2.9%)** | **665 -> 512 (-23.0%)** | **+9,708 -> +6,249 (-35.6%)** | **+7,644 (13 files)** |
 
@@ -49,6 +49,7 @@ Key structural wins:
 | `cosmic-comp/0012-aero-peek` | 1,027 | 10 | 4 (`+88/-27`) | 1 (`+829`) | Low | Isolated module + propose peek protocol |
 | `smithay/0001-output-logical-size-ceil` | 44 | 4 | 2 (`+4/-4`) | — | Low | Pure upstream PR (`Smithay/smithay`) |
 | `smithay/0002-gles-frame-rebind-target` | 25 | 1 | 1 (`+8/-0`) | — | Low | Pure upstream PR |
+| `smithay/0003-rebuild-opaque-regions-on-commit` | 145 | 8 | 2 (`+66/-7`) | — | Low | Pure upstream PR |
 | `cosmic-panel/0001-upstream-panel-popup-and-dmabuf-fixes` | 715 | 31 | 11 (`+321/-116`) | — | Med | Pure upstream PRs (5 fixes) |
 | `cosmic-panel/0002-aero-superbar-and-tray-framing` | 999 | 34 | 12 (`+229/-73`) | 1 (`+395`) | Med | Isolated module + wait on panel hook |
 | `cosmic-panel/0003-aero-exclusive-zone-height` | 233 | 12 | 1 (`+65/-50`) | — | Low | Direct panel sizing fix |
