@@ -18,6 +18,9 @@ pub const AERO_BEVEL_DARK_ALPHA: f32 = 0.62;
 pub const AERO_BEVEL_WHITE_ALPHA: f32 = 0.36;
 /// Win7 Superbar task-button outer border dark alpha.
 pub const AERO_PANEL_OUTER_BORDER_ALPHA: f32 = 0.58;
+/// Default outer corner radius (logical px) for Aero glass popups and cards.
+/// Same value as cosmic-comp `AERO_POPUP_DEFAULT_RADIUS` (`[7; 4]`).
+pub const AERO_POPUP_DEFAULT_RADIUS: f32 = 7.0;
 
 /// Loads the live COSMIC system theme without pinning `prefer_dark`, so
 /// `libcosmic` keeps delivering live `SystemThemeModeChange` updates.

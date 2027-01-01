@@ -195,7 +195,7 @@ let
   greeterWrites = [
     [ "com.system76.CosmicTheme.Mode/v1/auto_switch" "false" ] [ "com.system76.CosmicTheme.Mode/v1/is_dark" "false" ]
     [ "com.system76.CosmicComp/v1/active_hint" "false" ] [ "com.system76.CosmicComp/v1/cursor_size" "Some(${toString cfg.cursorSize})" ]
-  ];
+  ] ++ map (f: [ "com.aerospace.AeroGlass/v1/${f.k}" f.v ]) aeroGlassFields;
   cosmicWrites = [
     [ "com.system76.CosmicComp/v1/active_hint" "false" ] [ "com.system76.CosmicComp/v1/cursor_size" "Some(${toString cfg.cursorSize})" ]
     [ "com.system76.CosmicTk/v1/apply_theme_global" "true" ] [ "com.system76.CosmicTk/v1/show_minimize" "false" ] [ "com.system76.CosmicTk/v1/show_maximize" "false" ]

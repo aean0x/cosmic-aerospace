@@ -17,6 +17,30 @@ let
       name = baseNameOf rel;
     };
   componentPatches = name: map mkPatchPath ((component name).patches or [ ]);
+  # Patches cannot touch Cargo.toml, so compile shared aero-common modules into
+  # the greeter as `aero_common` by copying them from crates/aero-common.
+  # builtins.path copies only the aero-common src dir and the frame asset into
+  # the store, dropping the flake source context, so unrelated repo edits do
+  # not change the aerospace-src or cosmic-greeter derivations.
+  greeterAeroCommonModules = [ "animation" "color" "context_menu" "dwm" "process" "radial_glow" "theme" "ui" ];
+  aeroCommonSrc = builtins.path {
+    path = root + "/crates/aero-common/src";
+    name = "src";
+  };
+  startUserFrame = builtins.path {
+    path = root + "/assets/start-user-frame.png";
+    name = "start-user-frame.png";
+  };
+  copyGreeterAeroCommon = dest: ''
+    mkdir -p "${dest}/aero_common"
+    cp ${startUserFrame} "${dest}/start-user-frame.png"
+    for m in ${lib.concatStringsSep " " greeterAeroCommonModules}; do
+      sed "s/crate::/crate::aero_common::/g" ${aeroCommonSrc}/$m.rs > "${dest}/aero_common/$m.rs"
+    done
+    cat > "${dest}/aero_common/mod.rs" <<'EOF'
+${lib.concatMapStringsSep "\n" (m: "pub mod ${m};") greeterAeroCommonModules}
+EOF
+  '';
   vendoredPatches =
     comp: project: subdir:
     lib.concatMap (
@@ -28,5 +52,5 @@ let
     ) ((component comp).vendored or [ ]);
 in
 {
-  inherit patchData component componentPatches vendoredPatches mkPatchPath;
+  inherit patchData component componentPatches vendoredPatches mkPatchPath copyGreeterAeroCommon;
 }

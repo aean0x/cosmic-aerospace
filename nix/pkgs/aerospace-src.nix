@@ -49,6 +49,10 @@ stdenvNoCC.mkDerivation {
       tar -xzf ${c.src} --strip-components=1 -C "$out/${c.name}"
       chmod -R u+w "$out/${c.name}"
       ${lib.concatMapStringsSep "\n" (p: ''patch -d "$out/${c.name}" -p1 --batch --no-backup-if-mismatch < ${p}'') c.patches}
+
+      ${lib.optionalString (c.name == "cosmic-greeter") ''
+        ${patchLib.copyGreeterAeroCommon "$out/cosmic-greeter/src"}
+      ''}
     '') components}
     runHook postBuild
   '';

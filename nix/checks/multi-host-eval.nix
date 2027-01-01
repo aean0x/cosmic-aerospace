@@ -12,8 +12,37 @@ let
     ];
   };
   ruby = (evalSystem { programs.aerospace = { enable = true; glass.preset = "ruby"; }; }).config.programs.aerospace.glass;
+  # One source of truth for the shared glass defaults: the Nix preset table and the
+  # reflection default must equal the compositor's AeroGlassConfig default and the
+  # packaged distro defaults (rootfs aero-glass.ron and aerospace-config.sh).
+  nlib = nixpkgs.lib;
+  defaultGlass = (evalSystem { programs.aerospace.enable = true; }).config.programs.aerospace.glass;
+  glassField = text: name:
+    let
+      flat = builtins.replaceStrings [ "\n" "reflection_intensity" ] [ " " "reflectionXintensity" ] text;
+      key = if name == "reflection_intensity" then "reflectionXintensity" else name;
+      parts = builtins.tail (nlib.splitString key flat);
+      value = t:
+        let m = builtins.match "[^0-9]*([0-9]+).*" t;
+        in if m == null then null else builtins.head m;
+      nums = builtins.filter (x: x != null) (map value parts);
+    in
+    if nums == [ ] then throw "glass default ${name} not found" else nlib.toInt (builtins.head nums);
+  root = ../..;
+  packagedRon = builtins.readFile (root + "/packaging/rootfs/etc/xdg/aerospace/aero-glass.ron");
+  distroSeed = builtins.readFile (root + "/packaging/rootfs/usr/lib/aerospace/libexec/aerospace-config.sh");
+  compPatch = builtins.readFile (root + "/patches/cosmic-comp/0009-aero-glass-blur-and-shaders.patch");
+  compDefault = builtins.head (nlib.splitString "translate_reflection" (builtins.elemAt (nlib.splitString "impl Default for AeroGlassConfig" compPatch) 1));
+  sameGlassDefault = name: expected:
+    builtins.all (src: glassField src name == expected) [ packagedRon distroSeed compDefault ];
+  glassDefaultsMatchSources =
+    defaultGlass.intensity == gp.presets.sky.intensity
+    && sameGlassDefault "intensity" defaultGlass.intensity
+    && sameGlassDefault "reflection_intensity" defaultGlass.reflectionIntensity;
+
   presetChecksOk = builtins.length gp.names == 16 && builtins.all (n: gp.presets ? ${n}) gp.names
-    && ruby.preset == "ruby" && ruby.hue == 0.0 && ruby.saturation == 92.7 && ruby.brightness == 80.8 && ruby.intensity == 168 && ruby.reflectionIntensity == 50;
+    && ruby.preset == "ruby" && ruby.hue == 0.0 && ruby.saturation == 92.7 && ruby.brightness == 80.8 && ruby.intensity == 118 && ruby.reflectionIntensity == 35
+    && glassDefaultsMatchSources;
 
   evalProfile = name: extra: expectedGlass:
     let
@@ -66,9 +95,9 @@ in
 {
   laptop-eval = evalProfile "laptop" {
     programs.aerospace = { enable = true; panel.height = 40; greeter.enable = true; };
-  } [ "glass_preset=sky" "glass_hue=${toString 210.0}" "glass_saturation=${toString 54.0}" "glass_brightness=${toString 98.8}" "glass_intensity=107" "glass_reflection_intensity=50" "glass_enable_corner_glow=true" ];
+  } [ "glass_preset=sky" "glass_hue=${toString 210.0}" "glass_saturation=${toString 54.0}" "glass_brightness=${toString 98.8}" "glass_intensity=75" "glass_reflection_intensity=35" "glass_enable_corner_glow=true" ];
 
   desktop-pc-eval = evalProfile "desktop-pc" {
     programs.aerospace = { enable = true; panel.height = 40; greeter.enable = true; glass = { preset = "twilight"; intensity = 140; opaqueMaximized = false; }; };
-  } [ "glass_preset=twilight" "glass_hue=${toString 215.7}" "glass_saturation=${toString 100.0}" "glass_brightness=${toString 67.8}" "glass_intensity=140" "glass_reflection_intensity=50" "glass_enable_corner_glow=true" ];
+  } [ "glass_preset=twilight" "glass_hue=${toString 215.7}" "glass_saturation=${toString 100.0}" "glass_brightness=${toString 67.8}" "glass_intensity=140" "glass_reflection_intensity=35" "glass_enable_corner_glow=true" ];
 }
