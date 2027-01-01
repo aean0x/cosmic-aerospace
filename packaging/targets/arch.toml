@@ -27,6 +27,8 @@ runtime_deps = [
   "dbus",
   "gtk3",
   "gtk4",
+  "gsettings-desktop-schemas",
+  "xdg-desktop-portal-gtk",
   "libadwaita",
   "glib2",
   "sqlite",

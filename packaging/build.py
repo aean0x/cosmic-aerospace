@@ -16,6 +16,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 TARGETS = REPO / "packaging/targets"
+AERO_IDENTITY_PATH = REPO / "assets/config/aero-identity.json"
 
 UPSTREAM_REQUIRED = [
     "cosmic-comp", "cosmic-panel", "cosmic-notifications", "cosmic-workspaces", "cosmic-settings",
@@ -37,6 +38,7 @@ PACKAGED_DIR_ROOTS = (
     "usr/share/icons/Win7OS-cursors",
     "usr/share/sounds/Windows 7",
     "usr/share/fonts/truetype/aerospace",
+    "usr/share/glib-2.0/schemas",
     "etc/xdg/aerospace",
     "usr/share/doc/cosmic-aerospace",
 )
@@ -140,6 +142,27 @@ def bundle_adw_gtk3(stage: Path) -> None:
             copy_tree_deref(src, stage / "usr/share/aerospace/adw-gtk3" / theme)
 
 
+def write_aero_gschema_override(stage: Path) -> None:
+    identity = json.loads(AERO_IDENTITY_PATH.read_text(encoding="utf-8"))
+    theme = identity["themeNames"]
+    fonts = identity["fonts"]
+    override = (
+        "[org.gnome.desktop.interface:COSMIC]\n"
+        f"icon-theme='{theme['icon']}'\n"
+        f"font-name='{fonts['ui']} {fonts['uiSize']}'\n"
+        f"document-font-name='{fonts['document']} {fonts['documentSize']}'\n"
+        f"monospace-font-name='{fonts['mono']} {fonts['monoSize']}'\n"
+        f"cursor-theme='{theme['cursor']}'\n"
+        f"cursor-size={identity['cursorSize']}\n"
+        f"gtk-theme='{theme['gtk']}'\n"
+    )
+    schema_dir = stage / "usr/share/glib-2.0/schemas"
+    schema_dir.mkdir(parents=True, exist_ok=True)
+    path = schema_dir / "zzzz-aerospace.gschema.override"
+    path.write_text(override, encoding="utf-8")
+    os.chmod(path, 0o644)
+
+
 def rewrite_store_paths(stage: Path) -> None:
     patterns = [
         (re.compile(r"file:///nix/store/[^/\"'\s]+/share/themes/"), "file:///usr/share/aerospace/adw-gtk3/"),
@@ -187,6 +210,7 @@ def stage_release(src_root: Path, bin_dir: Path, stage: Path, version: str, libs
     ], cwd=REPO)
 
     shutil.copytree(REPO / "packaging/rootfs", stage, dirs_exist_ok=True, symlinks=True)
+    write_aero_gschema_override(stage)
     libexec_dst = stage / "usr/lib/aerospace/libexec"
     libexec_dst.mkdir(parents=True, exist_ok=True)
     shutil.copy2(REPO / "scripts/qt-aero-accent.awk", libexec_dst / "qt-aero-accent.awk")

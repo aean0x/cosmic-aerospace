@@ -30,6 +30,12 @@ in
   aerospace-src = final.callPackage ./pkgs/aerospace-src.nix { };
   openxplorer = final.callPackage ./pkgs/openxplorer.nix { patches = componentPatches "openxplorer"; };
 
+  cosmic-session = prev.cosmic-session.overrideAttrs (old: {
+    postInstall = (old.postInstall or "") + ''
+      printf '%s\n' 'system-db:aerospace' >> "$out/etc/dconf/profile/cosmic"
+    '';
+  });
+
   cosmic-comp = patchVendoredCrate "smithay" (vendoredPatches "cosmic-comp" "smithay" "")
     (prev.cosmic-comp.overrideAttrs (old: {
       CARGO_PROFILE_RELEASE_LTO = "thin";

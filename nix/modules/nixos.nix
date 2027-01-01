@@ -10,6 +10,22 @@ let
     inherit lib pkgs cfg assetsDir atpSoundsDir adwGtk3ThemesDir;
   };
   aeroGlassRon = "(\n" + lib.concatMapStrings (f: "    ${f.k}: ${f.v},\n") (common.aeroGlassFields lib cfg assetsDir) + ")\n";
+  identity = common.identity;
+  dconfKeyfileText = ''
+    [org/gnome/desktop/interface]
+    icon-theme='${identity.themeNames.icon}'
+    font-name='${identity.fonts.ui} ${toString identity.fonts.uiSize}'
+    document-font-name='${identity.fonts.document} ${toString identity.fonts.documentSize}'
+    monospace-font-name='${identity.fonts.mono} ${toString identity.fonts.monoSize}'
+    cursor-theme='${identity.themeNames.cursor}'
+    cursor-size=${toString cfg.cursorSize}
+    gtk-theme='${identity.themeNames.gtk}'
+  '';
+  dconfKeyfiles = pkgs.writeTextDir "00-org.gnome.desktop.interface" dconfKeyfileText;
+  dconfPackage = pkgs.runCommand "aerospace-dconf" { } ''
+    mkdir -p "$out/etc/dconf/db/aerospace.d"
+    cp ${dconfKeyfiles}/00-org.gnome.desktop.interface "$out/etc/dconf/db/aerospace.d/"
+  '';
   seedScript = pkgs.writeShellScript "aerospace-seed-config" ''
     set -euo pipefail
     "${writer.migrateLegacyConfigScript}"
@@ -39,7 +55,7 @@ in
     hardware.i2c.enable = lib.mkDefault true;
     environment.pathsToLink = [ "/share/aerospace" "/share/sounds" "/share/themes" ];
     environment.systemPackages = with pkgs; [ aero-applets aero-glass-assets atp-assets openxplorer ]
-      ++ lib.optionals cfg.clients.gtk.enable [ adw-gtk3 ]
+      ++ lib.optionals cfg.clients.gtk.enable [ adw-gtk3 gsettings-desktop-schemas ]
       ++ lib.optionals cfg.clients.qt.enable [ kdePackages.qt6ct libsForQt5.qt5ct ]
       ++ lib.optionals cfg.sounds.enable [ libcanberra-gtk3 pipewire ];
 
@@ -58,6 +74,10 @@ in
     };
 
     xdg.icons.fallbackCursorThemes = lib.mkDefault [ common.themeNames.cursor "Cosmic" ];
+    programs.dconf.packages = lib.mkIf cfg.clients.gtk.enable [ dconfPackage ];
+    programs.dconf.profiles.user.databases = lib.mkIf cfg.clients.gtk.enable [
+      { keyfiles = [ dconfKeyfiles ]; }
+    ];
     qt = lib.mkIf cfg.clients.qt.enable { enable = lib.mkDefault true; };
 
     # 32-bit Wine dlopen()s libXcursor.so.1 from the steam-run FHS. extraLibraries
@@ -68,6 +88,9 @@ in
 
     environment.sessionVariables = lib.mkMerge ([
       { XCURSOR_THEME = lib.mkDefault common.themeNames.cursor; XCURSOR_SIZE = lib.mkDefault (toString cfg.cursorSize); AERO_GLASS_ASSETS_DIR = assetsDir; }
+      (lib.mkIf cfg.clients.gtk.enable {
+        GSETTINGS_SCHEMA_DIR = lib.mkDefault "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}/glib-2.0/schemas";
+      })
       (lib.mkIf cfg.clients.firefox.enable { MOZ_ENABLE_WAYLAND = lib.mkDefault "1"; })
       (lib.mkIf cfg.clients.chromium.enable { NIXOS_OZONE_WL = lib.mkDefault "1"; })
     ] ++ common.mkCommonSessionVars { inherit lib cfg assetsDir; });

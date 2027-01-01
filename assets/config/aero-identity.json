@@ -1,0 +1,17 @@
+{
+  "themeNames": {
+    "gtk": "Win7Aero",
+    "icon": "Windows 7 Aero",
+    "cursor": "Win7OS-cursors",
+    "sound": "Windows 7"
+  },
+  "fonts": {
+    "ui": "Segoe UI",
+    "uiSize": 9,
+    "document": "Segoe UI",
+    "documentSize": 9,
+    "mono": "Cascadia Mono",
+    "monoSize": 10
+  },
+  "cursorSize": 24
+}

@@ -14,6 +14,8 @@ runtime_deps = [
   "cosmic-bg",
   "cosmic-app-library",
   "adw-gtk3",
+  "gsettings-desktop-schemas",
+  "xdg-desktop-portal-gtk",
   "libc6 (>= 2.43)",
   "libdisplay-info3",
   "libgbm1",

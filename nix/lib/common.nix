@@ -1,16 +1,9 @@
 let
   glassPresets = import ./glass-presets.nix;
   assetPath = rel: name: builtins.path { path = ../../assets + "/${rel}"; inherit name; };
-  themeNames = {
-    gtk = "Win7Aero";
-    icon = "Windows 7 Aero";
-    cursor = "Win7OS-cursors";
-    sound = "Windows 7";
-  };
-  fonts = {
-    ui = "Segoe UI";
-    mono = "Cascadia Mono";
-  };
+  identity = builtins.fromJSON (builtins.readFile ../../assets/config/aero-identity.json);
+  themeNames = identity.themeNames;
+  fonts = identity.fonts;
   accentWatchPaths = [
     "%h/.config/cosmic/com.system76.CosmicTheme.Light/v2/accent"
     "%h/.config/cosmic/com.system76.CosmicTheme.Light/v2/background"
@@ -58,7 +51,7 @@ let
   '';
 in
 {
-  inherit glassPresets assetPath themeNames fonts accentWatchPaths gtkSettings fontconfigConf;
+  inherit glassPresets assetPath identity themeNames fonts accentWatchPaths gtkSettings fontconfigConf;
   openxplorerDesktopId = "io.winspace.Development.desktop";
   openxplorerMimeTypes = [
     "inode/directory"
@@ -127,7 +120,7 @@ in
     in
     {
       enable = lib.mkEnableOption (if isNixos then "COSMIC Aerospace (Windows 7 Aero for COSMIC DE)" else "COSMIC Aerospace user configuration (Home Manager)");
-      cursorSize = opt (lib.types.ints.between 16 64) 24 "Logical Wayland cursor size in px (compositor scales by output scale).";
+      cursorSize = opt (lib.types.ints.between 16 64) identity.cursorSize "Logical Wayland cursor size in px (compositor scales by output scale).";
       workspaces.hideInactive = lib.mkOption {
         type = lib.types.bool;
         default = false;
