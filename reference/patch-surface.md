@@ -1,6 +1,6 @@
 # Patch Surface Audit & Metrics
 
-Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patches.toml`), comparing pre-minimization `dev` (`63cfb86`, 45 patches) to current `dev` (`aa39f2d` plus the exclusive-zone fixes, 27 patches). Zero features, visual details, or performance paths were removed. For patch descriptions and upstream PR paths see [`upstream.md`](../upstream.md); for patch upkeep rules see [`patches/AGENTS.md`](../patches/AGENTS.md).
+Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patches.toml`), comparing pre-minimization `dev` (`63cfb86`, 45 patches) to current `dev` (`aa39f2d` plus the exclusive-zone fixes, 28 patches). Zero features, visual details, or performance paths were removed. For patch descriptions and upstream PR paths see [`upstream.md`](../upstream.md); for patch upkeep rules see [`patches/AGENTS.md`](../patches/AGENTS.md).
 
 ## Before vs. after summary
 
@@ -13,10 +13,10 @@ Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patch
 | `cosmic-applets` | 1 -> **1** | 100 -> **100** | 6 -> **6** | +38 -> **+38** | 0 |
 | `cosmic-notifications` | 1 -> **1** | 81 -> **81** | 6 -> **6** | +31 -> **+31** | 0 |
 | `smithay` | 1 -> **1** | 44 -> **44** | 4 -> **4** | +4 -> **+4** | 0 |
-| **Total** | **45 -> 27 (-40.0%)** | **21,660 -> 18,267 (-15.7%)** | **665 -> 432 (-35.0%)** | **+9,708 -> +5,353 (-44.9%)** | **+7,097 (12 files)** |
+| **Total** | **45 -> 28 (-37.8%)** | **21,660 -> 18,267 (-15.7%)** | **665 -> 432 (-35.0%)** | **+9,708 -> +5,353 (-44.9%)** | **+7,097 (12 files)** |
 
 Key structural wins:
-- **Zero self-churn and zero fuzz:** Eliminated ~4,650 lines of patch-on-patch rewrites (4 upstream files previously needed fuzz backups). All 27 patches pass `git apply --check --whitespace=error` and `patch --fuzz=0`.
+- **Zero self-churn and zero fuzz:** Eliminated ~4,650 lines of patch-on-patch rewrites (4 upstream files previously needed fuzz backups). All 28 patches pass `git apply --check --whitespace=error` and `patch --fuzz=0`.
 - **5 GLSL shaders externalized (500 lines removed from `cosmic-comp` patches):** `assets/shaders/aero_{glass,reflect,corner_glow,caption_glow,peek_sheet}.frag` are installed by `nix/pkgs/aero-glass-assets.nix` and loaded at runtime via `aero_config::load_shader`.
 - **Hottest upstream files hollowed out into isolated modules:**
   - `cosmic-comp/src/shell/element/window.rs`: `+2,023` -> **`+732`** (-1,291L; extracted `aero_frame.rs` + `aero_shaders.rs`).
@@ -29,7 +29,7 @@ Key structural wins:
   - `cosmic-panel`: consolidated 5 upstream fixes into `0001` and isolated 453 lines into `space/aero_tray.rs` (`0002`, inline `-47.8%`).
   - `cosmic-workspaces`: reordered pure upstream rename (`0001`) ahead of Aero overview (`0002`), dropped dead rustfmt hunk, and isolated 547 lines into `src/aero.rs`.
 
-## Per-patch metrics & fragility audit (27 patches)
+## Per-patch metrics & fragility audit (28 patches)
 
 | Patch | Lines | Hunks | Upstream files (`+`/`-`) | New isolated files | Fragility | Disposition |
 | --- | ---: | ---: | --- | --- | --- | --- |
@@ -46,6 +46,7 @@ Key structural wins:
 | `cosmic-comp/0011-aero-window-animations-and-minimize` | 2,285 | 59 | 12 (`+593/-131`) | 3 (`+998`) | Med | Isolated module + wait on anim/rect hook |
 | `cosmic-comp/0012-aero-peek` | 1,027 | 10 | 4 (`+88/-27`) | 1 (`+829`) | Low | Isolated module + propose peek protocol |
 | `smithay/0001-output-logical-size-ceil` | 44 | 4 | 2 (`+4/-4`) | — | Low | Pure upstream PR (`Smithay/smithay`) |
+| `smithay/0002-gles-frame-rebind-target` | 25 | 1 | 1 (`+8/-0`) | — | Low | Pure upstream PR |
 | `cosmic-panel/0001-upstream-panel-popup-and-dmabuf-fixes` | 512 | 23 | 10 (`+208/-87`) | — | Med | Pure upstream PRs (5 fixes) |
 | `cosmic-panel/0002-aero-superbar-and-tray-framing` | 1,048 | 33 | 11 (`+228/-73`) | 1 (`+453`) | Med | Isolated module + wait on panel hook |
 | `cosmic-panel/0003-aero-exclusive-zone-height` | 171 | 10 | 1 (`+35/-45`) | — | Low | Direct panel sizing fix |

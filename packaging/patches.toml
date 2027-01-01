@@ -19,7 +19,7 @@ patches = [
   "cosmic-comp/0012-aero-peek.patch",
 ]
 vendored = [
-  { project = "smithay", subdir = "", patches = ["smithay/0001-output-logical-size-ceil.patch"] },
+  { project = "smithay", subdir = "", patches = ["smithay/0001-output-logical-size-ceil.patch", "smithay/0002-gles-frame-rebind-target.patch"] },
 ]
 
 [[components]]

@@ -1,3 +1,4 @@
+// Compiled via Smithay compile_custom_pixel_shader, which prepends #version 100.
 precision highp float;
 uniform float alpha;
 uniform float opacity;
@@ -55,9 +56,12 @@ void main() {
 
     // 4. Win7-style diagonal glass shimmer streaks across the transparent sheet
     float diag = v_coords.x * 0.78 + v_coords.y * 0.52;
-    float band1 = exp(-pow((diag - 0.34) / 0.11, 2.0)) * 0.20;
-    float band2 = exp(-pow((diag - 0.50) / 0.032, 2.0)) * 0.24;
-    float band3 = exp(-pow((diag - 0.76) / 0.085, 2.0)) * 0.11;
+    float d1 = (diag - 0.34) / 0.11;
+    float d2 = (diag - 0.50) / 0.032;
+    float d3 = (diag - 0.76) / 0.085;
+    float band1 = exp(-(d1 * d1)) * 0.20;
+    float band2 = exp(-(d2 * d2)) * 0.24;
+    float band3 = exp(-(d3 * d3)) * 0.11;
     float light_falloff = mix(1.0, 0.42, clamp(v_coords.x * 0.45 + v_coords.y * 0.55, 0.0, 1.0));
     float shimmer = (band1 + band2 + band3) * light_falloff;
 
