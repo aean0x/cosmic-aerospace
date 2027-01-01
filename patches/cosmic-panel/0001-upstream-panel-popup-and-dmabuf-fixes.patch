@@ -1,8 +1,21 @@
 diff --git a/cosmic-panel-bin/src/space/overflow.rs b/cosmic-panel-bin/src/space/overflow.rs
-index 10fe0ca..f478afd 100644
+index 10fe0ca..2358e77 100644
 --- a/cosmic-panel-bin/src/space/overflow.rs
 +++ b/cosmic-panel-bin/src/space/overflow.rs
-@@ -166,6 +166,7 @@ impl PanelSpace {
+@@ -148,7 +148,11 @@ impl PanelSpace {
+         self.overflow_popup = Some((
+             PanelPopup {
+                 damage_tracked_renderer: OutputDamageTracker::new(
+-                    popup_bbox.to_f64().to_physical(self.scale).to_i32_round().size,
++                    PanelPopup::scaled_size(
++                        popup_bbox.size.w,
++                        popup_bbox.size.h,
++                        self.scale,
++                    ),
+                     self.scale,
+                     smithay::utils::Transform::Flipped180,
+                 ),
+@@ -166,6 +170,7 @@ impl PanelSpace {
                  input_region: None,
                  parent: self.layer.as_ref().unwrap().wl_surface().clone(),
                  grab: true,
@@ -10,26 +23,169 @@ index 10fe0ca..f478afd 100644
                  pending_initial_commit: false,
                  blur_surface,
                  corner_radius,
-@@ -218,11 +219,7 @@ impl PanelSpace {
-                     let scaled_size: Size<i32, _> =
-                         p.rectangle.size.to_f64().to_physical(p.scale).to_i32_round();
-
+@@ -213,19 +218,16 @@ impl PanelSpace {
+             .into_iter()
+             .filter_map(|(mut p, section)| {
+                 if let Some(WrapperPopupState::Rectangle { width, height, x, y }) = p.state {
++                    p.state = None;
++                    let scaled_size = PanelPopup::scaled_size(width, height, p.scale);
++                    if !p.ensure_egl_surface(renderer, width, height) {
++                        p.dirty = false;
++                        return Some((p, section));
++                    }
+                     p.dirty = true;
+                     p.rectangle = Rectangle::new((x, y).into(), (width, height).into());
+-                    let scaled_size: Size<i32, _> =
+-                        p.rectangle.size.to_f64().to_physical(p.scale).to_i32_round();
+-
 -                    if let Some(s) = p.egl_surface.as_ref() {
 -                        _ = unsafe { renderer.egl_context().make_current_with_surface(s) };
 -                        // TODO do we need to have the renderer for
 -                        s.resize(scaled_size.w.max(1), scaled_size.h.max(1), 0, 0);
 -                    }
-+                    p.ensure_egl_surface(renderer, scaled_size.w, scaled_size.h);
                      if let Some(viewport) = p.viewport.as_ref() {
-                         viewport
-                             .set_destination(p.rectangle.size.w.max(1), p.rectangle.size.h.max(1));
+-                        viewport
+-                            .set_destination(p.rectangle.size.w.max(1), p.rectangle.size.h.max(1));
++                        viewport.set_destination(width.max(1), height.max(1));
+                     }
+                     p.damage_tracked_renderer = OutputDamageTracker::new(
+                         scaled_size,
+@@ -233,8 +235,6 @@ impl PanelSpace {
+                         smithay::utils::Transform::Flipped180,
+                     );
+                     p.c_popup.wl_surface().commit();
+-
+-                    p.state = None;
+                 }
+                 Some((p, section))
+             })
+diff --git a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/space/panel_space.rs
+index 38a5bd5..7bce632 100644
+--- a/cosmic-panel-bin/src/space/panel_space.rs
++++ b/cosmic-panel-bin/src/space/panel_space.rs
+@@ -1387,11 +1387,13 @@ impl PanelSpace {
+             });
+             self.subsurfaces.retain_mut(|s: &mut WrapperSubsurface| s.handle_events());
+             self.handle_overflow_popup_events(renderer);
+-            if prev == self.popups.len()
+-                && should_render
+-                && let Err(e) = self.render(renderer, time, throttle, qh)
+-            {
+-                error!("Failed to render, error: {:?}", e);
++            if prev == self.popups.len() && should_render {
++                if let Err(e) = self.render(renderer, time, throttle, qh) {
++                    error!("Failed to render, error: {:?}", e);
++                    // Keep the bar retrying even if a frame delivery was missed.
++                    self.is_dirty = true;
++                    self.has_frame = true;
++                }
+             }
+         }
+ 
 diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/render.rs
-index 38e3e62..792a60c 100644
+index 38e3e62..7bd29d1 100644
 --- a/cosmic-panel-bin/src/space/render.rs
 +++ b/cosmic-panel-bin/src/space/render.rs
-@@ -122,6 +122,84 @@ impl PanelSpace {
+@@ -9,6 +9,7 @@ use cctk::wayland_client::{Proxy, QueueHandle};
+ use itertools::Itertools;
+ 
+ use crate::xdg_shell_wrapper::shared_state::GlobalState;
++use crate::xdg_shell_wrapper::space::WrapperPopup;
+ use cosmic_panel_config::PanelAnchor;
+ use sctk::shell::WaylandSurface;
+ use smithay::backend::renderer::damage::OutputDamageTracker;
+@@ -93,6 +94,88 @@ impl RenderElement<GlesRenderer> for PanelRenderElement {
+     }
+ }
+ 
++fn render_popup(
++    p: &mut WrapperPopup,
++    renderer: &mut GlesRenderer,
++    scale: f64,
++    time: u32,
++    throttle: Option<Duration>,
++    popup_output: Option<&smithay::output::Output>,
++    qh: &QueueHandle<GlobalState>,
++) -> anyhow::Result<bool> {
++    let age = {
++        let surface = p
++            .popup
++            .egl_surface
++            .as_ref()
++            .ok_or_else(|| anyhow::anyhow!("popup EGL surface missing"))?;
++        if let Err(err) = unsafe { renderer.egl_context().make_current_with_surface(surface) } {
++            tracing::warn!("{:?}", err);
++        }
++        surface.buffer_age().unwrap_or_default() as usize
++    };
++    let elements: Vec<WaylandSurfaceRenderElement<_>> = render_elements_from_surface_tree(
++        renderer,
++        p.s_surface.wl_surface(),
++        (0, 0),
++        scale,
++        1.0,
++        smithay::backend::renderer::element::Kind::Unspecified,
++    );
++    if elements.is_empty() {
++        // The embedded client has not committed its first content buffer yet.
++        // Do not commit a blank c_popup frame: the compositor would display
++        // the blur/frame backdrop alone and start the open fade before content.
++        if let Some(output) = popup_output {
++            let primary_output = output.clone();
++            send_frames_surface_tree(
++                p.s_surface.wl_surface(),
++                output,
++                Duration::from_millis(time as u64),
++                throttle,
++                move |_, _| Some(primary_output.clone()),
++            );
++        }
++        return Ok(false);
++    }
++    let clear_color = [0., 0., 0., 0.];
++    let mut f = renderer.bind(
++        p.popup
++            .egl_surface
++            .as_mut()
++            .ok_or_else(|| anyhow::anyhow!("popup EGL surface missing"))?,
++    )?;
++    let res =
++        p.popup
++            .damage_tracked_renderer
++            .render_output(renderer, &mut f, age, &elements, clear_color)?;
++    drop(f);
++    let mut dmg = res.damage.cloned();
++    p.popup
++        .egl_surface
++        .as_ref()
++        .ok_or_else(|| anyhow::anyhow!("popup EGL surface missing"))?
++        .swap_buffers(dmg.as_deref_mut())?;
++
++    if let Some(output) = popup_output {
++        let primary_output = output.clone();
++        send_frames_surface_tree(
++            p.s_surface.wl_surface(),
++            output,
++            Duration::from_millis(time as u64),
++            throttle,
++            move |_, _| Some(primary_output.clone()),
++        );
++    }
++
++    let wl_surface = p.popup.c_popup.wl_surface().clone();
++    wl_surface.frame(qh, wl_surface.clone());
++    wl_surface.commit();
++    p.popup.dirty = false;
++    p.popup.has_frame = false;
++    Ok(true)
++}
++
+ impl PanelSpace {
+     pub(crate) fn render(
+         &mut self,
+@@ -122,6 +205,34 @@ impl PanelSpace {
              });
-
+ 
          let clear_color = [0., 0., 0., 0.];
 +        let popup_output = self.output.as_ref().map(|(_, output, _)| output.clone());
 +        // Render active popups ahead of the main bar so popup swaps and frame
@@ -43,76 +199,39 @@ index 38e3e62..792a60c 100644
 +                && p.popup.has_frame
 +                && !p.popup.pending_initial_commit
 +        }) {
-+            if let Err(err) = unsafe {
-+                renderer
-+                    .egl_context()
-+                    .make_current_with_surface(p.popup.egl_surface.as_ref().unwrap())
-+            } {
-+                tracing::warn!("{:?}", err);
-+            }
-+            let age =
-+                p.popup.egl_surface.as_ref().unwrap().buffer_age().unwrap_or_default() as usize;
-+
-+            let mut f = renderer.bind(p.popup.egl_surface.as_mut().unwrap())?;
-+
-+            let elements: Vec<WaylandSurfaceRenderElement<_>> = render_elements_from_surface_tree(
++            if let Err(err) = render_popup(
++                p,
 +                renderer,
-+                p.s_surface.wl_surface(),
-+                (0, 0),
 +                self.scale,
-+                1.0,
-+                smithay::backend::renderer::element::Kind::Unspecified,
-+            );
-+            if elements.is_empty() {
-+                // The embedded client has not committed its first content buffer yet.
-+                // Do not commit a blank c_popup frame: the compositor would display
-+                // the blur/frame backdrop alone and start the open fade before content.
-+                if let Some(output) = popup_output.as_ref() {
-+                    let primary_output = output.clone();
-+                    send_frames_surface_tree(
-+                        p.s_surface.wl_surface(),
-+                        output,
-+                        Duration::from_millis(time as u64),
-+                        throttle,
-+                        move |_, _| Some(primary_output.clone()),
-+                    );
-+                }
-+                continue;
++                time,
++                throttle,
++                popup_output.as_ref(),
++                qh,
++            ) {
++                // A failing popup must never block the main bar below.
++                tracing::error!("Failed to render popup: {:?}", err);
++                p.popup.dirty = false;
++                p.popup.has_frame = false;
 +            }
-+            let res = p.popup.damage_tracked_renderer.render_output(
-+                renderer,
-+                &mut f,
-+                age,
-+                &elements,
-+                clear_color,
-+            )?;
-+            drop(f);
-+            let mut dmg = res.damage.cloned();
-+
-+            p.popup.egl_surface.as_ref().unwrap().swap_buffers(dmg.as_deref_mut())?;
-+
-+            if let Some(output) = popup_output.as_ref() {
-+                let primary_output = output.clone();
-+                send_frames_surface_tree(
-+                    p.s_surface.wl_surface(),
-+                    output,
-+                    Duration::from_millis(time as u64),
-+                    throttle,
-+                    move |_, _| Some(primary_output.clone()),
-+                );
-+            }
-+
-+            let wl_surface = p.popup.c_popup.wl_surface().clone();
-+            wl_surface.frame(qh, wl_surface.clone());
-+            wl_surface.commit();
-+            p.popup.dirty = false;
-+            p.popup.has_frame = false;
 +        }
 +
-
+ 
          if self.is_dirty && self.has_frame {
              let hovered_clients: HashSet<_> = self
-@@ -314,67 +392,6 @@ impl PanelSpace {
+@@ -134,7 +245,11 @@ impl PanelSpace {
+                 Some(r) => r,
+                 None => return Ok(()),
+             };
+-            let egl_surface = self.egl_surface.as_mut().unwrap();
++            let Some(egl_surface) = self.egl_surface.as_mut() else {
++                tracing::warn!("Panel EGL surface missing; skipping render");
++                self.is_dirty = true;
++                return Ok(());
++            };
+             _ = unsafe { renderer.egl_context().make_current_with_surface(egl_surface) };
+             let age = egl_surface.buffer_age().unwrap_or_default() as usize;
+             let mut f = renderer.bind(egl_surface)?;
+@@ -314,67 +429,6 @@ impl PanelSpace {
                  self.has_frame = false;
              }
          }
@@ -177,14 +296,27 @@ index 38e3e62..792a60c 100644
 -            p.popup.dirty = false;
 -            p.popup.has_frame = false;
 -        }
-
+ 
          for subsurface in self.subsurfaces.iter_mut().filter(|subsurface| {
              subsurface.subsurface.dirty
 diff --git a/cosmic-panel-bin/src/space/wrapper_space.rs b/cosmic-panel-bin/src/space/wrapper_space.rs
-index dcaf941..1053e87 100644
+index dcaf941..8955876 100644
 --- a/cosmic-panel-bin/src/space/wrapper_space.rs
 +++ b/cosmic-panel-bin/src/space/wrapper_space.rs
-@@ -316,6 +316,7 @@ impl WrapperSpace for PanelSpace {
+@@ -296,7 +296,11 @@ impl WrapperSpace for PanelSpace {
+         self.popups.push(WrapperPopup {
+             popup: PanelPopup {
+                 damage_tracked_renderer: OutputDamageTracker::new(
+-                    positioner_state.rect_size.to_f64().to_physical(self.scale).to_i32_round(),
++                    PanelPopup::scaled_size(
++                        positioner_state.rect_size.w,
++                        positioner_state.rect_size.h,
++                        self.scale,
++                    ),
+                     self.scale,
+                     smithay::utils::Transform::Flipped180,
+                 ),
+@@ -316,6 +320,7 @@ impl WrapperSpace for PanelSpace {
                      .map(|p| p.wl_surface().clone())
                      .unwrap_or(self.layer.as_ref().unwrap().wl_surface().clone()),
                  grab: true,
@@ -192,7 +324,7 @@ index dcaf941..1053e87 100644
                  pending_initial_commit: true,
                  blur_surface: None,
                  corner_radius: None,
-@@ -332,7 +333,7 @@ impl WrapperSpace for PanelSpace {
+@@ -332,7 +337,7 @@ impl WrapperSpace for PanelSpace {
          seat: wl_seat::WlSeat,
          serial: u32,
      ) -> anyhow::Result<()> {
@@ -201,14 +333,14 @@ index dcaf941..1053e87 100644
              p.popup.forward_grab(&seat, serial);
          }
          Ok(())
-@@ -860,8 +861,6 @@ impl WrapperSpace for PanelSpace {
+@@ -860,8 +865,6 @@ impl WrapperSpace for PanelSpace {
      }
-
+ 
      fn dirty_popup(&mut self, _dh: &DisplayHandle, s: &s_WlSurface) {
 -        self.is_dirty = true;
 -        self.needs_layout = true;
          self.space.refresh();
-
+ 
          if let Some(p) = self.popups.iter_mut().find(|p| p.s_surface.wl_surface() == s) {
 diff --git a/cosmic-panel-bin/src/space_container/space_container.rs b/cosmic-panel-bin/src/space_container/space_container.rs
 index 29565ba..336321b 100644
@@ -217,7 +349,7 @@ index 29565ba..336321b 100644
 @@ -640,6 +640,25 @@ impl SpaceContainer {
          }
      }
-
+ 
 +    pub(crate) fn has_active_popup(&self) -> bool {
 +        self.space_list
 +            .iter()
@@ -259,7 +391,7 @@ index 33d7cb9..4944a19 100644
 -            });
 +            })
 +            .or_else(|| self.space.inner_popup_surface_for_c_popup(surface));
-
+ 
          if let Some(s_surface) = s_surface {
              kbd.set_focus(self, Some(s_surface.into()), SERIAL_COUNTER.next_serial());
 diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/client/handlers/pointer.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/client/handlers/pointer.rs
@@ -273,7 +405,7 @@ index 8a9cb89..952c28d 100644
 +                    // A pointer release on the panel must not take keyboard
 +                    // focus away from a popup that was opened on press.
 +                    let popup_open = self.space.has_active_popup();
-
+ 
                      // check tracked layer shell surface
                      let s_surface = self.client_state.proxied_layer_surfaces.iter_mut().find_map(
 @@ -320,7 +323,9 @@ impl GlobalState {
@@ -284,18 +416,18 @@ index 8a9cb89..952c28d 100644
 +                        if !popup_open {
 +                            kbd.set_focus(self, Some(s_surface.into()), SERIAL_COUNTER.next_serial());
 +                        }
-
+ 
                          ptr.button(
                              self,
 @@ -337,7 +342,9 @@ impl GlobalState {
                      }
-
+ 
                      let s = self.space.handle_button(&seat_name, false);
 -                    kbd.set_focus(self, s, SERIAL_COUNTER.next_serial());
 +                    if !popup_open {
 +                        kbd.set_focus(self, s, SERIAL_COUNTER.next_serial());
 +                    }
-
+ 
                      ptr.button(
                          self,
 diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs
@@ -303,9 +435,9 @@ index f9fc5f5..1443edf 100644
 --- a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs
 +++ b/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs
 @@ -138,6 +138,12 @@ pub fn run(
-
+ 
          event_loop.dispatch(dispatch_timeout, &mut global_state)?;
-
+ 
 +        if global_state.server_state.dmabuf_state.is_none()
 +            && global_state.space.renderer().is_some()
 +        {
@@ -321,14 +453,14 @@ index 950d8bb..e5587da 100644
 +++ b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/ext_background_effect.rs
 @@ -116,7 +116,8 @@ impl ExtBackgroundEffectHandler for GlobalState {
              let mut blur_state = states.cached_state.get::<ComputedBlurRegionCachedState>();
-
+ 
              blur_state.pending().blur_region.take();
 -        })
 +        });
 +        hook_commit::<GlobalState>(&surface);
      }
  }
-
+ 
 @@ -149,7 +150,7 @@ fn blur_hook<D: 'static + BlurHandler>(state: &mut D, _dh: &DisplayHandle, surfa
      let region = with_states(surface, |states| {
          let mut blur_state = states.cached_state.get::<ComputedBlurRegionCachedState>();
@@ -339,7 +471,7 @@ index 950d8bb..e5587da 100644
          } else {
              return Some(pending);
 diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs
-index 80584db..441a565 100644
+index 80584db..b0e6472 100644
 --- a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs
 +++ b/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs
 @@ -6,6 +6,7 @@ use cctk::wayland_client::Proxy;
@@ -358,8 +490,8 @@ index 80584db..441a565 100644
 +use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
  use smithay::wayland::fractional_scale::with_fractional_scale;
  use tracing::{error, info};
-
-@@ -138,14 +139,46 @@ impl GlobalState {
+ 
+@@ -138,16 +139,48 @@ impl GlobalState {
  impl GlobalState {
      /// bind the display for the space
      pub fn bind_display(&mut self, dh: &DisplayHandle) {
@@ -375,7 +507,6 @@ index 80584db..441a565 100644
 -                let mut state = DmabufState::new();
 -                let global = state.create_global::<GlobalState>(dh, dmabuf_formats);
 -                self.server_state.dmabuf_state.replace((state, global));
--            }
 +            // Legacy wl_drm (EGL_WL_bind_wayland_display) is absent on newer Mesa Wayland EGL
 +            // drivers, while zwp_linux_dmabuf_v1 works directly via EGL dmabuf import.
 +            if let Err(err) = renderer.bind_wl_display(dh) {
@@ -383,7 +514,7 @@ index 80584db..441a565 100644
 +                    "Legacy EGL_WL_bind_wayland_display unavailable ({:?}); advertising zwp_linux_dmabuf_v1 directly",
 +                    err
 +                );
-+            }
+             }
 +            let dmabuf_formats = renderer.dmabuf_formats().into_iter().collect_vec();
 +            let render_node =
 +                EGLDevice::device_for_display(renderer.egl_context().display())
@@ -415,13 +546,15 @@ index 80584db..441a565 100644
 +            };
 +            self.server_state.dmabuf_state.replace((state, global));
          }
+     }
+ 
 diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
-index 5840bb5..59661a3 100644
+index 5840bb5..908684f 100644
 --- a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
 +++ b/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
 @@ -1,5 +1,7 @@
  // SPDX-License-Identifier: MPL-2.0
-
+ 
 +use crate::xdg_shell_wrapper::space::ClientEglSurface;
 +use cctk::wayland_client::Proxy;
  use cctk::wayland_client::protocol::wl_seat::WlSeat;
@@ -451,9 +584,9 @@ index 5840bb5..59661a3 100644
      /// `c_popup` has not been committed yet, so it is not mapped and may still
      /// be grabbed. See [`PanelPopup::map`].
      pub pending_initial_commit: bool,
-@@ -117,13 +122,58 @@ impl PanelPopup {
+@@ -117,13 +122,89 @@ impl PanelPopup {
      }
-
+ 
      /// Forward an `xdg_popup.grab` request from the embedded client.
 -    pub fn forward_grab(&self, seat: &WlSeat, serial: u32) {
 -        if self.pending_initial_commit {
@@ -467,62 +600,116 @@ index 5840bb5..59661a3 100644
          }
      }
 +
-+    /// Ensure the popup's EGL window surface has the requested physical size.
++    /// Physical pixel size for a popup of the given logical size at `scale`.
++    ///
++    /// One rule is shared by popup configure, EGL surface creation, and damage
++    /// trackers so fractional scales never compare ceil and round sizes.
++    pub fn scaled_size(
++        width: i32,
++        height: i32,
++        scale: f64,
++    ) -> Size<i32, smithay::utils::Physical> {
++        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
++        let width = ((width.max(1) as f64) * scale).ceil() as i32;
++        let height = ((height.max(1) as f64) * scale).ceil() as i32;
++        Size::from((width.max(1), height.max(1)))
++    }
++
++    /// Ensure the popup's EGL window surface has the physical size for a
++    /// logical `width` x `height` at the popup's current scale.
 +    ///
 +    /// `wl_egl_window_resize` only takes effect on the next buffer swap, so
 +    /// drawing before that swap hits the stale placeholder back buffer.
 +    /// Recreate the EGL surface instead so the first frame renders at size.
-+    pub fn ensure_egl_surface(&mut self, renderer: &GlesRenderer, width: i32, height: i32) {
-+        let (width, height) = (width.max(1), height.max(1));
-+        let desired = Size::<i32, smithay::utils::Physical>::from((width, height));
++    /// Failures are logged and leave the popup without an EGL surface so the
++    /// main bar render continues.
++    pub fn ensure_egl_surface(
++        &mut self,
++        renderer: &GlesRenderer,
++        width: i32,
++        height: i32,
++    ) -> bool {
++        let desired = Self::scaled_size(width, height, self.scale);
 +        if self
 +            .egl_surface
 +            .as_ref()
 +            .is_some_and(|s| s.get_size() == Some(desired))
 +        {
-+            return;
++            return true;
 +        }
 +        unsafe {
 +            let _ = renderer.egl_context().make_current();
 +        }
 +        self.egl_surface = None;
 +        let wl_surface = self.c_popup.wl_surface().clone();
-+        let wl_egl_surface = match WlEglSurface::new(wl_surface.id(), width, height) {
-+            Ok(s) => s,
-+            Err(err) => {
-+                tracing::error!("Failed to create WlEglSurface: {:?}", err);
-+                return;
-+            }
-+        };
++        let wl_egl_surface =
++            match WlEglSurface::new(wl_surface.id(), desired.w, desired.h) {
++                Ok(s) => s,
++                Err(err) => {
++                    tracing::error!("Failed to create WlEglSurface: {:?}", err);
++                    return false;
++                }
++            };
 +        let client_egl_surface = unsafe { ClientEglSurface::new(wl_egl_surface, wl_surface) };
 +        let ctx = renderer.egl_context();
 +        let Some(pixel_format) = ctx.pixel_format() else {
 +            tracing::error!("Failed to get pixel format from EGL context");
-+            return;
++            return false;
 +        };
-+        self.egl_surface = Some(unsafe {
++        match unsafe {
 +            EGLSurface::new(
 +                ctx.display(),
 +                pixel_format,
 +                ctx.config_id(),
 +                client_egl_surface,
 +            )
-+            .expect("Failed to initialize EGL Surface")
-+        });
++        } {
++            Ok(surface) => {
++                self.egl_surface = Some(surface);
++                true
++            },
++            Err(err) => {
++                tracing::error!("Failed to initialize EGL Surface: {:?}", err);
++                false
++            },
++        }
 +    }
  }
-
+ 
  impl WrapperPopup {
-@@ -139,11 +189,7 @@ impl WrapperPopup {
+@@ -135,20 +216,16 @@ impl WrapperPopup {
+         renderer: &mut GlesRenderer,
+     ) -> bool {
+         if let Some(WrapperPopupState::Rectangle { width, height, x, y }) = self.popup.state {
++            self.popup.state = None;
++            let scaled_size = PanelPopup::scaled_size(width, height, self.popup.scale);
++            if !self.popup.ensure_egl_surface(renderer, width, height) {
++                self.popup.dirty = false;
++                return self.s_surface.alive();
++            }
+             self.popup.dirty = true;
              self.popup.rectangle = Rectangle::new((x, y).into(), (width, height).into());
-             let scaled_size: Size<i32, _> =
-                 self.popup.rectangle.size.to_f64().to_physical(self.popup.scale).to_i32_round();
+-            let scaled_size: Size<i32, _> =
+-                self.popup.rectangle.size.to_f64().to_physical(self.popup.scale).to_i32_round();
 -            if let Some(s) = self.popup.egl_surface.as_mut() {
 -                _ = unsafe { renderer.egl_context().make_current_with_surface(s) };
 -                _ = renderer.bind(s);
 -                s.resize(scaled_size.w.max(1), scaled_size.h.max(1), 0, 0);
 -            }
-+            self.popup.ensure_egl_surface(renderer, scaled_size.w, scaled_size.h);
              if let Some(viewport) = self.popup.viewport.as_ref() {
-                 viewport.set_destination(
-                     self.popup.rectangle.size.w.max(1),
+-                viewport.set_destination(
+-                    self.popup.rectangle.size.w.max(1),
+-                    self.popup.rectangle.size.h.max(1),
+-                );
++                viewport.set_destination(width.max(1), height.max(1));
+             }
+             self.popup.c_popup.xdg_surface().set_window_geometry(0, 0, width, height);
+ 
+@@ -159,7 +236,6 @@ impl WrapperPopup {
+             );
+ 
+             popup_manager.commit(self.s_surface.wl_surface());
+-            self.popup.state = None;
+         };
+         self.s_surface.alive()
+     }

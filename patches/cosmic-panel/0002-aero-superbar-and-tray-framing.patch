@@ -598,7 +598,7 @@ index 7ec56f2..a45bf1d 100644
  mod overflow;
  mod panel_space;
 diff --git a/cosmic-panel-bin/src/space/overflow.rs b/cosmic-panel-bin/src/space/overflow.rs
-index f478afd..4088920 100644
+index 2358e77..64d7e3b 100644
 --- a/cosmic-panel-bin/src/space/overflow.rs
 +++ b/cosmic-panel-bin/src/space/overflow.rs
 @@ -126,25 +126,6 @@ impl PanelSpace {
@@ -627,7 +627,7 @@ index f478afd..4088920 100644
          self.overflow_popup = Some((
              PanelPopup {
                  damage_tracked_renderer: OutputDamageTracker::new(
-@@ -169,7 +150,7 @@ impl PanelSpace {
+@@ -173,7 +154,7 @@ impl PanelSpace {
                  grab_forwarded: true,
                  pending_initial_commit: false,
                  blur_surface,
@@ -637,7 +637,7 @@ index f478afd..4088920 100644
              section,
          ));
 diff --git a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/space/panel_space.rs
-index 38a5bd5..a40feb9 100644
+index 7bce632..7e18eb6 100644
 --- a/cosmic-panel-bin/src/space/panel_space.rs
 +++ b/cosmic-panel-bin/src/space/panel_space.rs
 @@ -395,6 +395,7 @@ pub struct PanelSpace {
@@ -665,8 +665,8 @@ index 38a5bd5..a40feb9 100644
 +            }
              self.subsurfaces.retain_mut(|s: &mut WrapperSubsurface| s.handle_events());
              self.handle_overflow_popup_events(renderer);
-             if prev == self.popups.len()
-@@ -2269,10 +2274,15 @@ impl PanelSpace {
+             if prev == self.popups.len() && should_render {
+@@ -2271,10 +2276,15 @@ impl PanelSpace {
          corners: CacheableCorners,
          surface: &WlSurface,
      ) -> bool {
@@ -697,10 +697,10 @@ index 8aeabe1..e84e4cc 100644
          for (popup, surface, s_surface) in to_destroy {
              self.shared.c_focused_surface.borrow_mut().retain(|s| s.0 != surface);
 diff --git a/cosmic-panel-bin/src/space/render.rs b/cosmic-panel-bin/src/space/render.rs
-index 792a60c..08694e9 100644
+index 7bd29d1..1e9825c 100644
 --- a/cosmic-panel-bin/src/space/render.rs
 +++ b/cosmic-panel-bin/src/space/render.rs
-@@ -207,6 +207,12 @@ impl PanelSpace {
+@@ -240,6 +240,12 @@ impl PanelSpace {
                  .iter()
                  .filter_map(|c| c.surface.wl_surface().map(|s| s.id()))
                  .collect();
@@ -713,7 +713,7 @@ index 792a60c..08694e9 100644
              tracing::trace!("Rendering space");
              let my_renderer = match self.damage_tracked_renderer.as_mut() {
                  Some(r) => r,
-@@ -289,27 +295,37 @@ impl PanelSpace {
+@@ -326,27 +332,37 @@ impl PanelSpace {
                              );
                          }
  
@@ -771,7 +771,7 @@ index 792a60c..08694e9 100644
                              render_elements_from_surface_tree(
                                  renderer,
                                  t.wl_surface(),
-@@ -336,6 +352,18 @@ impl PanelSpace {
+@@ -373,6 +389,18 @@ impl PanelSpace {
                      })
                      .flatten()
                      .collect_vec();
@@ -791,7 +791,7 @@ index 792a60c..08694e9 100644
                  if let Some(bg) = self.background_element.as_ref().map(|e| {
                      let pos = e.with_program(|p| p.logical_pos);
 diff --git a/cosmic-panel-bin/src/space/wrapper_space.rs b/cosmic-panel-bin/src/space/wrapper_space.rs
-index 1053e87..63274c4 100644
+index 8955876..3c3d093 100644
 --- a/cosmic-panel-bin/src/space/wrapper_space.rs
 +++ b/cosmic-panel-bin/src/space/wrapper_space.rs
 @@ -89,6 +89,20 @@ fn space_focus<T>(space: &Space<T>, x: i32, y: i32) -> Option<SpaceFocus<T>>
@@ -836,7 +836,7 @@ index 1053e87..63274c4 100644
          if parent.is_none() {
              self.layer.as_ref().unwrap().get_popup(c_popup.xdg_popup());
          }
-@@ -319,7 +340,7 @@ impl WrapperSpace for PanelSpace {
+@@ -323,7 +344,7 @@ impl WrapperSpace for PanelSpace {
                  grab_forwarded: false,
                  pending_initial_commit: true,
                  blur_surface: None,
@@ -845,7 +845,7 @@ index 1053e87..63274c4 100644
              },
              s_surface,
          });
-@@ -898,6 +919,7 @@ impl WrapperSpace for PanelSpace {
+@@ -902,6 +923,7 @@ impl WrapperSpace for PanelSpace {
  
      /// returns false to forward the button press, and true to intercept
      fn handle_button(&mut self, seat_name: &str, press: bool) -> Option<SpaceTarget> {
@@ -853,7 +853,7 @@ index 1053e87..63274c4 100644
          if let Some(prev_foc) = {
              let c_hovered_surface: &ClientFocus = &self.shared.c_hovered_surface.borrow();
  
-@@ -952,6 +974,8 @@ impl WrapperSpace for PanelSpace {
+@@ -956,6 +978,8 @@ impl WrapperSpace for PanelSpace {
          let mut overflow_client_hover_id = None;
          let mut hover_relative_loc = None;
          let mut hover_geo = None;
@@ -862,7 +862,7 @@ index 1053e87..63274c4 100644
  
          let ret = if let Some(p) =
              self.popups.iter().find(|p| p.popup.c_popup.wl_surface() == &c_wl_surface)
-@@ -983,7 +1007,30 @@ impl WrapperSpace for PanelSpace {
+@@ -987,7 +1011,30 @@ impl WrapperSpace for PanelSpace {
              }
          } else if self.layer.as_ref().is_some_and(|s| *s.wl_surface() == c_wl_surface) {
              // if not on this panel's client surface return None
@@ -894,7 +894,7 @@ index 1053e87..63274c4 100644
                  let geo = focus.geo(self.scale);
  
                  if let Some(prev_kbd) = prev_foc {
-@@ -1090,8 +1137,13 @@ impl WrapperSpace for PanelSpace {
+@@ -1094,8 +1141,13 @@ impl WrapperSpace for PanelSpace {
                  let (pos, _) = prev_hover.unwrap();
                  self.s_hovered_surface.remove(pos);
              }
@@ -908,7 +908,7 @@ index 1053e87..63274c4 100644
  
          let prev_popup_client = self
              .popups
-@@ -1385,7 +1437,13 @@ impl WrapperSpace for PanelSpace {
+@@ -1389,7 +1441,13 @@ impl WrapperSpace for PanelSpace {
              if self.layer.as_ref().map(|s| *s.wl_surface() != c_wl_surface).unwrap_or(true) {
                  return None;
              }
@@ -923,7 +923,7 @@ index 1053e87..63274c4 100644
                  let geo = focus.geo(self.scale);
                  Some(ServerPointerFocus {
                      surface: focus.space_target,
-@@ -1436,6 +1494,7 @@ impl WrapperSpace for PanelSpace {
+@@ -1440,6 +1498,7 @@ impl WrapperSpace for PanelSpace {
      fn pointer_leave(&mut self, seat_name: &str, _s: Option<c_wl_surface::WlSurface>) {
          self.hover_track.set_hover_id(None);
          self.s_hovered_surface.retain(|focus| focus.seat_name != seat_name);
