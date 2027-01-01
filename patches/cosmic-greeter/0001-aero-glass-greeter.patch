@@ -1,0 +1,1400 @@
+diff --git a/src/aero.rs b/src/aero.rs
+new file mode 100644
+index 0000000..7fc5e47
+--- /dev/null
++++ b/src/aero.rs
+@@ -0,0 +1,605 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// Aero glass styling for cosmic-greeter and cosmic-locker, isolated from upstream files.
++// Shared Aero constants, bevel alphas, popup palette, and accent shading come from
++// `crates/aero-common`, copied to `src/aero_common/` at build time (patches cannot edit Cargo.toml).
++
++use cosmic::iced::border::Radius;
++use cosmic::iced::gradient::{ColorStop, Linear};
++use cosmic::iced::{self, Background, Border, Color, Length, Shadow, Vector};
++use cosmic::theme::{
++    self, Button as ButtonClass, Container as ContainerClass, TextInput as TextInputClass,
++};
++use cosmic::widget::{self, button::Style as ButtonStyle, container, text_input};
++use cosmic::Element;
++
++use crate::aero_common::dwm::{accent_shade, glass_tone_rgb, mix_color, system_accent_rgb};
++use crate::aero_common::theme::{
++    AERO_BEVEL_DARK_ALPHA, AERO_BEVEL_WHITE_ALPHA, AERO_POPUP_DEFAULT_RADIUS, PopupColors,
++};
++
++/// Card corner radius: the shared Aero popup radius (`AERO_POPUP_DEFAULT_RADIUS`, `[7; 4]`),
++/// which the parent layer declares through `cosmic_corner_radius_v1` so the compositor blur
++/// corners and the client border corners match.
++pub const CARD_RADIUS: f32 = AERO_POPUP_DEFAULT_RADIUS;
++/// Protocol corner radius declared by the greeter/locker parent layer surface.
++pub const CARD_CORNER_RADIUS: u32 = AERO_POPUP_DEFAULT_RADIUS as u32;
++pub const BTN_RADIUS: f32 = 5.0;
++
++pub const TEXT_PRIMARY: Color = Color::WHITE;
++pub const TEXT_SECONDARY: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.86);
++
++/// Error text uses the live COSMIC theme destructive color (`PopupColors::destructive`).
++pub fn error_text_class() -> theme::Text {
++    theme::Text::Custom(|theme| cosmic::iced::widget::text::Style {
++        color: Some(PopupColors::from_theme(theme).destructive),
++        ..Default::default()
++    })
++}
++
++fn vgrad(stops: &[(f32, Color)]) -> Background {
++    Background::Gradient(iced::Gradient::Linear(
++        Linear::new(iced::Radians(std::f32::consts::PI)).add_stops(
++            stops
++                .iter()
++                .map(|&(offset, color)| ColorStop { offset, color }),
++        ),
++    ))
++}
++
++fn accent_rgb(theme: &cosmic::Theme) -> [f32; 3] {
++    system_accent_rgb(theme.cosmic())
++}
++
++fn destructive_color(theme: &cosmic::Theme) -> Color {
++    PopupColors::from_theme(theme).destructive
++}
++
++fn rgb(c: Color) -> [f32; 3] {
++    [c.r, c.g, c.b]
++}
++
++fn with_alpha(c: Color, a: f32) -> Color {
++    Color { a, ..c }
++}
++
++fn rgba([r, g, b]: [f32; 3], a: f32) -> Color {
++    Color::from_rgba(r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0), a)
++}
++
++/// Lighter shade: mix toward white with the shared `mix_color`.
++fn lighten(c: Color, t: f32) -> Color {
++    mix_color(c, Color::WHITE, t, 1.0)
++}
++
++/// Darker shade: mix toward black with the shared `mix_color`.
++fn darken(c: Color, t: f32) -> Color {
++    mix_color(c, Color::BLACK, t, 1.0)
++}
++
++/// Accent shade of `surface` through the shared glass-tone accent shading.
++fn shade(surface: Color, acc: [f32; 3], strength: f32) -> Color {
++    accent_shade(surface, acc, strength, 1.0)
++}
++
++/// Dark glass well/fill: black tinted by the live accent's glass tone (`glass_tone_rgb`).
++fn dark_glass(acc: [f32; 3], tone: f32, alpha: f32) -> Color {
++    let [r, g, b] = glass_tone_rgb(acc);
++    mix_color(Color::BLACK, Color::from_rgb(r, g, b), tone, alpha)
++}
++
++/// Dark glass well tinted by the live theme destructive color, for the error state.
++fn dark_destructive_glass(dest: Color, tone: f32, alpha: f32) -> Color {
++    mix_color(Color::BLACK, dest, tone, alpha)
++}
++
++/// Outer 1 px dark bevel of the Aero glass card. Client fill stays transparent so cosmic-comp's
++/// shared aero_glass shader, blur, diagonal reflections, and corner glow render unobstructed.
++pub fn card_outer_class() -> ContainerClass<'static> {
++    ContainerClass::custom(|_| container::Style {
++        background: Some(Background::Color(Color::TRANSPARENT)),
++        text_color: Some(TEXT_PRIMARY),
++        icon_color: Some(TEXT_PRIMARY),
++        border: Border {
++            color: Color::from_rgba(0.0, 0.0, 0.0, AERO_BEVEL_DARK_ALPHA),
++            width: 1.0,
++            radius: CARD_RADIUS.into(),
++        },
++        shadow: Shadow {
++            color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
++            offset: Vector::new(0.0, 6.0),
++            blur_radius: 18.0,
++        },
++        snap: true,
++    })
++}
++
++/// Inner 1 px crisp specular white halo inside the outer dark bevel.
++pub fn card_inner_class() -> ContainerClass<'static> {
++    ContainerClass::custom(|_| container::Style {
++        background: Some(Background::Color(Color::TRANSPARENT)),
++        text_color: Some(TEXT_PRIMARY),
++        icon_color: Some(TEXT_PRIMARY),
++        border: Border {
++            color: Color::from_rgba(1.0, 1.0, 1.0, AERO_BEVEL_WHITE_ALPHA),
++            width: 1.0,
++            radius: (CARD_RADIUS - 1.0).into(),
++        },
++        shadow: Shadow::default(),
++        snap: true,
++    })
++}
++
++/// Wrap the card content in the shared Win7 Aero double-hairline bevel glass container.
++pub fn glass_card<'a, M: 'a>(
++    content: impl Into<Element<'a, M>>,
++    width: Length,
++) -> widget::Container<'a, M, cosmic::Theme> {
++    widget::container(
++        widget::container(content)
++            .padding(16)
++            .width(Length::Fill)
++            .class(card_inner_class()),
++    )
++    .padding(1)
++    .width(width)
++    .height(Length::Shrink)
++    .class(card_outer_class())
++}
++
++/// Etched Aero glass horizontal divider (1 px dark groove over 1 px soft white catch).
++pub fn etched_divider<'a, M: 'a>(width: f32) -> Element<'a, M> {
++    let dark = widget::container(widget::space::horizontal().width(Length::Fill))
++        .width(Length::Fixed(width))
++        .height(Length::Fixed(1.0))
++        .class(ContainerClass::custom(|_| container::Style {
++            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.34))),
++            ..Default::default()
++        }));
++    let light = widget::container(widget::space::horizontal().width(Length::Fill))
++        .width(Length::Fixed(width))
++        .height(Length::Fixed(1.0))
++        .class(ContainerClass::custom(|_| container::Style {
++            background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.16))),
++            ..Default::default()
++        }));
++    widget::column::with_children(vec![dark.into(), light.into()])
++        .spacing(0)
++        .into()
++}
++
++/// Start menu user-photo frame (assets/start-user-frame.png), embedded so the
++/// greeter and lock screen reuse that asset instead of drawing a local border.
++const START_USER_FRAME: &[u8] = include_bytes!("start-user-frame.png");
++
++/// User photo with the AeroStart avatar frame stacked on top, matching
++/// view_avatar_tile (inner photo is 0.8125 of the frame).
++pub fn user_avatar<'a, M: 'a>(icon: widget::image::Handle, photo: f32) -> Element<'a, M> {
++    let frame_sz = (photo / 0.8125).round();
++    let picture = widget::container(
++        widget::image(icon)
++            .width(Length::Fixed(photo))
++            .height(Length::Fixed(photo))
++            .content_fit(iced::ContentFit::Fill),
++    )
++    .width(Length::Fixed(frame_sz))
++    .height(Length::Fixed(frame_sz))
++    .align_x(cosmic::iced::alignment::Horizontal::Center)
++    .align_y(cosmic::iced::alignment::Vertical::Center);
++    let frame = widget::image(widget::image::Handle::from_bytes(START_USER_FRAME))
++        .width(Length::Fixed(frame_sz))
++        .height(Length::Fixed(frame_sz));
++    cosmic::iced::widget::stack(vec![picture.into(), frame.into()])
++        .width(Length::Fixed(frame_sz))
++        .height(Length::Fixed(frame_sz))
++        .into()
++}
++
++fn make_btn_style(
++    bg: Background,
++    border_color: Color,
++    border_width: f32,
++    radius: f32,
++    fg: Color,
++) -> ButtonStyle {
++    ButtonStyle {
++        shadow_offset: Vector::new(0.0, 0.0),
++        background: Some(bg),
++        overlay: None,
++        border_radius: Radius::from(radius),
++        border_width,
++        border_color,
++        outline_width: 0.0,
++        outline_color: Color::TRANSPARENT,
++        icon_color: Some(fg),
++        text_color: Some(fg),
++    }
++}
++
++/// Shared Aero glass button style with normal, slightly depressed hover, and distinct pressed states.
++pub fn glass_button_class(active_open: bool, destructive: bool) -> ButtonClass {
++    ButtonClass::Custom {
++        active: Box::new(move |_, theme| {
++            let acc = accent_rgb(theme);
++            let dest = destructive_color(theme);
++            let (bg, bc) = if destructive {
++                let top = lighten(dest, 0.26);
++                let mid = dest;
++                let bot = darken(dest, 0.24);
++                (
++                    vgrad(&[
++                        (0.0, with_alpha(top, 0.72)),
++                        (0.48, with_alpha(mid, 0.76)),
++                        (0.50, with_alpha(bot, 0.84)),
++                        (1.0, with_alpha(mid, 0.78)),
++                    ]),
++                    Color::from_rgba(1.0, 1.0, 1.0, 0.46),
++                )
++            } else if active_open {
++                let base = rgba(acc, 1.0);
++                let top = darken(base, 0.12);
++                let bot = shade(base, acc, 0.16);
++                (
++                    vgrad(&[
++                        (0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.22)),
++                        (0.28, with_alpha(top, 0.42)),
++                        (1.0, with_alpha(bot, 0.34)),
++                    ]),
++                    Color::from_rgba(1.0, 1.0, 1.0, 0.62),
++                )
++            } else {
++                (
++                    vgrad(&[
++                        (0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.18)),
++                        (0.48, Color::from_rgba(1.0, 1.0, 1.0, 0.07)),
++                        (0.52, Color::from_rgba(0.0, 0.0, 0.0, 0.10)),
++                        (1.0, Color::from_rgba(1.0, 1.0, 1.0, 0.06)),
++                    ]),
++                    Color::from_rgba(1.0, 1.0, 1.0, 0.32),
++                )
++            };
++            make_btn_style(bg, bc, 1.0, BTN_RADIUS, TEXT_PRIMARY)
++        }),
++        disabled: Box::new(|_| {
++            make_btn_style(
++                Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.04)),
++                Color::from_rgba(1.0, 1.0, 1.0, 0.14),
++                1.0,
++                BTN_RADIUS,
++                Color::from_rgba(1.0, 1.0, 1.0, 0.45),
++            )
++        }),
++        hovered: Box::new(move |_, theme| {
++            // Slightly depressed glass look: subtle top inner-shadow edge + live accent glow.
++            let acc = accent_rgb(theme);
++            let dest = destructive_color(theme);
++            let (bg, bc) = if destructive {
++                let top = darken(dest, 0.14);
++                let mid = lighten(dest, 0.12);
++                let bot = lighten(dest, 0.28);
++                (
++                    vgrad(&[
++                        (0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.24)),
++                        (0.18, with_alpha(top, 0.86)),
++                        (0.62, with_alpha(mid, 0.90)),
++                        (1.0, with_alpha(bot, 0.88)),
++                    ]),
++                    with_alpha(lighten(dest, 0.55), 0.82),
++                )
++            } else {
++                let base = rgba(acc, 1.0);
++                let mid = shade(base, acc, 0.10);
++                let bot = shade(base, acc, 0.26);
++                (
++                    vgrad(&[
++                        (0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.22)),
++                        (0.20, rgba(acc, 0.28)),
++                        (0.72, with_alpha(mid, 0.26)),
++                        (1.0, with_alpha(bot, 0.32)),
++                    ]),
++                    Color::from_rgba(1.0, 1.0, 1.0, 0.56),
++                )
++            };
++            make_btn_style(bg, bc, 1.0, BTN_RADIUS, TEXT_PRIMARY)
++        }),
++        pressed: Box::new(move |_, theme| {
++            // Distinct pressed state: deeper top depression + richer accent fill + bright rim.
++            let acc = accent_rgb(theme);
++            let dest = destructive_color(theme);
++            let (bg, bc) = if destructive {
++                let deep = darken(dest, 0.38);
++                let mid = darken(dest, 0.16);
++                (
++                    vgrad(&[
++                        (0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.44)),
++                        (0.24, with_alpha(deep, 0.96)),
++                        (1.0, with_alpha(mid, 0.94)),
++                    ]),
++                    with_alpha(lighten(dest, 0.65), 0.92),
++                )
++            } else {
++                let base = rgba(acc, 1.0);
++                let deep = darken(base, 0.42);
++                let mid = darken(base, 0.22);
++                (
++                    vgrad(&[
++                        (0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.62)),
++                        (0.26, with_alpha(deep, 0.78)),
++                        (0.80, with_alpha(mid, 0.68)),
++                        (1.0, rgba(acc, 0.56)),
++                    ]),
++                    Color::from_rgba(1.0, 1.0, 1.0, 0.86),
++                )
++            };
++            make_btn_style(bg, bc, 1.0, BTN_RADIUS, TEXT_PRIMARY)
++        }),
++    }
++}
++
++/// Cohesive dark-glass text/password input well matching the Aero glass card (never a harsh white box).
++pub fn glass_text_input_class() -> TextInputClass {
++    let mk = |bg: Color, border_color: Color, border_width: f32, theme: &cosmic::Theme| {
++        let acc = accent_rgb(theme);
++        text_input::Appearance {
++            background: Background::Color(bg),
++            border_radius: Radius::from(BTN_RADIUS),
++            border_offset: None,
++            border_width,
++            border_color,
++            label_color: TEXT_SECONDARY,
++            placeholder_color: TEXT_SECONDARY,
++            selected_text_color: TEXT_PRIMARY,
++            icon_color: Some(TEXT_SECONDARY),
++            text_color: Some(TEXT_PRIMARY),
++            selected_fill: rgba(acc, 0.46),
++        }
++    };
++    TextInputClass::Custom {
++        active: Box::new(move |theme| {
++            mk(
++                dark_glass(accent_rgb(theme), 0.18, 0.46),
++                Color::from_rgba(1.0, 1.0, 1.0, 0.30),
++                1.0,
++                theme,
++            )
++        }),
++        hovered: Box::new(move |theme| {
++            mk(
++                dark_glass(accent_rgb(theme), 0.18, 0.54),
++                Color::from_rgba(1.0, 1.0, 1.0, 0.52),
++                1.0,
++                theme,
++            )
++        }),
++        focused: Box::new(move |theme| {
++            let acc = rgb(shade(rgba(accent_rgb(theme), 1.0), accent_rgb(theme), 0.24));
++            mk(
++                dark_glass(accent_rgb(theme), 0.14, 0.64),
++                rgba(acc, 0.92),
++                1.5,
++                theme,
++            )
++        }),
++        error: Box::new(move |theme| {
++            let dest = destructive_color(theme);
++            let err = rgb(lighten(dest, 0.18));
++            mk(
++                dark_destructive_glass(dest, 0.18, 0.60),
++                rgba(err, 0.90),
++                1.5,
++                theme,
++            )
++        }),
++        disabled: Box::new(move |theme| {
++            mk(
++                dark_glass(accent_rgb(theme), 0.18, 0.28),
++                Color::from_rgba(1.0, 1.0, 1.0, 0.14),
++                1.0,
++                theme,
++            )
++        }),
++    }
++}
++
++/// Frosted dark-glass dropdown menu container tinted from the live COSMIC theme accent.
++pub fn dropdown_menu_class() -> ContainerClass<'static> {
++    ContainerClass::custom(|theme| {
++        let acc = accent_rgb(theme);
++        let bg = dark_glass(acc, 0.18, 0.92);
++        container::Style {
++            icon_color: Some(TEXT_PRIMARY),
++            text_color: Some(TEXT_PRIMARY),
++            background: Some(vgrad(&[
++                (0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.18)),
++                (0.12, Color { a: 0.96, ..bg }),
++                (1.0, Color { a: 0.97, ..bg }),
++            ])),
++            border: Border {
++                radius: CARD_RADIUS.into(),
++                width: 1.0,
++                color: Color::from_rgba(1.0, 1.0, 1.0, AERO_BEVEL_WHITE_ALPHA),
++            },
++            shadow: Shadow {
++                color: Color::from_rgba(0.0, 0.0, 0.0, 0.50),
++                offset: Vector::new(0.0, 6.0),
++                blur_radius: 16.0,
++            },
++            snap: true,
++        }
++    })
++}
++
++/// Aero glass dropdown checklist row style (normal, depressed hover, distinct pressed).
++pub fn dropdown_item_class(selected: bool) -> ButtonClass {
++    ButtonClass::Custom {
++        active: Box::new(move |_, theme| {
++            let acc = accent_rgb(theme);
++            let (bg, bc, bw) = if selected {
++                (rgba(acc, 0.26), Color::from_rgba(1.0, 1.0, 1.0, 0.32), 1.0)
++            } else {
++                (Color::TRANSPARENT, Color::TRANSPARENT, 0.0)
++            };
++            make_btn_style(Background::Color(bg), bc, bw, BTN_RADIUS, TEXT_PRIMARY)
++        }),
++        disabled: Box::new(|_| {
++            make_btn_style(
++                Background::Color(Color::TRANSPARENT),
++                Color::TRANSPARENT,
++                0.0,
++                BTN_RADIUS,
++                Color::from_rgba(1.0, 1.0, 1.0, 0.45),
++            )
++        }),
++        hovered: Box::new(|_, theme| {
++            let acc = accent_rgb(theme);
++            let bg = vgrad(&[
++                (0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.18)),
++                (0.25, rgba(acc, 0.32)),
++                (1.0, with_alpha(shade(rgba(acc, 1.0), acc, 0.18), 0.28)),
++            ]);
++            make_btn_style(
++                bg,
++                Color::from_rgba(1.0, 1.0, 1.0, 0.48),
++                1.0,
++                BTN_RADIUS,
++                TEXT_PRIMARY,
++            )
++        }),
++        pressed: Box::new(|_, theme| {
++            let acc = accent_rgb(theme);
++            let bg = vgrad(&[
++                (0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.38)),
++                (0.28, with_alpha(darken(rgba(acc, 1.0), 0.18), 0.54)),
++                (1.0, rgba(acc, 0.46)),
++            ]);
++            make_btn_style(
++                bg,
++                Color::from_rgba(1.0, 1.0, 1.0, 0.72),
++                1.0,
++                BTN_RADIUS,
++                TEXT_PRIMARY,
++            )
++        }),
++    }
++}
++
++/// Dark-glass tooltip container matching the greeter card tone.
++pub fn tooltip_class() -> ContainerClass<'static> {
++    ContainerClass::custom(|theme| {
++        let acc = accent_rgb(theme);
++        container::Style {
++            background: Some({
++                let bg = dark_glass(acc, 0.16, 0.96);
++                vgrad(&[
++                    (0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.20)),
++                    (0.45, bg),
++                    (1.0, bg),
++                ])
++            }),
++            text_color: Some(TEXT_PRIMARY),
++            icon_color: Some(TEXT_PRIMARY),
++            border: Border {
++                color: Color::from_rgba(1.0, 1.0, 1.0, AERO_BEVEL_WHITE_ALPHA),
++                width: 1.0,
++                radius: BTN_RADIUS.into(),
++            },
++            shadow: Shadow {
++                color: Color::from_rgba(0.0, 0.0, 0.0, 0.46),
++                offset: Vector::new(0.0, 3.0),
++                blur_radius: 10.0,
++            },
++            snap: true,
++        }
++    })
++}
++
++/// White symbolic icon styling for icons placed directly on the dark Aero glass card.
++pub fn glass_svg_class() -> theme::Svg {
++    theme::Svg::custom(|_| cosmic::iced::widget::svg::Style {
++        color: Some(TEXT_PRIMARY),
++    })
++}
++
++/// Cohesive dark-glass confirmation dialog (Restart / Shutdown) so modal dialogs match the
++/// Aero glass greeter card and never fall back to a light-mode white card.
++pub fn confirm_dialog<'a, M: Clone + 'a>(
++    icon_name: &'static str,
++    title: String,
++    body: String,
++    confirm_label: String,
++    cancel_label: String,
++    on_confirm: M,
++    on_cancel: M,
++) -> Element<'a, M> {
++    let icon = widget::icon::from_name(icon_name)
++        .size(48)
++        .symbolic(true)
++        .icon()
++        .class(glass_svg_class());
++    let text_col = widget::column::with_children(vec![
++        widget::text::title3(title)
++            .class(theme::Text::Color(TEXT_PRIMARY))
++            .into(),
++        widget::text(body)
++            .class(theme::Text::Color(TEXT_SECONDARY))
++            .into(),
++    ])
++    .spacing(8);
++    let header = cosmic::iced::widget::row![icon, text_col]
++        .spacing(16)
++        .align_y(cosmic::iced::Alignment::Start);
++    let actions = cosmic::iced::widget::row![
++        widget::space::horizontal().width(Length::Fill),
++        widget::button::custom(
++            widget::text(cancel_label).class(theme::Text::Color(TEXT_PRIMARY)),
++        )
++        .padding([8, 18])
++        .class(glass_button_class(false, false))
++        .on_press(on_cancel),
++        widget::button::custom(
++            widget::text(confirm_label).class(theme::Text::Color(TEXT_PRIMARY)),
++        )
++        .padding([8, 18])
++        .class(glass_button_class(false, true))
++        .on_press(on_confirm),
++    ]
++    .spacing(10)
++    .align_y(cosmic::iced::Alignment::Center);
++    // Same double-hairline bevel as the greeter card, with an accent-derived frosted fill
++    // opaque enough that the card behind the modal does not bleed through.
++    let inner = widget::container(
++        widget::column::with_children(vec![header.into(), actions.into()]).spacing(22),
++    )
++    .padding(22)
++    .width(Length::Fill)
++    .class(dialog_surface_class());
++    widget::container(inner)
++        .padding(1)
++        .width(Length::Fixed(420.0))
++        .class(card_outer_class())
++        .into()
++}
++
++/// Frosted dialog fill tinted from the live COSMIC accent, inside the shared card bevel.
++fn dialog_surface_class() -> ContainerClass<'static> {
++    ContainerClass::custom(|theme| {
++        let acc = accent_rgb(theme);
++        let top = dark_glass(acc, 0.18, 0.98);
++        let bot = dark_glass(acc, 0.14, 0.99);
++        container::Style {
++            text_color: Some(TEXT_PRIMARY),
++            icon_color: Some(TEXT_PRIMARY),
++            background: Some(vgrad(&[
++                (0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.16)),
++                (0.10, top),
++                (1.0, bot),
++            ])),
++            border: Border {
++                color: Color::from_rgba(1.0, 1.0, 1.0, AERO_BEVEL_WHITE_ALPHA),
++                width: 1.0,
++                radius: (CARD_RADIUS - 1.0).into(),
++            },
++            shadow: Shadow::default(),
++            snap: true,
++        }
++    })
++}
+diff --git a/src/common.rs b/src/common.rs
+index 0a768cf..9c43148 100644
+--- a/src/common.rs
++++ b/src/common.rs
+@@ -392,41 +392,29 @@ impl<M: From<Message> + Send + 'static> Common<M> {
+     }
+ 
+     pub fn blur_rects(&mut self, id: SurfaceId) -> Task<M> {
+-        if let Some(output) = self.subsurface_outputs.get(&id)
+-            && let Some(rect) = self.subsurface_rects.get(output)
++        if self.subsurface_outputs.contains_key(&id)
++            && let Some(rect) = self.rectangles.get(&(id, false))
+         {
+-            let x = rect.x;
+-            let y = rect.y;
+-            if let Some(rect) = self.rectangles.get(&(id, false)) {
+-                let mut offset_rect = *rect;
+-                offset_rect.x += x;
+-                offset_rect.y += y;
+-                let rad = CornerRadius {
+-                    top_left: 16,
+-                    top_right: 16,
+-                    bottom_left: 16,
+-                    bottom_right: 16,
+-                };
+-                let mut rects = rounded_rect_strips(offset_rect, rad);
+-                if let Some(other_rect) = self.rectangles.get(&(id, true))
+-                    && self.include_menu
+-                {
+-                    let mut other = *other_rect;
+-                    other.x += x;
+-                    other.y += y;
+-                    let rad = CornerRadius {
+-                        top_left: 8,
+-                        top_right: 8,
+-                        bottom_left: 8,
+-                        bottom_right: 8,
+-                    };
+-                    rects.append(&mut rounded_rect_strips(other, rad));
+-                }
+-
+-                return blur(id, Some(rects)).discard();
+-            } else {
+-                tracing::error!("no rectangle for surface {id:?}");
++            // Send subsurface-local rects so cosmic-comp positions the blur from the
++            // subsurface's own geometry (never offset by stale output-global coordinates).
++            // Rounded blur strips at the shared card radius. A plain rectangle is
++            // clipped to the subsurface bounds; when a dropdown adds a second rect
++            // the subsurface grows, corner rounding follows those larger bounds,
++            // and the card corners stay square.
++            let rad = CornerRadius {
++                top_left: crate::aero::CARD_CORNER_RADIUS,
++                top_right: crate::aero::CARD_CORNER_RADIUS,
++                bottom_left: crate::aero::CARD_CORNER_RADIUS,
++                bottom_right: crate::aero::CARD_CORNER_RADIUS,
++            };
++            let mut rects = rounded_rect_strips(*rect, rad);
++            // Open dropdown menus keep their own blur rect, in the same subsurface-local space.
++            if let Some(other_rect) = self.rectangles.get(&(id, true))
++                && self.include_menu
++            {
++                rects.append(&mut rounded_rect_strips(*other_rect, rad));
+             }
++            return blur(id, Some(rects)).discard();
+         }
+         Task::none()
+     }
+diff --git a/src/greeter.rs b/src/greeter.rs
+index 2ca3ff2..25d73fc 100644
+--- a/src/greeter.rs
++++ b/src/greeter.rs
+@@ -1,6 +1,8 @@
+ // Copyright 2023 System76 <info@system76.com>
+ // SPDX-License-Identifier: GPL-3.0-only
+ 
++use crate::aero;
++
+ mod ipc;
+ 
+ use crate::wayland::{self, WaylandUpdate};
+@@ -540,23 +542,30 @@ impl App {
+                 message: Message,
+             ) -> Element<'a, Message> {
+                 Element::from(
+-                    widget::menu::menu_button(vec![
+-                        if value {
+-                            widget::icon::from_name("object-select-symbolic")
+-                                .size(16)
+-                                .icon()
+-                                .width(Length::Fixed(16.0))
+-                                .into()
+-                        } else {
+-                            widget::space::horizontal()
+-                                .width(Length::Fixed(17.0))
+-                                .into()
+-                        },
+-                        widget::space::horizontal().width(Length::Fixed(8.0)).into(),
+-                        widget::text(label)
+-                            .align_x(iced::alignment::Horizontal::Left)
+-                            .into(),
+-                    ])
++                    widget::button::custom(
++                        iced::widget::row![
++                            if value {
++                                widget::icon::from_name("object-select-symbolic")
++                                    .size(16)
++                                    .icon()
++                                    .class(aero::glass_svg_class())
++                                    .width(Length::Fixed(16.0))
++                                    .into()
++                            } else {
++                                Element::from(
++                                    widget::space::horizontal().width(Length::Fixed(17.0)),
++                                )
++                            },
++                            widget::space::horizontal().width(Length::Fixed(8.0)),
++                            widget::text(label)
++                                .class(theme::Text::Color(aero::TEXT_PRIMARY))
++                                .align_x(iced::alignment::Horizontal::Left),
++                        ]
++                        .align_y(Alignment::Center),
++                    )
++                    .padding([8, 12])
++                    .width(Length::Fill)
++                    .class(aero::dropdown_item_class(value))
+                     .on_press(message),
+                 )
+             }
+@@ -574,23 +583,8 @@ impl App {
+                 };
+ 
+                 let menu = widget::container(items)
+-                    .padding(1)
+-                    //TODO: move style to libcosmic
+-                    .class(theme::Container::custom(|theme| {
+-                        let cosmic = theme.cosmic();
+-                        let component = &cosmic.background(theme.transparent).component;
+-                        widget::container::Style {
+-                            icon_color: Some(component.on.into()),
+-                            text_color: Some(component.on.into()),
+-                            background: Some(Background::Color(component.base.into())),
+-                            border: Border {
+-                                radius: 8.0.into(),
+-                                width: 1.0,
+-                                color: component.divider.into(),
+-                            },
+-                            ..Default::default()
+-                        }
+-                    }))
++                    .padding(4)
++                    .class(aero::dropdown_menu_class())
+                     .width(Length::Fixed(240.0));
+ 
+                 if let Some(t) = self.common.rectangle_tracker.as_ref() {
+@@ -603,18 +597,36 @@ impl App {
+             let mut input_button = widget::popover(
+                 widget::container(
+                     widget::button::custom(
+-                        widget::text(
+-                            self.common
++                        {
++                            let layout_name = self
++                                .common
+                                 .active_layouts
+                                 .get(self.common.current_keyboard_layout)
+                                 .map(|x| x.name())
+-                                .unwrap_or_default(),
+-                        )
+-                        .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
+-                        .height(16)
+-                        .center(),
++                                .unwrap_or_default();
++                            if layout_name.is_empty() {
++                                Element::from(
++                                    widget::icon::from_name("preferences-desktop-keyboard-symbolic")
++                                        .symbolic(true)
++                                        .icon()
++                                        .class(aero::glass_svg_class()),
++                                )
++                            } else {
++                                Element::from(
++                                    widget::text(layout_name)
++                                        .class(theme::Text::Color(aero::TEXT_PRIMARY))
++                                        .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
++                                        .height(16)
++                                        .center(),
++                                )
++                            }
++                        },
+                     )
+                     .padding(12.0)
++                    .class(aero::glass_button_class(
++                        matches!(self.dropdown_opt, Some(Dropdown::Keyboard)),
++                        false,
++                    ))
+                     .on_press(Message::DropdownToggle(Dropdown::Keyboard)),
+                 )
+                 .max_width(80),
+@@ -633,9 +645,18 @@ impl App {
+             }
+ 
+             let mut user_button = widget::popover(
+-                widget::button::custom(widget::icon::from_name("system-users-symbolic"))
+-                    .padding(12.0)
+-                    .on_press(Message::DropdownToggle(Dropdown::User)),
++                widget::button::custom(
++                    widget::icon::from_name("avatar-default-symbolic")
++                        .symbolic(true)
++                        .icon()
++                        .class(aero::glass_svg_class()),
++                )
++                .padding(12.0)
++                .class(aero::glass_button_class(
++                    matches!(self.dropdown_opt, Some(Dropdown::User)),
++                    false,
++                ))
++                .on_press(Message::DropdownToggle(Dropdown::User)),
+             )
+             .position(widget::popover::Position::Bottom);
+             if matches!(self.dropdown_opt, Some(Dropdown::User)) {
+@@ -648,12 +669,18 @@ impl App {
+                     ));
+                 }
+                 let item_cnt = items.len();
+-                let menu_button = widget::menu::menu_button(vec![
+-                    Element::from(widget::space::horizontal().width(Length::Fixed(10.0))),
+-                    widget::text(fl!("enter-user"))
+-                        .align_x(iced::alignment::Horizontal::Left)
+-                        .into(),
+-                ])
++                let menu_button = widget::button::custom(
++                    iced::widget::row![
++                        widget::space::horizontal().width(Length::Fixed(25.0)),
++                        widget::text(fl!("enter-user"))
++                            .class(theme::Text::Color(aero::TEXT_PRIMARY))
++                            .align_x(iced::alignment::Horizontal::Left),
++                    ]
++                    .align_y(Alignment::Center),
++                )
++                .padding([8, 12])
++                .width(Length::Fill)
++                .class(aero::dropdown_item_class(false))
+                 .on_press(Message::EnterUser(true, String::new()))
+                 .into();
+                 let items = if item_cnt >= 6 {
+@@ -673,9 +700,18 @@ impl App {
+             }
+ 
+             let mut session_button = widget::popover(
+-                widget::button::custom(widget::icon::from_name("application-menu-symbolic"))
+-                    .padding(12.0)
+-                    .on_press(Message::DropdownToggle(Dropdown::Session)),
++                widget::button::custom(
++                    widget::icon::from_name("application-menu-symbolic")
++                        .symbolic(true)
++                        .icon()
++                        .class(aero::glass_svg_class()),
++                )
++                .padding(12.0)
++                .class(aero::glass_button_class(
++                    matches!(self.dropdown_opt, Some(Dropdown::Session)),
++                    false,
++                ))
++                .on_press(Message::DropdownToggle(Dropdown::Session)),
+             )
+             .position(widget::popover::Position::Bottom);
+             if matches!(self.dropdown_opt, Some(Dropdown::Session)) {
+@@ -692,10 +728,17 @@ impl App {
+ 
+             // Accessibility menu as a popup dialog
+             let mut accessibility_dropdown = widget::popover(
+-                widget::button::custom(widget::icon::from_name(
+-                    "applications-accessibility-symbolic",
+-                ))
++                widget::button::custom(
++                    widget::icon::from_name("applications-accessibility-symbolic")
++                        .symbolic(true)
++                        .icon()
++                        .class(aero::glass_svg_class()),
++                )
+                 .padding(12.0)
++                .class(aero::glass_button_class(
++                    matches!(self.dropdown_opt, Some(Dropdown::Accessibility)),
++                    false,
++                ))
+                 .on_press(Message::DropdownToggle(Dropdown::Accessibility)),
+             )
+             .position(widget::popover::Position::Bottom);
+@@ -731,62 +774,100 @@ impl App {
+                 widget::tooltip(
+                     accessibility_button,
+                     text(fl!("accessibility")),
+-                    widget::tooltip::Position::Top
+-                ),
++                    widget::tooltip::Position::Top,
++                )
++                .class(aero::tooltip_class()),
+                 widget::tooltip(
+-                    widget::button::custom(widget::icon::from_name("input-keyboard-symbolic"))
+-                        .padding(12.0)
+-                        .on_press(Message::Common(common::Message::OnScreenKeyboard)),
++                    widget::button::custom(
++                        widget::icon::from_name("preferences-desktop-keyboard-symbolic")
++                            .symbolic(true)
++                            .icon()
++                            .class(aero::glass_svg_class()),
++                    )
++                    .padding(12.0)
++                    .class(aero::glass_button_class(false, false))
++                    .on_press(Message::Common(common::Message::OnScreenKeyboard)),
+                     text(fl!("on-screen-keyboard")),
+                     widget::tooltip::Position::Top,
+-                ),
++                )
++                .class(aero::tooltip_class()),
+                 widget::tooltip(
+                     input_button,
+                     text(fl!("keyboard-layout")),
+-                    widget::tooltip::Position::Top
+-                ),
++                    widget::tooltip::Position::Top,
++                )
++                .class(aero::tooltip_class()),
+                 widget::tooltip(
+                     user_button,
+                     text(fl!("user")),
+-                    widget::tooltip::Position::Top
+-                ),
++                    widget::tooltip::Position::Top,
++                )
++                .class(aero::tooltip_class()),
+                 widget::tooltip(
+                     session_button,
+                     text(fl!("session")),
+-                    widget::tooltip::Position::Top
+-                ),
++                    widget::tooltip::Position::Top,
++                )
++                .class(aero::tooltip_class()),
+             ];
+             if self.flags.logind_available {
+                 button_row = button_row
+-                    .push(widget::tooltip(
+-                        widget::button::custom(widget::icon::from_name("system-suspend-symbolic"))
++                    .push(
++                        widget::tooltip(
++                            widget::button::custom(
++                                widget::icon::from_name("system-suspend-symbolic")
++                                    .symbolic(true)
++                                    .icon()
++                                    .class(aero::glass_svg_class()),
++                            )
+                             .padding(12.0)
++                            .class(aero::glass_button_class(false, false))
+                             .on_press(Message::Suspend),
+-                        text(fl!("suspend")),
+-                        widget::tooltip::Position::Top,
+-                    ))
+-                    .push(widget::tooltip(
+-                        widget::button::custom(widget::icon::from_name("system-reboot-symbolic"))
++                            text(fl!("suspend")),
++                            widget::tooltip::Position::Top,
++                        )
++                        .class(aero::tooltip_class()),
++                    )
++                    .push(
++                        widget::tooltip(
++                            widget::button::custom(
++                                widget::icon::from_name("system-reboot-symbolic")
++                                    .symbolic(true)
++                                    .icon()
++                                    .class(aero::glass_svg_class()),
++                            )
+                             .padding(12.0)
++                            .class(aero::glass_button_class(false, false))
+                             .on_press(Message::Restart),
+-                        text(fl!("restart")),
+-                        widget::tooltip::Position::Top,
+-                    ))
+-                    .push(widget::tooltip(
+-                        widget::button::custom(widget::icon::from_name("system-shutdown-symbolic"))
++                            text(fl!("restart")),
++                            widget::tooltip::Position::Top,
++                        )
++                        .class(aero::tooltip_class()),
++                    )
++                    .push(
++                        widget::tooltip(
++                            widget::button::custom(
++                                widget::icon::from_name("system-shutdown-symbolic")
++                                    .symbolic(true)
++                                    .icon()
++                                    .class(aero::glass_svg_class()),
++                            )
+                             .padding(12.0)
++                            .class(aero::glass_button_class(false, true))
+                             .on_press(Message::Shutdown),
+-                        text(fl!("shutdown")),
+-                        widget::tooltip::Position::Top,
+-                    ));
++                            text(fl!("shutdown")),
++                            widget::tooltip::Position::Top,
++                        )
++                        .class(aero::tooltip_class()),
++                    );
+             }
+             let button_row = button_row.padding([16.0, 0.0, 0.0, 0.0]).spacing(8.0);
+ 
+             widget::container(iced::widget::column![
+                 date_time_column,
+-                widget::divider::horizontal::default().width(Length::Fixed(menu_width / 2. - 16.)),
++                aero::etched_divider(menu_width / 2. - 16.),
+                 status_row,
+-                widget::divider::horizontal::default().width(Length::Fixed(menu_width / 2. - 16.)),
++                aero::etched_divider(menu_width / 2. - 16.),
+                 button_row,
+             ])
+             .align_x(Alignment::Start)
+@@ -828,15 +909,10 @@ impl App {
+                             // Display user icon or empty transparent box
+                             if let Some(icon_handle) = user_icon {
+                                 column = column.push(
+-                                    widget::container(
+-                                        widget::image(icon_handle)
+-                                            .width(Length::Fixed(78.0))
+-                                            .height(Length::Fixed(78.0))
+-                                            .content_fit(iced::ContentFit::Fill),
+-                                    )
++                                    widget::container(aero::user_avatar(icon_handle.clone(), 78.0))
+                                     .padding(0.0)
+                                     .width(Length::Fill)
+-                                    .height(Length::Fixed(78.0))
++                                    .height(Length::Fixed(96.0))
+                                     .align_x(Alignment::Center),
+                                 );
+                             } else {
+@@ -852,9 +928,12 @@ impl App {
+                                 );
+                             }
+                             column = column.push(
+-                                widget::container(widget::text::title4(&user_data.full_name))
+-                                    .width(Length::Fill)
+-                                    .align_x(Alignment::Center),
++                                widget::container(
++                                    widget::text::title4(&user_data.full_name)
++                                        .class(theme::Text::Color(aero::TEXT_PRIMARY)),
++                                )
++                                .width(Length::Fill)
++                                .align_x(Alignment::Center),
+                             );
+                         }
+                     }
+@@ -865,6 +944,7 @@ impl App {
+                                 self.selected_username.username.as_str(),
+                             )
+                             .id(USERNAME_ID.clone())
++                            .style(aero::glass_text_input_class())
+                             .on_input(|input| Message::EnterUser(false, input))
+                             .on_submit(Message::Username),
+                         )
+@@ -897,6 +977,7 @@ impl App {
+                                         *secret,
+                                     )
+                                     .id(text_input_id)
++                                    .style(aero::glass_text_input_class())
+                                     .on_input(|input| {
+                                         common::Message::Prompt(
+                                             prompt.clone(),
+@@ -965,7 +1046,7 @@ impl App {
+             } else if let Some(error) = &self.common.error_opt {
+                 column = column.push(
+                     widget::text(error)
+-                        .class(theme::Text::Color(iced::Color::from_rgb(1.0, 0.0, 0.0))),
++                        .class(aero::error_text_class()),
+                 );
+                 if !self.common.caps_lock {
+                     column = column.push(widget::text(""));
+@@ -986,26 +1067,10 @@ impl App {
+             )
+         };
+ 
+-        let menu = widget::layer_container(
++        let menu = aero::glass_card(
+             iced::widget::row![left_element, right_element].align_y(Alignment::Start),
+-        )
+-        .layer(cosmic::cosmic_theme::Layer::Background)
+-        .padding(16)
+-        .class(cosmic::theme::Container::Custom(Box::new(
+-            |theme: &cosmic::Theme| {
+-                // Use background appearance as the base
+-                let mut appearance =
+-                    widget::container::Catalog::style(theme, &cosmic::theme::Container::Background);
+-                appearance.background = Some(iced::Background::Color(
+-                    // TODO if we can use popups instead of subsurfaces for the greeter and the lockscreen
+-                    // then we can allow transparency
+-                    theme.cosmic().background(theme.transparent).base.into(),
+-                ));
+-                appearance.border = iced::Border::default().rounded(16);
+-                appearance
+-            },
+-        )))
+-        .width(Length::Fixed(MAX_WIDTH));
++            Length::Fixed(MAX_WIDTH),
++        );
+         let menu = if let Some(t) = self.common.rectangle_tracker.as_ref() {
+             Element::from(t.container((id, false), menu))
+         } else {
+@@ -1031,18 +1096,15 @@ impl App {
+                 let remaining = DialogPage::remaining(instant).unwrap_or_default();
+                 popover
+                     .popup(
+-                        widget::dialog()
+-                            .title(fl!("restart-now"))
+-                            .icon(widget::icon::from_name("system-reboot-symbolic").size(64))
+-                            .body(fl!("restart-timeout", seconds = remaining.as_secs()))
+-                            .primary_action(
+-                                widget::button::suggested(fl!("restart"))
+-                                    .on_press(Message::DialogConfirm),
+-                            )
+-                            .secondary_action(
+-                                widget::button::standard(fl!("cancel"))
+-                                    .on_press(Message::DialogCancel),
+-                            ),
++                        aero::confirm_dialog(
++                            "system-reboot-symbolic",
++                            fl!("restart-now"),
++                            fl!("restart-timeout", seconds = remaining.as_secs()),
++                            fl!("restart"),
++                            fl!("cancel"),
++                            Message::DialogConfirm,
++                            Message::DialogCancel,
++                        ),
+                     )
+                     .into()
+             }
+@@ -1050,18 +1112,15 @@ impl App {
+                 let remaining = DialogPage::remaining(instant).unwrap_or_default();
+                 popover
+                     .popup(
+-                        widget::dialog()
+-                            .title(fl!("shutdown-now"))
+-                            .icon(widget::icon::from_name("system-shutdown-symbolic").size(64))
+-                            .body(fl!("shutdown-timeout", seconds = remaining.as_secs()))
+-                            .primary_action(
+-                                widget::button::suggested(fl!("shutdown"))
+-                                    .on_press(Message::DialogConfirm),
+-                            )
+-                            .secondary_action(
+-                                widget::button::standard(fl!("cancel"))
+-                                    .on_press(Message::DialogCancel),
+-                            ),
++                        aero::confirm_dialog(
++                            "system-shutdown-symbolic",
++                            fl!("shutdown-now"),
++                            fl!("shutdown-timeout", seconds = remaining.as_secs()),
++                            fl!("shutdown"),
++                            fl!("cancel"),
++                            Message::DialogConfirm,
++                            Message::DialogCancel,
++                        ),
+                     )
+                     .into()
+             }
+@@ -1335,7 +1394,12 @@ impl cosmic::Application for App {
+                             cosmic::surface::surface_task(app_layer_shell(
+                                 |_: &App| LiveSettings {
+                                     padding: None,
+-                                    corners: None,
++                                    corners: Some(cosmic::iced::runtime::platform_specific::wayland::CornerRadius {
++                                        top_left: crate::aero::CARD_CORNER_RADIUS,
++                                        top_right: crate::aero::CARD_CORNER_RADIUS,
++                                        bottom_right: crate::aero::CARD_CORNER_RADIUS,
++                                        bottom_left: crate::aero::CARD_CORNER_RADIUS,
++                                    }),
+                                     blur: Some(false),
+                                 },
+                                 move |_: &mut App| {
+diff --git a/src/lib.rs b/src/lib.rs
+index 91736b9..c046f32 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,6 +1,8 @@
+ // Copyright 2023 System76 <info@system76.com>
+ // SPDX-License-Identifier: GPL-3.0-only
+ 
++pub mod aero;
++pub mod aero_common;
+ pub mod greeter;
+ pub mod locker;
+ 
+diff --git a/src/locker.rs b/src/locker.rs
+index 23f538c..649d7b9 100644
+--- a/src/locker.rs
++++ b/src/locker.rs
+@@ -1,6 +1,8 @@
+ // Copyright 2023 System76 <info@system76.com>
+ // SPDX-License-Identifier: GPL-3.0-only
+ 
++use crate::aero;
++
+ use color_eyre::eyre::WrapErr;
+ use cosmic::app::{Core, Settings, Task};
+ use cosmic::cctk::wayland_protocols::xdg::shell::client::xdg_positioner::Gravity;
+@@ -397,23 +399,8 @@ impl App {
+ 
+                 let menu: widget::Container<'_, Message, cosmic::prelude::Theme> =
+                     widget::container(items)
+-                        .padding(1)
+-                        //TODO: move style to libcosmic
+-                        .class(theme::Container::custom(|theme| {
+-                            let cosmic = theme.cosmic();
+-                            let component = &cosmic.background(theme.transparent).component;
+-                            widget::container::Style {
+-                                icon_color: Some(component.on.into()),
+-                                text_color: Some(component.on.into()),
+-                                background: Some(Background::Color(component.base.into())),
+-                                border: Border {
+-                                    radius: 8.0.into(),
+-                                    width: 1.0,
+-                                    color: component.divider.into(),
+-                                },
+-                                ..Default::default()
+-                            }
+-                        }))
++                        .padding(4)
++                        .class(aero::dropdown_menu_class())
+                         .width(Length::Fixed(240.0));
+ 
+                 if let Some(t) = self.common.rectangle_tracker.as_ref() {
+@@ -438,6 +425,10 @@ impl App {
+                         .center(),
+                     )
+                     .padding(12.0)
++                    .class(aero::glass_button_class(
++                        matches!(self.dropdown_opt, Some(Dropdown::Keyboard)),
++                        false,
++                    ))
+                     .on_press(Message::DropdownToggle(Dropdown::Keyboard)),
+                 )
+                 .max_width(80),
+@@ -479,9 +470,15 @@ impl App {
+             ];
+             if cfg!(feature = "logind") && self.flags.logind_available {
+                 button_row = button_row.push(widget::tooltip(
+-                    widget::button::custom(widget::icon::from_name("system-suspend-symbolic"))
+-                        .padding(12.0)
+-                        .on_press(Message::Suspend),
++                    widget::button::custom(
++                        widget::icon::from_name("system-suspend-symbolic")
++                            .symbolic(true)
++                            .icon()
++                            .class(aero::glass_svg_class()),
++                    )
++                    .padding(12.0)
++                    .class(aero::glass_button_class(false, false))
++                    .on_press(Message::Suspend),
+                     widget::text(fl!("suspend")),
+                     widget::tooltip::Position::Top,
+                 ));
+@@ -490,9 +487,9 @@ impl App {
+ 
+             widget::container(iced::widget::column![
+                 date_time_column,
+-                widget::divider::horizontal::default().width(Length::Fixed(menu_width / 2. - 16.)),
++                aero::etched_divider(menu_width / 2. - 16.),
+                 status_row,
+-                widget::divider::horizontal::default().width(Length::Fixed(menu_width / 2. - 16.)),
++                aero::etched_divider(menu_width / 2. - 16.),
+                 button_row,
+             ])
+             .align_x(Alignment::Start)
+@@ -516,15 +513,10 @@ impl App {
+             // Display user icon or empty transparent box
+             if let Some(icon_handle) = &self.flags.user_icon {
+                 column = column.push(
+-                    widget::container(
+-                        widget::image(icon_handle)
+-                            .width(Length::Fixed(78.0))
+-                            .height(Length::Fixed(78.0))
+-                            .content_fit(iced::ContentFit::Fill),
+-                    )
++                    widget::container(crate::aero::user_avatar(icon_handle.clone(), 78.0))
+                     .padding(0.0)
+                     .width(Length::Fill)
+-                    .height(Length::Fixed(78.0))
++                    .height(Length::Fixed(96.0))
+                     .align_x(Alignment::Center),
+                 );
+             } else {
+@@ -539,9 +531,12 @@ impl App {
+             }
+ 
+             column = column.push(
+-                widget::container(widget::text::title4(&self.flags.user_data.full_name))
+-                    .width(Length::Fill)
+-                    .align_x(Alignment::Center),
++                widget::container(
++                    widget::text::title4(&self.flags.user_data.full_name)
++                        .class(theme::Text::Color(aero::TEXT_PRIMARY)),
++                )
++                .width(Length::Fill)
++                .align_x(Alignment::Center),
+             );
+ 
+             if let Some((prompt, secret, value_opt)) = &self.common.prompt_opt {
+@@ -568,7 +563,8 @@ impl App {
+                             ),
+                             *secret,
+                         )
+-                        .id(text_input_id);
++                        .id(text_input_id)
++                        .style(aero::glass_text_input_class());
+ 
+                         // Don't allow input when authenticating
+                         if !self.authenticating {
+@@ -627,24 +623,10 @@ impl App {
+                 .align_x(Alignment::Center)
+                 .width(Length::Fill)
+         };
+-        let menu = widget::layer_container(
++        let menu = aero::glass_card(
+             iced::widget::row![left_element, right_element].align_y(Alignment::Start),
+-        )
+-        .layer(cosmic::cosmic_theme::Layer::Background)
+-        .padding(16)
+-        .class(cosmic::theme::Container::Custom(Box::new(
+-            |theme: &cosmic::Theme| {
+-                // Use background appearance as the base
+-                let mut appearance =
+-                    widget::container::Catalog::style(theme, &cosmic::theme::Container::Background);
+-                let c: iced::Color = theme.cosmic().background(theme.transparent).base.into();
+-                appearance.background = Some(iced::Background::Color(c));
+-                appearance.border = iced::Border::default().rounded(16.0);
+-                appearance
+-            },
+-        )))
+-        .width(Length::Fill)
+-        .height(Length::Shrink);
++            Length::Fill,
++        );
+         let menu = if let Some(t) = self.common.rectangle_tracker.as_ref() {
+             Element::from(t.container((surface_id, false), menu))
+         } else {
+@@ -853,7 +835,12 @@ impl cosmic::Application for App {
+                                 cosmic::surface::action::lock(
+                                     || LiveSettings {
+                                         padding: None,
+-                                        corners: None,
++                                        corners: Some(cosmic::iced::runtime::platform_specific::wayland::CornerRadius {
++                                        top_left: crate::aero::CARD_CORNER_RADIUS,
++                                        top_right: crate::aero::CARD_CORNER_RADIUS,
++                                        bottom_right: crate::aero::CARD_CORNER_RADIUS,
++                                        bottom_left: crate::aero::CARD_CORNER_RADIUS,
++                                    }),
+                                         blur: Some(false),
+                                     },
+                                     surface_id,
+@@ -1009,7 +996,12 @@ impl cosmic::Application for App {
+                             cosmic::surface::action::lock(
+                                 || LiveSettings {
+                                     padding: None,
+-                                    corners: None,
++                                    corners: Some(cosmic::iced::runtime::platform_specific::wayland::CornerRadius {
++                                        top_left: crate::aero::CARD_CORNER_RADIUS,
++                                        top_right: crate::aero::CARD_CORNER_RADIUS,
++                                        bottom_right: crate::aero::CARD_CORNER_RADIUS,
++                                        bottom_left: crate::aero::CARD_CORNER_RADIUS,
++                                    }),
+                                     blur: Some(false),
+                                 },
+                                 *surface_id,
+diff --git a/src/time.rs b/src/time.rs
+index 7f62a41..36508fd 100644
+--- a/src/time.rs
++++ b/src/time.rs
+@@ -99,11 +99,11 @@ impl Time {
+             column::with_capacity(2)
+                 .padding(16.)
+                 .spacing(12.0)
+-                .push(text::title2(self.format_date()).class(style::Text::Accent))
++                .push(text::title2(self.format_date()).class(style::Text::Color(crate::aero::TEXT_SECONDARY)))
+                 .push(
+                     text(self.format_time(military_time))
+                         .size(if military_time { 112. } else { 75. })
+-                        .class(style::Text::Accent),
++                        .class(style::Text::Color(crate::aero::TEXT_PRIMARY)),
+                 ),
+         )
+     }

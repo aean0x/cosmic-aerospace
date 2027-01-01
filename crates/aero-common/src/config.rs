@@ -48,7 +48,7 @@ mod tests {
     use super::*;
     #[test]
     fn parses_follow_cosmic_accent_from_full_aero_glass_ron() {
-        let full = r#"(enabled: true, follow_cosmic_accent: false, hue: 210.0, saturation: 54.0, brightness: 98.8, intensity: 107, reflection_intensity: 50, translate_reflection: true, enable_corner_glow: true, opaque_maximized: false, enable_transparency: true, basic_colorization: false, noise: 0.015, reflection_path: "/tmp/reflection.png", corner_glow_active_path: "/tmp/active.png", corner_glow_inactive_path: "/tmp/inactive.png")"#;
+        let full = r#"(enabled: true, follow_cosmic_accent: false, hue: 210.0, saturation: 54.0, brightness: 98.8, intensity: 75, reflection_intensity: 35, translate_reflection: true, enable_corner_glow: true, opaque_maximized: false, enable_transparency: true, basic_colorization: false, noise: 0.015, reflection_path: "/tmp/reflection.png", corner_glow_active_path: "/tmp/active.png", corner_glow_inactive_path: "/tmp/inactive.png")"#;
         assert_eq!((parse_follow_cosmic_accent_ron(full), parse_follow_cosmic_accent_ron("(enabled: true, follow_cosmic_accent: true)"), parse_follow_cosmic_accent_ron("(enabled: true)")), (Some(false), Some(true), Some(true)));
     }
     #[test]

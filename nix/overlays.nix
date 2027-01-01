@@ -42,6 +42,12 @@ in
     patches = (old.patches or [ ]) ++ componentPatches "cosmic-panel";
   });
 
+  cosmic-greeter = prev.cosmic-greeter.overrideAttrs (old: {
+    doCheck = false; separateDebugInfo = false;
+    patches = (old.patches or [ ]) ++ componentPatches "cosmic-greeter";
+    postPatch = (old.postPatch or "") + patches.copyGreeterAeroCommon "src";
+  });
+
   cosmic-notifications = prev.cosmic-notifications.overrideAttrs (old: {
     doCheck = false; separateDebugInfo = false;
     patches = (old.patches or [ ]) ++ componentPatches "cosmic-notifications";

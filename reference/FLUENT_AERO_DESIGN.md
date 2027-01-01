@@ -29,6 +29,7 @@ Source: [Color in Windows](https://learn.microsoft.com/en-us/windows/apps/design
 
 - Depth, in both light and dark modes: darker = recessed background; lighter/brighter = elevated interactive surface.
 - Derive the accent ramp (`Light1/2/3`, `Dark1/2/3`) from the live COSMIC theme accent. Never hardcode blue.
+- Patched clients (greeter, panel, workspaces) use the same rule: bevel alphas, popup radius, destructive/warning text, and accent shades come from `crates/aero-common` or the live COSMIC theme, never a private copy or RGB literal.
 - Aero tilt for Fluent/GTK/Qt surfaces: a crisp 1 px specular inner highlight on the top edge plus a subtle 1 px dark outer stroke, with cool-neutral layer fills.
 
 ## Typography and motion
