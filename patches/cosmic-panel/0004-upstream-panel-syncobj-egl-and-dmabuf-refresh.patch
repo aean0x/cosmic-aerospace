@@ -1,8 +1,8 @@
 diff --git a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/space/panel_space.rs
-index 60f6d54..34c4c44 100644
+index 201d7e2..af9af12 100644
 --- a/cosmic-panel-bin/src/space/panel_space.rs
 +++ b/cosmic-panel-bin/src/space/panel_space.rs
-@@ -1450,15 +1450,22 @@ impl PanelSpace {
+@@ -1451,15 +1451,22 @@ impl PanelSpace {
                              // force update of the margin
                              self.set_additional_gap(additional_gap);
                          }
@@ -32,7 +32,7 @@ index 60f6d54..34c4c44 100644
                              )
                          };
                          let new_egl_display = if let Some(renderer) = renderer.as_ref() {
-@@ -1467,13 +1474,16 @@ impl PanelSpace {
+@@ -1468,13 +1475,16 @@ impl PanelSpace {
                              let client_egl_display = ClientEglDisplay {
                                  display: self.c_display.as_ref().unwrap().clone(),
                              };
@@ -53,7 +53,7 @@ index 60f6d54..34c4c44 100644
                              &new_egl_display,
                              GlAttributes {
                                  version: (2, 0),
-@@ -1482,8 +1492,13 @@ impl PanelSpace {
+@@ -1483,8 +1493,13 @@ impl PanelSpace {
                                  vsync: false,
                              },
                              PixelFormatRequirements::_8_bit(),
@@ -69,7 +69,7 @@ index 60f6d54..34c4c44 100644
  
                          let mut new_renderer = if let Some(renderer) = renderer.take() {
                              renderer
-@@ -1492,26 +1507,42 @@ impl PanelSpace {
+@@ -1493,26 +1508,42 @@ impl PanelSpace {
                                  _ = egl_context.make_current();
  
                                  let capabilities =
@@ -124,7 +124,7 @@ index 60f6d54..34c4c44 100644
                          };
                          _ = unsafe {
                              new_renderer.egl_context().make_current_with_surface(&egl_surface)
-@@ -1547,7 +1578,12 @@ impl PanelSpace {
+@@ -1548,7 +1579,12 @@ impl PanelSpace {
                          // draw below 20px keep the published size in lockstep
                          // with that.
                          if dim.w > 20 && dim.h > 20 {
@@ -138,7 +138,7 @@ index 60f6d54..34c4c44 100644
                              if let Some(viewport) = self.layer_viewport.as_ref() {
                                  viewport.set_destination(dim.w.max(1), dim.h.max(1));
                              }
-@@ -1564,8 +1600,33 @@ impl PanelSpace {
+@@ -1565,8 +1601,33 @@ impl PanelSpace {
                  SpaceEvent::Quit => (),
              },
              None => {
@@ -172,7 +172,7 @@ index 60f6d54..34c4c44 100644
                  if w != 0 {
                      width = w as i32;
                      if self.config.is_horizontal() {
-@@ -1608,7 +1669,12 @@ impl PanelSpace {
+@@ -1609,7 +1670,12 @@ impl PanelSpace {
                      // See note in the other resize branch (never publish a
                      // degenerate intermediate size)
                      if dim.w > 20 && dim.h > 20 {
@@ -186,7 +186,7 @@ index 60f6d54..34c4c44 100644
                          if let Some(viewport) = self.layer_viewport.as_ref() {
                              viewport.set_destination(dim.w, dim.h);
                          }
-@@ -2109,21 +2175,29 @@ impl PanelSpace {
+@@ -2110,21 +2176,29 @@ impl PanelSpace {
  
              c_surface.commit();
  

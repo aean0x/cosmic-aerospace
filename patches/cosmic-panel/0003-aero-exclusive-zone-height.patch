@@ -1,8 +1,8 @@
 diff --git a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/space/panel_space.rs
-index 7e18eb6..60f6d54 100644
+index 7e18eb6..201d7e2 100644
 --- a/cosmic-panel-bin/src/space/panel_space.rs
 +++ b/cosmic-panel-bin/src/space/panel_space.rs
-@@ -785,6 +785,25 @@ impl PanelSpace {
+@@ -785,6 +785,31 @@ impl PanelSpace {
          }
      }
  
@@ -19,7 +19,13 @@ index 7e18eb6..60f6d54 100644
 +    /// crosswise unit as the rendered layer surface.
 +    fn apply_exclusive_zone(&self, layer: &LayerSurface, crosswise: i32, reserve: bool) {
 +        if reserve {
-+            layer.set_exclusive_zone(crosswise.max(1));
++            let exclusive_zone = crosswise.max(1);
++            layer.set_exclusive_zone(exclusive_zone);
++            info!(
++                "panel crosswise exclusive_zone={} rendered_crosswise={}",
++                exclusive_zone,
++                self.rendered_crosswise()
++            );
 +        } else {
 +            layer.set_exclusive_zone(-1);
 +        }
@@ -28,7 +34,7 @@ index 7e18eb6..60f6d54 100644
      pub fn id(&self) -> String {
          let id = format!(
              "panel-{}-{}-{}",
-@@ -986,27 +1005,19 @@ impl PanelSpace {
+@@ -986,27 +1011,19 @@ impl PanelSpace {
                          prev_margin,
                      }
                  } else {
@@ -59,7 +65,7 @@ index 7e18eb6..60f6d54 100644
  
                              self.anchor_gap = cur_pix;
                          }
-@@ -1050,19 +1061,13 @@ impl PanelSpace {
+@@ -1050,19 +1067,13 @@ impl PanelSpace {
                          prev_margin,
                      }
                  } else {
@@ -81,7 +87,7 @@ index 7e18eb6..60f6d54 100644
  
                          self.anchor_gap = 0;
                          self.visibility = Visibility::Visible;
-@@ -1074,9 +1079,7 @@ impl PanelSpace {
+@@ -1074,9 +1085,7 @@ impl PanelSpace {
                          );
                      } else {
                          if prev_margin != cur_pix {
@@ -92,7 +98,7 @@ index 7e18eb6..60f6d54 100644
  
                              self.anchor_gap = cur_pix;
                          }
-@@ -1110,8 +1113,7 @@ impl PanelSpace {
+@@ -1110,8 +1119,7 @@ impl PanelSpace {
              self.transitioning = true;
              self.is_dirty = true;
              self.needs_layout = true;
@@ -102,7 +108,7 @@ index 7e18eb6..60f6d54 100644
  
              self.anchor_gap = 0;
              self.visibility = Visibility::Visible;
-@@ -1308,18 +1310,24 @@ impl PanelSpace {
+@@ -1308,18 +1316,19 @@ impl PanelSpace {
                  {
                      let width: u32 = size.w.try_into().unwrap();
                      let height: u32 = size.h.try_into().unwrap();
@@ -120,11 +126,6 @@ index 7e18eb6..60f6d54 100644
 -                        PanelAnchor::Top | PanelAnchor::Bottom => height,
 -                    };
 +                    let list_thickness = self.rendered_crosswise();
-+                    info!(
-+                        "panel crosswise exclusive_zone={} rendered_crosswise={}",
-+                        list_thickness,
-+                        self.rendered_crosswise()
-+                    );
  
                      if !self.config.autohide_enabled() && self.config.exclusive_zone() {
 -                        self.layer.as_ref().unwrap().set_exclusive_zone(list_thickness as i32);
@@ -132,7 +133,7 @@ index 7e18eb6..60f6d54 100644
                          if self.config.get_effective_anchor_gap() > 0 {
                              Self::set_margin(
                                  self.config.anchor,
-@@ -1332,9 +1340,7 @@ impl PanelSpace {
+@@ -1332,9 +1341,7 @@ impl PanelSpace {
                      } else if self.config.autohide_enabled()
                          && matches!(self.visibility, Visibility::Hidden)
                      {
@@ -143,7 +144,7 @@ index 7e18eb6..60f6d54 100644
                          Self::set_margin(
                              self.config.anchor,
                              self.config.get_margin() as i32,
-@@ -1565,12 +1571,16 @@ impl PanelSpace {
+@@ -1565,12 +1572,16 @@ impl PanelSpace {
                      if self.config.is_horizontal() {
                          self.suggested_length.replace(w);
                      }
@@ -160,7 +161,7 @@ index 7e18eb6..60f6d54 100644
                  }
                  if width == 0 {
                      width = 1;
-@@ -1580,7 +1590,16 @@ impl PanelSpace {
+@@ -1580,7 +1591,16 @@ impl PanelSpace {
                  }
                  let dim = self.constrain_dim((width, height).into(), Some(self.gap() as u32));
  
@@ -178,7 +179,7 @@ index 7e18eb6..60f6d54 100644
                      (renderer.as_mut(), self.egl_surface.as_mut())
                  {
                      _ = unsafe { renderer.egl_context().make_current_with_surface(egl_surface) };
-@@ -1603,6 +1622,13 @@ impl PanelSpace {
+@@ -1603,6 +1623,13 @@ impl PanelSpace {
                  ));
              },
          }
@@ -192,7 +193,7 @@ index 7e18eb6..60f6d54 100644
      }
  
      pub fn is_dark(&self, system_is_dark: bool) -> bool {
-@@ -1796,16 +1822,7 @@ impl PanelSpace {
+@@ -1796,16 +1823,7 @@ impl PanelSpace {
          if config.exclusive_zone != self.config.exclusive_zone
              && let Some(l) = self.layer.as_ref()
          {
@@ -210,7 +211,7 @@ index 7e18eb6..60f6d54 100644
              needs_commit = true;
          }
  
-@@ -1814,15 +1831,12 @@ impl PanelSpace {
+@@ -1814,15 +1832,12 @@ impl PanelSpace {
                  let margin = config.get_effective_anchor_gap() as i32;
                  Self::set_margin(config.anchor, margin, self.additional_gap, l);
                  self.anchor_gap = 0;
