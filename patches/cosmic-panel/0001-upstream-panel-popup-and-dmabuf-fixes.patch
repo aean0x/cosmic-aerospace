@@ -359,7 +359,7 @@ index 80584db..441a565 100644
  use smithay::wayland::fractional_scale::with_fractional_scale;
  use tracing::{error, info};
 
-@@ -138,14 +139,38 @@ impl GlobalState {
+@@ -138,14 +139,46 @@ impl GlobalState {
  impl GlobalState {
      /// bind the display for the space
      pub fn bind_display(&mut self, dh: &DisplayHandle) {
@@ -367,37 +367,53 @@ index 80584db..441a565 100644
 +            return;
 +        }
          if let Some(renderer) = self.space.renderer() {
-             let res = renderer.bind_wl_display(dh);
-             if let Err(err) = res {
-                 error!("{:?}", err);
-             } else {
-                 let dmabuf_formats = renderer.dmabuf_formats().into_iter().collect_vec();
-+                let render_node =
-+                    EGLDevice::device_for_display(renderer.egl_context().display())
-+                        .and_then(|device| device.try_get_render_node())
-+                        .ok()
-+                        .flatten();
-                 let mut state = DmabufState::new();
+-            let res = renderer.bind_wl_display(dh);
+-            if let Err(err) = res {
+-                error!("{:?}", err);
+-            } else {
+-                let dmabuf_formats = renderer.dmabuf_formats().into_iter().collect_vec();
+-                let mut state = DmabufState::new();
 -                let global = state.create_global::<GlobalState>(dh, dmabuf_formats);
-+                let global = match render_node {
-+                    Some(node) => match DmabufFeedbackBuilder::new(
-+                        node.dev_id(),
-+                        dmabuf_formats.clone(),
-+                    )
-+                    .build()
-+                    {
-+                        Ok(feedback) => {
-+                            state.create_global_with_default_feedback::<GlobalState>(dh, &feedback)
-+                        }
-+                        Err(err) => {
-+                            error!("Failed to build dmabuf feedback: {:?}", err);
-+                            state.create_global::<GlobalState>(dh, dmabuf_formats)
-+                        }
-+                    },
-+                    _ => state.create_global::<GlobalState>(dh, dmabuf_formats),
-+                };
-                 self.server_state.dmabuf_state.replace((state, global));
-             }
+-                self.server_state.dmabuf_state.replace((state, global));
+-            }
++            // Legacy wl_drm (EGL_WL_bind_wayland_display) is absent on newer Mesa Wayland EGL
++            // drivers, while zwp_linux_dmabuf_v1 works directly via EGL dmabuf import.
++            if let Err(err) = renderer.bind_wl_display(dh) {
++                info!(
++                    "Legacy EGL_WL_bind_wayland_display unavailable ({:?}); advertising zwp_linux_dmabuf_v1 directly",
++                    err
++                );
++            }
++            let dmabuf_formats = renderer.dmabuf_formats().into_iter().collect_vec();
++            let render_node =
++                EGLDevice::device_for_display(renderer.egl_context().display())
++                    .and_then(|device| device.try_get_render_node())
++                    .ok()
++                    .flatten();
++            info!(
++                "Advertising zwp_linux_dmabuf_v1 ({} formats, render_node={:?})",
++                dmabuf_formats.len(),
++                render_node
++            );
++            let mut state = DmabufState::new();
++            let global = match render_node {
++                Some(node) => match DmabufFeedbackBuilder::new(
++                    node.dev_id(),
++                    dmabuf_formats.clone(),
++                )
++                .build()
++                {
++                    Ok(feedback) => {
++                        state.create_global_with_default_feedback::<GlobalState>(dh, &feedback)
++                    }
++                    Err(err) => {
++                        error!("Failed to build dmabuf feedback: {:?}", err);
++                        state.create_global::<GlobalState>(dh, dmabuf_formats)
++                    }
++                },
++                _ => state.create_global::<GlobalState>(dh, dmabuf_formats),
++            };
++            self.server_state.dmabuf_state.replace((state, global));
          }
 diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/space/popup.rs
 index 5840bb5..59661a3 100644
