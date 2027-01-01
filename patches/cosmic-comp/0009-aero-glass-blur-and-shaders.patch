@@ -2732,7 +2732,6 @@ index 0000000..80c3127
 +    }
 +}
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
-index b8a7935..aa75e81 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
 @@ -1,6 +1,9 @@
@@ -2746,7 +2745,7 @@ index b8a7935..aa75e81 100644
  };
  
  use glam::{Affine2, Mat3, Vec2};
-@@ -8,8 +11,8 @@ use smithay::{
+@@ -8,8 +11,8 @@
      backend::{
          allocator::Fourcc,
          renderer::{
@@ -2757,7 +2756,7 @@ index b8a7935..aa75e81 100644
              element::{Element, Id, Kind, RenderElement},
              gles::{
                  GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
-@@ -22,15 +25,30 @@ use smithay::{
+@@ -22,15 +25,30 @@
      utils::{
          Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform, user_data::UserDataMap,
      },
@@ -2790,22 +2789,23 @@ index b8a7935..aa75e81 100644
  pub static BLUR_DOWNSAMPLE_SHADER: &str = include_str!("../shaders/blur_downsample.frag");
  pub static BLUR_UPSAMPLE_SHADER: &str = include_str!("../shaders/blur_upsample.frag");
  
-@@ -83,6 +101,7 @@ static BLUR_PARAMS: LazyLock<Vec<BlurParameters>> = LazyLock::new(|| {
+@@ -83,6 +101,8 @@
  pub struct BlurShaders {
      down: GlesTexProgram,
      up: GlesTexProgram,
 +    pub is_software_gl: bool,
++    pub supports_fp16_fbo: bool,
  }
  
  impl BlurShaders {
-@@ -101,8 +120,33 @@ impl BlurShaders {
+@@ -101,8 +121,45 @@
                  UniformName::new("offset", UniformType::_1f),
              ],
          )?;
-+        let (gl_renderer, is_software_gl) = renderer
++        let (gl_renderer, is_software_gl, supports_fp16_fbo) = renderer
 +            .with_context(|gl| unsafe {
 +                let ptr = gl.GetString(ffi::RENDERER) as *const std::ffi::c_char;
-+                if ptr.is_null() {
++                let (raw, sw) = if ptr.is_null() {
 +                    (String::new(), false)
 +                } else {
 +                    let raw = std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
@@ -2814,9 +2814,20 @@ index b8a7935..aa75e81 100644
 +                        || lower.contains("softpipe")
 +                        || lower.contains("swrast");
 +                    (raw, sw)
-+                }
++                };
++                let ext_ptr = gl.GetString(ffi::EXTENSIONS) as *const std::ffi::c_char;
++                let has_fp16 = if sw || ext_ptr.is_null() {
++                    false
++                } else {
++                    let exts = std::ffi::CStr::from_ptr(ext_ptr).to_string_lossy();
++                    exts.split_ascii_whitespace().any(|e| {
++                        e == "GL_EXT_color_buffer_half_float"
++                            || e == "GL_EXT_color_buffer_float"
++                    })
++                };
++                (raw, sw, has_fp16)
 +            })
-+            .unwrap_or_else(|_| (String::new(), false));
++            .unwrap_or_else(|_| (String::new(), false, false));
 +        if is_software_gl {
 +            tracing::info!(
 +                renderer = %gl_renderer,
@@ -2829,11 +2840,12 @@ index b8a7935..aa75e81 100644
 +            up,
 +            down,
 +            is_software_gl,
++            supports_fp16_fbo,
 +        })
      }
  
      pub fn get<R: AsGlowRenderer>(renderer: &R) -> Self {
-@@ -115,8 +159,63 @@ impl BlurShaders {
+@@ -115,9 +172,64 @@
      }
  }
  
@@ -2878,8 +2890,8 @@ index b8a7935..aa75e81 100644
 +/// Marker inserted on the Superbar layer surface so its blur uses the shared glass gradient.
 +#[derive(Debug, Default)]
 +pub struct AeroPanelSurface;
-+
-+#[derive(Debug)]
+ 
+ #[derive(Debug)]
 +struct BlurTexturePair<T> {
 +    main: Option<T>,
 +    scratch: Option<T>,
@@ -2893,12 +2905,13 @@ index b8a7935..aa75e81 100644
 +        }
 +    }
 +}
- 
++
 +type BlurTexture<T> = Mutex<BlurTexturePair<T>>;
- #[derive(Debug)]
++#[derive(Debug)]
  pub struct BlurState {
      pub id: Id,
-@@ -126,6 +225,13 @@ pub struct BlurState {
+     pub renderer_id: Option<ContextId<GlesTexture>>,
+@@ -126,6 +238,13 @@
      pub passes: usize,
      pub region: Vec<Rectangle<i32, Logical>>,
      pub commit: CommitCounter,
@@ -2912,7 +2925,7 @@ index b8a7935..aa75e81 100644
  }
  
  unsafe impl Send for BlurState {}
-@@ -141,6 +247,13 @@ impl Default for BlurState {
+@@ -141,6 +260,13 @@
              passes: 0,
              region: Vec::new(),
              commit: CommitCounter::default(),
@@ -2926,7 +2939,7 @@ index b8a7935..aa75e81 100644
          }
      }
  }
-@@ -151,15 +264,46 @@ pub struct BlurElement {
+@@ -151,15 +277,46 @@
      src: Size<f64, Buffer>,
      extended_offset: Point<f64, Logical>,
      geometry: Rectangle<f64, Logical>,
@@ -2973,7 +2986,7 @@ index b8a7935..aa75e81 100644
      pub fn from_state<R: ImportAll + AsGlowRenderer>(
          renderer: &mut R,
          state: &mut BlurState,
-@@ -174,13 +318,39 @@ impl BlurElement {
+@@ -174,13 +331,39 @@
              renderer,
              state,
              geometry,
@@ -3013,7 +3026,7 @@ index b8a7935..aa75e81 100644
      pub fn from_surface<R: ImportAll + AsGlowRenderer>(
          renderer: &mut R,
          states: &SurfaceData,
-@@ -197,38 +367,101 @@ impl BlurElement {
+@@ -197,38 +380,101 @@
          let state = states
              .data_map
              .get_or_insert_threadsafe::<Mutex<BlurState>, _>(Default::default);
@@ -3025,7 +3038,7 @@ index b8a7935..aa75e81 100644
 +        let mut blur_geometry = geometry;
 +        let mut inset_region: Option<[Rectangle<i32, Logical>; 1]> = None;
 +        if region.len() == 1 {
-+            let local_bounds = Rectangle::from_size(geometry.size.to_i32_round());
++            let local_bounds = Rectangle::from_size(geometry.size.to_i32_ceil());
 +            if let Some(clamped) = region[0].intersection(local_bounds)
 +                && clamped != local_bounds
 +                && clamped.size.w > 0
@@ -3124,7 +3137,7 @@ index b8a7935..aa75e81 100644
          let geo_scale = {
              let Scale { x, y } = geo.size / extended_geo.size;
              Affine2::from_scale(Vec2::new(x as f32, y as f32)).inverse()
-@@ -242,48 +475,171 @@ impl BlurElement {
+@@ -242,48 +488,171 @@
          };
          let input_to_geo = Mat3::from(geo_scale * geo_translation);
  
@@ -3323,7 +3336,7 @@ index b8a7935..aa75e81 100644
          if dirty {
              state.commit.increment();
          }
-@@ -293,9 +649,20 @@ impl BlurElement {
+@@ -293,9 +662,20 @@
              commit: state.commit,
              src,
              geometry,
@@ -3331,7 +3344,7 @@ index b8a7935..aa75e81 100644
 +            full_window_geometry,
 +            window_phys_geo: full_window_phys_geo,
 +            capture_clip: (aero_ctx.is_panel_or_popup && aero_ctx.glass_gradient)
-+                .then(|| geo.to_i32_round()),
++                .then(|| geo.to_i32_up()),
 +            radii,
 +            input_to_geo,
              extended_offset,
@@ -3346,7 +3359,7 @@ index b8a7935..aa75e81 100644
              offset: state.offset,
              passes: state.passes,
              region: region
-@@ -353,7 +720,7 @@ impl Element for BlurElement {
+@@ -353,7 +733,7 @@
      }
  
      fn alpha(&self) -> f32 {
@@ -3355,12 +3368,12 @@ index b8a7935..aa75e81 100644
      }
  
      fn kind(&self) -> Kind {
-@@ -377,55 +744,147 @@ where
+@@ -377,55 +757,169 @@
          cache: &UserDataMap,
      ) -> Result<(), <R>::Error> {
          let transform = frame.transformation();
 -        let tex_size = self.src.to_i32_round();
-+        let raw_active: Size<i32, Buffer> = self.src.to_i32_round();
++        let raw_active: Size<i32, Buffer> = self.src.to_i32_ceil();
 +        let active_size = Size::<i32, Buffer>::from((raw_active.w.max(1), raw_active.h.max(1)));
          let glow_frame = <R as AsGlowRenderer>::glow_frame_mut(frame);
          let gles_frame = BorrowMut::<GlesFrame<'_, '_>>::borrow_mut(glow_frame);
@@ -3375,7 +3388,30 @@ index b8a7935..aa75e81 100644
 +                gl.GetIntegerv(ffi::VIEWPORT, viewport.as_mut_ptr());
 +                let mut scissor = [0i32; 4];
 +                gl.GetIntegerv(ffi::SCISSOR_BOX, scissor.as_mut_ptr());
-+                (fbo, viewport, scissor)
++                let scissor_enabled = gl.IsEnabled(ffi::SCISSOR_TEST) != 0;
++                let blend_enabled = gl.IsEnabled(ffi::BLEND) != 0;
++                let mut blend_src_rgb = ffi::ONE as i32;
++                let mut blend_dst_rgb = ffi::ONE_MINUS_SRC_ALPHA as i32;
++                let mut blend_src_alpha = ffi::ONE as i32;
++                let mut blend_dst_alpha = ffi::ONE_MINUS_SRC_ALPHA as i32;
++                let mut active_tex = ffi::TEXTURE0 as i32;
++                gl.GetIntegerv(ffi::BLEND_SRC_RGB, &mut blend_src_rgb);
++                gl.GetIntegerv(ffi::BLEND_DST_RGB, &mut blend_dst_rgb);
++                gl.GetIntegerv(ffi::BLEND_SRC_ALPHA, &mut blend_src_alpha);
++                gl.GetIntegerv(ffi::BLEND_DST_ALPHA, &mut blend_dst_alpha);
++                gl.GetIntegerv(ffi::ACTIVE_TEXTURE, &mut active_tex);
++                (
++                    fbo,
++                    viewport,
++                    scissor,
++                    scissor_enabled,
++                    blend_enabled,
++                    blend_src_rgb as u32,
++                    blend_dst_rgb as u32,
++                    blend_src_alpha as u32,
++                    blend_dst_alpha as u32,
++                    active_tex as u32,
++                )
 +            })
 +            .map_err(R::from_gles_error)?;
          let mut renderer = gles_frame.renderer();
@@ -3411,6 +3447,11 @@ index b8a7935..aa75e81 100644
 +            cap_size.h = cap_size.h.max(sz.h);
          }
 -        if texture_entry.is_none() {
+-            let gl_texture = renderer
+-                .as_mut()
+-                .create_buffer(Fourcc::Abgr8888, tex_size)
+-                .map_err(R::from_gles_error)?;
+-            *texture_entry = Some(R::tex_from_gl(&renderer.as_ref().context_id(), gl_texture));
 +        if let Some(sz) = existing_scratch {
 +            cap_size.w = cap_size.w.max(sz.w);
 +            cap_size.h = cap_size.h.max(sz.h);
@@ -3418,24 +3459,24 @@ index b8a7935..aa75e81 100644
 +        let needs_alloc = |existing: Option<Size<i32, Buffer>>| {
 +            existing.is_none_or(|sz| sz != cap_size)
 +        };
++        let create_blur_tex = |r: &mut GlesRenderer| -> Result<GlesTexture, GlesError> {
++            if self.scaling_shaders.supports_fp16_fbo {
++                if let Ok(tex) = r.create_buffer(Fourcc::Abgr16161616f, cap_size) {
++                    return Ok(tex);
++                }
++            }
++            r.create_buffer(Fourcc::Abgr8888, cap_size)
++        };
 +        let mut reallocated = false;
 +        if needs_alloc(existing_main) {
 +            pair.main.take();
-             let gl_texture = renderer
-                 .as_mut()
--                .create_buffer(Fourcc::Abgr8888, tex_size)
-+                .create_buffer(Fourcc::Abgr8888, cap_size)
-                 .map_err(R::from_gles_error)?;
--            *texture_entry = Some(R::tex_from_gl(&renderer.as_ref().context_id(), gl_texture));
++            let gl_texture = create_blur_tex(renderer.as_mut()).map_err(R::from_gles_error)?;
 +            pair.main = Some(R::tex_from_gl(&ctx_id, gl_texture));
 +            reallocated = true;
 +        }
 +        if needs_alloc(existing_scratch) {
 +            pair.scratch.take();
-+            let gl_texture = renderer
-+                .as_mut()
-+                .create_buffer(Fourcc::Abgr8888, cap_size)
-+                .map_err(R::from_gles_error)?;
++            let gl_texture = create_blur_tex(renderer.as_mut()).map_err(R::from_gles_error)?;
 +            pair.scratch = Some(R::tex_from_gl(&ctx_id, gl_texture));
 +            reallocated = true;
          }
@@ -3475,61 +3516,68 @@ index b8a7935..aa75e81 100644
 -        let sync = blit_from_active_fb(gles_frame, src, dst, transform, &mut texture)
 -            .map_err(R::from_gles_error)?;
 -        gles_frame.wait(&sync).map_err(R::from_gles_error)?;
+-
+-        let mut textures = [&mut texture, &mut off_texture];
+-        render_blur(
+-            gles_frame.renderer().as_mut(),
+-            &self.scaling_shaders,
+-            &mut textures,
+-            self.offset,
+-            self.passes,
+-        )
+-        .map_err(R::from_gles_error)?;
 +        let guard_pad = (self.offset.ceil() as i32 * 2 + 4).max(8);
 +        // Same GL context: commands stay ordered, so no CPU fence wait is required.
-+        let _ = blit_from_active_fb(
-+            gles_frame,
-+            src,
-+            dst,
-+            transform,
-+            &mut texture,
-+            active_size,
-+            guard_pad,
-+            self.capture_clip,
-+        )
-+        .map_err(R::from_gles_error)?;
- 
-         let mut textures = [&mut texture, &mut off_texture];
-         render_blur(
-             gles_frame.renderer().as_mut(),
-             &self.scaling_shaders,
-             &mut textures,
-+            active_size,
-             self.offset,
-             self.passes,
-         )
-         .map_err(R::from_gles_error)?;
-+        // `render_blur` leaves a texture target and EGL_NO_SURFACE current. Use a no-op
-+        // one-pixel blit into the scratch texture to rebind the outer target through
-+        // Smithay (it restores the real EGL surface and framebuffer binding).
-+        let mut restore_target = {
-+            let mut renderer = gles_frame.renderer();
-+            renderer
-+                .as_mut()
-+                .bind(&mut off_texture)
-+                .map_err(R::from_gles_error)?
-+        };
-+        let _ = gles_frame.blit_to(
-+            &mut restore_target,
-+            Rectangle::new(Point::from((0, 0)), Size::from((1, 1))),
-+            Rectangle::new(Point::from((0, 0)), Size::from((1, 1))),
-+            TextureFilter::Nearest,
-+        );
-+        drop(restore_target);
-+        gles_frame
-+            .with_context(|gl| unsafe {
-+                gl.BindFramebuffer(ffi::FRAMEBUFFER, saved_gl.0 as u32);
-+                gl.Viewport(saved_gl.1[0], saved_gl.1[1], saved_gl.1[2], saved_gl.1[3]);
-+                gl.Scissor(saved_gl.2[0], saved_gl.2[1], saved_gl.2[2], saved_gl.2[3]);
++        let blur_res: Result<(), GlesError> = (|| {
++            let _ = blit_from_active_fb(
++                gles_frame,
++                src,
++                dst,
++                transform,
++                &mut texture,
++                active_size,
++                guard_pad,
++                self.capture_clip,
++            )?;
++            let mut textures = [&mut texture, &mut off_texture];
++            render_blur(
++                gles_frame.renderer().as_mut(),
++                &self.scaling_shaders,
++                &mut textures,
++                active_size,
++                self.offset,
++                self.passes,
++            )
++        })();
++
++        // Always rebind the outer EGL surface/FBO and restore saved GL state,
++        // even if offscreen blit or blur failed.
++        let rebind_res = gles_frame.rebind_target();
++        let restore_res = gles_frame.with_context(|gl| unsafe {
++            gl.BindFramebuffer(ffi::FRAMEBUFFER, saved_gl.0 as u32);
++            gl.Viewport(saved_gl.1[0], saved_gl.1[1], saved_gl.1[2], saved_gl.1[3]);
++            gl.Scissor(saved_gl.2[0], saved_gl.2[1], saved_gl.2[2], saved_gl.2[3]);
++            if saved_gl.3 {
 +                gl.Enable(ffi::SCISSOR_TEST);
++            } else {
++                gl.Disable(ffi::SCISSOR_TEST);
++            }
++            if saved_gl.4 {
 +                gl.Enable(ffi::BLEND);
-+                gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
-+            })
-+            .map_err(R::from_gles_error)?;
++            } else {
++                gl.Disable(ffi::BLEND);
++            }
++            gl.BlendFuncSeparate(saved_gl.5, saved_gl.6, saved_gl.7, saved_gl.8);
++            gl.ActiveTexture(saved_gl.9);
++        });
++
++        blur_res.map_err(R::from_gles_error)?;
++        rebind_res.map_err(R::from_gles_error)?;
++        restore_res.map_err(R::from_gles_error)?;
  
          Ok(())
      }
-@@ -460,21 +919,195 @@ where
+@@ -460,21 +954,195 @@
              return Err(R::from_gles_error(GlesError::BlitError));
          };
          let texture_ref = texture.lock().unwrap();
@@ -3732,7 +3780,7 @@ index b8a7935..aa75e81 100644
          }
          Ok(())
      }
-@@ -486,25 +1119,29 @@ fn blit_from_active_fb(
+@@ -486,25 +1154,29 @@
      dst: Rectangle<i32, Physical>,
      transform: Transform,
      to_texture: &mut GlesTexture,
@@ -3777,7 +3825,7 @@ index b8a7935..aa75e81 100644
          // We need to copy to a temporary texture to do an actual
          // render pass with `render_texture_from_to` to do the rotation.
          // dst is in screen space, but we just want to do a 1:1 copy in
-@@ -536,7 +1173,7 @@ fn blit_from_active_fb(
+@@ -536,7 +1208,7 @@
          let mut renderer = frame.renderer();
          let mut frame = renderer
              .as_mut()
@@ -3786,7 +3834,7 @@ index b8a7935..aa75e81 100644
          frame.wait(&sync)?;
          Frame::render_texture_from_to(
              &mut frame,
-@@ -553,16 +1190,140 @@ fn blit_from_active_fb(
+@@ -553,16 +1225,140 @@
          std::mem::drop(tmp_texture);
          frame.finish()
      } else {
@@ -3936,7 +3984,7 @@ index b8a7935..aa75e81 100644
      }
  }
  
-@@ -570,47 +1331,43 @@ fn render_blur(
+@@ -570,47 +1366,43 @@
      renderer: &mut GlesRenderer,
      shaders: &BlurShaders,
      textures: &mut [&mut GlesTexture; 2],
@@ -4011,7 +4059,7 @@ index b8a7935..aa75e81 100644
          frame.render_texture_from_to(
              src_tex,
              Rectangle::from_size(adjusted_tex_size.to_f64()),
-@@ -622,58 +1379,41 @@ fn render_blur(
+@@ -622,58 +1414,41 @@
              Some(&shaders.down),
              &[
                  Uniform::new("half_pixel", half_pixel),
@@ -4091,7 +4139,7 @@ index b8a7935..aa75e81 100644
          frame.render_texture_from_to(
              src_tex,
              Rectangle::from_size(adjusted_tex_size.to_f64()),
-@@ -685,16 +1425,11 @@ fn render_blur(
+@@ -685,16 +1460,11 @@
              Some(&shaders.up),
              &[
                  Uniform::new("half_pixel", half_pixel),

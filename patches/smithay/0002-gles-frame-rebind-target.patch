@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aean <3682177+aean0x@users.noreply.github.com>
+Date: Thu, 1 Jan 2027 13:40:00 +0100
+Subject: [PATCH] smithay: expose GlesFrame::rebind_target for offscreen FBO callers
+
+After rendering into temporary offscreen FBOs inside a GlesFrame, callers
+need to make the outer frame's EGLSurface and framebuffer current again
+without issuing a dummy 1x1 blit_to(). Expose GlesFrame::rebind_target().
+---
+diff -ruN a/src/backend/renderer/gles/mod.rs b/src/backend/renderer/gles/mod.rs
+--- a/src/backend/renderer/gles/mod.rs	2027-01-01 13:35:09.599392746 +0100
++++ b/src/backend/renderer/gles/mod.rs	2027-01-01 13:35:09.602668787 +0100
+@@ -2192,6 +2192,14 @@
+     /// your changes don't interfere with the renderer's behavior.
+     /// Doing otherwise can lead to rendering errors while using other functions of this renderer.
+     #[instrument(level = "trace", parent = &self.span, skip_all)]
++    /// Re-bind this frame's EGL surface and framebuffer after offscreen FBO rendering.
++    pub fn rebind_target(&mut self) -> Result<(), GlesError> {
++        self.target
++            .0
++            .make_current(&self.renderer.gl, &self.renderer.egl)?;
++        Ok(())
++    }
++
+     pub fn with_context<F, R>(&mut self, func: F) -> Result<R, GlesError>
+     where
+         F: FnOnce(&ffi::Gles2) -> R,

@@ -1,6 +1,6 @@
 # Upstream Patch Ledger
 
-Canonical ledger of all 27 upstream patches declared in `packaging/patches.toml` (applied via `nix/overlays.nix`, `nix/pkgs/aero-applets.nix`, and `packaging/build_inside.py`). For patch upkeep rules see [`patches/AGENTS.md`](patches/AGENTS.md); for exact line/hunk counts, fragility ratings, and ranked retirement impact see [`reference/patch-surface.md`](reference/patch-surface.md).
+Canonical ledger of all 28 upstream patches declared in `packaging/patches.toml` (applied via `nix/overlays.nix`, `nix/pkgs/aero-applets.nix`, and `packaging/build_inside.py`). For patch upkeep rules see [`patches/AGENTS.md`](patches/AGENTS.md); for exact line/hunk counts, fragility ratings, and ranked retirement impact see [`reference/patch-surface.md`](reference/patch-surface.md).
 
 ## Framing upstream proposals
 
@@ -8,7 +8,7 @@ Canonical ledger of all 27 upstream patches declared in `packaging/patches.toml`
 - **Submit `000*-upstream-*` patches directly as-is:** they carry zero Aero code or forward references and compile standalone against stock upstream.
 - **Drop patches on merge:** when upstream lands a fix or extension point, delete the patch file and remove it from `packaging/patches.toml`, this ledger, and `reference/patch-surface.md` in one commit.
 
-## Patch ledger (27 patches)
+## Patch ledger (28 patches)
 
 | Patch | Target | Purpose | Category | Upstream path | Difficulty |
 | --- | --- | --- | --- | --- | --- |
@@ -25,6 +25,7 @@ Canonical ledger of all 27 upstream patches declared in `packaging/patches.toml`
 | [cosmic-comp/0011-aero-window-animations-and-minimize.patch](patches/cosmic-comp/0011-aero-window-animations-and-minimize.patch) | `cosmic-comp` | Open/close/minimize/unminimize curves, taskbar minimize-origin IPC, and animated glass snap preview. | Extension point | Propose configurable window animation presets and panel-relative `minimize_rectangle` composition. | med |
 | [cosmic-comp/0012-aero-peek.patch](patches/cosmic-comp/0012-aero-peek.patch) | `cosmic-comp` | Unix socket IPC (`aero-peek.sock`) and 180 ms state machine ghosting non-target windows into wireframe glass sheets. | Extension point | Propose a generic `cosmic-toplevel-peek` Wayland protocol extension. | med |
 | [smithay/0001-output-logical-size-ceil.patch](patches/smithay/0001-output-logical-size-ceil.patch) | `smithay` (vendored) | Use `.to_i32_ceil()` for fractional logical output sizes in `layer.rs` and `xdg.rs`. | Bug fix | Direct PR to `Smithay/smithay`. | low |
+| [smithay/0002-gles-frame-rebind-target.patch](patches/smithay/0002-gles-frame-rebind-target.patch) | `smithay` | Expose `GlesFrame::rebind_target()` so offscreen FBO callers rebind the outer EGL surface and FBO without a dummy 1x1 `blit_to()`. | API fix | Direct PR to `Smithay/smithay`. | low |
 | [cosmic-panel/0001-upstream-panel-popup-and-dmabuf-fixes.patch](patches/cosmic-panel/0001-upstream-panel-popup-and-dmabuf-fixes.patch) | `cosmic-panel` | Five generic fixes: inverted `blur_hook` + `unset_blur_region`, decoupled `dirty_popup` + frame-0 skip, dmabuf v4 default feedback, popup focus preservation, and popup EGL surface recreation. | Bug fix | Submit as 5 small PRs to `pop-os/cosmic-panel`. | med |
 | [cosmic-panel/0002-aero-superbar-and-tray-framing.patch](patches/cosmic-panel/0002-aero-superbar-and-tray-framing.patch) | `cosmic-panel` | Transparent glass bar fill, 2 px edge bevel, horizontal maximize guards, narrow tray cells, per-cell hover framing, Start self-glass corner-radius marker before `get_popup`, and shortcut grab forwarding. | Extension point | Propose transparent glass pass-through, edge bevel tokens, tray hover hooks, and compositor-delegated popup framing. | med |
 | [cosmic-panel/0003-aero-exclusive-zone-height.patch](patches/cosmic-panel/0003-aero-exclusive-zone-height.patch) | `cosmic-panel` | Derive the layer-shell exclusive zone from the rendered panel crosswise size through one helper. | Bug fix | Direct PR to `pop-os/cosmic-panel`. | low |
