@@ -9,7 +9,7 @@ Measured against pinned COSMIC `epoch-1.12.0` upstream sources (`packaging/patch
 | `cosmic-comp` | 30 -> **12** (-60.0%) | 18,082 -> **14,338** (-20.7%) | 542 -> **283** (-47.8%) | +7,774 -> **+4,364** (-43.9%) | +6,097 (10 files) |
 | `cosmic-panel` | 7 -> **4** (-42.9%) | 1,662 -> **2,771** (+66.7%) | 62 -> **105** (+69.4%) | +835 -> **+999** (+19.6%) | +395 (1 file) |
 | `cosmic-workspaces` | 2 -> **3** (+50.0%) | 1,150 -> **1,682** (+46.3%) | 27 -> **49** (+81.5%) | +740 -> **+370** (-50.0%) | +547 (1 file) |
-| `cosmic-apps` (`libcosmic`/`iced`) | 3 -> **6** (+100.0%) | 541 -> **1,031** (+90.6%) | 18 -> **33** (+83.3%) | +286 -> **+493** (+72.4%) | 0 |
+| `cosmic-apps` (`libcosmic`/`iced`) | 3 -> **7** (+133.3%) | 541 -> **1,065** (+96.9%) | 18 -> **34** (+88.9%) | +286 -> **+513** (+79.4%) | 0 |
 | `cosmic-greeter` | 0 -> **1** | 0 -> **1,400** | 0 -> **33** | 0 -> **+273** | +605 (1 file) |
 | `cosmic-applets` | 1 -> **1** | 100 -> **100** | 6 -> **6** | +38 -> **+38** | 0 |
 | `cosmic-notifications` | 1 -> **1** | 81 -> **81** | 6 -> **6** | +31 -> **+31** | 0 |
@@ -64,6 +64,7 @@ Key structural wins:
 | `cosmic-apps/0004-libcosmic-iced-tiny-skia-image-bounds` | 141 | 5 | 2 (`+63/-11`) | — | Low | Pure upstream PR (`pop-os/iced`) |
 | `cosmic-apps/0005-libcosmic-iced-wgpu-compositor-gpu-alignment` | 313 | 8 | 4 (`+128/-73`) | — | Low | Pure upstream PR (`pop-os/iced`) |
 | `cosmic-apps/0006-libcosmic-applet-icon-transparent-states` | 36 | 2 | 1 (`+16/-2`) | — | Low | Pure upstream PR (`libcosmic`) |
+| `cosmic-apps/0007-libcosmic-dbus-activate-present-window` | 34 | 1 | 1 (`+20/-0`) | — | Low | Pure upstream PR (`libcosmic`) |
 | `cosmic-greeter/0001-aero-glass-greeter` | 1,400 | 33 | 5 (`+273/-227`) | 1 (`+605`) | Med | Isolated module + wait on greeter hooks |
 | `openxplorer/0001-filemanager1-exec-path` | 281 | 13 | 3 (`+85/-48`) | — | Low | Local overlay FileManager1 path fix |
 
@@ -71,7 +72,7 @@ Key structural wins:
 
 Ordered by patch surface retired per general-purpose upstream capability:
 
-1. **Direct bug-fix & protocol wave (retires 18 of 24 patches, -2,745L, -133 hunks):** `cosmic-comp/0001`–`0008`, `smithay/0001`, `cosmic-panel/0001`, `cosmic-panel/0003`, `cosmic-notifications/0001`, `cosmic-workspaces/0001`, `cosmic-applets/0001`, `cosmic-apps/0001`–`0004` (plus GL target restore and hollow shadow cutout from `cosmic-comp/0009`).
+1. **Direct bug-fix & protocol wave (retires 19 of 25 patches, -2,779L, -134 hunks):** `cosmic-comp/0001`–`0008`, `smithay/0001`, `cosmic-panel/0001`, `cosmic-panel/0003`, `cosmic-notifications/0001`, `cosmic-workspaces/0001`, `cosmic-applets/0001`, `cosmic-apps/0001`–`0004`, `cosmic-apps/0007` (plus GL target restore and hollow shadow cutout from `cosmic-comp/0009`).
 2. **Pluggable blur post-process shader & layer-effect stage (`cosmic-comp`, retires `0009` + layer-frame part of `0010`, ~5,000L):** Disk-loaded GLSL post-process shaders from `$XDG_DATA_DIRS`, per-surface state uniforms, grow-only blur FBO pooling, and config-driven layer-popup framing/shadows.
 3. **Configurable SSD metrics, per-app decoration policy & `CosmicMapped::outer_frame_extents()` (`cosmic-comp`, retires window-frame part of `0010`, ~4,000L):** Theme-configured border/titlebar extents, caption render/hover hooks, per-app SSD/CSD rules, and outer-frame-aware tiling/snapping.
 4. **Configurable window animation curves, panel-relative minimize rects & toplevel-peek protocol (`cosmic-comp`, retires `0011` + `0012`, ~3,300L):** Config-driven open/close/minimize/snap presets, panel-relative `minimize_rectangle` composition, and a `cosmic-toplevel-peek` protocol.
