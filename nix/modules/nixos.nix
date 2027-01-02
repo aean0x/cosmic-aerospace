@@ -42,7 +42,7 @@ let
       "${writer.writeDefaultFileManagerScript}"
       "${writer.writeOpenxplorerSettingsScript}"
     fi
-    "${writer.syncIdentityDconfScript}"
+    ${lib.optionalString cfg.clients.gtk.enable "\"${writer.syncIdentityDconfScript}\""}
   '';
   greeterActive = cfg.greeter.enable && config.services.displayManager.cosmic-greeter.enable;
   userUnits = common.mkUserSystemd { inherit lib pkgs cfg writer; isNixos = true; };
