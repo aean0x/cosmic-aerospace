@@ -3,6 +3,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aero_common::prelude::*;
+use aero_common::puck;
 use crate::notifications;
 use cosmic::cosmic_config::{self, ConfigGet, CosmicConfigEntry};
 use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, LineHeight, Wrapping};
@@ -70,42 +71,15 @@ fn upsert_received(list: &mut Vec<notifications::Notification>, mut n: notificat
     n.read = popup_open;
     notifications::upsert(list, n);
 }
-/// Bake the white puck and its soft glow directly into one tiny bitmap.
-fn render_notification_puck_rgba(core_px: f32, glow_px: f32, scale: f32) -> Vec<u8> {
-    let side = (((core_px + glow_px * 2.0) * scale).round() as u32).max(1);
-    let mut out = vec![0u8; (side * side * 4) as usize];
-    let (cx, cy) = (side as f32 * 0.5, side as f32 * 0.5);
-    let (core_r, glow_span) = (core_px * 0.5 * scale, (glow_px * scale).max(0.001));
-    let glow_end = core_r + glow_span;
-    for y in 0..side {
-        for x in 0..side {
-            let dist = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
-            if dist >= glow_end + 0.5 { continue; }
-            let core_a = (core_r - dist + 0.5).clamp(0.0, 1.0);
-            let glow_t = if dist <= core_r { 1.0 } else { (1.0 - (dist - core_r) / glow_span).clamp(0.0, 1.0) };
-            let a = 1.0 - (1.0 - core_a) * (1.0 - 0.32 * glow_t * glow_t);
-            if a > 0.002 {
-                let i = ((y * side + x) * 4) as usize;
-                out[i..i + 4].copy_from_slice(&[255, 255, 255, (a * 255.0).round() as u8]);
-            }
+/// Apply one coalesced batch of notification events in one update, so a close-then-add burst
+/// never exposes an intermediate empty-unread state.
+fn apply_events(list: &mut Vec<notifications::Notification>, events: Vec<notifications::Event>, popup_open: bool) {
+    for event in events {
+        match event {
+            notifications::Event::Notification(n) => upsert_received(list, n, popup_open),
+            notifications::Event::Closed(id) => notifications::remove(list, id),
         }
     }
-    out
-}
-/// Core diameters for [small, large] icons. The halo reaches PUCK_GLOW_PX beyond each edge.
-const PUCK_CORE_PX: [f32; 2] = [4.0, 4.8];
-const PUCK_GLOW_PX: f32 = 2.8;
-fn puck_core_px(small_icons: bool) -> f32 { PUCK_CORE_PX[usize::from(!small_icons)] }
-fn puck_side_px(small_icons: bool) -> f32 { puck_core_px(small_icons) + PUCK_GLOW_PX * 2.0 }
-fn notification_puck_handle(small_icons: bool) -> image::Handle {
-    static HANDLES: LazyLock<[image::Handle; 2]> = LazyLock::new(|| {
-        let build = |core: f32| {
-            let side = (((core + PUCK_GLOW_PX * 2.0) * 4.0).round() as u32).max(1);
-            image::Handle::from_rgba(side, side, render_notification_puck_rgba(core, PUCK_GLOW_PX, 4.0))
-        };
-        [build(PUCK_CORE_PX[0]), build(PUCK_CORE_PX[1])]
-    });
-    HANDLES[usize::from(!small_icons)].clone()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -228,12 +202,10 @@ impl AeroClock {
         container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill).padding([8, 10, 8, 10]).into()
     }
 
-    fn notification_puck(pm: &PanelMetrics) -> Element<'static, Message> {
-        // 40% of the old 10/12 px puck, with a subtle radial halo.
-        let side = puck_side_px(pm.small_icons);
-        image(notification_puck_handle(pm.small_icons))
-            .width(Length::Fixed(side)).height(Length::Fixed(side))
-            .filter_method(image::FilterMethod::Linear).into()
+    fn notification_puck(pm: &PanelMetrics, visible: bool) -> Element<'static, Message> {
+        // Shared white puck + soft halo; hidden state is a transparent image of the same size so
+        // the button widget tree keeps a constant shape across unread transitions.
+        puck::notification_puck(puck::PuckMetrics::for_small_icons(pm.small_icons), visible)
     }
 
     fn view_flyout(&self) -> Element<'_, Message> {
@@ -353,8 +325,7 @@ impl cosmic::Application for AeroClock {
             Message::PanelHeightChanged(h) => self.panel_height = h,
             Message::NotificationEvent(ev) => match ev {
                 notifications::Output::Ready(tx) => self.notifications_tx = Some(tx),
-                notifications::Output::Notification(n) => upsert_received(&mut self.notifications, n, self.popup.is_some()),
-                notifications::Output::Closed(id) => notifications::remove(&mut self.notifications, id),
+                notifications::Output::Events(events) => apply_events(&mut self.notifications, events, self.popup.is_some()),
             },
             Message::DismissNotification(id) => {
                 notifications::remove(&mut self.notifications, id);
@@ -401,17 +372,16 @@ impl cosmic::Application for AeroClock {
                 Self::centered_line(format_date(self.now.date(), self.locale.date_order), pm.clock_font_size, pm.clock_line_h),
             ]).spacing(1).align_x(Horizontal::Center).width(Length::Fill).height(Length::Shrink).into()
         };
-        let button_content: Element<'_, Message> = if !self.notifications.iter().any(|n| !n.read) {
-            ui::centered(content)
-        } else {
-            let base = container(content).width(Length::Fill).height(Length::Fill).align_x(Horizontal::Center).align_y(Vertical::Center);
-            // Larger halo shifts the core inward; trim right padding and add top padding to keep it
-            // slightly lower than before without moving it left.
-            let puck = container(Self::notification_puck(&pm)).width(Length::Fill).height(Length::Fill)
-                .align_x(Horizontal::Right).align_y(Vertical::Top)
-                .padding(Padding::new(0.0).right(2.0 - (PUCK_GLOW_PX - 2.0)).top(2.0));
-            stack(vec![base.into(), puck.into()]).width(Length::Fill).height(Length::Fill).into()
-        };
+        // Invariant stack: the puck layer is always part of the tree and toggles only its image,
+        // so unread changes damage the puck bounds instead of re-creating the button content.
+        let unread = self.notifications.iter().any(|n| !n.read);
+        let base = container(content).width(Length::Fill).height(Length::Fill).align_x(Horizontal::Center).align_y(Vertical::Center);
+        // Larger halo shifts the core inward; trim right padding and add top padding to keep it
+        // slightly lower than before without moving it left.
+        let puck = container(Self::notification_puck(&pm, unread)).width(Length::Fill).height(Length::Fill)
+            .align_x(Horizontal::Right).align_y(Vertical::Top)
+            .padding(Padding::new(0.0).right(2.0 - (puck::PUCK_GLOW_PX - 2.0)).top(2.0));
+        let button_content: Element<'_, Message> = stack(vec![base.into(), puck.into()]).width(Length::Fill).height(Length::Fill).into();
         let btn = widget::button::custom(button_content)
             .width(Length::Fixed((slot_w - 4.0).max(56.0))).height(Length::Fixed(pm.clock_pill_h)).padding([0, 4])
             .class(ui::btn_class(|_, _| ui::btn_style(None, Color::TRANSPARENT, 0.0, 0.0, Some(Color::WHITE))))
@@ -453,19 +423,6 @@ mod tests {
         assert_eq!(duration_until_next_minute(UNIX_EPOCH + Duration::new(180, 0)), Duration::from_secs(60));
     }
     #[test]
-    fn notification_puck_bitmap_is_white_with_subtle_glow() {
-        let core = PUCK_CORE_PX[1];
-        let buf = render_notification_puck_rgba(core, PUCK_GLOW_PX, 4.0);
-        let side = (puck_side_px(false) * 4.0).round() as usize;
-        assert_eq!(buf.len(), side * side * 4);
-        let center = ((side / 2) * side + side / 2) * 4;
-        assert_eq!(&buf[center..center + 4], &[255, 255, 255, 255]);
-        let glow_x = (side as f32 * 0.5 + (core * 0.5 + PUCK_GLOW_PX * 0.5) * 4.0) as usize;
-        let glow_a = buf[((side / 2) * side + glow_x) * 4 + 3];
-        assert!(glow_a > 5 && glow_a < 80, "glow alpha {glow_a}");
-        assert_eq!(buf[((side - 1) * side + side - 1) * 4 + 3], 0);
-    }
-    #[test]
     fn opening_marks_existing_notifications_read_and_open_arrivals_read() {
         let sample = |id: u32| notifications::Notification {
             id, app_name: "App".into(), app_icon: String::new(), summary: "s".into(),
@@ -478,5 +435,17 @@ mod tests {
         upsert_received(&mut list, sample(3), false);
         let seen: Vec<(u32, bool)> = list.iter().map(|n| (n.id, n.read)).collect();
         assert_eq!(seen, [(1, true), (2, true), (3, false)]);
+    }
+    #[test]
+    fn one_batch_close_and_add_keeps_an_unread_puck() {
+        let sample = |id: u32| notifications::Notification {
+            id, app_name: "App".into(), app_icon: String::new(), summary: "s".into(),
+            body: String::new(), actions: Vec::new(), time: SystemTime::now(), read: false,
+        };
+        let mut list = vec![sample(1)];
+        apply_events(&mut list, vec![notifications::Event::Closed(1), notifications::Event::Notification(sample(2))], false);
+        let seen: Vec<(u32, bool)> = list.iter().map(|n| (n.id, n.read)).collect();
+        assert_eq!(seen, [(2, false)]);
+        assert!(list.iter().any(|n| !n.read));
     }
 }

@@ -22,10 +22,14 @@ PALETTE_KEYS = (
 )
 ACCENT_PALETTE_INDICES = tuple(range(17, 26))  # accent_blue .. accent_warm_grey
 
-UI_FONT = "Segoe UI"
-MONO_FONT = "Cascadia Mono"
-THEME_ICON = "Windows 7 Aero"
-THEME_CURSOR = "Win7OS-cursors"
+_AERO_IDENTITY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aero-identity.json")
+with open(_AERO_IDENTITY_PATH, encoding="utf-8") as _identity_file:
+    _AERO_IDENTITY = json.load(_identity_file)
+
+UI_FONT = _AERO_IDENTITY["fonts"]["ui"]
+MONO_FONT = _AERO_IDENTITY["fonts"]["mono"]
+THEME_ICON = _AERO_IDENTITY["themeNames"]["icon"]
+THEME_CURSOR = _AERO_IDENTITY["themeNames"]["cursor"]
 
 def _ron_block(pairs, indent="    "):
     return "(\n" + "".join(f"{indent}{k}: {v},\n" for k, v in pairs) + indent[:-4] + ")"

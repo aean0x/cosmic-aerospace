@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use aero_common::glass_tile::{BLOOM_STEPS, CLICK_PEAK_GLOW, GlassTileState, TileGlow, click_sparkle_at, click_sparkle_done, render_glass_tile_rgba_ex, render_workspaces_icon_active_rgba, resting_glow, step_hover_glow};
 use aero_common::prelude::*;
 use aero_common::preview_layout::{preview_card_colors, preview_card_visual, preview_close_button, preview_corner_overlay, preview_thumb_frame_class};
+use aero_common::puck::{self, PuckMetrics};
 use aero_common::workspace_preview::{POPOVER_CLOSE_GRACE_MS, WorkspacePopoverLayout, hover_open_delay_ms, workspace_popover_layout};
 use aero_common::{define_config_watch, write_atomic};
 use cctk::wayland_protocols::ext::workspace::v1::client::ext_workspace_handle_v1::ExtWorkspaceHandleV1;
@@ -69,7 +70,7 @@ const MENU_PAD: u32 = 4;
 
 type TileKey = (u32, u32, GlassTileState, u8, u8, u8, [u8; 3], bool);
 static TILE_CACHE: LazyLock<Mutex<HashMap<TileKey, image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static ICON_CACHE: LazyLock<Mutex<HashMap<(u32, [u8; 3], bool, usize, usize), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static ICON_CACHE: LazyLock<Mutex<HashMap<(u32, [u8; 3], usize, usize), image::Handle>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Latest pointer position over the applet body, recorded without publishing a message so pointer motion never redraws.
 static POINTER: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 static MAIN_WINDOW: Mutex<Option<window::Id>> = Mutex::new(None);
@@ -97,8 +98,19 @@ pub fn tile_size(bar_h: f32) -> f32 { (bar_h - 12.0).clamp(16.0, 34.0).round() }
 pub fn shown_count(live: usize) -> usize { live.max(1) }
 
 /// Expanded mode shows one tile per workspace up to [`MAX_INLINE`]; above that it shows the
-/// overflow icon that opens the COSMIC workspace switcher.
+/// overflow icon.
 pub fn expanded_overflow(live: usize) -> bool { live > MAX_INLINE }
+
+/// Click intent for the applet body: the overlay opens only from the collapsed icon in
+/// Hide Inactive mode. Tiles switch directly; strip gaps and the overflow icon do nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BodyPress { None, Overlay, Activate(usize) }
+
+fn body_press(hide_inactive: bool, tile: Option<usize>) -> BodyPress {
+    if hide_inactive { BodyPress::Overlay }
+    else if let Some(idx) = tile { BodyPress::Activate(idx) }
+    else { BodyPress::None }
+}
 
 /// Panes drawn in the collapsed / overflow icon for `live` workspaces (capped at four; the
 /// renderer turns the fourth into a `+` above four).
@@ -126,8 +138,8 @@ fn tile_handle(tile_px: u32, scale_q: u32, state: GlassTileState, glow: TileGlow
     ui::cached_rgba(&TILE_CACHE, (tile_px, scale_q, state, rq, iq, oq, tq(tint), occupied), 384, side, side, || render_glass_tile_rgba_ex(tile_px, GLOW_PAD, scale, state, glow, tint, occupied).2)
 }
 
-fn icon_handle(px: u32, tint: [f32; 3], activity: bool, count: usize, active: usize) -> image::Handle {
-    ui::cached_rgba(&ICON_CACHE, (px, tq(tint), activity, count.min(5), active.min(4)), 64, px * 4, px * 4, || render_workspaces_icon_active_rgba(px, 4.0, tint, activity, count, active).2)
+fn icon_handle(px: u32, tint: [f32; 3], count: usize, active: usize) -> image::Handle {
+    ui::cached_rgba(&ICON_CACHE, (px, tq(tint), count.min(5), active.min(4)), 64, px * 4, px * 4, || render_workspaces_icon_active_rgba(px, 4.0, tint, count, active).2)
 }
 
 #[derive(Debug, Clone)]
@@ -157,7 +169,7 @@ pub enum Message {
     OpenMenu,
     /// Pointer left the applet surface (Wayland leave): clear every hover state.
     SurfaceLeft(window::Id),
-    /// Left click on the applet body: open the full-screen workspace overlay.
+    /// Left click on the hide-inactive collapsed icon: open the full-screen workspace overlay.
     OpenOverlay,
     CaptureTick,
     Ignore,
@@ -387,27 +399,34 @@ impl AeroWorkspaces {
             .on_enter(Message::Hover(Some(idx)))
             .on_move(move |_| Message::Hover(Some(idx)))
             .on_exit(Message::Hover(if self.hovered == Some(idx) { None } else { self.hovered }))
-            .on_press(Message::OpenOverlay)
+            .on_press(Message::Activate(idx))
             .into()
     }
 
     fn collapsed_icon<'a>(&'a self, bar_h: f32) -> Element<'a, Message> {
         let px = ICON_PX.min(bar_h - 12.0).max(16.0);
+        let px_u = px.round().max(1.0) as u32;
         let active = self.workspaces.iter().position(|w| w.active).unwrap_or(0);
-        let icon = image(icon_handle(px.round() as u32, self.tint, any_activity(&self.workspaces), self.workspaces.len(), active))
+        let icon = image(icon_handle(px_u, self.tint, self.workspaces.len(), active))
             .width(Length::Fixed(px)).height(Length::Fixed(px)).filter_method(FilterMethod::Linear);
+        // Shared notification puck layer, always present with the same widget shape:
+        // activity toggles only its bitmap, so attention updates never rebuild the icon tree.
+        let puck = puck::badge_in_box::<Message>(px, PuckMetrics::scaled_to_icon(px_u as f32), any_activity(&self.workspaces));
+        let icon_box = stack(vec![icon.into(), puck]).width(Length::Fixed(px)).height(Length::Fixed(px));
         let slot_w = px + 12.0;
-        let body = container(icon).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).align_x(Horizontal::Center).align_y(Vertical::Center);
+        let body = container(icon_box).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).align_x(Horizontal::Center).align_y(Vertical::Center);
         let content = ui::tray_hover_slot(slot_w, bar_h, self.collapsed_hovered || self.popover.is_some(), false, body);
-        mouse_area(content)
+        let area = mouse_area(content)
             .on_enter(Message::BodyHover(true))
             // Pointer motion over the collapsed icon also counts as hover: the panel can deliver
             // motion without a fresh enter (e.g. after the icon replaces the expanded strip), and
             // the expanded strip already opens its preview from motion via Message::Move.
             .on_move(|_| Message::BodyMotion)
-            .on_exit(Message::BodyHover(false))
-            .on_press(Message::OpenOverlay)
-            .into()
+            .on_exit(Message::BodyHover(false));
+        match body_press(self.hide_inactive, None) {
+            BodyPress::Overlay => area.on_press(Message::OpenOverlay).into(),
+            _ => area.into(),
+        }
     }
 
     fn view_popover(&self, p: &Popover) -> Element<'_, Message> {
@@ -591,6 +610,7 @@ impl cosmic::Application for AeroWorkspaces {
                 }
             }
             Message::OpenOverlay => {
+                if body_press(self.hide_inactive, None) != BodyPress::Overlay { return Task::none(); }
                 self.pending_open = None;
                 self.hovered = None;
                 self.collapsed_hovered = false;
@@ -703,7 +723,6 @@ impl cosmic::Application for AeroWorkspaces {
             mouse_area(padded).on_move(move |pt| Message::Move((pt.x - EXPANDED_PAD_X) / stride))
                 .on_enter(Message::BodyHover(true))
                 .on_exit(Message::BodyHover(false))
-                .on_press(Message::OpenOverlay)
                 .into()
         };
         *MAIN_WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = self.core.main_window_id();
@@ -730,6 +749,14 @@ mod tests {
     fn expanded_overflow_starts_above_four_workspaces() {
         assert_eq!([1, 2, 3, 4, 5, 8].map(expanded_overflow), [false, false, false, false, true, true]);
         assert_eq!([0, 1, 3, 4, 7].map(icon_panes), [1, 1, 3, 4, 4]);
+    }
+    #[test]
+    fn click_routing_opens_overlay_only_from_hide_inactive_icon() {
+        assert_eq!(body_press(true, None), BodyPress::Overlay);
+        assert_eq!(body_press(true, Some(2)), BodyPress::Overlay);
+        assert_eq!(body_press(false, Some(0)), BodyPress::Activate(0));
+        assert_eq!(body_press(false, Some(3)), BodyPress::Activate(3));
+        assert_eq!(body_press(false, None), BodyPress::None);
     }
     #[test]
     fn cycle_wraps_both_directions() {

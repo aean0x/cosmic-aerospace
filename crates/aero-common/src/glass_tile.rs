@@ -307,22 +307,20 @@ pub fn render_glass_tile_rgba_ex(tile: u32, pad: u32, scale: f32, state: GlassTi
     (side, side, out)
 }
 
-/// Collapsed-mode workspaces icon: four small flat glass panes in a 2x2 arrangement (each with a
-/// 1 px dark hairline and crisp inner bevel, the upper-left pane catching the light), plus a small
-/// blue activity dot in the lower-right when `activity` is set. Straight-alpha RGBA, `scale` device
-/// px per logical px, nothing painted outside the icon box.
 /// Collapsed-mode workspaces icon for `count` workspaces: one glass pane per workspace up to four
 /// (1 centred, 2 side by side, 3 or 4 in the 2x2 arrangement); above four, the fourth (lower-right)
-/// pane is replaced by a `+`. The upper-left pane is the lit one; `activity` adds the blue dot.
-pub fn render_workspaces_icon_count_rgba(size: u32, scale: f32, tint: [f32; 3], activity: bool, count: usize) -> (u32, u32, Vec<u8>) {
-    render_workspaces_icon_active_rgba(size, scale, tint, activity, count, 0)
+/// pane is replaced by a `+`. The upper-left pane is the lit one. Each pane has a 1 px dark
+/// hairline and crisp inner bevel. The activity puck is a separate shared `puck` layer, not baked
+/// into the icon. Straight-alpha RGBA, `scale` device px per logical px, nothing outside the box.
+pub fn render_workspaces_icon_count_rgba(size: u32, scale: f32, tint: [f32; 3], count: usize) -> (u32, u32, Vec<u8>) {
+    render_workspaces_icon_active_rgba(size, scale, tint, count, 0)
 }
 
 /// Collapsed-mode workspaces icon whose lit pane follows the active workspace: pane `active`
 /// (0-based, in reading order upper-left, upper-right, lower-left, lower-right) is drawn with the
 /// lit jewel glass and every other pane is quiet glass. Above four workspaces the lower-right slot
 /// is the `+`, which is lit when the active workspace is the fourth or later.
-pub fn render_workspaces_icon_active_rgba(size: u32, scale: f32, tint: [f32; 3], activity: bool, count: usize, active: usize) -> (u32, u32, Vec<u8>) {
+pub fn render_workspaces_icon_active_rgba(size: u32, scale: f32, tint: [f32; 3], count: usize, active: usize) -> (u32, u32, Vec<u8>) {
     let count = count.max(1);
     let active_slot = if count > 4 && active >= 3 { 3 } else { active.min(count.saturating_sub(1)).min(3) };
     let overflow = count > 4;
@@ -391,20 +389,6 @@ pub fn render_workspaces_icon_active_rgba(size: u32, scale: f32, tint: [f32; 3],
                     }
                 }
             }
-            if activity {
-                let (cx, cy, rr) = (s * 0.80, s * 0.80, s * 0.15);
-                let dd = (px - cx).hypot(py - cy) - rr;
-                let dot = cov(dd, scale);
-                if dot > 0.0 {
-                    let shade = ((py - (cy - rr)) / (2.0 * rr)).clamp(0.0, 1.0);
-                    let col = lerp(c8([150, 214, 255], 1.0), c8([24, 112, 214], 1.0), shade);
-                    over(&mut o, with_a(col, dot));
-                    let rim = cov(dd + 0.9, scale) * (1.0 - dot);
-                    if rim > 0.0 { over(&mut o, c8([6, 30, 70], 0.55 * rim)); }
-                    let glint = (1.0 - ((px - (cx - rr * 0.35)).hypot(py - (cy - rr * 0.4)) / (rr * 0.55))).max(0.0);
-                    over(&mut o, c8(WHITE, glint * 0.7 * dot));
-                }
-            }
             crate::radial_glow::put_px(&mut out, ((y * side + x) * 4) as usize, o[0], o[1], o[2], o[3]);
         }
     }
@@ -412,8 +396,8 @@ pub fn render_workspaces_icon_active_rgba(size: u32, scale: f32, tint: [f32; 3],
 }
 
 /// Collapsed-mode workspaces icon: four small flat glass panes in a 2x2 arrangement.
-pub fn render_workspaces_icon_rgba(size: u32, scale: f32, tint: [f32; 3], activity: bool) -> (u32, u32, Vec<u8>) {
-    render_workspaces_icon_count_rgba(size, scale, tint, activity, 4)
+pub fn render_workspaces_icon_rgba(size: u32, scale: f32, tint: [f32; 3]) -> (u32, u32, Vec<u8>) {
+    render_workspaces_icon_count_rgba(size, scale, tint, 4)
 }
 
 #[cfg(test)]
@@ -563,24 +547,22 @@ mod tests {
         assert_eq!(render_glass_tile_rgba(28, 0, 2.0, GlassTileState::Inactive, g, SKY).2, empty);
     }
     #[test]
-    fn collapsed_icon_has_four_panes_and_optional_blue_activity_dot() {
-        let (w, h, a) = render_workspaces_icon_rgba(24, 2.0, SKY, false);
-        let (_, _, b) = render_workspaces_icon_rgba(24, 2.0, SKY, true);
+    fn collapsed_icon_has_four_panes_and_no_baked_badge() {
+        let (w, h, a) = render_workspaces_icon_rgba(24, 2.0, SKY);
         assert_eq!((w, h), (48, 48));
         assert!(px(&a, w, 12, 12)[3] > 40 && px(&a, w, 36, 36)[3] > 40 && px(&a, w, 24, 24)[3] < 20, "panes / gap");
-        let p = px(&b, w, 38, 38);
-        assert!(p[2] > p[0] + 40 && p[3] > 150, "dot {p:?}");
-        let q = px(&a, w, 38, 38);
-        assert!(!(q[2] as i32 > q[0] as i32 + 40 && q[3] > 150), "dot without activity {q:?}");
+        // The activity puck is a separate shared layer; the icon renderer must not bake a blue dot.
+        let p = px(&a, w, 38, 38);
+        assert!(!(p[2] as i32 > p[0] as i32 + 40 && p[3] > 150), "baked dot {p:?}");
     }
     #[test]
     fn collapsed_icon_follows_workspace_count_and_shows_plus_above_four() {
-        let one = render_workspaces_icon_count_rgba(24, 2.0, SKY, false, 1).2;
-        let two = render_workspaces_icon_count_rgba(24, 2.0, SKY, false, 2).2;
-        let three = render_workspaces_icon_count_rgba(24, 2.0, SKY, false, 3).2;
-        let four = render_workspaces_icon_count_rgba(24, 2.0, SKY, false, 4).2;
-        let five = render_workspaces_icon_count_rgba(24, 2.0, SKY, false, 5).2;
-        assert_eq!(four, render_workspaces_icon_rgba(24, 2.0, SKY, false).2);
+        let one = render_workspaces_icon_count_rgba(24, 2.0, SKY, 1).2;
+        let two = render_workspaces_icon_count_rgba(24, 2.0, SKY, 2).2;
+        let three = render_workspaces_icon_count_rgba(24, 2.0, SKY, 3).2;
+        let four = render_workspaces_icon_count_rgba(24, 2.0, SKY, 4).2;
+        let five = render_workspaces_icon_count_rgba(24, 2.0, SKY, 5).2;
+        assert_eq!(four, render_workspaces_icon_rgba(24, 2.0, SKY).2);
         // One pane is centred; two panes sit side by side on the middle row.
         assert!(px(&one, 48, 24, 24)[3] > 40 && px(&one, 48, 12, 12)[3] < 20);
         assert!(px(&two, 48, 14, 24)[3] > 40 && px(&two, 48, 34, 24)[3] > 40 && px(&two, 48, 12, 8)[3] < 20);
@@ -597,7 +579,7 @@ mod tests {
         let centres = [(12, 12), (36, 12), (12, 36), (36, 36)];
         let lum = |p: [u8; 4]| p[2] as i32 - p[0] as i32;
         for active in 0..4 {
-            let img = render_workspaces_icon_active_rgba(24, 2.0, SKY, false, 4, active).2;
+            let img = render_workspaces_icon_active_rgba(24, 2.0, SKY, 4, active).2;
             let lums: Vec<i32> = centres.iter().map(|&(x, y)| lum(px(&img, 48, x, y))).collect();
             let brightest = lums.iter().enumerate().max_by_key(|(_, l)| **l).unwrap().0;
             assert_eq!(brightest, active, "active {active}: pane luminances {lums:?}");
@@ -606,12 +588,12 @@ mod tests {
             }
         }
         // Workspace 2 of 3 (lower-left) and workspace 2 of 2 (right pane).
-        let three = render_workspaces_icon_active_rgba(24, 2.0, SKY, false, 3, 2).2;
+        let three = render_workspaces_icon_active_rgba(24, 2.0, SKY, 3, 2).2;
         assert!(lum(px(&three, 48, 12, 36)) > lum(px(&three, 48, 12, 12)) + 30);
-        let two = render_workspaces_icon_active_rgba(24, 2.0, SKY, false, 2, 1).2;
+        let two = render_workspaces_icon_active_rgba(24, 2.0, SKY, 2, 1).2;
         assert!(lum(px(&two, 48, 34, 24)) > lum(px(&two, 48, 14, 24)) + 30, "two panes, second active");
         // Default renderer keeps the upper-left pane lit.
-        assert_eq!(render_workspaces_icon_count_rgba(24, 2.0, SKY, false, 4).2, render_workspaces_icon_active_rgba(24, 2.0, SKY, false, 4, 0).2);
+        assert_eq!(render_workspaces_icon_count_rgba(24, 2.0, SKY, 4).2, render_workspaces_icon_active_rgba(24, 2.0, SKY, 4, 0).2);
     }
 
     #[test]

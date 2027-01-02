@@ -12,7 +12,7 @@ Each doc owns one job. Never duplicate content across files; link to the owner i
 | `crates/AGENTS.md` | Rust applet crate map and `aero-common` reuse rules |
 | `nix/AGENTS.md` | NixOS/HM module map, config activation, and GTK/Qt CSS scoping rules |
 | `patches/AGENTS.md` | Patch series architecture, externalized shader contract, and patch add/edit/rebase procedure |
-| `upstream.md` | Upstream patch ledger (30 patches) and upstream PR framing rules |
+| `upstream.md` | Upstream patch ledger (31 patches) and upstream PR framing rules |
 | `reference/patch-surface.md` | Patch-surface line/hunk/fragility audit and ranked upstream retirement impact |
 | `reference/FLUENT_AERO_DESIGN.md` | Visual standard: material hierarchy, geometry, and Fluent 2 → Aero homogenous color math |
 | `reference/PERFORMANCE_GUIDE.md` | Rendering, redraw, damage, popup-pipeline, blur/GL rules, and nested GPU/visual validation |
@@ -30,7 +30,7 @@ Before adding a helper, color/DWM routine, panel widget, Nix helper, or shader c
 | read/write applet config, taskbar settings, pins, or panel layout | `crates/aero-common/src/{config,tasks_config,pins,panel}.rs` |
 | render context menus, radial hover glow, or Aero Peek / minimize IPC | `crates/aero-common/src/{context_menu,radial_glow,peek,minimize}.rs` |
 | build or style the stock-shaped taskbar right-click menu | `crates/aero-common/src/task_menu.rs` |
-| draw shared Aero UI widgets, live COSMIC theme/popup palette, glass tiles, icons, animations, or Wayland helpers | `crates/aero-common/src/{lib,theme,ui,glass_tile,icons,animation,workspace_preview}.rs` |
+| draw shared Aero UI widgets, live COSMIC theme/popup palette, glass tiles, icons, animations, notification puck, or Wayland helpers | `crates/aero-common/src/{lib,theme,ui,glass_tile,icons,animation,workspace_preview,puck}.rs` |
 | draw preview cards or screencopy thumbnails | `crates/aero-common/src/{preview_layout,screencopy}.rs` |
 | share process helpers across applets | `crates/aero-common/src/process.rs` |
 | change the Start menu, taskbar, clock, Show Desktop, workspaces, Alt-Tab, or clipboard applets | `crates/aero-start/src/`; `crates/aero-tasks/src/`; `crates/aero-clock/src/`; `crates/aero-show-desktop/src/`; `crates/aero-workspaces/src/`; `crates/aero-alttab/src/`; `crates/aero-clipboard/src/` |
@@ -45,6 +45,10 @@ Before adding a helper, color/DWM routine, panel widget, Nix helper, or shader c
 ## Reuse & Lean Codebase Rules
 
 1. **Where a change goes (lowest-level-first):** solve a visual, behavioral, or timing requirement once at the lowest shared layer in this order: (a) theme/CSS/config/asset (`assets/config/`, `assets/shaders/`, `nix/lib/cosmic-config-writer.nix`), (b) shared Rust substrate and constants (`crates/aero-common/`), (c) isolated Aero module behind a one-line hook in `patches/` (follow `patches/AGENTS.md`). Never add per-app special cases, duplicate constants, or forks.
+
+   Session identity (GTK theme, icon theme, cursor theme, cursor size, UI font) is `assets/config/aero-identity.json`. The login seed writes those keys into the `user` and `cosmic` dconf databases on every login, and only when the stored value differs. System dconf defaults and schema overrides do not override keys already stored in those databases. `cosmic-settings-daemon` writes `gtk-theme` to `adw-gtk3` and mirrors compositor `cursor-size`; lock those two keys to the identity values in the system database so the daemon cannot replace them. Do not race the daemon with a later rewrite.
+   A performance fix must keep the resting layout. Do not pin a popup to its maximum size when the previous layout sized itself to its content.
+
 2. **Rule of One for substrate, Rule of Three for domain logic:** put UI/theme primitives, I/O watchers, Wayland subscriptions, and test harnesses in the shared library on first write; keep feature-specific logic local until 2–3 callers prove the seam.
 3. **Data over boilerplate & delete on arrival:** express 3+ same-shape entries as one data table + loop, and delete dead flags, superseded paths, and unused helpers in the same change.
 4. **Design & performance precedence:** load `.agents/skills/aero-design-reference/SKILL.md` and `reference/FLUENT_AERO_DESIGN.md` before any visual/shader/CSS/UI edit, and `reference/PERFORMANCE_GUIDE.md` before any rendering/redraw/animation/blur/shadow edit.

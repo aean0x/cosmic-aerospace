@@ -177,8 +177,20 @@ pub fn tray_hover_handle(w: u32, h: u32, pressed: bool) -> image::Handle {
 pub enum TrayPointerEvent { Move, Leave, LeftPress { ignored: bool }, LeftRelease }
 
 /// Shared tray applet pointer and unhandled-left-press subscription for `listen_with`.
+/// Only events on the applet's main window (`window::Id::RESERVED` for libcosmic applets) are
+/// emitted; pointer motion over popup windows never produces a message and never triggers a view
+/// rebuild or redraw of the tray applet.
 pub fn tray_pointer_subscription() -> cosmic::iced::Subscription<(window::Id, TrayPointerEvent)> {
-    cosmic::iced::event::listen_with(|ev, status, id| match ev {
+    cosmic::iced::event::listen_with(|ev, status, id| tray_pointer_message(ev, status, id))
+}
+
+fn tray_pointer_message(ev: cosmic::iced::Event, status: cosmic::iced::event::Status, id: window::Id) -> Option<(window::Id, TrayPointerEvent)> {
+    if id != window::Id::RESERVED { return None; }
+    tray_pointer_event(ev, status, id)
+}
+
+fn tray_pointer_event(ev: cosmic::iced::Event, status: cosmic::iced::event::Status, id: window::Id) -> Option<(window::Id, TrayPointerEvent)> {
+    match ev {
         cosmic::iced::Event::Mouse(cosmic::iced::mouse::Event::CursorEntered | cosmic::iced::mouse::Event::CursorMoved { .. }) => {
             Some((id, TrayPointerEvent::Move))
         }
@@ -191,7 +203,7 @@ pub fn tray_pointer_subscription() -> cosmic::iced::Subscription<(window::Id, Tr
             Some((id, TrayPointerEvent::LeftRelease))
         }
         _ => None,
-    })
+    }
 }
 
 /// Invariant tray slot stack so iced's Tree::diff never resets button press state
@@ -204,4 +216,19 @@ pub fn tray_hover_slot<'a, M: 'a>(slot_w: f32, bar_h: f32, active: bool, pressed
         widget::space::horizontal().width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).into()
     };
     stack(vec![bg, content.into()]).width(Length::Fixed(slot_w)).height(Length::Fixed(bar_h)).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tray_pointer_messages_only_come_from_the_main_window() {
+        let main = window::Id::unique();
+        let popup = window::Id::unique();
+        let moved = || cosmic::iced::Event::Mouse(cosmic::iced::mouse::Event::CursorMoved { position: cosmic::iced::Point::ORIGIN });
+        let status = cosmic::iced::event::Status::Ignored;
+        assert_eq!(tray_pointer_message(moved(), status, window::Id::RESERVED), Some((window::Id::RESERVED, TrayPointerEvent::Move)));
+        assert_eq!(tray_pointer_message(moved(), status, popup), None);
+        assert_eq!(tray_pointer_message(moved(), status, main), None);
+    }
 }

@@ -2732,7 +2732,7 @@ index 0000000..80c3127
 +    }
 +}
 diff --git a/src/backend/render/wayland/blur_effect.rs b/src/backend/render/wayland/blur_effect.rs
-index b8a7935..cec43d4 100644
+index b8a7935..7132a4d 100644
 --- a/src/backend/render/wayland/blur_effect.rs
 +++ b/src/backend/render/wayland/blur_effect.rs
 @@ -1,6 +1,9 @@
@@ -2757,7 +2757,7 @@ index b8a7935..cec43d4 100644
              element::{Element, Id, Kind, RenderElement},
              gles::{
                  GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform,
-@@ -22,15 +25,30 @@ use smithay::{
+@@ -22,15 +25,66 @@ use smithay::{
      utils::{
          Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform, user_data::UserDataMap,
      },
@@ -2787,10 +2787,46 @@ index b8a7935..cec43d4 100644
 +    [stop.0[0], stop.0[1], stop.0[2], stop.1]
 +}
 +
++/// Returns an equivalent, pairwise-disjoint rectangle list. Wayland region semantics are a
++/// union, so clients may send overlapping rects (for example `rounded_rect_strips` emits
++/// 2 px-tall overlapping corner strips). Rects are used as per-rect draw instances, so
++/// overlapping damage would composite translucent Aero overlays (reflection, corner glow)
++/// or faded glass more than once on the overlap rows.
++fn disjoint_rects<K>(
++    rects: impl IntoIterator<Item = Rectangle<i32, K>>,
++) -> Vec<Rectangle<i32, K>> {
++    let mut out: Vec<Rectangle<i32, K>> = Vec::new();
++    for rect in rects {
++        if rect.size.w <= 0 || rect.size.h <= 0 {
++            continue;
++        }
++        let mut pieces = Rectangle::subtract_rects_many_in_place(vec![rect], out.iter().copied());
++        out.append(&mut pieces);
++    }
++    out
++}
++
++/// Maps a logical region rect (blur-element local space) onto the physical damage grid using
++/// consistently rounded edges. Independent rounding of `loc` and `size` leaves 1 px gaps or
++/// overlaps between adjacent rects at fractional scales such as 125%.
++fn region_rect_to_physical(
++    rect: Rectangle<f64, Logical>,
++    src_loc: Point<f64, Logical>,
++    scale: Scale<f64>,
++) -> Option<Rectangle<i32, Physical>> {
++    let x0 = ((rect.loc.x - src_loc.x) * scale.x).round() as i32;
++    let y0 = ((rect.loc.y - src_loc.y) * scale.y).round() as i32;
++    let x1 = ((rect.loc.x + rect.size.w - src_loc.x) * scale.x).round() as i32;
++    let y1 = ((rect.loc.y + rect.size.h - src_loc.y) * scale.y).round() as i32;
++    (x1 > x0 && y1 > y0).then(|| {
++        Rectangle::new(Point::from((x0, y0)), Size::from((x1 - x0, y1 - y0)))
++    })
++}
++
  pub static BLUR_DOWNSAMPLE_SHADER: &str = include_str!("../shaders/blur_downsample.frag");
  pub static BLUR_UPSAMPLE_SHADER: &str = include_str!("../shaders/blur_upsample.frag");
  
-@@ -83,6 +101,8 @@ static BLUR_PARAMS: LazyLock<Vec<BlurParameters>> = LazyLock::new(|| {
+@@ -83,6 +137,8 @@ static BLUR_PARAMS: LazyLock<Vec<BlurParameters>> = LazyLock::new(|| {
  pub struct BlurShaders {
      down: GlesTexProgram,
      up: GlesTexProgram,
@@ -2799,7 +2835,7 @@ index b8a7935..cec43d4 100644
  }
  
  impl BlurShaders {
-@@ -101,8 +121,45 @@ impl BlurShaders {
+@@ -101,8 +157,45 @@ impl BlurShaders {
                  UniformName::new("offset", UniformType::_1f),
              ],
          )?;
@@ -2846,7 +2882,7 @@ index b8a7935..cec43d4 100644
      }
  
      pub fn get<R: AsGlowRenderer>(renderer: &R) -> Self {
-@@ -115,8 +172,63 @@ impl BlurShaders {
+@@ -115,8 +208,63 @@ impl BlurShaders {
      }
  }
  
@@ -2911,7 +2947,7 @@ index b8a7935..cec43d4 100644
  #[derive(Debug)]
  pub struct BlurState {
      pub id: Id,
-@@ -126,6 +238,13 @@ pub struct BlurState {
+@@ -126,6 +274,13 @@ pub struct BlurState {
      pub passes: usize,
      pub region: Vec<Rectangle<i32, Logical>>,
      pub commit: CommitCounter,
@@ -2925,7 +2961,7 @@ index b8a7935..cec43d4 100644
  }
  
  unsafe impl Send for BlurState {}
-@@ -141,6 +260,13 @@ impl Default for BlurState {
+@@ -141,6 +296,13 @@ impl Default for BlurState {
              passes: 0,
              region: Vec::new(),
              commit: CommitCounter::default(),
@@ -2939,7 +2975,7 @@ index b8a7935..cec43d4 100644
          }
      }
  }
-@@ -151,15 +277,46 @@ pub struct BlurElement {
+@@ -151,15 +313,46 @@ pub struct BlurElement {
      src: Size<f64, Buffer>,
      extended_offset: Point<f64, Logical>,
      geometry: Rectangle<f64, Logical>,
@@ -2986,7 +3022,7 @@ index b8a7935..cec43d4 100644
      pub fn from_state<R: ImportAll + AsGlowRenderer>(
          renderer: &mut R,
          state: &mut BlurState,
-@@ -174,13 +331,39 @@ impl BlurElement {
+@@ -174,13 +367,39 @@ impl BlurElement {
              renderer,
              state,
              geometry,
@@ -3026,7 +3062,7 @@ index b8a7935..cec43d4 100644
      pub fn from_surface<R: ImportAll + AsGlowRenderer>(
          renderer: &mut R,
          states: &SurfaceData,
-@@ -197,38 +380,103 @@ impl BlurElement {
+@@ -197,38 +416,107 @@ impl BlurElement {
          let state = states
              .data_map
              .get_or_insert_threadsafe::<Mutex<BlurState>, _>(Default::default);
@@ -3118,6 +3154,10 @@ index b8a7935..cec43d4 100644
          }
  
 -        let geo = geometry.to_physical_precise_round(output_scale);
++        // Normalize the region once so state tracking and draw damage see a disjoint set.
++        let normalized_region = disjoint_rects(region.iter().copied());
++        let region = normalized_region.as_slice();
++
 +        let (aero_cfg, aero_generation) = current_aero_config();
 +        let aero_assets = AeroAssets::get(renderer);
 +        let scaling_shaders = BlurShaders::get(renderer);
@@ -3139,7 +3179,7 @@ index b8a7935..cec43d4 100644
          let geo_scale = {
              let Scale { x, y } = geo.size / extended_geo.size;
              Affine2::from_scale(Vec2::new(x as f32, y as f32)).inverse()
-@@ -242,48 +490,171 @@ impl BlurElement {
+@@ -242,48 +530,171 @@ impl BlurElement {
          };
          let input_to_geo = Mat3::from(geo_scale * geo_translation);
  
@@ -3338,7 +3378,7 @@ index b8a7935..cec43d4 100644
          if dirty {
              state.commit.increment();
          }
-@@ -293,9 +664,20 @@ impl BlurElement {
+@@ -293,9 +704,20 @@ impl BlurElement {
              commit: state.commit,
              src,
              geometry,
@@ -3361,7 +3401,7 @@ index b8a7935..cec43d4 100644
              offset: state.offset,
              passes: state.passes,
              region: region
-@@ -353,7 +735,7 @@ impl Element for BlurElement {
+@@ -353,7 +775,7 @@ impl Element for BlurElement {
      }
  
      fn alpha(&self) -> f32 {
@@ -3370,7 +3410,7 @@ index b8a7935..cec43d4 100644
      }
  
      fn kind(&self) -> Kind {
-@@ -377,55 +759,169 @@ where
+@@ -377,55 +799,169 @@ where
          cache: &UserDataMap,
      ) -> Result<(), <R>::Error> {
          let transform = frame.transformation();
@@ -3579,7 +3619,33 @@ index b8a7935..cec43d4 100644
  
          Ok(())
      }
-@@ -460,21 +956,195 @@ where
+@@ -445,36 +981,211 @@ where
+             .to_logical(1., Transform::Normal, &Size::default());
+         let scale = dst.size.to_f64() / src_log.size;
+ 
+-        let damage = self
+-            .region
+-            .iter()
+-            .flat_map(|rect| {
+-                let mut rect = rect.to_f64().intersection(src_log)?;
+-                rect.loc -= src_log.loc;
+-                Some(rect.to_physical_precise_round(scale))
+-            })
+-            .flat_map(|rect| damage.iter().flat_map(move |r| r.intersection(rect)))
+-            .collect::<Vec<_>>();
++        // Map disjoint logical rects with consistent rounded edges, then normalize against
++        // the surface damage list so every draw instance stays pairwise disjoint and gapless.
++        let damage = disjoint_rects(
++            self.region
++                .iter()
++                .filter_map(|rect| {
++                    let rect = rect.to_f64().intersection(src_log)?;
++                    region_rect_to_physical(rect, src_log.loc, scale)
++                })
++                .flat_map(|rect| damage.iter().flat_map(move |r| r.intersection(rect))),
++        );
+         let cache = cache.expect("Framebuffer element without cache?");
+         let Some(texture) = cache.get::<BlurTexture<R::TextureId>>() else {
              return Err(R::from_gles_error(GlesError::BlitError));
          };
          let texture_ref = texture.lock().unwrap();
@@ -3782,7 +3848,7 @@ index b8a7935..cec43d4 100644
          }
          Ok(())
      }
-@@ -486,25 +1156,29 @@ fn blit_from_active_fb(
+@@ -486,25 +1197,29 @@ fn blit_from_active_fb(
      dst: Rectangle<i32, Physical>,
      transform: Transform,
      to_texture: &mut GlesTexture,
@@ -3827,7 +3893,7 @@ index b8a7935..cec43d4 100644
          // We need to copy to a temporary texture to do an actual
          // render pass with `render_texture_from_to` to do the rotation.
          // dst is in screen space, but we just want to do a 1:1 copy in
-@@ -536,7 +1210,7 @@ fn blit_from_active_fb(
+@@ -536,7 +1251,7 @@ fn blit_from_active_fb(
          let mut renderer = frame.renderer();
          let mut frame = renderer
              .as_mut()
@@ -3836,7 +3902,7 @@ index b8a7935..cec43d4 100644
          frame.wait(&sync)?;
          Frame::render_texture_from_to(
              &mut frame,
-@@ -553,16 +1227,140 @@ fn blit_from_active_fb(
+@@ -553,16 +1268,140 @@ fn blit_from_active_fb(
          std::mem::drop(tmp_texture);
          frame.finish()
      } else {
@@ -3986,7 +4052,7 @@ index b8a7935..cec43d4 100644
      }
  }
  
-@@ -570,47 +1368,43 @@ fn render_blur(
+@@ -570,47 +1409,43 @@ fn render_blur(
      renderer: &mut GlesRenderer,
      shaders: &BlurShaders,
      textures: &mut [&mut GlesTexture; 2],
@@ -4061,7 +4127,7 @@ index b8a7935..cec43d4 100644
          frame.render_texture_from_to(
              src_tex,
              Rectangle::from_size(adjusted_tex_size.to_f64()),
-@@ -622,58 +1416,41 @@ fn render_blur(
+@@ -622,58 +1457,41 @@ fn render_blur(
              Some(&shaders.down),
              &[
                  Uniform::new("half_pixel", half_pixel),
@@ -4141,7 +4207,7 @@ index b8a7935..cec43d4 100644
          frame.render_texture_from_to(
              src_tex,
              Rectangle::from_size(adjusted_tex_size.to_f64()),
-@@ -685,16 +1462,11 @@ fn render_blur(
+@@ -685,16 +1503,11 @@ fn render_blur(
              Some(&shaders.up),
              &[
                  Uniform::new("half_pixel", half_pixel),
@@ -4160,6 +4226,125 @@ index b8a7935..cec43d4 100644
  
          textures.swap(0, 1);
      }
+@@ -703,3 +1516,118 @@ fn render_blur(
+     // since we render PASSES * 2 (downscale and upscale), so the number of swaps is always even.
+     Ok(())
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::{disjoint_rects, region_rect_to_physical};
++    use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
++
++    fn assert_disjoint<K>(rects: &[Rectangle<i32, K>]) {
++        for (i, a) in rects.iter().enumerate() {
++            for b in &rects[i + 1..] {
++                assert!(a.intersection(*b).is_none(), "overlapping rects");
++            }
++        }
++    }
++
++    fn union_cells(rects: &[Rectangle<i32, Logical>]) -> std::collections::BTreeSet<(i32, i32)> {
++        let mut cells = std::collections::BTreeSet::new();
++        for r in rects {
++            for y in r.loc.y..r.loc.y + r.size.h {
++                for x in r.loc.x..r.loc.x + r.size.w {
++                    cells.insert((x, y));
++                }
++            }
++        }
++        cells
++    }
++
++    #[test]
++    fn disjoint_rects_preserves_greeter_strip_union_without_overlaps() {
++        // Exact region sent by cosmic-greeter's rounded_rect_strips(card, [7; 4]).
++        let mut region = vec![Rectangle::new(Point::from((0, 94)), Size::from((866, 320)))];
++        for (x, y, w) in [
++            (4, 87, 858),
++            (2, 88, 862),
++            (1, 89, 864),
++            (0, 90, 866),
++            (0, 91, 866),
++            (0, 92, 866),
++            (0, 93, 866),
++            (0, 413, 866),
++            (0, 414, 866),
++            (0, 415, 866),
++            (0, 416, 866),
++            (1, 417, 864),
++            (2, 418, 862),
++            (4, 419, 858),
++        ] {
++            region.push(Rectangle::new(Point::from((x, y)), Size::from((w, 2))));
++        }
++        let expected = union_cells(&region);
++        let out = disjoint_rects(region.iter().copied());
++        assert_disjoint(&out);
++        assert_eq!(union_cells(&out), expected);
++    }
++
++    #[test]
++    fn disjoint_rects_leaves_a_single_rect_unchanged() {
++        let rect = Rectangle::<i32, Logical>::new(Point::from((3, 4)), Size::from((10, 20)));
++        assert_eq!(disjoint_rects([rect]), vec![rect]);
++    }
++
++    #[test]
++    fn disjoint_rects_removes_fractional_scale_rounding_overlap() {
++        // Adjacent logical rects that overlap after independent 125% precise rounding.
++        let scale = 1.25;
++        let top = Rectangle::<i32, Logical>::new(Point::from((0, 93)), Size::from((866, 2)))
++            .to_f64()
++            .to_physical(scale)
++            .to_i32_round();
++        let body = Rectangle::<i32, Logical>::new(Point::from((0, 94)), Size::from((866, 320)))
++            .to_f64()
++            .to_physical(scale)
++            .to_i32_round();
++        let overlap = top.intersection(body).expect("125% rounding overlap");
++        let raw = vec![top, body];
++        let out = disjoint_rects(raw.iter().copied());
++        assert_disjoint(&out);
++        let area = |rects: &[Rectangle<i32, smithay::utils::Physical>]| -> i64 {
++            rects
++                .iter()
++                .map(|r| i64::from(r.size.w.max(0)) * i64::from(r.size.h.max(0)))
++                .sum()
++        };
++        assert_eq!(area(&out), area(&raw) - i64::from(overlap.size.w) * i64::from(overlap.size.h));
++    }
++
++    #[test]
++    fn physical_region_rects_tile_without_gaps_at_fractional_scale() {
++        let scale = Scale::from(1.25);
++        let src_loc = Point::<f64, Logical>::from((0.0, 0.0));
++        let rows: Vec<_> = (87..94)
++            .map(|y| Rectangle::<i32, Logical>::new(Point::from((0, y)), Size::from((866, 1))))
++            .collect();
++        let norm = disjoint_rects(rows);
++        let phys: Vec<Rectangle<i32, Physical>> = norm
++            .iter()
++            .filter_map(|r| region_rect_to_physical(r.to_f64(), src_loc, scale))
++            .collect();
++        assert_disjoint(&phys);
++        let mut cover = std::collections::BTreeSet::new();
++        for r in &phys {
++            for y in r.loc.y..r.loc.y + r.size.h {
++                for x in r.loc.x..r.loc.x + r.size.w {
++                    cover.insert((x, y));
++                }
++            }
++        }
++        let x1 = (866.0_f64 * 1.25).round() as i32;
++        let y0 = (87.0_f64 * 1.25).round() as i32;
++        let y1 = (94.0_f64 * 1.25).round() as i32;
++        let expected: std::collections::BTreeSet<(i32, i32)> = (y0..y1)
++            .flat_map(|y| (0..x1).map(move |x| (x, y)))
++            .collect();
++        assert_eq!(cover, expected);
++    }
++}
 diff --git a/src/backend/render/wayland/mod.rs b/src/backend/render/wayland/mod.rs
 index c2b7d4e..24775e6 100644
 --- a/src/backend/render/wayland/mod.rs

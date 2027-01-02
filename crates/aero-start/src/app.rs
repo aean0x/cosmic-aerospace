@@ -49,14 +49,25 @@ define_config_watch!(StartSettingsTriggerWatch, "open_settings_nonce", u64, |c| 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum KeyNavDir { Up, Down, Left, Right, PageUp, PageDown, Home, End, TabNext, TabPrev }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum ScrollPane { Sidebar = 0, Categories = 1, Results = 2 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum SearchListSource { Empty, Local, Launcher }
-fn select_search_list_source(launcher_unavailable: bool, search_active: bool, search_pending: bool, launcher_len: usize, local_len: usize) -> SearchListSource {
+fn select_search_list_source(launcher_unavailable: bool, search_active: bool, launcher_len: usize, local_len: usize) -> SearchListSource {
     if !search_active { return SearchListSource::Empty; }
-    if !launcher_unavailable {
-        if launcher_len > 0 { SearchListSource::Launcher }
-        else if search_pending && local_len > 0 { SearchListSource::Local }
-        else { SearchListSource::Empty }
-    } else if local_len > 0 { SearchListSource::Local }
-    else { SearchListSource::Empty }
+    if !launcher_unavailable && launcher_len > 0 { return SearchListSource::Launcher; }
+    if local_len > 0 { SearchListSource::Local } else { SearchListSource::Empty }
+}
+
+/// Defers one Enter press until the launcher search it was pressed on settles.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct PendingActivation { mode: Option<ActivateMod> }
+
+impl PendingActivation {
+    fn clear(&mut self) { self.mode = None; }
+    fn defer(&mut self, mode: ActivateMod) { self.mode = Some(mode); }
+    /// Consume the armed Enter when the settled source can launch a row.
+    /// An empty source keeps the arming for a later update of the same query.
+    fn resolve(&mut self, source: SearchListSource) -> Option<ActivateMod> {
+        if source == SearchListSource::Empty { return None; }
+        self.mode.take()
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortcutKindTab { Place, Path, Command, DesktopEntry }
@@ -267,7 +278,7 @@ pub struct AeroStart {
     pub search_query: String, pub search_input_id: widget::Id, scroll_ids: [widget::Id; 3], scroll_y: [f32; 3], viewport_h: [f32; 3],
     pub nav: NavState, launcher_tx: Option<mpsc::UnboundedSender<LauncherRequest>>,
     pub launcher_unavailable: bool, pub search_pending: bool, search_seq: u64,
-    pending_search_activate: Option<ActivateMod>,
+    pending_activation: PendingActivation,
     last_refresh_at: Option<Instant>, refresh_in_flight: bool, refresh_queued_mark_new: Option<bool>,
     pub search_results: Vec<SearchResult>, pub search_icons: Vec<Option<widget::icon::Handle>>,
     pub search_category_icons: Vec<Option<widget::icon::Handle>>, pending_context_result: Option<SearchResult>,
@@ -285,7 +296,7 @@ pub struct AeroStart {
 impl AeroStart {
     pub fn search_active(&self) -> bool { !self.search_query.trim().is_empty() }
     pub(crate) fn search_list_source(&self) -> SearchListSource {
-        select_search_list_source(self.launcher_unavailable, self.search_active(), self.search_pending, self.search_results.len(), self.cached_local_search_indices.len())
+        select_search_list_source(self.launcher_unavailable, self.search_active(), self.search_results.len(), self.cached_local_search_indices.len())
     }
     fn search_list_len(&self) -> usize {
         match self.search_list_source() {
@@ -663,7 +674,7 @@ impl AeroStart {
         self.search_query.clear(); self.cached_local_search_indices.clear();
         self.clear_launcher_results();
         self.search_pending = false; self.search_seq = self.search_seq.wrapping_add(1);
-        self.pending_search_activate = None;
+        self.pending_activation.clear();
         self.pending_context_result = None; self.action_menu = None;
         self.drawer_open = false;
         self.drawer.snap(0.0);
@@ -852,7 +863,7 @@ impl Application for AeroStart {
             search_query: String::new(), search_input_id: widget::Id::new("aero-start-search"),
             scroll_ids: [widget::Id::new("aero-start-sidebar-scroll"), widget::Id::new("aero-start-categories-scroll"), widget::Id::new("aero-start-results-scroll")],
             scroll_y: [0.0; 3], viewport_h: [0.0; 3], nav: NavState::default(),
-            launcher_tx: None, launcher_unavailable: false, search_pending: false, search_seq: 0, pending_search_activate: None,
+            launcher_tx: None, launcher_unavailable: false, search_pending: false, search_seq: 0, pending_activation: PendingActivation::default(),
             last_refresh_at: Some(Instant::now()), refresh_in_flight: false, refresh_queued_mark_new: None, search_results: Vec::new(),
             search_icons: Vec::new(), search_category_icons: Vec::new(), pending_context_result: None, action_menu: None,
             launch_env: LaunchEnv::default(), customizer_open: false, shortcut_editor: None, shortcuts_gen: 0, panel_height,
@@ -1104,7 +1115,7 @@ impl Application for AeroStart {
                 self.search_query = q; self.search_seq = self.search_seq.wrapping_add(1); self.nav.reset_for_search();
                 if self.search_active() { self.category_hover_expand.cancel(); }
                 self.rebuild_local_search_cache();
-                self.pending_search_activate = None;
+                self.pending_activation.clear();
                 if self.search_query.trim().is_empty() {
                     self.clear_launcher_results();
                     self.search_pending = false; self.send_launcher(LauncherRequest::Interrupt);
@@ -1121,7 +1132,7 @@ impl Application for AeroStart {
                 self.action_menu = None; self.power_overflow_open = false; self.pending_context_result = None; reset_tracked_hover_aim();
                 self.search_query.clear(); self.cached_local_search_indices.clear();
                 self.clear_launcher_results();
-                self.pending_search_activate = None;
+                self.pending_activation.clear();
                 self.search_pending = false; self.send_launcher(LauncherRequest::Interrupt); self.nav.reset_for_search();
                 self.sync_cursor_track();
                 let dr = self.sync_drawer();
@@ -1228,7 +1239,7 @@ impl Application for AeroStart {
                         SearchListSource::Launcher => {
                             // Rows retained from the previous query stay visible while the new
                             // pop-launcher search is pending, but only fresh results activate.
-                            if self.search_pending { self.pending_search_activate = Some(mode); return Task::none(); }
+                            if self.search_pending { self.pending_activation.defer(mode); return Task::none(); }
                             let Some(it) = self.search_results.get(i).cloned() else { return Task::none() };
                             if mode == ActivateMod::ContextMenu { return self.update(Message::RequestSearchContext(i)); }
                             if mode == ActivateMod::NonDefaultGpu && it.window.is_none() && let Some(a) = self.catalog.find_by_name(&it.name).cloned() { return self.launch_entry(a.entry, GpuPreference::NonDefault, None); }
@@ -1239,7 +1250,7 @@ impl Application for AeroStart {
                             return self.launch_entry(it.entry, gpu, None);
                         },
                         SearchListSource::Empty => {
-                            if !self.launcher_unavailable && self.search_pending { self.pending_search_activate = Some(mode); }
+                            if !self.launcher_unavailable && self.search_pending { self.pending_activation.defer(mode); }
                         }
                     }
                     return Task::none();
@@ -1334,17 +1345,17 @@ impl Application for AeroStart {
                 LauncherEvent::SearchResults { seq, results, icons, category_icons } if self.popup.is_some() && self.search_active() && seq == self.search_seq => {
                     self.search_results = results; self.search_icons = icons; self.search_category_icons = category_icons;
                     self.search_pending = false; self.nav.reset_for_search();
-                    if let Some(mode) = self.pending_search_activate.take() {
-                        if !self.search_results.is_empty() { return self.update(Message::KeyActivate(mode)); }
+                    if let Some(mode) = self.pending_activation.resolve(self.search_list_source()) {
+                        return self.update(Message::KeyActivate(mode));
                     }
                     if self.scroll_y[2] > 0.0 { return self.scroll_results_top(); }
                 }
                 LauncherEvent::SearchResults { .. } => {}
-                LauncherEvent::Unavailable => { self.launcher_unavailable = true; self.search_pending = false; self.pending_search_activate = None; self.clear_launcher_results(); }
-                LauncherEvent::ServiceIsClosed => { self.send_launcher(LauncherRequest::ServiceIsClosed); self.search_pending = false; self.pending_search_activate = None; self.clear_launcher_results(); }
+                LauncherEvent::Unavailable => { self.launcher_unavailable = true; self.search_pending = false; self.pending_activation.clear(); self.clear_launcher_results(); }
+                LauncherEvent::ServiceIsClosed => { self.send_launcher(LauncherRequest::ServiceIsClosed); self.search_pending = false; self.pending_activation.clear(); self.clear_launcher_results(); }
                 LauncherEvent::Response(r) => match r {
                     Response::Close => return self.close_popup(),
-                    Response::Fill(t) if self.popup.is_some() && self.search_active() => { self.search_query = t.clone(); self.rebuild_local_search_cache(); if self.search_query.trim().is_empty() { self.clear_launcher_results(); } self.pending_search_activate = None; self.sync_cursor_track(); self.search_seq = self.search_seq.wrapping_add(1); self.search_pending = !self.search_query.trim().is_empty(); if self.search_pending { self.send_launcher(LauncherRequest::Search { seq: self.search_seq, query: t }); } else { self.send_launcher(LauncherRequest::Interrupt); } return self.focus_search(); }
+                    Response::Fill(t) if self.popup.is_some() && self.search_active() => { self.search_query = t.clone(); self.rebuild_local_search_cache(); if self.search_query.trim().is_empty() { self.clear_launcher_results(); } self.pending_activation.clear(); self.sync_cursor_track(); self.search_seq = self.search_seq.wrapping_add(1); self.search_pending = !self.search_query.trim().is_empty(); if self.search_pending { self.send_launcher(LauncherRequest::Search { seq: self.search_seq, query: t }); } else { self.send_launcher(LauncherRequest::Interrupt); } return self.focus_search(); }
                     Response::DesktopEntry { path, gpu_preference, action_name } => return match cosmic::desktop::load_desktop_file(&self.locales, path.clone()).or_else(|| self.catalog.find_by_path(&path).map(|a| a.entry.clone())) { Some(e) => self.launch_entry(e, gpu_preference, action_name), None => self.close_popup() },
                     Response::Context { id, options } if self.popup.is_some() && self.search_active() => if let Some(res) = self.pending_context_result.take().filter(|r| r.id == id) {
                         let mut items: Vec<_> = options.into_iter().map(|o| ActionMenuItem::new(o.name, ActionMenuAction::LauncherContext { result_id: id, context_id: o.id })).collect();
@@ -1374,12 +1385,11 @@ impl Application for AeroStart {
 mod tests {
     use super::*;
     #[test] fn search_list_source_matches_rendered_and_activated_results() {
-        assert_eq!(select_search_list_source(false, true, true, 0, 2), SearchListSource::Local);
-        assert_eq!(select_search_list_source(false, true, true, 25, 2), SearchListSource::Launcher);
-        assert_eq!(select_search_list_source(false, true, false, 0, 2), SearchListSource::Empty);
-        assert_eq!(select_search_list_source(false, true, true, 0, 0), SearchListSource::Empty);
-        assert_eq!(select_search_list_source(true, true, false, 0, 2), SearchListSource::Local);
-        assert_eq!(select_search_list_source(false, false, true, 0, 2), SearchListSource::Empty);
+        assert_eq!(select_search_list_source(false, true, 0, 2), SearchListSource::Local);
+        assert_eq!(select_search_list_source(false, true, 25, 2), SearchListSource::Launcher);
+        assert_eq!(select_search_list_source(false, true, 0, 0), SearchListSource::Empty);
+        assert_eq!(select_search_list_source(true, true, 0, 2), SearchListSource::Local);
+        assert_eq!(select_search_list_source(false, false, 0, 2), SearchListSource::Empty);
     }
     #[test] fn pop_search_query_handles_single_char_utf8_and_word_delete() {
         assert_eq!(pop_search_query("", false), "");
@@ -1391,6 +1401,47 @@ mod tests {
         assert_eq!(pop_search_query("foo/", true), "");
         assert_eq!(pop_search_query("a/b/", true), "a/");
         assert_eq!(pop_search_query("/", true), "");
+    }
+}
+
+#[cfg(test)]
+mod search_activation_race_tests {
+    use super::*;
+
+    #[test]
+    fn pending_enter_survives_empty_update_until_nonempty_same_seq() {
+        let mut gate = PendingActivation::default();
+        // Query "Powe" settled: launcher rows are visible.
+        assert_eq!(select_search_list_source(false, true, 18, 0), SearchListSource::Launcher);
+        // Type "Power": new query pending, retained rows visible; Enter defers.
+        gate.defer(ActivateMod::Normal);
+        assert_eq!(select_search_list_source(false, true, 18, 0), SearchListSource::Launcher);
+        // First matching update settles empty: keep the Enter armed.
+        assert_eq!(gate.resolve(select_search_list_source(false, true, 0, 0)), None);
+        assert!(gate.mode.is_some());
+        // Real update for the same seq: the armed Enter fires without a second press.
+        assert_eq!(gate.resolve(select_search_list_source(false, true, 1, 0)), Some(ActivateMod::Normal));
+        assert!(gate.mode.is_none());
+        assert_eq!(gate.resolve(SearchListSource::Launcher), None);
+    }
+
+    #[test]
+    fn pending_enter_routes_to_local_fallback_when_launcher_settles_empty() {
+        let mut gate = PendingActivation::default();
+        gate.defer(ActivateMod::Normal);
+        let source = select_search_list_source(false, true, 0, 2);
+        assert_eq!(source, SearchListSource::Local);
+        assert_eq!(gate.resolve(source), Some(ActivateMod::Normal));
+        assert!(gate.mode.is_none());
+    }
+
+    #[test]
+    fn query_change_and_launcher_failure_clear_pending_enter() {
+        let mut gate = PendingActivation::default();
+        gate.defer(ActivateMod::Normal);
+        gate.clear();
+        assert!(gate.mode.is_none());
+        assert_eq!(gate.resolve(SearchListSource::Launcher), None);
     }
 }
 

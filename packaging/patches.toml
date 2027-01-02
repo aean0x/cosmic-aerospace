@@ -19,7 +19,7 @@ patches = [
   "cosmic-comp/0012-aero-peek.patch",
 ]
 vendored = [
-  { project = "smithay", subdir = "", patches = ["smithay/0001-output-logical-size-ceil.patch", "smithay/0002-gles-frame-rebind-target.patch"] },
+  { project = "smithay", subdir = "", patches = ["smithay/0001-output-logical-size-ceil.patch", "smithay/0002-gles-frame-rebind-target.patch", "smithay/0003-rebuild-opaque-regions-on-commit.patch"] },
 ]
 
 [[components]]
@@ -80,7 +80,7 @@ version = "1.12.0"
 source = "https://github.com/pop-os/cosmic-settings/archive/refs/tags/epoch-1.12.0.tar.gz"
 patches = []
 vendored = [
-  { project = "libcosmic", subdir = "", patches = ["cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd.patch"] },
+  { project = "libcosmic", subdir = "", patches = ["cosmic-apps/0001-libcosmic-hide-headerbar-close-when-ssd.patch", "cosmic-apps/0007-libcosmic-dbus-activate-present-window.patch"] },
 ]
 
 [[components]]
@@ -105,4 +105,6 @@ vendored = [
 name = "openxplorer"
 version = "2.1.10"
 source = "https://github.com/AKolenda/openxplorer/archive/2685e6924a860ab0a5a72b358715cd0f10fb7383.tar.gz"
-patches = []
+patches = [
+  "openxplorer/0001-filemanager1-exec-path.patch",
+]

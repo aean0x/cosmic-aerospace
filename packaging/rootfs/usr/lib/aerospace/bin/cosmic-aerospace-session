@@ -8,6 +8,7 @@ fi
 export AEROSPACE_SESSION=1
 export XDG_CONFIG_HOME="${HOME}/.config/aerospace"
 export XDG_DATA_DIRS="/usr/lib/aerospace/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export GSETTINGS_SCHEMA_DIR="${GSETTINGS_SCHEMA_DIR:-/usr/share/glib-2.0/schemas}"
 export PATH="/usr/lib/aerospace/bin:${PATH}"
 export AERO_GLASS_ASSETS_DIR=/usr/share/aerospace
 export XCURSOR_THEME=Win7OS-cursors
@@ -23,7 +24,7 @@ export MOZ_ENABLE_WAYLAND=1
 export MOZ_GTK_TITLEBAR_DECORATION=client
 /usr/lib/aerospace/bin/aerospace-seed-config || true
 if command -v systemctl >/dev/null 2>&1; then
-  systemctl --user import-environment AEROSPACE_SESSION XDG_CONFIG_HOME XDG_DATA_DIRS PATH \
+  systemctl --user import-environment AEROSPACE_SESSION XDG_CONFIG_HOME XDG_DATA_DIRS GSETTINGS_SCHEMA_DIR PATH \
     AERO_GLASS_ASSETS_DIR XCURSOR_THEME XCURSOR_SIZE FREETYPE_PROPERTIES \
     QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME QT_QUICK_CONTROLS_STYLE QT_WAYLAND_DISABLE_WINDOWDECORATION \
     GTK_CSD GTK_OVERLAY_SCROLLING MOZ_ENABLE_WAYLAND MOZ_GTK_TITLEBAR_DECORATION >/dev/null 2>&1 || true

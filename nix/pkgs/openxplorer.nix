@@ -2,6 +2,7 @@
   lib,
   fetchFromGitHub,
   rustPlatform,
+  patches ? [ ],
   pkg-config,
   wrapGAppsHook4,
   gtk4,
@@ -25,7 +26,7 @@ in
 rustPlatform.buildRustPackage {
   pname = "openxplorer-native";
   version = "2.1.10";
-  inherit src;
+  inherit src patches;
 
   cargoRoot = "native";
   buildAndTestSubdir = "native";
@@ -74,7 +75,7 @@ TryExec=openxplorer-native
 Icon=system-file-manager
 Terminal=false
 Categories=System;FileTools;FileManager;
-MimeType=inode/directory;x-scheme-handler/smb;application/zip;application/x-zip;application/x-zip-compressed;
+MimeType=inode/directory;inode/mount-point;x-scheme-handler/smb;application/zip;application/x-zip;application/x-zip-compressed;
 StartupNotify=true
 StartupWMClass=io.winspace.Development
 Actions=NewWindow;

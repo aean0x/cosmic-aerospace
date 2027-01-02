@@ -12,6 +12,7 @@ pub mod peek;
 pub mod pins;
 pub mod preview_layout;
 pub mod process;
+pub mod puck;
 pub mod radial_glow;
 pub mod screencopy;
 pub mod task_menu;

@@ -74,6 +74,8 @@ runtime_deps = [
   "libgsttag-1_0-0",
   "libgstvideo-1_0-0",
   "libgtk-4-1",
+  "gsettings-desktop-schemas",
+  "xdg-desktop-portal-gtk",
   "libgudev-1_0-0",
   "libharfbuzz-subset0",
   "libharfbuzz0",
@@ -127,4 +129,5 @@ runtime_deps = [
   "libxml2-16",
   "libz1",
   "libzstd1",
+  "xdg-utils",
 ]

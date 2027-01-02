@@ -1,0 +1,281 @@
+diff --git a/native/crates/ox-core/src/integration.rs b/native/crates/ox-core/src/integration.rs
+index ed8fa2c..a5e48ad 100644
+--- a/native/crates/ox-core/src/integration.rs
++++ b/native/crates/ox-core/src/integration.rs
+@@ -17,9 +17,10 @@
+ //!   reads (INT-010).
+ //! - **Compatibility contracts** (AGENTS.md). The desktop ID
+ //!   [`APP_ID`], the MIME types of [`MimeType`], the D-Bus names
+-//!   [`BUS_NAME`] and [`OBJECT_PATH`], the managed marker and the
+-//!   `/usr/bin/winspace` command of the session files stay byte for byte
+-//!   what the Python app uses, so either app recognises the other's work.
++//!   [`BUS_NAME`] and [`OBJECT_PATH`], and the managed marker of the
++//!   session files stay what the Python app uses. The `Exec` line names
++//!   this build's executable, so the service resolves in an installed
++//!   prefix and in a Nix store.
+ //! - **Reversible and private.** Previous handlers and preferences are
+ //!   recorded before they are replaced, records and backups are 0600 files
+ //!   written atomically, and restoring never overwrites a later choice.
+@@ -155,8 +156,8 @@ pub use opening::{
+ pub use phone_link::{host_sees_path, reachable_phones, send_to_phone, Phone, PhoneError, PhoneService};
+ pub use program::spawn_program;
+ pub use reveal::{
+-    DisabledReveal, RevealError, RevealPaths, RevealRegistration, AUTOSTART_FILE, FLATPAK_OPT_IN_FILE,
+-    MANAGED_MARKER, SERVICE_FILE,
++    autostart_file, service_file, DisabledReveal, RevealError, RevealPaths, RevealRegistration,
++    FLATPAK_OPT_IN_FILE, MANAGED_MARKER,
+ };
+ pub(crate) use sandbox::host_data_home;
+ pub use sandbox::{running_from_appimage, Sandbox};
+diff --git a/native/crates/ox-core/src/integration/reveal.rs b/native/crates/ox-core/src/integration/reveal.rs
+index 8749036..9a0ef13 100644
+--- a/native/crates/ox-core/src/integration/reveal.rs
++++ b/native/crates/ox-core/src/integration/reveal.rs
+@@ -4,16 +4,18 @@
+ //! service.
+ //!
+ //! Ports `v2.0.0:desktop/reveal_integration.py`. Enabling writes exactly a D-Bus
+-//! service file and a hidden autostart entry, both running
+-//! `/usr/bin/winspace --filemanager-service` (INT-015); serving requests
++//! service file and a hidden autostart entry, both running the application's
++//! own executable with `--filemanager-service` (INT-015); serving requests
+ //! without a window (INT-017) is the app's job. Nothing else changes: no
+ //! other file manager is stopped, no portal is replaced and nothing is
+ //! installed system-wide. Disabling removes only files that still hold
+ //! exactly what the app wrote.
+ //!
+-//! The file names, the managed marker and the `Exec` line are
+-//! compatibility contracts (AGENTS.md): files written by the Python app
+-//! are recognised as the app's own, and the reverse.
++//! The file names and the managed marker are compatibility contracts
++//! (AGENTS.md): files written by the Python app are recognised as the
++//! app's own, and the reverse. The `Exec` line names the running
++//! executable, so an installed path and a Nix store path both start the
++//! service.
+ //!
+ //! Inside Flatpak the two files would be the sandbox's copies, which the
+ //! host session never reads. The Flatpak therefore keeps only its opt-in,
+@@ -24,6 +26,7 @@
+ //! autostart entry. Without a service file nothing starts it on demand, so
+ //! it answers from login, or from when it was started, on.
+ 
++use std::env;
+ use std::fs;
+ use std::future::Future;
+ use std::io;
+@@ -36,24 +39,50 @@ use super::worker::on_worker;
+ /// The first line of every file the registration writes.
+ pub const MANAGED_MARKER: &str = "# Managed by Winspace: file-manager-integration v1\n";
+ 
++/// The command line that starts the service without a window: the running
++/// executable, so the service starts from an installed path or a store path.
++/// A Nix binary wrapper runs `.name-wrapped`; name the visible wrapper so the
++/// installed path and the service file agree.
++fn service_command() -> String {
++    env::current_exe().map_or_else(
++        |_| "openxplorer-native".to_owned(),
++        |path| {
++            let file = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
++            let visible = file
++                .strip_prefix('.')
++                .and_then(|name| name.strip_suffix("-wrapped"))
++                .map_or_else(|| path.clone(), |name| path.with_file_name(name));
++            visible.display().to_string()
++        },
++    )
++}
++
+ /// The D-Bus service file, which lets the session bus start the service
+ /// when a browser asks to show a download.
+-pub const SERVICE_FILE: &str = "# Managed by Winspace: file-manager-integration v1\n\
+-[D-BUS Service]\n\
+-Name=org.freedesktop.FileManager1\n\
+-Exec=/usr/bin/winspace --filemanager-service\n";
++pub fn service_file() -> String {
++    format!(
++        "{MANAGED_MARKER}[D-BUS Service]\n\
++         Name=org.freedesktop.FileManager1\n\
++         Exec={} --filemanager-service\n",
++        service_command()
++    )
++}
+ 
+ /// The hidden autostart entry, which starts the service at login so it
+ /// owns the name before another file manager is activated.
+-pub const AUTOSTART_FILE: &str = "# Managed by Winspace: file-manager-integration v1\n\
+-[Desktop Entry]\n\
+-Type=Application\n\
+-Name=Winspace Show in Folder integration\n\
+-Comment=Handle explicit file-reveal requests without opening a window at login\n\
+-Exec=/usr/bin/winspace --filemanager-service\n\
+-Icon=io.winspace.Development\n\
+-NoDisplay=true\n\
+-X-GNOME-Autostart-enabled=true\n";
++pub fn autostart_file() -> String {
++    format!(
++        "{MANAGED_MARKER}[Desktop Entry]\n\
++         Type=Application\n\
++         Name=Winspace Show in Folder integration\n\
++         Comment=Handle explicit file-reveal requests without opening a window at login\n\
++         Exec={} --filemanager-service\n\
++         Icon=io.winspace.Development\n\
++         NoDisplay=true\n\
++         X-GNOME-Autostart-enabled=true\n",
++        service_command()
++    )
++}
+ 
+ /// The Flatpak's opt-in record, which says that the running app answers
+ /// `org.freedesktop.FileManager1` and starts at login.
+@@ -127,7 +156,7 @@ pub struct DisabledReveal {
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ struct ManagedFile {
+     path: PathBuf,
+-    contents: &'static str,
++    contents: String,
+ }
+ 
+ /// The "Show in folder" registration of one user.
+@@ -145,16 +174,16 @@ impl RevealRegistration {
+             Sandbox::Host => vec![
+                 ManagedFile {
+                     path: paths.data_home.join(SERVICE_PATH),
+-                    contents: SERVICE_FILE,
++                    contents: service_file(),
+                 },
+                 ManagedFile {
+                     path: paths.config_home.join(AUTOSTART_PATH),
+-                    contents: AUTOSTART_FILE,
++                    contents: autostart_file(),
+                 },
+             ],
+             Sandbox::Flatpak => vec![ManagedFile {
+                 path: paths.settings.join(FLATPAK_OPT_IN_NAME),
+-                contents: FLATPAK_OPT_IN_FILE,
++                contents: FLATPAK_OPT_IN_FILE.to_owned(),
+             }],
+         };
+         Self {
+@@ -253,7 +282,7 @@ impl RevealRegistration {
+     /// from `previous` and returns the failure.
+     fn install_or_roll_back(&self, previous: &[Option<String>]) -> Result<(), RevealError> {
+         for (index, file) in self.files.iter().enumerate() {
+-            if let Err(error) = write_text(&file.path, file.contents) {
++            if let Err(error) = write_text(&file.path, &file.contents) {
+                 roll_back(&self.files[..index], previous);
+                 return Err(error);
+             }
+@@ -301,7 +330,7 @@ impl ManagedFile {
+     fn replaceable_contents(&self) -> Result<Option<String>, RevealError> {
+         match self.state()? {
+             FileState::Missing => Ok(None),
+-            FileState::Installed => Ok(Some(self.contents.to_owned())),
++            FileState::Installed => Ok(Some(self.contents.clone())),
+             FileState::Modified => Err(RevealError::ForeignOverride(self.path.clone())),
+             FileState::Symlink => Err(RevealError::Symlink(self.path.clone())),
+         }
+diff --git a/native/crates/ox-core/tests/integration_reveal.rs b/native/crates/ox-core/tests/integration_reveal.rs
+index 1e34b22..78bb0f5 100644
+--- a/native/crates/ox-core/tests/integration_reveal.rs
++++ b/native/crates/ox-core/tests/integration_reveal.rs
+@@ -11,8 +11,8 @@ use std::os::unix::fs::{symlink, MetadataExt};
+ use std::path::{Path, PathBuf};
+ 
+ use ox_core::integration::{
+-    RevealError, RevealPaths, RevealRegistration, Sandbox, AUTOSTART_FILE, FLATPAK_OPT_IN_FILE,
+-    MANAGED_MARKER, SERVICE_FILE,
++    autostart_file, service_file, RevealError, RevealPaths, RevealRegistration, Sandbox,
++    FLATPAK_OPT_IN_FILE, MANAGED_MARKER,
+ };
+ use tempfile::TempDir;
+ 
+@@ -175,9 +175,9 @@ fn a_symlinked_file_is_refused() {
+ /// parity: INT-015
+ #[test]
+ fn both_files_start_the_service_without_a_window() {
+-    assert!(SERVICE_FILE.contains("--filemanager-service"));
+-    assert!(AUTOSTART_FILE.contains("--filemanager-service"));
+-    assert!(AUTOSTART_FILE.contains("NoDisplay=true\n"));
++    assert!(service_file().contains("--filemanager-service"));
++    assert!(autostart_file().contains("--filemanager-service"));
++    assert!(autostart_file().contains("NoDisplay=true\n"));
+ }
+ 
+ /// Ported from `v2.0.0:desktop/tests/test_v07.py::RevealTests::test_no_kill_or_system_files`
+@@ -186,7 +186,7 @@ fn both_files_start_the_service_without_a_window() {
+ fn nothing_outside_the_user_folders_is_written_or_stopped() {
+     let fixture = Fixture::new();
+ 
+-    assert!(!SERVICE_FILE.contains("kill"));
++    assert!(!service_file().contains("kill"));
+     assert!(fixture
+         .files()
+         .iter()
+@@ -201,47 +201,54 @@ fn the_managed_marker_is_the_legacy_one() {
+         MANAGED_MARKER,
+         "# Managed by Winspace: file-manager-integration v1\n"
+     );
+-    assert!(SERVICE_FILE.starts_with(MANAGED_MARKER));
+-    assert!(AUTOSTART_FILE.starts_with(MANAGED_MARKER));
++    assert!(service_file().starts_with(MANAGED_MARKER));
++    assert!(autostart_file().starts_with(MANAGED_MARKER));
+ }
+ 
+-/// Ported from `v2.0.0:desktop/tests/test_v08.py::RebrandTests::test_previous_service_exact`
++/// The service file runs the running executable, so an installed prefix and
++/// a Nix store both start the service.
+ /// parity: INT-015, INT-029
+ #[test]
+-fn the_service_file_is_byte_for_byte_the_legacy_one() {
++fn the_service_file_names_the_running_executable() {
++    let executable = std::env::current_exe()
++        .expect("current executable")
++        .display()
++        .to_string();
+     let expected = format!(
+         "{MANAGED_MARKER}[D-BUS Service]\nName=org.freedesktop.FileManager1\n\
+-         Exec=/usr/bin/winspace --filemanager-service\n"
++         Exec={executable} --filemanager-service\n"
+     );
+ 
+-    assert_eq!(SERVICE_FILE, expected);
++    assert_eq!(service_file(), expected);
+ }
+ 
+ /// Ported from `v2.0.0:desktop/tests/test_v08.py::RebrandTests::test_previous_autostart_recognized`
+ /// parity: INT-015, INT-029
+ #[test]
+ fn the_autostart_entry_keeps_the_legacy_name() {
+-    assert!(AUTOSTART_FILE.contains("Name=Winspace Show in Folder integration\n"));
++    assert!(autostart_file().contains("Name=Winspace Show in Folder integration\n"));
+ }
+ 
+-/// The whole text of `AUTOSTART` in `v2.0.0:desktop/reveal_integration.py`:
+-/// enabling and disabling compare the file byte for byte, so any change
+-/// would make an entry the Python app wrote look like a foreign override.
++/// The whole text of `AUTOSTART` names the running executable.
+ /// parity: INT-015, INT-029
+ #[test]
+-fn the_autostart_entry_is_byte_for_byte_the_legacy_one() {
++fn the_autostart_entry_names_the_running_executable() {
++    let executable = std::env::current_exe()
++        .expect("current executable")
++        .display()
++        .to_string();
+     let expected = format!(
+         "{MANAGED_MARKER}[Desktop Entry]\n\
+          Type=Application\n\
+          Name=Winspace Show in Folder integration\n\
+          Comment=Handle explicit file-reveal requests without opening a window at login\n\
+-         Exec=/usr/bin/winspace --filemanager-service\n\
++         Exec={executable} --filemanager-service\n\
+          Icon=io.winspace.Development\n\
+          NoDisplay=true\n\
+          X-GNOME-Autostart-enabled=true\n"
+     );
+ 
+-    assert_eq!(AUTOSTART_FILE, expected);
++    assert_eq!(autostart_file(), expected);
+ }
+ 
+ /// parity: INT-015

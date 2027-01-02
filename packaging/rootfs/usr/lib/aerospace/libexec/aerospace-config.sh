@@ -336,21 +336,76 @@ write_config() {
   write_default_file_manager
   write_openxplorer_settings
   : >"$XDG_CFG/aerospace-seeded-v25"
-  : >"$XDG_CFG/aerospace-openxplorer-v1"
 }
 
 write_default_file_manager() {
-  local f
-  for f in "$XDG_CFG/cosmic-mimeapps.list" "$XDG_CFG/mimeapps.list"; do
-    if [ -f "$f" ] && "$AWK" -v m="inode/directory" '
+  local desired="io.winspace.Development.desktop" key file cur
+  local keys="inode/directory inode/mount-point x-scheme-handler/smb application/zip application/x-zip application/x-zip-compressed"
+  local openxplorer_exec="/usr/lib/aerospace/bin/openxplorer-native"
+  mime_first_value() {
+    "$AWK" -v k="$2" '
       /^\[/ { sec=$0 }
-      sec=="[Default Applications]" && index($0, m "=")==1 { found=1 }
-      END { exit !found }
-    ' "$f"; then
-      return 0
+      sec=="[Default Applications]" && index($0, k "=")==1 {
+        v=substr($0, length(k)+2); split(v, a, ";")
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", a[1]); print a[1]; exit
+      }
+    ' "$1"
+  }
+  sync_mimeapps() {
+    local file="$1"
+    mkdir -p "$(dirname "$file")"
+    [ ! -L "$file" ] || rm -f "$file"
+    touch "$file"
+    for key in $keys; do
+      cur="$(mime_first_value "$file" "$key")"
+      case "$cur" in
+        ""|com.system76.CosmicFiles.desktop|"$desired")
+          set_ini_key "$file" "Default Applications" "$key" "$desired" ;;
+      esac
+    done
+  }
+  sync_mimeapps "$XDG_CFG/cosmic-mimeapps.list"
+  sync_mimeapps "$XDG_CFG/mimeapps.list"
+  seed_managed_reveal_file() {
+    local path="$1" kind="$2" dir tmp
+    [ ! -L "$path" ] || return 0
+    if [ -e "$path" ]; then
+      if grep -qF '# Managed by Winspace: file-manager-integration v1' "$path" 2>/dev/null && grep -qF '/usr/bin/winspace --filemanager-service' "$path" 2>/dev/null; then
+        :
+      else
+        return 0
+      fi
     fi
-  done
-  set_ini_key "$XDG_CFG/mimeapps.list" "Default Applications" "inode/directory" "io.winspace.Development.desktop"
+    dir="$(dirname "$path")"; mkdir -p "$dir"
+    tmp="$(mktemp "$dir/.aerospace-reveal.XXXXXX")"
+    case "$kind" in
+      service)
+        printf '%s\n' \
+          '# Managed by Winspace: file-manager-integration v1' \
+          '[D-BUS Service]' \
+          'Name=org.freedesktop.FileManager1' \
+          "Exec=$openxplorer_exec --filemanager-service" > "$tmp" ;;
+      autostart)
+        printf '%s\n' \
+          '# Managed by Winspace: file-manager-integration v1' \
+          '[Desktop Entry]' \
+          'Type=Application' \
+          'Name=Winspace Show in Folder integration' \
+          'Comment=Handle explicit file-reveal requests without opening a window at login' \
+          "Exec=$openxplorer_exec --filemanager-service" \
+          'Icon=io.winspace.Development' \
+          'NoDisplay=true' \
+          'X-GNOME-Autostart-enabled=true' > "$tmp" ;;
+    esac
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$path"
+  }
+  if [ ! -f "$XDG_CFG/aerospace-openxplorer-v2" ]; then
+    local xdg_data="${XDG_DATA_HOME:-$HOME/.local/share}"
+    seed_managed_reveal_file "$xdg_data/dbus-1/services/org.freedesktop.FileManager1.service" service
+    seed_managed_reveal_file "$XDG_CFG/autostart/io.winspace.FileManager1.desktop" autostart
+    : >"$XDG_CFG/aerospace-openxplorer-v2"
+  fi
 }
 
 write_openxplorer_settings() {
@@ -404,7 +459,6 @@ PY
 seed_openxplorer() {
   write_default_file_manager
   write_openxplorer_settings
-  : >"$XDG_CFG/aerospace-openxplorer-v1"
 }
 
 qt_icon_restore() {
@@ -489,12 +543,42 @@ play_sound() {
   fi
 }
 
+
+sync_identity_dconf() {
+  command -v dconf >/dev/null 2>&1 || return 0
+  local ident="/usr/lib/aerospace/share/aero-identity.env"
+  [ -f "$ident" ] || return 0
+  # Values come from assets/config/aero-identity.json via packaging/build.py.
+  AERO_GTK_THEME=; AERO_ICON_THEME=; AERO_CURSOR_THEME=; AERO_CURSOR_SIZE=; AERO_FONT_NAME=
+  . "$ident"
+  sync_db() {
+    local db="$1" profile cur
+    profile="$(mktemp)"
+    printf 'user-db:%s\n' "$db" > "$profile"
+    sync_key() {
+      cur="$(DCONF_PROFILE="$profile" dconf read "$1" || true)"
+      if [ "$cur" != "$2" ]; then
+        DCONF_PROFILE="$profile" dconf write "$1" "$2" || true
+      fi
+    }
+    sync_key /org/gnome/desktop/interface/gtk-theme "'$AERO_GTK_THEME'"
+    sync_key /org/gnome/desktop/interface/icon-theme "'$AERO_ICON_THEME'"
+    sync_key /org/gnome/desktop/interface/cursor-theme "'$AERO_CURSOR_THEME'"
+    sync_key /org/gnome/desktop/interface/cursor-size "$AERO_CURSOR_SIZE"
+    sync_key /org/gnome/desktop/interface/font-name "'$AERO_FONT_NAME'"
+    rm -f "$profile"
+  }
+  sync_db user
+  sync_db cosmic
+}
+
 case "${1:-}" in
   write) write_config ;;
   seed-openxplorer) seed_openxplorer ;;
+  sync-identity-dconf) sync_identity_dconf ;;
   qt-icon-restore) qt_icon_restore ;;
   flatpak-theme) flatpak_theme ;;
   play-sound) shift; play_sound "${1:-desktop-login}" ;;
   restore) restore_user_state ;;
-  *) echo "usage: aerospace-config.sh write|seed-openxplorer|qt-icon-restore|flatpak-theme|play-sound <event>|restore" >&2; exit 2 ;;
+  *) echo "usage: aerospace-config.sh write|seed-openxplorer|sync-identity-dconf|qt-icon-restore|flatpak-theme|play-sound <event>|restore" >&2; exit 2 ;;
 esac

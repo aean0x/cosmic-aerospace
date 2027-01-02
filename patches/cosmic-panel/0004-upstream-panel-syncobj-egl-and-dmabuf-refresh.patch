@@ -1,22 +1,98 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: aean <3682177+aean0x@users.noreply.github.com>
-Date: Thu, 1 Jan 2027 13:30:00 +0100
-Subject: [PATCH] cosmic-panel: add wp_linux_drm_syncobj_v1, refresh dmabuf feedback, and handle EGLSurface errors
-
-1. Advertise wp_linux_drm_syncobj_v1 (explicit sync) via Smithay DrmSyncobjState
-   when the active render node supports syncobj eventfd, and register a
-   pre-commit blocker hook so client dmabuf acquire fences are awaited cleanly.
-2. Refresh zwp_linux_dmabuf_v1 default feedback and drm_syncobj device whenever
-   the panel renderer's EGLDisplay or render node changes (fast O(1) pointer
-   check on steady-state frames).
-3. Replace all six EGLSurface::new / pixel_format .expect() panics across
-   panel, popup, subsurface, proxied layer, and DnD icon surfaces with graceful
-   error logging and early return.
----
-diff -ruN a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/space/panel_space.rs
---- a/cosmic-panel-bin/src/space/panel_space.rs	2027-01-01 13:27:43.511351606 +0100
-+++ b/cosmic-panel-bin/src/space/panel_space.rs	2027-01-01 13:27:43.565542861 +0100
-@@ -1495,17 +1495,25 @@
+diff --git a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/space/panel_space.rs
+index 201d7e2..af9af12 100644
+--- a/cosmic-panel-bin/src/space/panel_space.rs
++++ b/cosmic-panel-bin/src/space/panel_space.rs
+@@ -1451,15 +1451,22 @@ impl PanelSpace {
+                             // force update of the margin
+                             self.set_additional_gap(additional_gap);
+                         }
++                        let layer_surface = self.layer.as_ref().unwrap();
++                        let wl_egl_surface = match WlEglSurface::new(
++                            layer_surface.wl_surface().id(),
++                            dim.w,
++                            dim.h,
++                        ) {
++                            Ok(s) => s,
++                            Err(err) => {
++                                error!("Failed to create WlEglSurface for panel: {:?}", err);
++                                return;
++                            }
++                        };
+                         let client_egl_surface = unsafe {
+                             ClientEglSurface::new(
+-                                WlEglSurface::new(
+-                                    self.layer.as_ref().unwrap().wl_surface().id(),
+-                                    dim.w,
+-                                    dim.h,
+-                                )
+-                                .unwrap(), // TODO remove unwrap
+-                                self.layer.as_ref().unwrap().wl_surface().clone(),
++                                wl_egl_surface,
++                                layer_surface.wl_surface().clone(),
+                             )
+                         };
+                         let new_egl_display = if let Some(renderer) = renderer.as_ref() {
+@@ -1468,13 +1475,16 @@ impl PanelSpace {
+                             let client_egl_display = ClientEglDisplay {
+                                 display: self.c_display.as_ref().unwrap().clone(),
+                             };
+-                            unsafe {
+-                                EGLDisplay::new(client_egl_display)
+-                                    .expect("Failed to create EGL display")
++                            match unsafe { EGLDisplay::new(client_egl_display) } {
++                                Ok(display) => display,
++                                Err(err) => {
++                                    error!("Failed to create EGL display: {:?}", err);
++                                    return;
++                                }
+                             }
+                         };
+ 
+-                        let egl_context = EGLContext::new_with_config(
++                        let egl_context = match EGLContext::new_with_config(
+                             &new_egl_display,
+                             GlAttributes {
+                                 version: (2, 0),
+@@ -1483,8 +1493,13 @@ impl PanelSpace {
+                                 vsync: false,
+                             },
+                             PixelFormatRequirements::_8_bit(),
+-                        )
+-                        .expect("Failed to create EGL context");
++                        ) {
++                            Ok(context) => context,
++                            Err(err) => {
++                                error!("Failed to create EGL context: {:?}", err);
++                                return;
++                            }
++                        };
+ 
+                         let mut new_renderer = if let Some(renderer) = renderer.take() {
+                             renderer
+@@ -1493,26 +1508,42 @@ impl PanelSpace {
+                                 _ = egl_context.make_current();
+ 
+                                 let capabilities =
+-                                    GlesRenderer::supported_capabilities(&egl_context)
+-                                        .expect("Failed to query EGL Context");
+-                                // capabilities.retain(|cap| *cap !=
+-                                // Capability::);
+-                                GlesRenderer::with_capabilities(egl_context, capabilities)
+-                                    .expect("Failed to create EGL Surface")
++                                    match GlesRenderer::supported_capabilities(&egl_context) {
++                                        Ok(capabilities) => capabilities,
++                                        Err(err) => {
++                                            error!("Failed to query EGL Context: {:?}", err);
++                                            return;
++                                        }
++                                    };
++                                match GlesRenderer::with_capabilities(egl_context, capabilities) {
++                                    Ok(renderer) => renderer,
++                                    Err(err) => {
++                                        error!("Failed to create GlesRenderer: {:?}", err);
++                                        return;
++                                    }
++                                }
                              }
                          };
  
@@ -48,7 +124,69 @@ diff -ruN a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/spa
                          };
                          _ = unsafe {
                              new_renderer.egl_context().make_current_with_surface(&egl_surface)
-@@ -2083,21 +2091,29 @@
+@@ -1548,7 +1579,12 @@ impl PanelSpace {
+                         // draw below 20px keep the published size in lockstep
+                         // with that.
+                         if dim.w > 20 && dim.h > 20 {
+-                            egl_surface.resize(scaled_size.w, scaled_size.h, 0, 0);
++                            if !egl_surface.resize(scaled_size.w, scaled_size.h, 0, 0) {
++                                error!(
++                                    "Failed to resize panel EGL surface to {}x{}",
++                                    scaled_size.w, scaled_size.h
++                                );
++                            }
+                             if let Some(viewport) = self.layer_viewport.as_ref() {
+                                 viewport.set_destination(dim.w.max(1), dim.h.max(1));
+                             }
+@@ -1565,8 +1601,33 @@ impl PanelSpace {
+                 SpaceEvent::Quit => (),
+             },
+             None => {
++                let output_logical = self.output.as_ref().and_then(|(_, _, info)| {
++                    info.logical_size.or_else(|| {
++                        info.modes
++                            .iter()
++                            .find(|m| m.current)
++                            .map(|m| {
++                                (
++                                    (m.dimensions.0 as f64 / self.scale).round() as i32,
++                                    (m.dimensions.1 as f64 / self.scale).round() as i32,
++                                )
++                            })
++                    })
++                });
+                 let mut width = self.dimensions.w;
+                 let mut height = self.dimensions.h;
++                if w == 0 && self.config.is_horizontal() {
++                    if let Some((ow, _)) = output_logical {
++                        width = ow;
++                        self.suggested_length.replace(ow as u32);
++                    }
++                }
++                if h == 0 && !self.config.is_horizontal() {
++                    if let Some((_, oh)) = output_logical {
++                        height = oh;
++                        self.suggested_length.replace(oh as u32);
++                    }
++                }
+                 if w != 0 {
+                     width = w as i32;
+                     if self.config.is_horizontal() {
+@@ -1609,7 +1670,12 @@ impl PanelSpace {
+                     // See note in the other resize branch (never publish a
+                     // degenerate intermediate size)
+                     if dim.w > 20 && dim.h > 20 {
+-                        egl_surface.resize(scaled_size.w, scaled_size.h, 0, 0);
++                        if !egl_surface.resize(scaled_size.w, scaled_size.h, 0, 0) {
++                            error!(
++                                "Failed to resize panel EGL surface to {}x{}",
++                                scaled_size.w, scaled_size.h
++                            );
++                        }
+                         if let Some(viewport) = self.layer_viewport.as_ref() {
+                             viewport.set_destination(dim.w, dim.h);
+                         }
+@@ -2110,21 +2176,29 @@ impl PanelSpace {
  
              c_surface.commit();
  
@@ -90,73 +228,156 @@ diff -ruN a/cosmic-panel-bin/src/space/panel_space.rs b/cosmic-panel-bin/src/spa
                      c_subsurface,
                      c_surface,
                      dirty: true,
-diff -ruN a/cosmic-panel-bin/src/space/popup.rs b/cosmic-panel-bin/src/space/popup.rs
---- a/cosmic-panel-bin/src/space/popup.rs	2027-01-01 13:27:43.507287237 +0100
-+++ b/cosmic-panel-bin/src/space/popup.rs	2027-01-01 13:27:43.564867711 +0100
-@@ -117,17 +117,23 @@
-                 let client_egl_surface = unsafe {
-                     ClientEglSurface::new(wl_egl_surface, p.c_popup.wl_surface().clone())
-                 };
+diff --git a/cosmic-panel-bin/src/space/popup.rs b/cosmic-panel-bin/src/space/popup.rs
+index e84e4cc..4ebb2f4 100644
+--- a/cosmic-panel-bin/src/space/popup.rs
++++ b/cosmic-panel-bin/src/space/popup.rs
+@@ -1,10 +1,8 @@
+-use crate::xdg_shell_wrapper::space::{ClientEglSurface, PanelPopup, WrapperPopupState};
++use crate::xdg_shell_wrapper::space::{PanelPopup, WrapperPopupState};
+ use cctk::wayland_client::Proxy;
+-use smithay::backend::egl::EGLSurface;
+ use smithay::backend::renderer::gles::GlesRenderer;
+ use smithay::utils::Rectangle;
+ use smithay::wayland::seat::WaylandFocus;
+-use wayland_egl::WlEglSurface;
+ 
+ use super::PanelSpace;
+ 
+@@ -59,7 +57,7 @@ impl PanelSpace {
+         mut config: sctk::shell::xdg::popup::PopupConfigure,
+         renderer: Option<&mut GlesRenderer>,
+     ) {
+-        let Some(renderer) = renderer else {
++        let Some(_renderer) = renderer else {
+             return;
+         };
+ 
+@@ -96,41 +94,6 @@ impl PanelSpace {
+                 _ = s.send_configure()
+             }
+ 
+-            // FIXME we do not always get an initial configure event
+-            // instead we get a reposition sometimes
+-            // so we create the egl surface after a configure if it does not
+-            // exist yet
+-            if p.egl_surface.is_none() {
+-                let width_scaled = (width as f64 * self.scale).ceil() as i32;
+-                let height_scaled = (height as f64 * self.scale).ceil() as i32;
+-                let wl_egl_surface = match WlEglSurface::new(
+-                    p.c_popup.wl_surface().id(),
+-                    width_scaled,
+-                    height_scaled,
+-                ) {
+-                    Ok(s) => s,
+-                    Err(err) => {
+-                        tracing::error!("Failed to create WlEglSurface: {:?}", err);
+-                        return;
+-                    },
+-                };
+-                let client_egl_surface = unsafe {
+-                    ClientEglSurface::new(wl_egl_surface, p.c_popup.wl_surface().clone())
+-                };
 -                let egl_surface = unsafe {
-+                let Some(pixel_format) = renderer.egl_context().pixel_format() else {
-+                    tracing::error!("Failed to get pixel format from EGL context for popup");
-+                    return;
-+                };
-+                let egl_surface = match unsafe {
-                     EGLSurface::new(
-                         renderer.egl_context().display(),
+-                    EGLSurface::new(
+-                        renderer.egl_context().display(),
 -                        renderer
 -                            .egl_context()
 -                            .pixel_format()
 -                            .expect("Failed to get pixel format from EGL context "),
-+                        pixel_format,
-                         renderer.egl_context().config_id(),
-                         client_egl_surface,
-                     )
+-                        renderer.egl_context().config_id(),
+-                        client_egl_surface,
+-                    )
 -                    .expect("Failed to initialize EGL Surface")
-+                } {
-+                    Ok(s) => s,
-+                    Err(err) => {
-+                        tracing::error!("Failed to initialize EGLSurface for popup: {:?}", err);
-+                        return;
-+                    }
-                 };
-                 p.egl_surface = Some(egl_surface);
-             }
-@@ -170,17 +176,23 @@
-                 let client_egl_surface = unsafe {
-                     ClientEglSurface::new(wl_egl_surface, p.c_popup.wl_surface().clone())
-                 };
+-                };
+-                p.egl_surface = Some(egl_surface);
+-            }
+             p.dirty = true;
+         } else if self
+             .overflow_popup
+@@ -149,41 +112,12 @@ impl PanelSpace {
+             let (width, height) = (config.width, config.height);
+             p.wrapper_rectangle = Rectangle::new(config.position.into(), (width, height).into());
+ 
+-            p.state = match p.state {
+-                None | Some(WrapperPopupState::WaitConfigure) => None,
+-                Some(r) => Some(r),
+-            };
+-            if p.egl_surface.is_none() {
+-                let width_scaled = (width as f64 * self.scale).ceil() as i32;
+-                let height_scaled = (height as f64 * self.scale).ceil() as i32;
+-                let wl_egl_surface = match WlEglSurface::new(
+-                    p.c_popup.wl_surface().id(),
+-                    width_scaled,
+-                    height_scaled,
+-                ) {
+-                    Ok(s) => s,
+-                    Err(err) => {
+-                        tracing::error!("Failed to create WlEglSurface: {:?}", err);
+-                        return;
+-                    },
+-                };
+-                let client_egl_surface = unsafe {
+-                    ClientEglSurface::new(wl_egl_surface, p.c_popup.wl_surface().clone())
+-                };
 -                let egl_surface = unsafe {
-+                let Some(pixel_format) = renderer.egl_context().pixel_format() else {
-+                    tracing::error!("Failed to get pixel format from EGL context for popup");
-+                    return;
-+                };
-+                let egl_surface = match unsafe {
-                     EGLSurface::new(
-                         renderer.egl_context().display(),
+-                    EGLSurface::new(
+-                        renderer.egl_context().display(),
 -                        renderer
 -                            .egl_context()
 -                            .pixel_format()
 -                            .expect("Failed to get pixel format from EGL context "),
-+                        pixel_format,
-                         renderer.egl_context().config_id(),
-                         client_egl_surface,
-                     )
+-                        renderer.egl_context().config_id(),
+-                        client_egl_surface,
+-                    )
 -                    .expect("Failed to initialize EGL Surface")
-+                } {
-+                    Ok(s) => s,
-+                    Err(err) => {
-+                        tracing::error!("Failed to initialize EGLSurface for popup: {:?}", err);
-+                        return;
-+                    }
-                 };
-                 p.egl_surface = Some(egl_surface);
+-                };
+-                p.egl_surface = Some(egl_surface);
+-            }
++            p.state = Some(WrapperPopupState::Rectangle {
++                x: config.position.0,
++                y: config.position.1,
++                width: config.width,
++                height: config.height,
++            });
+             p.dirty = true;
+         }
+     }
+diff --git a/cosmic-panel-bin/src/space/wrapper_space.rs b/cosmic-panel-bin/src/space/wrapper_space.rs
+index 3c3d093..e945cd3 100644
+--- a/cosmic-panel-bin/src/space/wrapper_space.rs
++++ b/cosmic-panel-bin/src/space/wrapper_space.rs
+@@ -1546,10 +1546,15 @@ impl WrapperSpace for PanelSpace {
+         let old = self.output.replace((c_output, s_output, info.clone()));
+ 
+         if old.is_some_and(|old| old.2.logical_size != info.logical_size) {
++            // The logical length changed (output scale or mode). Drop the old
++            // length and ask for a degenerate crosswise size so the compositor
++            // replies with a fresh configure even when the output size event
++            // races the surface commit.
++            self.suggested_length = None;
+             let (width, height) = if self.config.is_horizontal() {
+-                (0, self.dimensions.h)
++                (0, 1)
+             } else {
+-                (self.dimensions.w, 0)
++                (1, 0)
+             };
+             self.pending_dimensions = Some((width, height).into());
+             self.clear();
+@@ -1853,6 +1858,7 @@ impl WrapperSpace for PanelSpace {
              }
-diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs
---- a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs	2027-01-01 13:27:43.503067837 +0100
-+++ b/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs	2027-01-01 13:27:43.562908903 +0100
-@@ -81,6 +81,7 @@
+ 
+             self.container_length = 1;
++            self.suggested_length = None;
+             self.dimensions = Size::new(1, 1);
+             self.pending_dimensions =
+                 Some(if self.config.is_horizontal() { (0, 1) } else { (1, 0) }.into());
+diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs
+index 1443edf..2a61e01 100644
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs
+@@ -81,6 +81,7 @@ pub fn run(
      event_loop.dispatch(Duration::from_millis(30), &mut global_state)?;
  
      let handle = event_loop.handle();
@@ -164,7 +385,7 @@ diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs b/cosmic-panel-bin/src
      handle
          .insert_source(
              calloop::timer::Timer::from_duration(Duration::from_secs(2)),
-@@ -138,9 +139,7 @@
+@@ -138,9 +139,7 @@ pub fn run(
  
          event_loop.dispatch(dispatch_timeout, &mut global_state)?;
  
@@ -175,28 +396,86 @@ diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/mod.rs b/cosmic-panel-bin/src
              global_state.bind_display(&s_dh);
          }
  
-diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs
---- a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs	2027-01-01 13:27:43.507730735 +0100
-+++ b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs	2027-01-01 13:27:43.564152244 +0100
-@@ -1,3 +1,6 @@
+diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs
+index 592ade5..47e7807 100644
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs
+@@ -1,3 +1,11 @@
++use smithay::backend::allocator::dmabuf::DmabufBlocker;
++use smithay::backend::renderer::sync::Fence;
++use smithay::reexports::calloop;
 +use smithay::reexports::wayland_server::Resource;
 +use smithay::wayland::dmabuf::get_dmabuf;
-+use smithay::wayland::drm_syncobj::DrmSyncobjCachedState;
++use smithay::wayland::drm_syncobj::{
++    DrmSyncPointBlocker, DrmSyncobjCachedState,
++};
  use sctk::reexports::client::Proxy;
  use sctk::shell::WaylandSurface;
  use sctk::shell::wlr_layer::{self, Anchor, KeyboardInteractivity};
-@@ -11,7 +14,9 @@
+@@ -11,7 +19,11 @@ use smithay::reexports::wayland_server::protocol::wl_buffer;
  use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
  use smithay::utils::Transform;
  use smithay::wayland::buffer::BufferHandler;
 -use smithay::wayland::compositor::{CompositorHandler, CompositorState, get_role};
 +use smithay::reexports::calloop::Interest;
 +use smithay::wayland::compositor::{
-+    add_blocker, add_pre_commit_hook, with_states, BufferAssignment, SurfaceAttributes,CompositorHandler, CompositorState, get_role};
++    add_blocker, add_pre_commit_hook, with_states, Blocker, BlockerState, BufferAssignment,
++    CompositorHandler, CompositorState, SurfaceAttributes, get_role,
++};
  use smithay::wayland::shell::wlr_layer::{ExclusiveZone, Layer};
  use smithay::wayland::shm::{ShmHandler, ShmState};
  use tracing::{error, trace};
-@@ -26,6 +31,65 @@
+@@ -21,11 +33,109 @@ use crate::xdg_shell_wrapper::client_state::{SurfaceState, WrapperClientComposit
+ use crate::xdg_shell_wrapper::shared_state::GlobalState;
+ use crate::xdg_shell_wrapper::space::{ClientEglSurface, WrapperSpace};
+ 
++enum AcquireBlocker {
++    Sync(DrmSyncPointBlocker),
++    Dmabuf(DmabufBlocker),
++}
++
++impl Blocker for AcquireBlocker {
++    fn state(&self) -> BlockerState {
++        match self {
++            Self::Sync(blocker) => blocker.state(),
++            Self::Dmabuf(blocker) => blocker.state(),
++        }
++    }
++}
++
++fn install_acquire_blocker<S>(
++    loop_handle: &calloop::LoopHandle<'static, GlobalState>,
++    surface: &WlSurface,
++    client: &smithay::reexports::wayland_server::Client,
++    inner: AcquireBlocker,
++    source: S,
++) -> bool
++where
++    S: calloop::EventSource<
++            Event = (),
++            Ret = Result<(), std::io::Error>,
++            Error = std::io::Error,
++        > + 'static,
++{
++    let source_client = client.clone();
++    if loop_handle
++        .insert_source(source, move |_, _, state| {
++            let dh = state.server_state.display_handle.clone();
++            state
++                .client_compositor_state(&source_client)
++                .blocker_cleared(state, &dh);
++            Ok(())
++        })
++        .is_err()
++    {
++        return false;
++    }
++    add_blocker(surface, inner);
++    true
++}
++
+ impl CompositorHandler for GlobalState {
+     fn compositor_state(&mut self) -> &mut CompositorState {
          &mut self.server_state.compositor_state
      }
  
@@ -224,36 +503,30 @@ diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs
 +                        _ => None,
 +                    })
 +            });
-+            if let Some(dmabuf) = maybe_dmabuf {
++            if let Some(dmabuf) = maybe_dmabuf
++                && let Some(client) = surface.client()
++            {
 +                if let Some(acquire_point) = acquire_point
++                    && !acquire_point.is_signaled()
 +                    && let Ok((blocker, source)) = acquire_point.generate_blocker()
-+                    && let Some(client) = surface.client()
++                    && install_acquire_blocker(
++                        &loop_handle,
++                        surface,
++                        &client,
++                        AcquireBlocker::Sync(blocker),
++                        source,
++                    )
 +                {
-+                    let res = loop_handle.insert_source(source, move |_, _, state| {
-+                        let dh = state.server_state.display_handle.clone();
-+                        state
-+                            .client_compositor_state(&client)
-+                            .blocker_cleared(state, &dh);
-+                        Ok(())
-+                    });
-+                    if res.is_ok() {
-+                        add_blocker(surface, blocker);
-+                        return;
-+                    }
++                    return;
 +                }
-+                if let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ)
-+                    && let Some(client) = surface.client()
-+                {
-+                    let res = loop_handle.insert_source(source, move |_, _, state| {
-+                        let dh = state.server_state.display_handle.clone();
-+                        state
-+                            .client_compositor_state(&client)
-+                            .blocker_cleared(state, &dh);
-+                        Ok(())
-+                    });
-+                    if res.is_ok() {
-+                        add_blocker(surface, blocker);
-+                    }
++                if let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ) {
++                    let _ = install_acquire_blocker(
++                        &loop_handle,
++                        surface,
++                        &client,
++                        AcquireBlocker::Dmabuf(blocker),
++                        source,
++                    );
 +                }
 +            }
 +        });
@@ -262,7 +535,7 @@ diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs
      fn commit(&mut self, surface: &WlSurface) {
          let dh = self.server_state.display_handle.clone();
          let role = get_role(surface);
-@@ -141,29 +205,38 @@
+@@ -141,29 +251,38 @@ impl CompositorHandler for GlobalState {
                  }
  
                  client_surface.commit();
@@ -316,7 +589,7 @@ diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs
                  };
  
                  let surface = client_surface.wl_surface();
-@@ -283,25 +356,38 @@
+@@ -283,25 +402,38 @@ impl CompositorHandler for GlobalState {
                          },
                          None => {
                              let c_surface = &c_icon.surface;
@@ -366,10 +639,11 @@ diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/server/handlers/compositor.rs
                              };
                              _ = unsafe {
                                  renderer.egl_context().make_current_with_surface(&egl_surface)
-diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs
---- a/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs	1970-01-01 01:00:01.000000000 +0100
-+++ b/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs	2027-01-01 13:27:43.558988721 +0100
-@@ -7,7 +7,10 @@
+diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs
+index 993c2e4..682bb98 100644
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs
+@@ -7,7 +7,10 @@ use smithay::utils::{Logical, Point};
  use smithay::wayland::background_effect::BackgroundEffectState;
  use smithay::wayland::compositor::CompositorState;
  use smithay::wayland::cursor_shape::CursorShapeManagerState;
@@ -380,7 +654,7 @@ diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs b/cosmic-pane
  use smithay::wayland::fractional_scale::FractionalScaleManagerState;
  use smithay::wayland::output::OutputManagerState;
  use smithay::wayland::selection::SelectionSource;
-@@ -61,6 +64,10 @@
+@@ -61,6 +64,10 @@ pub struct ServerState {
      pub(crate) seat_state: SeatState<GlobalState>,
      pub(crate) data_device_state: DataDeviceState,
      pub(crate) dmabuf_state: Option<(DmabufState, DmabufGlobal)>,
@@ -391,7 +665,7 @@ diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs b/cosmic-pane
      pub(crate) primary_selection_state: PrimarySelectionState,
      pub(crate) layer_shell_state: WlrLayerShellState,
      pub(crate) _fractional_scale_state: FractionalScaleManagerState,
-@@ -92,6 +99,10 @@
+@@ -92,6 +99,10 @@ impl ServerState {
              background_effect_state: None,
  
              dmabuf_state: None,
@@ -402,10 +676,11 @@ diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/server/state.rs b/cosmic-pane
          }
      }
  }
-diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs
---- a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs	2027-01-01 13:27:43.503201357 +0100
-+++ b/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs	2027-01-01 13:27:43.563620401 +0100
-@@ -19,7 +19,10 @@
+diff --git a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs b/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs
+index b0e6472..2742399 100644
+--- a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs
++++ b/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs
+@@ -19,7 +19,10 @@ use smithay::input::keyboard::FilterResult;
  use smithay::reexports::wayland_server::DisplayHandle;
  use smithay::utils::SERIAL_COUNTER;
  use smithay::wayland::compositor::with_states;
@@ -416,7 +691,7 @@ diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs b/cosmic-pane
  use smithay::wayland::fractional_scale::with_fractional_scale;
  use tracing::{error, info};
  
-@@ -139,10 +142,14 @@
+@@ -139,10 +142,20 @@ impl GlobalState {
  impl GlobalState {
      /// bind the display for the space
      pub fn bind_display(&mut self, dh: &DisplayHandle) {
@@ -426,18 +701,29 @@ diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs b/cosmic-pane
          if let Some(renderer) = self.space.renderer() {
 +            let display_ptr =
 +                renderer.egl_context().display().get_display_handle().handle as usize;
++            let render_node =
++                EGLDevice::device_for_display(renderer.egl_context().display())
++                    .and_then(|device| device.try_get_render_node())
++                    .ok()
++                    .flatten();
 +            if self.server_state.dmabuf_state.is_some()
 +                && self.server_state.dmabuf_display_ptr == Some(display_ptr)
++                && self.server_state.dmabuf_render_node == render_node
 +            {
 +                return;
 +            }
              // Legacy wl_drm (EGL_WL_bind_wayland_display) is absent on newer Mesa Wayland EGL
              // drivers, while zwp_linux_dmabuf_v1 works directly via EGL dmabuf import.
              if let Err(err) = renderer.bind_wl_display(dh) {
-@@ -157,30 +164,70 @@
-                     .and_then(|device| device.try_get_render_node())
-                     .ok()
-                     .flatten();
+@@ -152,35 +165,70 @@ impl GlobalState {
+                 );
+             }
+             let dmabuf_formats = renderer.dmabuf_formats().into_iter().collect_vec();
+-            let render_node =
+-                EGLDevice::device_for_display(renderer.egl_context().display())
+-                    .and_then(|device| device.try_get_render_node())
+-                    .ok()
+-                    .flatten();
 -            info!(
 -                "Advertising zwp_linux_dmabuf_v1 ({} formats, render_node={:?})",
 -                dmabuf_formats.len(),
@@ -526,7 +812,7 @@ diff -ruN a/cosmic-panel-bin/src/xdg_shell_wrapper/shared_state.rs b/cosmic-pane
          }
      }
  
-@@ -268,3 +315,9 @@
+@@ -268,3 +316,9 @@ impl GlobalState {
          }
      }
  }
