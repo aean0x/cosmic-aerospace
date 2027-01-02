@@ -551,7 +551,6 @@ let
 
   syncIdentityDconfScript = pkgs.writeShellScript "aerospace-sync-identity-dconf" ''
     set -eu
-    command -v dconf >/dev/null 2>&1 || exit 0
     export PATH="${lib.makeBinPath [ pkgs.dconf pkgs.coreutils ]}:$PATH"
     sync_db() {
       local db="$1" profile cur
