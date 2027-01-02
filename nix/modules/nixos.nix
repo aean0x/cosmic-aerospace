@@ -22,9 +22,14 @@ let
     gtk-theme='${identity.themeNames.gtk}'
   '';
   dconfKeyfiles = pkgs.writeTextDir "00-org.gnome.desktop.interface" dconfKeyfileText;
+  dconfLocks = pkgs.writeText "aerospace-dconf-locks" ''
+    /org/gnome/desktop/interface/gtk-theme
+    /org/gnome/desktop/interface/cursor-size
+  '';
   dconfPackage = pkgs.runCommand "aerospace-dconf" { } ''
-    mkdir -p "$out/etc/dconf/db/aerospace.d"
+    mkdir -p "$out/etc/dconf/db/aerospace.d/locks"
     cp ${dconfKeyfiles}/00-org.gnome.desktop.interface "$out/etc/dconf/db/aerospace.d/"
+    cp ${dconfLocks} "$out/etc/dconf/db/aerospace.d/locks/aerospace"
   '';
   seedScript = pkgs.writeShellScript "aerospace-seed-config" ''
     set -euo pipefail
@@ -37,6 +42,7 @@ let
       "${writer.writeDefaultFileManagerScript}"
       "${writer.writeOpenxplorerSettingsScript}"
     fi
+    "${writer.syncIdentityDconfScript}"
   '';
   greeterActive = cfg.greeter.enable && config.services.displayManager.cosmic-greeter.enable;
   userUnits = common.mkUserSystemd { inherit lib pkgs cfg writer; isNixos = true; };

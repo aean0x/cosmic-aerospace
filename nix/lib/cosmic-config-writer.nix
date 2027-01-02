@@ -548,6 +548,32 @@ let
     ''}
   '';
 
+
+  syncIdentityDconfScript = pkgs.writeShellScript "aerospace-sync-identity-dconf" ''
+    set -eu
+    command -v dconf >/dev/null 2>&1 || exit 0
+    export PATH="${lib.makeBinPath [ pkgs.dconf pkgs.coreutils ]}:$PATH"
+    sync_db() {
+      local db="$1" profile cur
+      profile="$(mktemp)"
+      printf 'user-db:%s\n' "$db" > "$profile"
+      sync_key() {
+        cur="$(DCONF_PROFILE="$profile" dconf read "$1" || true)"
+        if [ "$cur" != "$2" ]; then
+          DCONF_PROFILE="$profile" dconf write "$1" "$2" || true
+        fi
+      }
+      sync_key /org/gnome/desktop/interface/gtk-theme "'${common.themeNames.gtk}'"
+      sync_key /org/gnome/desktop/interface/icon-theme "'${common.themeNames.icon}'"
+      sync_key /org/gnome/desktop/interface/cursor-theme "'${common.themeNames.cursor}'"
+      sync_key /org/gnome/desktop/interface/cursor-size "${toString cfg.cursorSize}"
+      sync_key /org/gnome/desktop/interface/font-name "'${common.fonts.ui} ${toString common.fonts.uiSize}'"
+      rm -f "$profile"
+    }
+    sync_db user
+    sync_db cosmic
+  '';
+
   writeGreeterConfigScript = pkgs.writeShellScript "aerospace-write-greeter-config" ''
     set -euo pipefail; export PATH="${lib.makeBinPath [ pkgs.coreutils ]}:$PATH"; XDG_CFG="''${XDG_CONFIG_HOME:-$HOME/.config}"; CFG="$XDG_CFG/cosmic"
     "${migrateLegacyConfigScript}"; ${shHelpers}
@@ -555,4 +581,4 @@ let
     ${lib.concatMapStringsSep "\n    " (p: ''write_file "$CFG/${builtins.elemAt p 0}" ${sq (builtins.elemAt p 1)}'') greeterWrites}
   '';
 in
-  { inherit cosmicThemeV2Src migrateLegacyConfigScript writeCosmicConfigScript writeGreeterConfigScript qtIconRestoreScript playSessionSoundScript writeDefaultFileManagerScript writeOpenxplorerSettingsScript writeFlatpakThemeScript; }
+  { inherit cosmicThemeV2Src migrateLegacyConfigScript writeCosmicConfigScript writeGreeterConfigScript qtIconRestoreScript playSessionSoundScript writeDefaultFileManagerScript writeOpenxplorerSettingsScript writeFlatpakThemeScript syncIdentityDconfScript; }

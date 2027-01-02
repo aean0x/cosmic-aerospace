@@ -543,12 +543,42 @@ play_sound() {
   fi
 }
 
+
+sync_identity_dconf() {
+  command -v dconf >/dev/null 2>&1 || return 0
+  local ident="/usr/lib/aerospace/share/aero-identity.env"
+  [ -f "$ident" ] || return 0
+  # Values come from assets/config/aero-identity.json via packaging/build.py.
+  AERO_GTK_THEME=; AERO_ICON_THEME=; AERO_CURSOR_THEME=; AERO_CURSOR_SIZE=; AERO_FONT_NAME=
+  . "$ident"
+  sync_db() {
+    local db="$1" profile cur
+    profile="$(mktemp)"
+    printf 'user-db:%s\n' "$db" > "$profile"
+    sync_key() {
+      cur="$(DCONF_PROFILE="$profile" dconf read "$1" || true)"
+      if [ "$cur" != "$2" ]; then
+        DCONF_PROFILE="$profile" dconf write "$1" "$2" || true
+      fi
+    }
+    sync_key /org/gnome/desktop/interface/gtk-theme "'$AERO_GTK_THEME'"
+    sync_key /org/gnome/desktop/interface/icon-theme "'$AERO_ICON_THEME'"
+    sync_key /org/gnome/desktop/interface/cursor-theme "'$AERO_CURSOR_THEME'"
+    sync_key /org/gnome/desktop/interface/cursor-size "$AERO_CURSOR_SIZE"
+    sync_key /org/gnome/desktop/interface/font-name "'$AERO_FONT_NAME'"
+    rm -f "$profile"
+  }
+  sync_db user
+  sync_db cosmic
+}
+
 case "${1:-}" in
   write) write_config ;;
   seed-openxplorer) seed_openxplorer ;;
+  sync-identity-dconf) sync_identity_dconf ;;
   qt-icon-restore) qt_icon_restore ;;
   flatpak-theme) flatpak_theme ;;
   play-sound) shift; play_sound "${1:-desktop-login}" ;;
   restore) restore_user_state ;;
-  *) echo "usage: aerospace-config.sh write|seed-openxplorer|qt-icon-restore|flatpak-theme|play-sound <event>|restore" >&2; exit 2 ;;
+  *) echo "usage: aerospace-config.sh write|seed-openxplorer|sync-identity-dconf|qt-icon-restore|flatpak-theme|play-sound <event>|restore" >&2; exit 2 ;;
 esac

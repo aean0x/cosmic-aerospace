@@ -161,6 +161,16 @@ def write_aero_gschema_override(stage: Path) -> None:
     path = schema_dir / "zzzz-aerospace.gschema.override"
     path.write_text(override, encoding="utf-8")
     os.chmod(path, 0o644)
+    env_dir = stage / "usr/lib/aerospace/share"
+    env_dir.mkdir(parents=True, exist_ok=True)
+    env = (
+        "AERO_GTK_THEME='%s'\n" % theme['gtk']
+        + "AERO_ICON_THEME='%s'\n" % theme['icon']
+        + "AERO_CURSOR_THEME='%s'\n" % theme['cursor']
+        + "AERO_CURSOR_SIZE=%s\n" % identity['cursorSize']
+        + "AERO_FONT_NAME='%s %s'\n" % (fonts['ui'], fonts['uiSize'])
+    )
+    (env_dir / "aero-identity.env").write_text(env, encoding="utf-8")
 
 
 def rewrite_store_paths(stage: Path) -> None:

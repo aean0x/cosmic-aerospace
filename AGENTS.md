@@ -45,6 +45,10 @@ Before adding a helper, color/DWM routine, panel widget, Nix helper, or shader c
 ## Reuse & Lean Codebase Rules
 
 1. **Where a change goes (lowest-level-first):** solve a visual, behavioral, or timing requirement once at the lowest shared layer in this order: (a) theme/CSS/config/asset (`assets/config/`, `assets/shaders/`, `nix/lib/cosmic-config-writer.nix`), (b) shared Rust substrate and constants (`crates/aero-common/`), (c) isolated Aero module behind a one-line hook in `patches/` (follow `patches/AGENTS.md`). Never add per-app special cases, duplicate constants, or forks.
+
+   Session identity (GTK theme, icon theme, cursor theme, cursor size, UI font) is `assets/config/aero-identity.json`. The login seed writes those keys into the `user` and `cosmic` dconf databases on every login, and only when the stored value differs. System dconf defaults and schema overrides do not override keys already stored in those databases. `cosmic-settings-daemon` writes `gtk-theme` to `adw-gtk3` and mirrors compositor `cursor-size`; lock those two keys to the identity values in the system database so the daemon cannot replace them. Do not race the daemon with a later rewrite.
+   A performance fix must keep the resting layout. Do not pin a popup to its maximum size when the previous layout sized itself to its content.
+
 2. **Rule of One for substrate, Rule of Three for domain logic:** put UI/theme primitives, I/O watchers, Wayland subscriptions, and test harnesses in the shared library on first write; keep feature-specific logic local until 2–3 callers prove the seam.
 3. **Data over boilerplate & delete on arrival:** express 3+ same-shape entries as one data table + loop, and delete dead flags, superseded paths, and unused helpers in the same change.
 4. **Design & performance precedence:** load `.agents/skills/aero-design-reference/SKILL.md` and `reference/FLUENT_AERO_DESIGN.md` before any visual/shader/CSS/UI edit, and `reference/PERFORMANCE_GUIDE.md` before any rendering/redraw/animation/blur/shadow edit.

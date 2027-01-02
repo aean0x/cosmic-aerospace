@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aero_common::prelude::*;
@@ -15,9 +16,8 @@ use jiff::civil::{Date, Weekday};
 
 const COSMIC_TIME_CONFIG_ID: &str = "com.system76.CosmicAppletTime";
 const POPUP_W: u32 = 372;
-/// Fixed popup height: the notification list flexes inside the remaining space, so opening the
-/// popup or adding/removing notifications never resizes the surface (no full-popup redraw cascade).
-const POPUP_H: f32 = 680.0;
+const POPUP_MAX_H: f32 = 680.0;
+static CLOCK_POPUP_AUTOSIZE_ID: LazyLock<widget::Id> = LazyLock::new(|| widget::Id::new("aero-clock-popup-autosize"));
 aero_common::define_config_watch!(NotificationsDndWatch, "do_not_disturb", bool, |cfg| cfg.get("do_not_disturb").unwrap_or(false));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,17 +191,15 @@ impl AeroClock {
                 widget::toggler(self.do_not_disturb).on_toggle(Message::SetDoNotDisturb).text_size(11.5).width(Length::Fill).label("Do not disturb".to_string()).into()
             ]).align_y(Vertical::Center).into()
         );
-        // Always reserve the list region: the popup height is pinned, so notifications update in
-        // place without resizing or reflowing the calendar below.
-        let list: Element<'_, Message> = if self.notifications.is_empty() {
-            widget::space::vertical().height(Length::Fill).into()
-        } else {
+        if !self.notifications.is_empty() {
             let items: Vec<Element<'_, Message>> = self.notifications.iter().rev().map(|n| self.notification_item(n, p)).collect();
-            ui::scrollable_list(column::with_children(items).spacing(4).width(Length::Fill)).height(Length::Fill).into()
-        };
-        rows.push(list);
-        container(column::with_children(rows).spacing(3).width(Length::Fill).height(Length::Fill))
-            .width(Length::Fill).height(Length::Fill).padding([8, 10, 8, 10]).into()
+            let list_h = self.notifications.iter().map(|n| 34.0 + if n.summary.is_empty() { 0.0 } else { 16.0 } + if n.body.is_empty() { 0.0 } else { 30.0 }).sum::<f32>()
+                + self.notifications.len().saturating_sub(1) as f32 * 4.0;
+            let list = ui::scrollable_list(column::with_children(items).spacing(4).width(Length::Fill))
+                .height(Length::Fixed(list_h.clamp(36.0, 220.0)));
+            rows.push(list.into());
+        }
+        container(column::with_children(rows).spacing(3).width(Length::Fill)).width(Length::Fill).padding([8, 10, 8, 10]).into()
     }
 
     fn notification_puck(pm: &PanelMetrics, visible: bool) -> Element<'static, Message> {
@@ -221,9 +219,11 @@ impl AeroClock {
             theme_hline(),
             cal.into(),
         ];
-        container(column::with_children(parts).spacing(4).width(Length::Fill).height(Length::Fill))
-            .width(Length::Fill).height(Length::Fill).padding([8, 2, 6, 2])
-            .class(popup_card_class()).into()
+        let card = container(column::with_children(parts).spacing(4).width(Length::Fill))
+            .width(Length::Fill).height(Length::Shrink).padding([8, 2, 6, 2])
+            .class(popup_card_class());
+        widget::autosize::autosize(card, CLOCK_POPUP_AUTOSIZE_ID.clone())
+            .limits(Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(POPUP_MAX_H)).into()
     }
 }
 
@@ -309,8 +309,8 @@ impl cosmic::Application for AeroClock {
                     |app: &mut Self| {
                         let (new_id, pm) = (window::Id::unique(), PanelMetrics::for_height(app.panel_height));
                         app.popup = Some(new_id);
-                        let s = app.core.applet.get_popup_settings(app.core.main_window_id().unwrap(), new_id, Some((POPUP_W, POPUP_H as u32)), None, None);
-                        ui::configure_taskbar_popup(s, Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(POPUP_H).max_height(POPUP_H),
+                        let s = app.core.applet.get_popup_settings(app.core.main_window_id().unwrap(), new_id, None, None, None);
+                        ui::configure_taskbar_popup(s, Limits::NONE.min_width(POPUP_W as f32).max_width(POPUP_W as f32).min_height(1.0).max_height(POPUP_MAX_H),
                             true, Rectangle { x: 0, y: 0, width: app.slot_w(&pm).round() as i32, height: pm.bar_h.round() as i32 },
                             TASKBAR_POPUP_GAP_PX, (Anchor::Top, Gravity::Top))
                     },
